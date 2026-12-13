@@ -109,21 +109,18 @@ def profile_dir(value):
     return os.path.dirname(os.path.abspath(value)) if value else None
 
 
-def bwrap_argv(command, *, root, work, binary, profile=None, x_socket=None, tty=False, shared_proc=False, bwrap=BWRAP,
+def bwrap_argv(command, *, root, work, binary, profile=None, x_socket=None, shared_proc=False, bwrap=BWRAP,
                ro_binds=()):
     """`bwrap ... -- command`: `command[0]` must already be the sandbox path of the binary.
 
     root: scratch dir (rw); work: the cwd; binary: the host file shown as SANDBOX_BINARY;
     profile: host directory for instrumented-build profiles (rw); x_socket: the Xvfb socket file;
-    tty: the process owns a pty (keep the controlling terminal, so no --new-session);
     shared_proc: host /proc and pid namespace (see the module docstring);
     ro_binds: directories below `root` shown read-only (an exported source tree, see private.py)."""
     argv = [bwrap, "--die-with-parent", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
             "--cap-drop", "ALL", "--hostname", "pgo"]
     argv += [] if shared_proc else ["--unshare-pid"]
-    if not tty:
-        argv.append("--new-session")
-    argv += ["--ro-bind", "/usr", "/usr", *_usr_links(), *_etc_binds()]
+    argv += ["--new-session", "--ro-bind", "/usr", "/usr", *_usr_links(), *_etc_binds()]
     argv += ["--ro-bind", "/proc", "/proc"] if shared_proc else ["--proc", "/proc"]
     argv += ["--dev", "/dev", "--size", str(TMP_BYTES), "--tmpfs", "/tmp"]
     # Binds below /tmp (root, profile, X socket) come after the tmpfs that would hide them.
@@ -167,10 +164,10 @@ class Sandbox:
                     "(replay only) pass --shared-proc." if "mount proc" in result.stderr else "")
             raise SandboxError(f"bwrap cannot start the sandbox: {result.stderr.strip()[-300:]}.{hint}")
 
-    def command(self, args, x_socket=None, tty=False):
+    def command(self, args, x_socket=None):
         """Full argv for `pled *args`."""
         if not self.enabled:
             return [self.binary, *args]
         return bwrap_argv([SANDBOX_BINARY, *args], root=self.root, work=self.work, binary=self.binary,
-                          profile=self.profile, x_socket=x_socket, tty=tty, shared_proc=self.shared_proc,
+                          profile=self.profile, x_socket=x_socket, shared_proc=self.shared_proc,
                           bwrap=self.bwrap, ro_binds=self.ro_binds)

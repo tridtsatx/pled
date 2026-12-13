@@ -1,4 +1,4 @@
-# Offline GUI and TUI fixtures
+# Offline desktop and headless fixtures
 
 Use a `pled` build containing this change on `PATH`. Start in the repository root
 with Bash. **Only use trusted scripts:** the provider is offline, but tools really
@@ -15,14 +15,14 @@ mkdir src
 printf '# Demo\nDraft\n' > README.md
 printf 'fn main() { println!("hello"); }\n' > src/main.rs
 git add README.md src/main.rs
-pled --mode auto                 # or: pled tui --mode auto
+pled --mode auto
 ```
 
 On `mock/lead`, send any four prompts, waiting each time: (1) reasoning and
 clickable links, (2) read, edit and `cat README.md`, (3) retry countdown and
 recovery, (4) terminal error. In the model picker select **Fusion** with `lead`
 and `scout`, then send a fifth prompt to delegate and see the report. Restore
-`Draft` before repeating the edit. Use `pled -c` or `pled tui -c` to reattach.
+`Draft` before repeating the edit. Use `pled -c` to reopen the session in the desktop app.
 
 ## Long session
 
@@ -37,7 +37,7 @@ printf '[session]\nhistory_page = 500\n' > "$PLED_HOME/config.toml"
 for i in {1..395}; do
   pled run -c "Review revision $i" >/dev/null || break
 done
-pled -c                          # or: pled tui -c
+pled -c                          # inspect the history in the desktop app
 ```
 
 At unchanged mode, plan and date, `[long] messages = 869` counts the initial

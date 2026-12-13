@@ -7,7 +7,7 @@
 pkgname=pled-harness
 pkgver=1.2.0
 pkgrel=1
-pkgdesc="Background-first TUI coding agent with a GPUI desktop GUI, a daemon, ACP and remote control"
+pkgdesc="Coding agent with a desktop app, headless CLI, daemon, ACP and remote control"
 arch=('x86_64' 'aarch64')
 url="https://pled.sh"
 license=('AGPL-3.0-or-later')

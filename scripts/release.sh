@@ -17,7 +17,7 @@
 # artifact: a fully static x86_64-unknown-linux-musl binary for Alpine and any other Linux. It is
 # built with cargo-zigbuild too, but WITHOUT the GPUI GUI (`--no-default-features --features
 # acp,mimalloc`): a static executable cannot dlopen the window libraries (xkbcommon, xcb, wayland,
-# vulkan), so a bare `pled` starts the TUI; daemon, `pled run` and the rest are all there.
+# vulkan). This headless build includes the daemon, `pled run`, ACP and remote control.
 # mimalloc replaces musl's malloc, which is slow under contention. Code targets x86-64-v3, thin
 # LTO comes from the release profile. No PGO: profiles are per binary, and training needs the
 # GUI path and the glibc runtime of the instrumented build; the musl binary is built once (and

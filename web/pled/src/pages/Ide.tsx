@@ -24,7 +24,7 @@ export default function Ide() {
       features={[
         {
           title: "The agent is part of the editor",
-          text: "The Harness agent lives in a panel next to your code, on the same daemon: the same sessions, keys and settings as the terminal and the desktop app.",
+          text: "The Harness agent lives in a panel next to your code and shares the same daemon, sessions, keys and settings as the desktop app.",
         },
         {
           title: "Language tooling",

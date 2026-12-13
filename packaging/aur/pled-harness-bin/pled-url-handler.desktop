@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Pled Harness link handler
-NoDisplay=true
-Exec=pled open-url %u
-Icon=pled
-Terminal=true
-MimeType=x-scheme-handler/pled;
