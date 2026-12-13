@@ -38,6 +38,7 @@ webpki-roots = { workspace = true }
 
 [dev-dependencies]
 # The crate's own tests run against the real relay on 127.0.0.1.
-pled-harness-relay = { workspace = true, features = ["testing"] }
+# Path-only: cargo strips it from the published manifest, so the relay server is not published.
+pled-harness-relay = { path = "../pled-harness-relay", features = ["testing"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net"] }

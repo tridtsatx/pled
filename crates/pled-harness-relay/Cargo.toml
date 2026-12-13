@@ -8,6 +8,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
+publish = false
 description = "End-to-end encrypted relay for pled-harness remote control: pairs WebSockets into rooms and forwards opaque frames"
 
 # Phase 1 of the rename keeps the binary name; phase 2 renames binaries.

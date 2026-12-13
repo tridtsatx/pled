@@ -35,6 +35,7 @@ libc = { workspace = true }
 notify = "8.2.0"
 
 [dev-dependencies]
-pled-harness-relay = { workspace = true, features = ["testing"] }
+# Path-only: cargo strips it from the published manifest, so the relay server is not published.
+pled-harness-relay = { path = "../pled-harness-relay", features = ["testing"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }

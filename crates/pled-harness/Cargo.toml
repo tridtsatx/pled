@@ -73,7 +73,8 @@ windows-sys = { workspace = true, features = ["Win32_System_Console", "Win32_Sys
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-pled-harness-relay = { workspace = true, features = ["testing"] }
+# Path-only: cargo strips it from the published manifest, so the relay server is not published.
+pled-harness-relay = { path = "../pled-harness-relay", features = ["testing"] }
 pled-harness-mcp = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync"] }
 serde_json = { workspace = true }

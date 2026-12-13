@@ -165,11 +165,11 @@ qrcode = { version = "0.15", default-features = false }
 # gui: pgpui, our fork of GPUI, checked out next to this repo (~/Documents/zed/pgpui). Its packages
 # are named pgpui-*; the library names (`use gpui::...`) are the dependency keys here.
 # The version is what crates.io resolves once published (the path wins locally).
-gpui = { path = "../pgpui/crates/gpui", package = "pgpui", version = "0.3.0-pled.1", default-features = false }
+gpui = { path = "../pgpui/crates/gpui", package = "pgpui", version = "=0.3.0-pled.1", default-features = false }
 # platform features live in crates/pled-harness-gui/Cargo.toml (per target)
-gpui_platform = { path = "../pgpui/crates/gpui_platform", package = "pgpui-platform", version = "0.3.0-pled.1", default-features = false }
+gpui_platform = { path = "../pgpui/crates/gpui_platform", package = "pgpui-platform", version = "=0.3.0-pled.1", default-features = false }
 # the Android platform (pled-harness-android only, behind cfg(target_os = "android"))
-gpui_android = { path = "../pgpui/crates/gpui_platform_android", package = "pgpui-platform-android", version = "0.3.0-pled.1" }
+gpui_android = { path = "../pgpui/crates/gpui_platform_android", package = "pgpui-platform-android", version = "=0.3.0-pled.1" }
 
 # shell: rush-p, our fork of brush, checked out next to this repo (~/Documents/zed/rush-p). Its
 # packages are named rush-p-*; the library names (`use brush_core::...`) are the dependency keys.
