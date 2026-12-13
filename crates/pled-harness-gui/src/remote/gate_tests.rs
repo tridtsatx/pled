@@ -31,10 +31,8 @@ fn a_remote_window_shows_this_computers_pages_and_the_hosts_disk() {
 fn only_this_computers_keys_are_written_from_a_remote_window() {
     for local in [
         "gui.theme",
-        "theme.name",
-        "font.size",
         "ui.show_thinking",
-        "ui.vim",
+        "ui.auto_copy",
         "keys.double_shift",
     ] {
         assert!(is_local_setting(local), "{local}");
@@ -50,7 +48,6 @@ fn only_this_computers_keys_are_written_from_a_remote_window() {
         "remote.enabled",
         "resources.min_free_disk_mb",
         "ui.fusion",
-        "ui.analyze_checkpoint_every",
         "ui.folder_picker",
         "no.such.key",
     ] {

@@ -2,7 +2,6 @@ use clap::Parser;
 use pled_harness_config::Paths;
 use pled_harness_types::{Attach, Config};
 
-#[cfg(feature = "gui")]
 use super::gui_options;
 use super::{RemoteArgs, remote_attach};
 use crate::cli::Cli;
@@ -12,7 +11,6 @@ fn args(name: Option<&str>, session: Option<&str>) -> RemoteArgs {
         name: name.map(str::to_owned),
         session: session.map(str::to_owned),
         prompt: None,
-        force_tui: false,
         pair_code: None,
     }
 }
@@ -39,27 +37,6 @@ fn the_flag_takes_an_optional_name() {
 }
 
 #[test]
-fn the_tui_subcommand_takes_the_same_remote_flag() {
-    let bare = Cli::try_parse_from(["pled", "tui", "--remote"]).unwrap();
-    let Some(crate::cli::Command::Tui { remote, .. }) = bare.command else {
-        panic!("expected Tui");
-    };
-    assert_eq!(remote, Some(None));
-    let named = Cli::try_parse_from(["pled", "tui", "--remote", "vps", "-s", "ses-1"]).unwrap();
-    let Some(crate::cli::Command::Tui {
-        remote, session, ..
-    }) = named.command
-    else {
-        panic!("expected Tui");
-    };
-    assert_eq!(remote, Some(Some("vps".to_owned())));
-    assert_eq!(session.as_deref(), Some("ses-1"));
-    // The local-only flags conflict here too.
-    assert!(Cli::try_parse_from(["pled", "tui", "--remote", "--socket", "/tmp/s"]).is_err());
-    assert!(Cli::try_parse_from(["pled", "tui", "--remote", "-c"]).is_err());
-}
-
-#[test]
 fn a_remote_ui_opens_the_hosts_session_not_a_local_folder() {
     // No session named: the host's newest (`Latest` on the host's own list).
     assert!(matches!(remote_attach(None), Attach::Latest { .. }));
@@ -69,7 +46,6 @@ fn a_remote_ui_opens_the_hosts_session_not_a_local_folder() {
     ));
 }
 
-#[cfg(feature = "gui")]
 #[test]
 fn a_remote_window_starts_nothing_here_and_opens_the_hosts_session() {
     let home = tempfile::tempdir().unwrap();

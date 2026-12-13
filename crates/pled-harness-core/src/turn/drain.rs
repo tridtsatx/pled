@@ -1,12 +1,11 @@
 //! The injection drain the turn loop runs between steps (points B and D, and
-//! before each request): fold what is due into history as one message, and
+//! before each request): fold queued injections into history as one message, and
 //! leave a user message that is not this turn's for the turn it starts.
 
 use std::sync::Arc;
 
 use crate::CoreError;
 use crate::agent::Agent;
-use crate::notice_lock::{DueOrigin, Taken};
 use crate::session::Session;
 
 use super::persist_history_message;
@@ -23,15 +22,9 @@ pub(super) async fn drain_injections(
     admission: Option<&str>,
     defer_admissions: bool,
 ) -> Result<DrainOutcome, CoreError> {
-    let Some(taken) = agent.take_due(std::time::Instant::now()) else {
+    let mut active = agent.injections.drain();
+    if active.is_empty() {
         return Ok(DrainOutcome::Idle);
-    };
-    if taken
-        .items
-        .iter()
-        .any(|item| item.origin == DueOrigin::Held)
-    {
-        session.emit_notice_lock(agent, agent.notice_lock.held());
     }
     let is_foreign_admission = |item: &crate::inject::Injection| {
         matches!(
@@ -41,29 +34,17 @@ pub(super) async fn drain_injections(
             } if Some(candidate.as_str()) != admission
         )
     };
-    if defer_admissions
-        && taken
-            .items
-            .iter()
-            .any(|item| is_foreign_admission(&item.injection))
-    {
-        agent.restore_due(taken);
+    if defer_admissions && active.iter().any(is_foreign_admission) {
+        agent.injections.restore(active);
         return Ok(DrainOutcome::DeferredAdmission);
     }
 
-    let prev_due = taken.prev_due;
-    let mut deferred = Vec::new();
-    let mut active = Vec::new();
-    for item in taken.items {
-        if is_foreign_admission(&item.injection) {
-            deferred.push(item);
-        } else {
-            active.push(item.injection);
-        }
-    }
+    let deferred = active
+        .extract_if(.., |item| is_foreign_admission(item))
+        .collect();
 
     if let Err(error) = hide_other_admission_messages(session, agent, admission).await {
-        agent.restore_due(Taken::new(deferred, prev_due));
+        agent.injections.restore(deferred);
         // What was taken is lost with the failed turn (re-queueing it would
         // spin the next turn on the same broken store), but a question must
         // not vanish: its subagent would wait for an answer forever.
@@ -72,7 +53,7 @@ pub(super) async fn drain_injections(
     }
 
     if active.is_empty() {
-        agent.restore_due(Taken::new(deferred, prev_due));
+        agent.injections.restore(deferred);
         return Ok(DrainOutcome::Idle);
     }
 
@@ -90,7 +71,7 @@ pub(super) async fn drain_injections(
         .filter(|item| !matches!(item, crate::inject::Injection::UserSteer { .. }))
         .collect::<Vec<_>>();
     if renderable.is_empty() {
-        agent.restore_due(Taken::new(deferred, prev_due));
+        agent.injections.restore(deferred);
         return Ok(if has_user_steer {
             DrainOutcome::Continue
         } else {
@@ -102,13 +83,13 @@ pub(super) async fn drain_injections(
     // a budget's worth of reports plus one-line stubs, never ~800k chars.
     let injection_msg = crate::inject::render_for(&session.config.context, &renderable);
     if let Err(error) = persist_history_message(session, agent, injection_msg).await {
-        agent.restore_due(Taken::new(deferred, prev_due));
+        agent.injections.restore(deferred);
         crate::rpc::resolve_undeliverable(session, &renderable);
         return Err(error);
     }
     // In the history now: a completed turn from here on has seen them.
     crate::rpc::mark_delivered(session, &renderable);
-    agent.restore_due(Taken::new(deferred, prev_due));
+    agent.injections.restore(deferred);
     Ok(DrainOutcome::Continue)
 }
 

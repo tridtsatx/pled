@@ -1,8 +1,7 @@
 //! Frontend-neutral markdown intermediate representation and parser.
 //!
 //! Built on `pulldown-cmark` with tables and strikethrough enabled, producing
-//! a ratatui-free block/inline model consumed by both the terminal renderer
-//! (`markdown`) and the desktop GUI.
+//! a toolkit-independent block/inline model consumed by the desktop GUI.
 
 #[path = "markdown_ir_parse.rs"]
 mod markdown_ir_parse;

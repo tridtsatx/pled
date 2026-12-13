@@ -40,7 +40,7 @@ pub enum SetupAction {
         #[arg(long, value_name = "EFFORT")]
         effort: Option<String>,
 
-        /// Include this machine's theme, show-thinking and vim settings.
+        /// Include this machine's desktop theme and show-thinking settings.
         #[arg(long)]
         with_ui: bool,
 
@@ -281,54 +281,29 @@ fn confirm(prompt: &str) -> anyhow::Result<bool> {
 /// Read a secret without echo. A terminal is put in raw mode for the duration
 /// (Esc or Ctrl+C cancels); piped stdin is read as one line, for scripts.
 fn read_secret(prompt: &str) -> anyhow::Result<String> {
-    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    let stdin = std::io::stdin();
+    let guard = stdin
+        .is_terminal()
+        .then(super::console::SecretInput::start)
+        .transpose()
+        .with_context(|| t!("cli-setup-hide-input-failed"))?;
 
     eprint!("{prompt}");
     std::io::stderr()
         .flush()
         .context(t!("cli-io-flush-stderr"))?;
-    if !std::io::stdin().is_terminal() {
+    let Some(guard) = guard else {
         let mut line = String::new();
-        std::io::stdin()
-            .lock()
+        stdin
             .read_line(&mut line)
             .context(t!("cli-io-read-stdin"))?;
-        return Ok(line.trim_end_matches(['\r', '\n']).to_owned());
-    }
-
-    /// Leaves raw mode on every exit path, errors included.
-    struct RawMode;
-    impl Drop for RawMode {
-        fn drop(&mut self) {
-            let _ = crossterm::terminal::disable_raw_mode();
-        }
-    }
-    crossterm::terminal::enable_raw_mode().context("cannot switch the terminal to raw mode")?;
-    let raw = RawMode;
-    let mut secret = String::new();
-    let outcome = loop {
-        let Event::Key(key) = event::read().context("read the terminal")? else {
-            continue;
-        };
-        if key.kind == KeyEventKind::Release {
-            continue;
-        }
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        match key.code {
-            KeyCode::Enter => break Ok(()),
-            KeyCode::Esc => break Err(()),
-            KeyCode::Char('c' | 'd') if ctrl => break Err(()),
-            KeyCode::Backspace => {
-                secret.pop();
-            }
-            KeyCode::Char(c) if !ctrl => secret.push(c),
-            _ => {}
-        }
+        line.truncate(line.trim_end_matches(['\r', '\n']).len());
+        return Ok(line);
     };
-    drop(raw);
+    let secret = super::console::secret_line(stdin.lock());
+    drop(guard);
     eprintln!();
-    match outcome {
-        Ok(()) => Ok(secret),
-        Err(()) => bail!("{}", t!("cli-setup-cancelled")),
-    }
+    secret
+        .with_context(|| t!("cli-io-read-stdin"))?
+        .with_context(|| t!("cli-setup-cancelled"))
 }

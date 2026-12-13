@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pled_harness_types::SandboxConsentRequest;
+use pled_harness_types::{SandboxConsentRequest, SandboxMode};
 
 use super::*;
 
@@ -28,51 +28,21 @@ fn pending() -> SandboxConsentRequest {
 }
 
 #[test]
-fn a_quiet_status_has_no_notice() {
-    assert_eq!(notice_line(&status(), None), None);
-}
-
-#[test]
-fn off_mode_never_nags() {
-    let mut s = status();
-    s.mode = SandboxMode::Off;
-    s.pending_consent = Some(pending());
-    s.warnings = vec!["w".into()];
-    assert_eq!(notice_line(&s, None), None);
-}
-
-#[test]
-fn pending_consent_beats_degraded_and_deny_hides_only_that_sha() {
+fn deny_hides_only_the_reviewed_sha() {
     let mut s = status();
     s.pending_consent = Some(pending());
-    s.degraded = Some(SandboxDegraded {
-        reason: "no bwrap".into(),
-        commands_refused: false,
-    });
-    assert!(notice_line(&s, None).unwrap().contains("/sandbox approve"));
     assert!(consent_dismissed(&s, Some("abc")));
     assert!(!consent_dismissed(&s, Some("other")));
-    let after_deny = notice_line(&s, Some("abc")).unwrap();
-    assert!(after_deny.contains("no bwrap") && after_deny.contains("unconfined"));
-    assert!(
-        notice_line(&s, Some("other"))
-            .unwrap()
-            .contains("/sandbox approve")
-    );
 }
 
 #[test]
-fn strict_degraded_says_commands_are_refused_and_warnings_are_counted() {
+fn strict_degraded_says_commands_are_refused() {
     let mut s = status();
     s.degraded = Some(SandboxDegraded {
         reason: "nested".into(),
         commands_refused: true,
     });
-    assert!(notice_line(&s, None).unwrap().contains("refused"));
-    s.degraded = None;
-    s.warnings = vec!["a".into(), "b".into()];
-    let warning = notice_line(&s, None).unwrap();
-    assert!(warning.contains("2 warnings") && warning.contains("/sandbox status"));
+    assert!(status_lines(&s).join("\n").contains("refused"));
 }
 
 #[test]

@@ -20,10 +20,10 @@
 //! * the previous reminder is still awaiting progress: the plan has not
 //!   changed since it was sent. Silence until the plan moves or the user writes;
 //! * something else will wake the agent or needs the user: anything queued,
-//!   a paced notice-lock release, a live subagent, a running background task,
-//!   a watching monitor, a pending question or permission. Cron jobs do not
-//!   count: they start a fresh prompt on their own schedule, possibly days
-//!   away, and are not work this turn left in flight;
+//!   a live subagent, a running background task, a watching monitor, a pending
+//!   question or permission. Cron jobs do not count: they start a fresh prompt
+//!   on their own schedule, possibly days away, and are not work this turn
+//!   left in flight;
 //! * the final assistant message hands the turn to the user
 //!   ([`awaits_user`]).
 //!
@@ -148,7 +148,7 @@ fn due(session: &Session, agent: &Agent) -> Option<Due> {
         }
         budget.sent + 1
     };
-    if !agent.injections.is_empty() || agent.notice_lock.wants_work() || work_in_flight(session) {
+    if !agent.injections.is_empty() || work_in_flight(session) {
         return None;
     }
     if final_text(agent).is_some_and(|text| awaits_user(&text)) {

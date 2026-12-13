@@ -8,9 +8,9 @@ const USER_CONFIG: &str = r#"# my pled setup
 # (hand-written, please keep)
 
 [ui]
-# the mouse breaks tmux copy for me
-mouse = true   # toggled from the settings screen
-ascii_only = false
+# use the primary selection
+auto_copy = true   # toggled from the settings screen
+show_thinking = false
 
 [exec]
 yield_after_secs = 5 # seconds
@@ -166,10 +166,13 @@ fn malformed_models_do_not_get_overwritten_by_a_partial_save() {
 #[test]
 fn an_update_changes_only_the_value_and_keeps_every_comment() {
     let (paths, _dir) = paths_with(USER_CONFIG);
-    update_config_value(&paths, "ui.mouse", toml::Value::Boolean(false)).expect("update");
+    update_config_value(&paths, "ui.auto_copy", toml::Value::Boolean(false)).expect("update");
     assert_eq!(
         read(&paths),
-        USER_CONFIG.replace("mouse = true   # toggled", "mouse = false   # toggled")
+        USER_CONFIG.replace(
+            "auto_copy = true   # toggled",
+            "auto_copy = false   # toggled"
+        )
     );
 }
 
@@ -192,47 +195,37 @@ fn a_new_key_is_added_without_touching_the_rest() {
     assert!(!text.contains("[context]\n"), "{text}");
     let cfg = crate::load(&paths).expect("load");
     assert_eq!(cfg.context.idle.warm_for, "2h");
-    assert!(cfg.ui.mouse);
+    assert!(cfg.ui.auto_copy);
 }
 
 #[test]
 fn a_remove_keeps_the_neighbours_and_their_comments() {
     let (paths, _dir) = paths_with(USER_CONFIG);
-    remove_config_value(&paths, "ui.ascii_only").expect("remove");
+    remove_config_value(&paths, "ui.show_thinking").expect("remove");
     assert_eq!(
         read(&paths),
-        USER_CONFIG.replace("ascii_only = false\n", "")
+        USER_CONFIG.replace("show_thinking = false\n", "")
     );
     // A key that is not there leaves the file alone.
     remove_config_value(&paths, "ui.nope.deeper").expect("remove missing");
     assert_eq!(
         read(&paths),
-        USER_CONFIG.replace("ascii_only = false\n", "")
+        USER_CONFIG.replace("show_thinking = false\n", "")
     );
 }
 
 #[test]
 fn a_table_value_becomes_a_section_and_an_inline_parent_stays_inline() {
-    let (paths, _dir) = paths_with("theme = { name = \"nord\" } # inline\n");
-    let mut overrides = toml::Table::new();
-    overrides.insert("accent".into(), toml::Value::String("#ff5500".into()));
-    update_config_value(&paths, "theme.overrides", toml::Value::Table(overrides)).expect("update");
+    let (paths, _dir) = paths_with("ui = { language = \"ru\" } # inline\n");
+    update_config_value(&paths, "ui.fusion", fusion()).expect("update");
     let cfg = crate::load(&paths).expect("load");
-    assert_eq!(cfg.theme.name, "nord");
-    assert_eq!(
-        cfg.theme.overrides.get("accent").map(String::as_str),
-        Some("#ff5500")
-    );
+    assert_eq!(cfg.ui.language, "ru");
+    assert_eq!(cfg.ui.fusion.unwrap().planner, "a/plan");
     assert!(read(&paths).contains("# inline"), "{}", read(&paths));
 }
 
-fn accent(overrides: &[(&str, &str)]) -> toml::Value {
-    toml::Value::Table(
-        overrides
-            .iter()
-            .map(|(k, v)| (k.to_string(), toml::Value::String(v.to_string())))
-            .collect(),
-    )
+fn fusion() -> toml::Value {
+    crate::registry::validate("ui.fusion", "a/plan -> b/code").unwrap()
 }
 
 /// A missing intermediate under an inline parent goes in inline too — an
@@ -255,36 +248,32 @@ fn a_key_under_an_inline_parent_survives_a_reload() {
 /// inline table, replacing the old one.
 #[test]
 fn a_table_over_an_existing_key_of_an_inline_parent_survives_a_reload() {
-    let (paths, _dir) =
-        paths_with("theme = { name = \"nord\", overrides = { accent = \"#000000\" } }\n");
-    update_config_value(
-        &paths,
-        "theme.overrides",
-        accent(&[("accent", "#ff5500"), ("green", "#00ff00")]),
-    )
-    .expect("update");
+    let (paths, _dir) = paths_with(
+        "ui = { language = 'ru', fusion = { planner = 'old/plan', implementer = 'old/code' } }\n",
+    );
+    update_config_value(&paths, "ui.fusion", fusion()).expect("update");
     let cfg = crate::load(&paths).expect("load");
-    assert_eq!(cfg.theme.name, "nord");
-    let get = |k: &str| cfg.theme.overrides.get(k).map(String::as_str);
-    assert_eq!(get("accent"), Some("#ff5500"), "{}", read(&paths));
-    assert_eq!(get("green"), Some("#00ff00"), "{}", read(&paths));
+    assert_eq!(cfg.ui.language, "ru");
+    let pair = cfg.ui.fusion.unwrap();
+    assert_eq!(pair.planner, "a/plan", "{}", read(&paths));
+    assert_eq!(pair.implementer, "b/code", "{}", read(&paths));
 }
 
 /// Replacing an `[x.y]` section keeps the comment above it and its place in
 /// the file.
 #[test]
 fn a_replaced_section_keeps_its_comment_and_position() {
-    let original =
-        "# picked by hand\n[theme.overrides]\naccent = \"#111111\"\n\n[ui]\nmouse = true\n";
+    let original = "# picked by hand\n[ui.fusion]\nplanner = 'old/plan'\nimplementer = 'old/code'\n\n[exec]\nyield_after_secs = 8\n";
     let (paths, _dir) = paths_with(original);
-    update_config_value(&paths, "theme.overrides", accent(&[("accent", "#222222")]))
-        .expect("update");
+    update_config_value(&paths, "ui.fusion", fusion()).expect("update");
     let after = read(&paths);
     assert!(
-        after.starts_with("# picked by hand\n[theme.overrides]\naccent = \"#222222\"\n"),
+        after.starts_with("# picked by hand\n[ui.fusion]\n"),
         "{after}"
     );
-    assert!(after.ends_with("[ui]\nmouse = true\n"), "{after}");
+    assert!(after.ends_with("[exec]\nyield_after_secs = 8\n"), "{after}");
+    let cfg = crate::load(&paths).expect("load");
+    assert_eq!(cfg.ui.fusion.unwrap().implementer, "b/code");
 }
 
 /// The write lands whole through a rename, keeps a private file private and
@@ -296,7 +285,7 @@ fn a_write_is_atomic_and_keeps_the_permissions() {
     let (paths, _dir) = paths_with(USER_CONFIG);
     std::fs::set_permissions(&paths.config_file, std::fs::Permissions::from_mode(0o600))
         .expect("chmod");
-    update_config_value(&paths, "ui.mouse", toml::Value::Boolean(false)).expect("update");
+    update_config_value(&paths, "ui.auto_copy", toml::Value::Boolean(false)).expect("update");
     let mode = std::fs::metadata(&paths.config_file)
         .expect("metadata")
         .permissions()
@@ -324,12 +313,15 @@ fn a_symlinked_config_is_written_through_and_stays_a_link() {
     std::fs::remove_file(&paths.config_file).expect("drop seed");
     std::os::unix::fs::symlink(&real, &paths.config_file).expect("symlink");
 
-    update_config_value(&paths, "ui.mouse", toml::Value::Boolean(false)).expect("update");
+    update_config_value(&paths, "ui.auto_copy", toml::Value::Boolean(false)).expect("update");
 
     let meta = std::fs::symlink_metadata(&paths.config_file).expect("link metadata");
     assert!(meta.file_type().is_symlink(), "the link was replaced");
     assert_eq!(
         std::fs::read_to_string(&real).expect("read target"),
-        USER_CONFIG.replace("mouse = true   # toggled", "mouse = false   # toggled")
+        USER_CONFIG.replace(
+            "auto_copy = true   # toggled",
+            "auto_copy = false   # toggled"
+        )
     );
 }

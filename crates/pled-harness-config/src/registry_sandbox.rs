@@ -11,9 +11,7 @@ use pled_harness_types::config::sandbox_config::{
 };
 use pled_harness_types::{Config, SandboxMode, SandboxNetwork, SandboxPreset};
 
-use super::{
-    ApplyMode, Clients, ConfigValidationError, SettingEntry, SettingKind, ValidationError,
-};
+use super::{ApplyMode, ConfigValidationError, SettingEntry, SettingKind, ValidationError};
 
 pub(super) const NETWORK_ALLOW: &str = "sandbox.network_allow";
 
@@ -29,7 +27,6 @@ pub(super) const ENTRIES: [SettingEntry; 15] = [
             options: SandboxMode::OPTIONS,
         },
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.network",
@@ -41,7 +38,6 @@ pub(super) const ENTRIES: [SettingEntry; 15] = [
             options: SandboxNetwork::OPTIONS,
         },
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.allow_read",
@@ -51,7 +47,6 @@ pub(super) const ENTRIES: [SettingEntry; 15] = [
         default_value: "",
         kind: SettingKind::String,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.allow_write",
@@ -61,7 +56,6 @@ pub(super) const ENTRIES: [SettingEntry; 15] = [
         default_value: "",
         kind: SettingKind::String,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.deny_read",
@@ -71,7 +65,6 @@ pub(super) const ENTRIES: [SettingEntry; 15] = [
         default_value: "",
         kind: SettingKind::String,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: NETWORK_ALLOW,
@@ -81,7 +74,6 @@ pub(super) const ENTRIES: [SettingEntry; 15] = [
         default_value: "",
         kind: SettingKind::String,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.presets.rust",
@@ -92,7 +84,6 @@ Works in default and strict mode; a directory the machine does not have is skipp
         default_value: "true",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.presets.node",
@@ -103,7 +94,6 @@ Works in default and strict mode; a directory the machine does not have is skipp
         default_value: "true",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.presets.python",
@@ -114,7 +104,6 @@ Works in default and strict mode; a directory the machine does not have is skipp
         default_value: "true",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.presets.go",
@@ -125,7 +114,6 @@ Works in default and strict mode; a directory the machine does not have is skipp
         default_value: "true",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.presets.java",
@@ -136,7 +124,6 @@ Works in default and strict mode; a directory the machine does not have is skipp
         default_value: "true",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.presets.github_cli",
@@ -147,7 +134,6 @@ Off by default: the token is a secret. Turn it on to let the agent use gh.",
         default_value: "false",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.presets.npm_auth",
@@ -158,7 +144,6 @@ Off by default: the tokens are secrets. Turn it on to let the agent install from
         default_value: "false",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.presets.docker",
@@ -168,7 +153,6 @@ Off by default: the tokens are secrets. Turn it on to let the agent install from
         default_value: "false",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "sandbox.presets.ssh_agent",
@@ -178,7 +162,6 @@ Off by default: the tokens are secrets. Turn it on to let the agent install from
         default_value: "false",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
 ];
 

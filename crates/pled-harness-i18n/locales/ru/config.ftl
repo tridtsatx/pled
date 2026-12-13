@@ -20,9 +20,7 @@ config-integer-range = целое число { $value } вне диапазон�
 config-invalid-float = «{ $value }» — не число
 config-float-range = число { $value } вне диапазона { $min }..={ $max }
 config-invalid-option = недопустимое значение «{ $value }»: выберите одно из следующих значений: { $options }
-config-invalid-ups = неверное количество обновлений в секунду «{ $value }»: укажите auto, dynamic или число в диапазоне { $range }
 config-invalid-fusion = неверная пара моделей Fusion «{ $value }»: ожидается planner/model -> implementer/model
-config-not-editable = настройку «{ $key }» нельзя изменить напрямую; используйте { $command }
 config-invalid-duration = неверная длительность «{ $value }»: укажите число с суффиксом s, m, h или d (90s, 30m, 2h)
 config-invalid-model = неверная запись allowed_models «{ $value }»: укажите provider/model или provider/*, не более { $max } символов без пробелов и управляющих символов
 config-invalid-relay = неверный адрес ретранслятора «{ $value }»: укажите wss://host[/path] (ws:// только для локального адреса), не более { $max } символов без пробелов, учётных данных, строки запроса и фрагмента
@@ -45,9 +43,3 @@ config-providers-table = ожидается таблица providers
 config-provider-table = ожидается таблица провайдера
 config-models-array = ожидается массив моделей
 config-empty-item = нельзя записать пустой элемент
-
-## Предупреждения о теме терминала
-config-theme-parse = не удалось разобрать файл темы { $path }: { $error }
-config-theme-read = не удалось прочитать файл темы { $path }: { $error }
-config-theme-unknown = неизвестная тема «{ $name }», используется «{ $fallback }»
-config-theme-color = некорректный цвет «{ $value }» для параметра «{ $key }»

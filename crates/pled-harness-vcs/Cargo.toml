@@ -8,15 +8,13 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Read-only git history for the VCS submenu: log parsing, lane layout, commit show/diff via the exec layer"
+description = "Bounded, read-only git worktree status and per-file diffs"
 
 [dependencies]
 pled-harness-types = { workspace = true }
 pled-harness-exec = { workspace = true }
-tokio = { workspace = true, features = ["rt", "process", "io-util", "time", "macros"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
-pretty_assertions = { workspace = true }

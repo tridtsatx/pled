@@ -1,4 +1,4 @@
-//! Which session the interactive launch (GUI and TUI) attaches at startup.
+//! Which session the desktop app attaches at startup.
 
 use std::path::PathBuf;
 
@@ -7,7 +7,40 @@ use pled_harness_types::{Attach, Effort, Mode, ModelRoute};
 
 use super::super::{Cli, build_attach, override_requests};
 
-/// The attach the no-subcommand launch (the GUI) hands to `prepare_interactive`.
+#[test]
+fn desktop_options_forward_the_prompt_and_apply_mode_to_resumed_sessions() {
+    use pled_harness_config::Paths;
+    use pled_harness_types::{Config, Request};
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::under(dir.path());
+    for (flags, attach) in [
+        (
+            &["-c"][..],
+            Attach::Latest {
+                cwd: std::env::current_dir().unwrap(),
+            },
+        ),
+        (
+            &["-s", "ses-1"],
+            Attach::Resume {
+                session: "ses-1".into(),
+            },
+        ),
+    ] {
+        let cli =
+            Cli::try_parse_from(["pled", "--mode", "plan", "hello"].iter().chain(flags)).unwrap();
+        let opts = super::local_options(cli, paths.clone(), Config::default(), paths.socket_path())
+            .unwrap();
+        assert_eq!(opts.initial_prompt.as_deref(), Some("hello"));
+        assert_eq!(opts.attach, attach);
+        assert_eq!(
+            opts.attach_overrides,
+            [Request::SetMode { mode: Mode::Plan }]
+        );
+    }
+}
+
 fn gui_attach(argv: &[&str]) -> Attach {
     let cli = Cli::try_parse_from(argv).expect("argv parses");
     build_attach(

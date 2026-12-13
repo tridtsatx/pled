@@ -1,9 +1,7 @@
-//! What both clients show about a session's sandbox.
+//! Sandbox status and grants for Settings, `/sandbox` and the CLI.
 
 use pled_harness_i18n::t;
-use pled_harness_types::{
-    NetworkPolicy, SandboxConsentRequest, SandboxDegraded, SandboxMode, SandboxStatus,
-};
+use pled_harness_types::{NetworkPolicy, SandboxConsentRequest, SandboxDegraded, SandboxStatus};
 
 pub fn network_line(network: &NetworkPolicy) -> String {
     match network {
@@ -26,23 +24,6 @@ pub fn consent_dismissed(status: &SandboxStatus, dismissed: Option<&str>) -> boo
     match (&status.pending_consent, dismissed) {
         (Some(pending), Some(sha)) => pending.sha256 == sha,
         (Some(_) | None, _) => false,
-    }
-}
-
-/// A denied consent prompt stays out of the footer; degraded and warnings do not.
-pub fn notice_line(status: &SandboxStatus, dismissed: Option<&str>) -> Option<String> {
-    if status.mode == SandboxMode::Off {
-        return None;
-    }
-    if status.pending_consent.is_some() && !consent_dismissed(status, dismissed) {
-        return Some(t!("sandbox-consent-notice"));
-    }
-    if let Some(degraded) = &status.degraded {
-        return Some(degraded_line(degraded));
-    }
-    match status.warnings.len() {
-        0 => None,
-        n => Some(t!("sandbox-warning-notice", count = n)),
     }
 }
 

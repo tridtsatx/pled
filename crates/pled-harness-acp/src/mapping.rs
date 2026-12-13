@@ -712,7 +712,6 @@ pub fn event_to_session_updates(event: &Event, state: &mut MappingState) -> Vec<
         // The slot badge and the notice-lock badge are Pled Harness client concerns;
         // ACP sessions are driven one at a time and have no footer chrome.
         | Event::SessionStatus { .. }
-        | Event::NoticeLockChanged { .. }
         | Event::TransportRateLimit { .. }
         | Event::RequestThroughput { .. }
         | Event::TransportEvicted { .. }

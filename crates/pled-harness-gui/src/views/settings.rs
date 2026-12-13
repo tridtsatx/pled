@@ -335,7 +335,7 @@ impl SettingsView {
 
         let entity = cx.new(|cx| {
             let input = if entry.default_value.is_empty() {
-                InlineInput::localized(pled_harness_i18n::key!("tui-settings-unset"), cx)
+                InlineInput::localized(pled_harness_i18n::key!("settings-unset"), cx)
             } else {
                 InlineInput::new(entry.default_value, cx)
             };
@@ -525,8 +525,7 @@ impl SettingsView {
             SettingKind::Bool
             | SettingKind::Integer { .. }
             | SettingKind::Float { .. }
-            | SettingKind::String
-            | SettingKind::Action { .. } => None,
+            | SettingKind::String => None,
         }
     }
 }

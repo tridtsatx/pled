@@ -8,8 +8,6 @@
 //! - `agent`: [`Agent`] — history, status, transcript bookkeeping
 //! - `turn`: the turn loop (§6.2) with injection points B/C/D
 //! - `inject`: [`InjectionQueue`] and rendering of injections into user messages
-//! - `notice_lock`: the switch, the backlog it parks, and the paced release at
-//!   the two drain sites
 //! - `permissions`: the mode × kind × risk matrix, the AllowSession cache, and
 //!   the persistent `[permissions]` allow/deny rules and per-project grants
 //! - `prompt`: system prompt (static + dynamic), AGENTS.md/CLAUDE.md discovery
@@ -22,15 +20,12 @@
 //! - `hooks`: user `[hooks]` shell commands on tool/lifecycle events
 //! - `naming`: session title generation after the first reply
 //! - `ledger`: file ownership between agents sharing one working tree
-//! - `analyze`: `/analyze` accounting — per-category attribution and the
-//!   session ledger, under explicit caps
 //! - `fusion`: the two-model turn pipeline — a read-only planner, then an
 //!   implementer that works from the plan left in the transcript
 //! - `plan_reminder`: a main agent that stops with open plan items is
 //!   reminded and its turn goes on, under a per-user-message budget
 
 pub mod agent;
-pub mod analyze;
 mod attach;
 pub mod auth;
 mod cache_profile;
@@ -52,7 +47,6 @@ pub mod ledger;
 pub(crate) mod limits;
 mod measurements;
 pub mod naming;
-pub mod notice_lock;
 pub mod path_read;
 pub mod permissions;
 pub mod plan_reminder;

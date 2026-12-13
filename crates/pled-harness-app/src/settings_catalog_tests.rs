@@ -26,7 +26,6 @@ fn every_tab_group_and_apply_mode_has_an_english_name() {
         ApplyMode::Immediate,
         ApplyMode::NextTurn,
         ApplyMode::Restart,
-        ApplyMode::RestartClient,
     ] {
         let key = format!("registry-apply-{}", name_slug(mode.as_str()));
         assert_eq!(english(&key).as_deref(), Some(mode.as_str()), "{key}");
@@ -119,6 +118,6 @@ fn profile_values_read_as_their_label_and_other_enums_stay_raw() {
     assert_eq!(value_label(effort, "xhigh"), "extra high");
     // No label for it: the raw value stands.
     assert_eq!(value_label(pruning, "unheard_of"), "unheard_of");
-    let color = registry::find_entry("ui.color").expect("row");
-    assert_eq!(value_label(color, "auto"), "auto");
+    let language = registry::find_entry("ui.language").expect("row");
+    assert_eq!(value_label(language, "auto"), "auto");
 }

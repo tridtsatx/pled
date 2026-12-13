@@ -84,7 +84,7 @@ Optional: `--downloads-dir <DIR>` / `PLED_RELAY_DOWNLOADS_DIR`. Unset, `/downloa
   CLI user agents, so the public command is `curl -fsSL https://pled.sh | sh`; arguments go after
   `sh -s --`: `[install|update|uninstall|remove|delete] [--build] [--peek] [--yes] [--purge] [-h]`
   (anything else: usage on stderr, exit 2). Install picks the build for the CPU (`/proc/cpuinfo`
-  flags) and libc (musl or glibc < 2.28 gets the static build), takes the newest version in
+  flags) and libc (musl or glibc < 2.28 gets the static headless build), takes the newest version in
   `/downloads.json`, verifies the `.sha256`, runs `--version` on the temp file, renames it into
   place and links `pled-harness` to it. Without `sha256sum`/`shasum` it fails. It never uses sudo
   for that: `/usr/local/bin` as root, else `~/.local/bin`.
@@ -114,12 +114,12 @@ Optional: `--downloads-dir <DIR>` / `PLED_RELAY_DOWNLOADS_DIR`. Unset, `/downloa
   Environment: `PLED_INSTALL_BASE` (site,
   default `https://pled.sh`; an `http://` base is allowed for tests and warns),
   `PLED_VARIANT` (`v4`, `v3` or `musl`, skips detection), `PLED_VERSION` (default: newest
-  published), `PLED_INSTALL_DIR`, `PLED_DESKTOP` (`1`/`0`). It also writes an app-launcher
+  published), `PLED_INSTALL_DIR`, `PLED_DESKTOP` (`1`/`0`). For desktop builds it writes an app-launcher
   entry, `pled.desktop` (`Name=Pled Harness`, icon `pled.svg`: the Pled pixel P), under
   `$XDG_DATA_HOME` (default `~/.local/share`; root: `/usr/local/share`) when a graphical session is
   visible (`WAYLAND_DISPLAY`/`DISPLAY`) or that applications dir already exists;
-  `PLED_DESKTOP=1` forces it, `0` skips it. The static build has no GUI: its entry has
-  `Terminal=true`.
+  `PLED_DESKTOP=1` forces it, `0` skips it. The static musl build runs headless: use
+  `pled serve`, `pled run`, `pled acp` or `pled remote pair`.
 - `GET /install.ps1`: the Windows installer, same headers as `/install.sh`, 404 when downloads are
   off. pled.sh serves it at `/` to PowerShell's User-Agent (which starts with `Mozilla/5.0` and
   carries `PowerShell/` or `WindowsPowerShell/`): `irm https://pled.sh | iex`. With arguments:

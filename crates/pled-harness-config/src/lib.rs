@@ -17,7 +17,6 @@
 //! the daemon listens on a named pipe derived from that path (`pled-harness-ipc`).
 
 mod check;
-pub mod display;
 mod edit;
 pub mod logging;
 pub mod paths;
@@ -28,14 +27,13 @@ pub mod theme;
 pub mod watcher;
 
 pub use check::{ConfigIssue, ConfigIssueKind, ConfigReport, MAX_CONFIG_ISSUES};
-pub use display::detect_refresh_hz;
 pub use edit::{
     remove_config_value, rollback_custom_provider, update_config_value, update_custom_provider,
     update_provider_overrides,
 };
 pub use paths::Paths;
 pub use prefs::{Prefs, load_prefs, save_prefs};
-pub use theme::{load_theme, theme_dir, user_theme_names, write_theme};
+pub use theme::theme_dir;
 pub use toml;
 pub use watcher::ConfigWatcher;
 
@@ -247,6 +245,7 @@ fn deserialize_config(mut table: toml::Table, report: &mut ConfigReport) -> Resu
     migrate_deprecated_agent_keys(&mut table, report);
     migrate_provider_max_concurrent(&mut table, report);
     migrate_ui_thinking(&mut table, report);
+    theme::migrate_shared_name(&mut table);
     report.skip_unknown_dialects(&mut table);
     report_dead_limits(&table, report);
     let mut config =
@@ -322,7 +321,7 @@ fn migrate_split_files(config_path: &std::path::Path) -> Result<(), ConfigError>
     }
 
     write_table(config_path, &table)?;
-    // Marker the TUI consumes on next attach to toast the migration once
+    // Marker the client consumes on next attach to toast the migration once
     // (spec §5); failing to write it only means no notice is shown.
     let _ = std::fs::write(sibling_file(config_path, "config.toml.migrated"), "");
     log::info!(

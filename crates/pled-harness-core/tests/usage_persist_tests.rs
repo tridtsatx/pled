@@ -121,7 +121,8 @@ async fn usage_rows_are_written_per_turn() {
         assert!(input.len() < 4200 && input.contains("question 0") && input.contains("answer 0"));
     }
     let session = core.session(&sid).unwrap();
-    let db = session.store.usage_totals(&sid).await.unwrap();
+    let (db, count) = session.store.usage_with_requests(&sid).await.unwrap();
+    assert_eq!(count, 4);
     assert_eq!(session.main_agent().unwrap().info().tokens_in, 200);
     core.close_session(&sid).await;
     core.open_session(Attach::Resume {
@@ -139,10 +140,5 @@ async fn usage_rows_are_written_per_turn() {
         assert_eq!((totals.turns, totals.warm_pings), (2, 0));
         assert_eq!((totals.input, totals.output), (400, 80));
         assert!((totals.cost_usd.unwrap() - 0.0008).abs() < 1e-12);
-    }
-    for s in [&session, &resumed] {
-        let report = s.accounting.report();
-        assert_eq!(report.requests_seen(), 4);
-        assert_eq!((report.reported_input, report.reported_output), (400, 80));
     }
 }

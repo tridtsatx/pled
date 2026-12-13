@@ -1,4 +1,4 @@
-//! Scripted provider for core/daemon/TUI tests. Always compiled (small).
+//! Scripted provider for core and daemon tests. Always compiled (small).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};

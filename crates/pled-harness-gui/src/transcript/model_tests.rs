@@ -1,8 +1,6 @@
 //! Unit tests for pure transcript projection (`build_timeline`), tool grouping,
 //! user+images merging, thinking visibility, and minimal `ListState` diff patches.
 
-use std::time::Instant;
-
 use pled_harness_app::state::{
     BackgroundKind, BackgroundOutcome, BackgroundResult, Cell, CellKind, PendingQuestions,
     Transcript,
@@ -41,36 +39,29 @@ fn tool_item(
 
 #[test]
 fn user_message_merges_following_images_cell() {
-    let now = Instant::now();
     let mut transcript = Transcript::<GuiTranscriptRender>::new(64);
-    transcript.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 1000,
-            kind: TranscriptKind::User {
-                text: "look at this".to_owned(),
-            },
+    transcript.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1000,
+        kind: TranscriptKind::User {
+            text: "look at this".to_owned(),
         },
-        now,
-    );
-    transcript.upsert(
-        TranscriptItem {
-            seq: 2,
-            agent: AgentId::main(),
-            ts_ms: 1001,
-            kind: TranscriptKind::Images {
-                images: vec![ImageRef {
-                    hash: "abc".to_owned(),
-                    mime: "image/png".to_owned(),
-                    width: Some(640),
-                    height: Some(480),
-                    name: Some("screen.png".to_owned()),
-                }],
-            },
+    });
+    transcript.upsert(TranscriptItem {
+        seq: 2,
+        agent: AgentId::main(),
+        ts_ms: 1001,
+        kind: TranscriptKind::Images {
+            images: vec![ImageRef {
+                hash: "abc".to_owned(),
+                mime: "image/png".to_owned(),
+                width: Some(640),
+                height: Some(480),
+                name: Some("screen.png".to_owned()),
+            }],
         },
-        now,
-    );
+    });
 
     let details = ToolDetailsCache::default();
     let questions = PendingQuestions::default();
@@ -105,16 +96,18 @@ fn user_message_merges_following_images_cell() {
 
 #[test]
 fn consecutive_exploration_tools_group_while_errors_and_edits_stay_separate() {
-    let now = Instant::now();
     let mut transcript = Transcript::<GuiTranscriptRender>::new(64);
-    transcript.upsert(tool_item(1, "c1", "grep", "grep foo", ToolStatus::Ok), now);
-    transcript.upsert(tool_item(2, "c2", "read", "read a.rs", ToolStatus::Ok), now);
-    transcript.upsert(tool_item(3, "c3", "read", "read b.rs", ToolStatus::Ok), now);
-    transcript.upsert(tool_item(4, "c4", "edit", "edit a.rs", ToolStatus::Ok), now);
-    transcript.upsert(
-        tool_item(5, "c5", "read", "read missing.rs", ToolStatus::Error),
-        now,
-    );
+    transcript.upsert(tool_item(1, "c1", "grep", "grep foo", ToolStatus::Ok));
+    transcript.upsert(tool_item(2, "c2", "read", "read a.rs", ToolStatus::Ok));
+    transcript.upsert(tool_item(3, "c3", "read", "read b.rs", ToolStatus::Ok));
+    transcript.upsert(tool_item(4, "c4", "edit", "edit a.rs", ToolStatus::Ok));
+    transcript.upsert(tool_item(
+        5,
+        "c5",
+        "read",
+        "read missing.rs",
+        ToolStatus::Error,
+    ));
 
     let details = ToolDetailsCache::default();
     let questions = PendingQuestions::default();
@@ -151,32 +144,25 @@ fn consecutive_exploration_tools_group_while_errors_and_edits_stay_separate() {
 
 #[test]
 fn reasoning_is_always_projected() {
-    let now = Instant::now();
     let mut transcript = Transcript::<GuiTranscriptRender>::new(64);
-    transcript.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 1000,
-            kind: TranscriptKind::Reasoning {
-                text: "weighing options".to_owned(),
-                complete: true,
-            },
+    transcript.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1000,
+        kind: TranscriptKind::Reasoning {
+            text: "weighing options".to_owned(),
+            complete: true,
         },
-        now,
-    );
-    transcript.upsert(
-        TranscriptItem {
-            seq: 2,
-            agent: AgentId::main(),
-            ts_ms: 2000,
-            kind: TranscriptKind::Assistant {
-                text: "Here is the answer.".to_owned(),
-                complete: true,
-            },
+    });
+    transcript.upsert(TranscriptItem {
+        seq: 2,
+        agent: AgentId::main(),
+        ts_ms: 2000,
+        kind: TranscriptKind::Assistant {
+            text: "Here is the answer.".to_owned(),
+            complete: true,
         },
-        now,
-    );
+    });
 
     let details = ToolDetailsCache::default();
     let questions = PendingQuestions::default();
@@ -201,32 +187,24 @@ fn reasoning_is_always_projected() {
 
 #[test]
 fn diff_timeline_produces_minimal_remeasure_and_splice_patches() {
-    let now = Instant::now();
     let mut transcript = Transcript::<GuiTranscriptRender>::new(64);
-    transcript.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 1000,
-            kind: TranscriptKind::User {
-                text: "hi".to_owned(),
-            },
+    transcript.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1000,
+        kind: TranscriptKind::User {
+            text: "hi".to_owned(),
         },
-        now,
-    );
-    transcript.upsert(
-        TranscriptItem {
-            seq: 2,
-            agent: AgentId::main(),
-            ts_ms: 2000,
-            kind: TranscriptKind::Assistant {
-                text: "Hel".to_owned(),
-                complete: false,
-            },
+    });
+    transcript.upsert(TranscriptItem {
+        seq: 2,
+        agent: AgentId::main(),
+        ts_ms: 2000,
+        kind: TranscriptKind::Assistant {
+            text: "Hel".to_owned(),
+            complete: false,
         },
-        now,
-    );
-    transcript.flush_stream();
+    });
 
     let details = ToolDetailsCache::default();
     let questions = PendingQuestions::default();
@@ -248,8 +226,7 @@ fn diff_timeline_produces_minimal_remeasure_and_splice_patches() {
 
     // Streaming delta updates assistant cell 2 in place => Remeasure only that row: the
     // working row animates by itself, so a daemon event never re-measures it.
-    transcript.push_delta(2, "lo!", false, now);
-    transcript.flush_stream();
+    transcript.push_delta(2, "lo!", false);
     let v2 = build_timeline(&TimelineBuildInput {
         transcript: &transcript,
         tool_details: &details,
@@ -341,21 +318,16 @@ fn history_banner_appears_when_has_more_is_set() {
 
 #[test]
 fn provider_wait_overrides_active_thinking_and_working_labels() {
-    let now = Instant::now();
     let mut transcript = Transcript::<GuiTranscriptRender>::new(64);
-    transcript.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 1000,
-            kind: TranscriptKind::Reasoning {
-                text: "planning...".to_owned(),
-                complete: false,
-            },
+    transcript.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1000,
+        kind: TranscriptKind::Reasoning {
+            text: "planning...".to_owned(),
+            complete: false,
         },
-        now,
-    );
-    transcript.flush_stream();
+    });
 
     let details = ToolDetailsCache::default();
     let questions = PendingQuestions::default();
@@ -387,10 +359,9 @@ fn provider_wait_overrides_active_thinking_and_working_labels() {
 
 #[test]
 fn running_tool_row_remeasures_when_the_turn_ends_under_it() {
-    let now = Instant::now();
     let mut transcript = Transcript::<GuiTranscriptRender>::new(64);
-    transcript.upsert(tool_item(1, "c1", "edit", "Edit", ToolStatus::Running), now);
-    transcript.upsert(tool_item(2, "c2", "edit", "Edit", ToolStatus::Ok), now);
+    transcript.upsert(tool_item(1, "c1", "edit", "Edit", ToolStatus::Running));
+    transcript.upsert(tool_item(2, "c2", "edit", "Edit", ToolStatus::Ok));
     let details = ToolDetailsCache::default();
     let questions = PendingQuestions::default();
     let build = |turn_active| {
@@ -426,13 +397,12 @@ fn running_tool_row_remeasures_when_the_turn_ends_under_it() {
 fn a_backgrounded_row_reports_how_its_task_ended() {
     use pled_harness_types::{SessionId, TaskId, TaskInfo, TaskStatus};
 
-    let now = Instant::now();
     let mut transcript = Transcript::<GuiTranscriptRender>::new(64);
     let mut item = tool_item(1, "c1", "bash", "bash sleep 9", ToolStatus::Backgrounded);
     if let TranscriptKind::ToolCall { task, .. } = &mut item.kind {
         *task = Some(TaskId::new("tsk_14"));
     }
-    transcript.upsert(item, now);
+    transcript.upsert(item);
     let details = ToolDetailsCache::default();
     let questions = PendingQuestions::default();
     let build = |transcript: &Transcript<GuiTranscriptRender>| {

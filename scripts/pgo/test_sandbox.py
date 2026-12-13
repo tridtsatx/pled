@@ -46,9 +46,6 @@ class BwrapArgvTest(unittest.TestCase):
         self.assertTrue(has(args, "--proc", "/proc"))
         self.assertTrue(has(args, "--cap-drop", "ALL"))
 
-    def test_tty_keeps_the_controlling_terminal(self):
-        self.assertNotIn("--new-session", argv(tty=True))
-
     def test_profile_dir_is_bound_only_when_given(self):
         with tempfile.TemporaryDirectory() as tmp:
             profile = os.path.join(tmp, "raw")
@@ -78,7 +75,7 @@ class BwrapArgvTest(unittest.TestCase):
 
     def test_unsandboxed_mode_is_the_bare_command(self):
         box = sandbox.Sandbox(ROOT, WORK, BINARY, enabled=False)
-        self.assertEqual(box.command(["tui"]), [BINARY, "tui"])
+        self.assertEqual(box.command(["run", "--json", "hello"]), [BINARY, "run", "--json", "hello"])
 
     def test_missing_bwrap_is_a_clear_error(self):
         original = sandbox.BWRAP

@@ -4,8 +4,7 @@
 //! bytes once in the content-addressed image store and keeps only the [`ImageRef`] in
 //! the message and transcript. Prompt images that arrive as a file path or raw bytes
 //! (`Request::UserMessage.images`) get the same treatment at admission, so the message
-//! never depends on a file the client may delete (a TUI paste lives in a temp file that
-//! goes away when the TUI exits).
+//! never depends on a file the client may delete on exit.
 
 use pled_harness_types::{Attachment, ImageRef, ImageSource, MAX_IMAGES_PER_MESSAGE};
 

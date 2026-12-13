@@ -1,5 +1,5 @@
 //! Copy-on-select: whether a finished mouse selection is copied to the clipboard by itself
-//! (`ui.auto_copy`, shared with the TUI, default on).
+//! (`ui.auto_copy`, default on).
 //!
 //! The flag is a GPUI global the shell refreshes whenever the config changes, so selectable
 //! views read it without holding the config themselves.

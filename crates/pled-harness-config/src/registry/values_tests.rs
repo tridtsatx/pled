@@ -7,16 +7,16 @@ use crate::registry::find_entry;
 fn value_origin_covers_default_global_and_env() {
     let cfg = Config::default();
 
-    // Nothing overrides `ui.mouse` — the registry default is in effect.
-    let mouse = find_entry("ui.mouse").unwrap();
-    assert_eq!(value_origin(&cfg, mouse), Origin::Default);
-    assert_eq!(value_origin(&cfg, mouse).as_str(), "default");
+    // Nothing overrides `ui.auto_copy` — the registry default is in effect.
+    let auto_copy = find_entry("ui.auto_copy").unwrap();
+    assert_eq!(value_origin(&cfg, auto_copy), Origin::Default);
+    assert_eq!(value_origin(&cfg, auto_copy).as_str(), "default");
 
     // A value differing from the default came from the user config — the only
     // settings file Pled Harness has.
     let mut overridden = cfg.clone();
-    overridden.ui.mouse = false;
-    assert_eq!(value_origin(&overridden, mouse), Origin::Global);
+    overridden.ui.auto_copy = false;
+    assert_eq!(value_origin(&overridden, auto_copy), Origin::Global);
 
     // An env-overridable key reports Env the moment its var is set — even
     // when the file or the in-memory value agrees with the default.

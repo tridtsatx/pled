@@ -43,15 +43,6 @@ impl Core {
             // Handled above, before a session is resolved: the caller does not
             // have to be attached to ask.
             Request::RuntimeStats => unreachable!("runtime stats are answered globally"),
-            Request::Analyze => Reply::Analyze {
-                // A point-in-time copy: the page outlives the borrow, and a
-                // client reading an older report is reading history, not a
-                // half-updated ledger.
-                report: Box::new(match self.session(id) {
-                    Some(session) => session.accounting.report(),
-                    None => pled_harness_types::analyze::AnalyzeReport::default(),
-                }),
-            },
             Request::ContextBreakdown => {
                 match crate::context_breakdown::breakdown(&session).await {
                     Ok(breakdown) => Reply::ContextBreakdown {
@@ -147,10 +138,6 @@ impl Core {
                     message: e.to_string(),
                 },
             },
-            Request::SetNoticeLock { enabled } => {
-                session.set_notice_lock(enabled).await;
-                Reply::Ok
-            }
             Request::SetModelFlag { model, flags } => match session.set_model_flags(model, flags) {
                 Ok(()) => Reply::Ok,
                 Err(e) => Reply::Error {
@@ -352,53 +339,6 @@ impl Core {
                 monitors: session.scheduler.monitors(),
             },
             Request::StopMonitor { id } => schedule::stop_monitor(&session, id),
-            Request::GitLog { after } => {
-                let cwd = session.meta().cwd;
-                match pled_harness_vcs::log(&cwd, after.as_deref(), pled_harness_vcs::LOG_PAGE_SIZE)
-                    .await
-                {
-                    Ok(page) => Reply::GitLog {
-                        commits: page.commits,
-                        has_more: page.has_more,
-                        status: pled_harness_types::GitStatus::Ready,
-                    },
-                    Err(pled_harness_vcs::VcsError::NotARepo) => Reply::GitLog {
-                        commits: Vec::new(),
-                        has_more: false,
-                        status: pled_harness_types::GitStatus::NotARepo,
-                    },
-                    Err(pled_harness_vcs::VcsError::GitMissing) => Reply::GitLog {
-                        commits: Vec::new(),
-                        has_more: false,
-                        status: pled_harness_types::GitStatus::GitMissing,
-                    },
-                    Err(e) => Reply::Error {
-                        message: e.to_string(),
-                    },
-                }
-            }
-            Request::GitShow { hash } => {
-                let cwd = session.meta().cwd;
-                match pled_harness_vcs::show_stat(&cwd, &hash).await {
-                    Ok(stat) => Reply::GitShow { hash, stat },
-                    Err(e) => Reply::Error {
-                        message: e.to_string(),
-                    },
-                }
-            }
-            Request::GitDiff { hash } => {
-                let cwd = session.meta().cwd;
-                match pled_harness_vcs::commit_diff(&cwd, &hash).await {
-                    Ok((patch, truncated)) => Reply::GitDiff {
-                        hash,
-                        patch,
-                        truncated,
-                    },
-                    Err(e) => Reply::Error {
-                        message: e.to_string(),
-                    },
-                }
-            }
             Request::Compact => {
                 if let Some(main) = session.main_agent() {
                     if main.is_running() {

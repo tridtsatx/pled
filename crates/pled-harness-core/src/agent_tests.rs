@@ -590,7 +590,7 @@ mod history_cursor {
         assert!(past_end.is_empty() && !more);
     }
 
-    /// Two clients (TUI and GUI) page the same resumed session. The first one
+    /// Two clients page the same resumed session. The first one
     /// paging must not move the window the second sees: the same cursor yields
     /// the same rows with the same seqs, however the pages interleave.
     #[tokio::test]

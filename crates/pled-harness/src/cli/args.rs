@@ -68,22 +68,14 @@ pub struct Cli {
     #[arg(long, value_name = "PATH")]
     pub socket: Option<PathBuf>,
 
-    /// Enable `/analyze`: the per-session reading of where the tokens went and
-    /// whether the model's context held up. Off by default because the records
-    /// behind it are fed on the turn path, and a client that never opens the
-    /// page should not pay to build them.
-    #[arg(long)]
-    pub analyze_mode: bool,
-
-    /// Drive the Pled Harness on another machine through the relay: the host paired as
-    /// NAME (or the only paired one); a new one asks for the code `pled remote pair`
-    /// printed there. Opens the desktop GUI when this build has one and a display is
-    /// reachable, the terminal UI otherwise. Starts no local daemon.
+    /// Open the desktop app on another machine's sessions through the relay.
+    /// Use the host paired as NAME (or the only paired one); a new host asks for
+    /// the code printed by `pled remote pair` there. Starts no local daemon.
     #[arg(
         long,
         value_name = "NAME",
         num_args = 0..=1,
-        conflicts_with_all = ["continue_latest", "model", "effort", "mode", "dir", "socket", "analyze_mode"]
+        conflicts_with_all = ["continue_latest", "model", "effort", "mode", "dir", "socket"]
     )]
     pub remote: Option<Option<String>>,
 
@@ -94,57 +86,6 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Launch the interactive terminal UI (TUI).
-    Tui {
-        /// Prompt to send immediately upon launch.
-        prompt: Option<String>,
-
-        /// Resume an existing session by ID.
-        #[arg(short = 's', long = "session", alias = "resume", value_name = "ID")]
-        session: Option<String>,
-
-        /// Continue the most recent session whose directory is exactly this one
-        /// (a new session if there is none).
-        #[arg(short = 'c', long = "continue", conflicts_with = "session")]
-        continue_latest: bool,
-
-        /// Model override in provider/model format (e.g. bubna/gemini-3.8-flash).
-        #[arg(long, value_name = "MODEL")]
-        model: Option<String>,
-
-        /// Reasoning effort override (low, medium, high, max).
-        #[arg(long, value_name = "EFFORT")]
-        effort: Option<String>,
-
-        /// Permission mode override (build, auto, plan, bypass).
-        #[arg(long, value_name = "MODE")]
-        mode: Option<String>,
-
-        /// Working directory for the session.
-        #[arg(short = 'C', long, value_name = "DIR")]
-        dir: Option<PathBuf>,
-
-        /// Path to the daemon Unix domain socket.
-        #[arg(long, value_name = "PATH")]
-        socket: Option<PathBuf>,
-
-        /// Enable `/analyze`: the per-session reading of where the tokens went and
-        /// whether the model's context held up.
-        #[arg(long)]
-        analyze_mode: bool,
-
-        /// Drive the Pled Harness on another machine through the relay: the host
-        /// paired as NAME (or the only paired one); a new one asks for the code
-        /// `pled remote pair` printed there. Starts no local daemon.
-        #[arg(
-            long,
-            value_name = "NAME",
-            num_args = 0..=1,
-            conflicts_with_all = ["continue_latest", "model", "effort", "mode", "dir", "socket", "analyze_mode"]
-        )]
-        remote: Option<Option<String>>,
-    },
-
     /// Start the background daemon server to manage sessions and agents.
     Serve {
         /// Detach and run as a background daemon process.
@@ -156,7 +97,7 @@ pub enum Command {
         socket: Option<PathBuf>,
     },
 
-    /// Execute a prompt in headless non-interactive mode without launching the TUI.
+    /// Execute one prompt without opening the desktop app.
     Run {
         /// Prompt to execute; `-` or omitted reads it from stdin until EOF.
         prompt: Option<String>,

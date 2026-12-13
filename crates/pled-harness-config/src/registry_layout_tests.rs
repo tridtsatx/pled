@@ -74,9 +74,9 @@ fn tab_index_matches_all_order() {
 
 #[test]
 fn placement_finds_the_group() {
-    let images = placement("ui.images").expect("ui.images is placed");
-    assert_eq!(images.tab, SettingsTab::Appearance);
-    assert_eq!(images.name, "Images");
+    let transcript = placement("ui.show_thinking").expect("ui.show_thinking is placed");
+    assert_eq!(transcript.tab, SettingsTab::Appearance);
+    assert_eq!(transcript.name, "Transcript");
     assert!(placement("tools.github__get_pr.enabled").is_none());
 }
 
@@ -91,46 +91,4 @@ fn summary_and_detail_split_on_the_first_newline() {
     let plain = SETTINGS[0];
     assert_eq!(plain.summary(), plain.description);
     assert_eq!(plain.detail(), None);
-}
-
-#[test]
-fn client_scope_filters_tui_only_and_gui_only_entries() {
-    let tui_entry = SettingEntry {
-        clients: Clients::TuiOnly,
-        ..SETTINGS[0]
-    };
-    assert!(tui_entry.is_for_tui());
-    assert!(!tui_entry.is_for_gui());
-
-    let gui_entry = SettingEntry {
-        clients: Clients::GuiOnly,
-        ..SETTINGS[0]
-    };
-    assert!(gui_entry.is_for_gui());
-    assert!(!gui_entry.is_for_tui());
-
-    let both_entry = SettingEntry {
-        clients: Clients::Both,
-        ..SETTINGS[0]
-    };
-    assert!(both_entry.is_for_gui());
-    assert!(both_entry.is_for_tui());
-
-    for tui_key in [
-        "ui.color",
-        "ui.ascii_only",
-        "ui.mouse",
-        "ui.vim",
-        "font.family",
-        "font.size",
-        "font.weight",
-        "keys",
-        "keys.double_shift",
-        "theme.overrides",
-        "theme.name",
-    ] {
-        let entry = find_entry(tui_key).unwrap_or_else(|| panic!("missing {tui_key}"));
-        assert!(entry.is_for_tui(), "{tui_key} must be visible in TUI");
-        assert!(!entry.is_for_gui(), "{tui_key} must be hidden in GUI");
-    }
 }

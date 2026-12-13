@@ -220,7 +220,5 @@ transcript-slash-clear = Clear the conversation history
 transcript-slash-login = Sign in to a model provider
 transcript-slash-mcp = Configure MCP servers
 transcript-slash-plugins = Manage plugins
-transcript-slash-copy = Copy the last reply or code block
 transcript-slash-init = Write an AGENTS.md for this repository
-transcript-slash-analyze = Inspect context token usage
 transcript-slash-quit = Close the client

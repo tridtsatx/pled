@@ -279,7 +279,7 @@ fn apply_ui(paths: &Paths, ui: &UiPrefs) -> Vec<ItemReport> {
     if let Some(theme) = &ui.theme {
         items.push((
             t!("cli-setup-item-theme"),
-            "theme.name",
+            "gui.theme",
             toml::Value::String(theme.clone()),
             theme.clone(),
         ));
@@ -288,14 +288,6 @@ fn apply_ui(paths: &Paths, ui: &UiPrefs) -> Vec<ItemReport> {
         items.push((
             t!("cli-setup-item-show-thinking"),
             "ui.show_thinking",
-            toml::Value::Boolean(on),
-            on_off(on).to_owned(),
-        ));
-    }
-    if let Some(on) = ui.vim {
-        items.push((
-            t!("cli-setup-item-vim-keys"),
-            "ui.vim",
             toml::Value::Boolean(on),
             on_off(on).to_owned(),
         ));

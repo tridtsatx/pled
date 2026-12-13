@@ -11,7 +11,7 @@ use pled_harness_i18n::t;
 use pled_harness_types::{Event, ToastLevel, TranscriptKind};
 
 use super::transcript::TranscriptRender;
-use super::{ClientState, Connection, EventHooks, GitState, SessionContext, events};
+use super::{ClientState, Connection, EventHooks, SessionContext, events};
 
 /// Minimum spacing between two `GetSnapshot` resync sends — a burst of
 /// dropped daemon events arms one request, not one per detected seq gap.
@@ -52,7 +52,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
     }
 
     /// Whether a forward jump in `seq` can be the daemon's interest filter rather than
-    /// loss. The TUI subscribes to the main agent and its panel agent only, and the
+    /// loss. Subscriptions may exclude unrelated subagents, and the
     /// daemon filters an agent only after its `AgentAdded` or `AgentUpdated` reached
     /// this client, so holes need a subagent on the rail. With none the stream is complete
     /// and any jump is loss. Real loss on a filtered stream is never silent: the daemon
@@ -83,7 +83,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         }
         self.last_event_seq = Some(seq);
         self.observe_background_completion(&event);
-        self.dirty |= self.apply_event_with(seq, event, now, hooks);
+        self.apply_event_with(seq, event, now, hooks);
         true
     }
 
@@ -107,7 +107,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                     None => {
                         self.last_event_seq = Some(buffered.seq);
                         self.observe_background_completion(&event);
-                        self.dirty |= self.apply_event_with(buffered.seq, event, now, hooks);
+                        self.apply_event_with(buffered.seq, event, now, hooks);
                     }
                     Some(last) if buffered.first_seq <= last => {
                         self.last_event_seq = Some(buffered.seq);
@@ -116,7 +116,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                     Some(last) if buffered.first_seq == last.wrapping_add(1) => {
                         self.last_event_seq = Some(buffered.seq);
                         self.observe_background_completion(&event);
-                        self.dirty |= self.apply_event_with(buffered.seq, event, now, hooks);
+                        self.apply_event_with(buffered.seq, event, now, hooks);
                     }
                     Some(_) => {
                         self.apply_tracked_session_event(buffered.seq, event, now, hooks);
@@ -128,7 +128,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         }
         if overflowed {
             self.resync_want = true;
-            self.dirty = true;
         }
     }
 
@@ -167,7 +166,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 } else {
                     Connection::Connecting
                 };
-                self.dirty = true;
                 true
             }
             ClientEvent::Disconnected { context, reason } => {
@@ -183,11 +181,9 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 self.session.clear_buffered_events();
                 self.invalidate_pending_attach_after_disconnect();
                 self.resync_want = false;
-                self.lists.git.in_flight = false;
                 self.awaiting_snapshot = true;
                 self.snapshot_rebase_allowed = false;
                 self.connection = Connection::Disconnected { reason };
-                self.dirty = true;
                 true
             }
             ClientEvent::Reconnecting { context, attempt } => {
@@ -203,7 +199,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 self.awaiting_snapshot = true;
                 self.snapshot_rebase_allowed = false;
                 self.connection = Connection::Reconnecting { attempt };
-                self.dirty = true;
                 true
             }
             ClientEvent::AttachFailed {
@@ -230,7 +225,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                     return false;
                 }
                 self.resync_want = true;
-                self.dirty = true;
                 true
             }
             ClientEvent::Event {
@@ -242,7 +236,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                     return false;
                 }
                 if event.is_global() {
-                    self.dirty |= self.apply_event_with(seq, event, now, hooks);
+                    self.apply_event_with(seq, event, now, hooks);
                     return true;
                 }
                 if self.awaiting_snapshot {
@@ -298,29 +292,9 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         if let Some(msg) = pled_harness_config::take_migration_notice(&self.paths) {
             self.push_toast(ToastLevel::Info, msg, None, now);
         }
-        let project_changed = self.cwd() != snapshot.meta.cwd;
-        if project_changed {
-            self.git = GitState::default();
-            self.lists.git = crate::cache::ListHealth::default();
-            self.files.clear_preview();
-            self.input.at_comp = Default::default();
-            self.input.bash_comp = Default::default();
-        }
-        self.started_at = now;
-        self.meta = Some(snapshot.meta.clone());
         self.restore_stashed_queue(&snapshot.meta.id);
-        self.record_slot(self.active_slot, &snapshot);
+        self.meta = Some(snapshot.meta);
         self.settle_lost_clear(snapshot.transcript.is_empty(), now);
-        self.transcript
-            .reset(snapshot.transcript.clone(), snapshot.has_more_history);
-        let header = crate::state::transcript::HeaderInfo {
-            version: self.app_version.clone(),
-            day: crate::state::transcript::day_index(pled_harness_types::time::now_ms()),
-            mascot: self.mascot,
-            truecolor: self.truecolor,
-            place: crate::state::transcript::HeaderPlace::of(&snapshot.meta),
-        };
-        self.transcript.set_header(header);
         for item in &snapshot.transcript {
             if let TranscriptKind::ToolCall {
                 name,
@@ -338,6 +312,8 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 }
             }
         }
+        self.transcript
+            .reset(snapshot.transcript, snapshot.has_more_history);
         let active_turn = snapshot.active_turn.clone();
         let terminal_turn = snapshot.terminal_turn.clone();
         self.session.reconcile_turn_fence(
@@ -360,8 +336,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         self.rail.cron_jobs = snapshot.cron_jobs;
         self.rail.monitors = snapshot.monitors;
         self.rail.usage = snapshot.usage;
-        let turn_active = self.turn_active;
-        self.rail.update_idle(turn_active, now);
         for (i, perm) in snapshot.pending_permissions.into_iter().enumerate() {
             let ts_ms = perm.created_at_ms;
             self.transcript.upsert_permission(
@@ -379,13 +353,12 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         self.awaiting_snapshot = false;
         self.replay_buffered_session_events(now, hooks);
         self.resync_want |= retry_resync;
-        self.dirty = true;
         true
     }
 
     /// Test-only shorthand for [`Self::apply_event_with`] with no-op hooks.
     #[cfg(test)]
-    pub(crate) fn apply_event(&mut self, seq: u64, event: Event, now: Instant) -> bool {
+    pub(crate) fn apply_event(&mut self, seq: u64, event: Event, now: Instant) {
         self.apply_event_with(seq, event, now, &mut ())
     }
 
@@ -396,16 +369,15 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         event: Event,
         now: Instant,
         hooks: &mut impl EventHooks,
-    ) -> bool {
+    ) {
         let main_status = match &event {
             Event::AgentUpdated(info) if info.id.is_main() => Some(info.status),
             _ => None,
         };
-        let visible = events::apply_event_with(self, seq, event, now, hooks);
+        events::apply_event_with(self, seq, event, now, hooks);
         if let Some(status) = main_status {
             self.session.observe_main_agent_status(status, now);
         }
-        visible
     }
 
     pub fn resync_reply_is_current(
@@ -428,7 +400,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
     ) {
         if self.pending_attach.is_some() {
             self.cancel_resync_for_attach();
-            self.dirty = true;
             return;
         }
         self.resync_in_flight = false;
@@ -443,7 +414,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         if !retry || !matches!(self.connection, Connection::Connected) {
             self.resync_sent_at = None;
         }
-        self.dirty = true;
     }
 
     /// Drain a seq-gap resync want into a `Request::GetSnapshot` — at most

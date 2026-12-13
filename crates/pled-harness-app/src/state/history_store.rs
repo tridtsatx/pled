@@ -1,9 +1,8 @@
 //! Persistent prompt history: `history.jsonl` under the state dir, one
 //! `{ts, cwd, text}` object per line (`!cmd` lines carry the bash history).
 //!
-//! Appends happen off the UI thread (`app::deferred` drains
-//! `InputState::pending_history` into [`append`] on a blocking thread), the
-//! file is read once at startup ([`load`]) and compacted there when it grew
+//! The composer calls [`append`] off the UI thread. The file is read
+//! once at startup ([`load`]) and compacted there when it grew
 //! past its caps. Several clients may append at once: every batch is one
 //! `write` on an `O_APPEND` file, so lines never interleave.
 //!

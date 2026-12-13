@@ -9,22 +9,9 @@ use crate::state::transcript::{Transcript, TranscriptRender};
 pub enum PanelTarget {
     Agent(AgentId),
     Task(TaskId),
-    /// An MCP server's daemon-log tail — the menu's `l` action (§5.3). The
-    /// lines are read locally off `paths.daemon_log()`; there is no daemon
-    /// request behind this target, so `Action::LoadPanel` skips it.
-    McpServer(String),
-    /// The Files level's `enter` (§5.5): the worktree diff of one touched
-    /// file. The patch is produced by a deferred `git` job
-    /// (`files.diff_want` → `BgResponse::FileDiffReady` → [`PanelDiff`]) —
-    /// there is no daemon request, so `Action::LoadPanel` skips it.
+    /// Worktree diff of one touched file, delivered via `BgResponse::FileDiffReady`.
     FileDiff {
         path: String,
-    },
-    /// The Git level's `enter` (§5.10): one commit's patch. `Request::GitDiff`
-    /// flies the moment the row opens (not via `LoadPanel`); the reply lands
-    /// in `state.git.diff`, keyed by hash.
-    CommitDiff {
-        hash: String,
     },
 }
 
@@ -38,11 +25,10 @@ pub struct PanelState<T: TranscriptRender = (), D = ()> {
     agent_owner: Option<AgentId>,
     pub agent_transcript: Transcript<T>,
     /// The target whose output `task_lines` holds — the same ownership question
-    /// for the log-shaped panels (a task's spool output, an MCP server's log).
+    /// for a task's spool output.
     lines_owner: Option<PanelTarget>,
     pub task_lines: Vec<String>,
     pub task_total_lines: u64,
-    pub scroll: usize,
     pub diff: Option<PanelDiff<D>>,
 }
 
@@ -55,7 +41,6 @@ impl<T: TranscriptRender, D> PanelState<T, D> {
             lines_owner: None,
             task_lines: Vec::new(),
             task_total_lines: 0,
-            scroll: 0,
             diff: None,
         }
     }
@@ -116,7 +101,7 @@ impl<T: TranscriptRender, D> Default for PanelState<T, D> {
 pub struct PanelDiff<D = ()> {
     pub path: String,
     pub patch: Option<String>,
-    pub status: Option<crate::state::files::FileStatus>,
+    pub status: Option<pled_harness_vcs::FileStatus>,
     pub truncated: bool,
     pub note: Option<String>,
     /// Frontend-owned rendered diff cache.

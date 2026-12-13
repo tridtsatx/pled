@@ -1,6 +1,6 @@
 //! Shell command text for display, free of any UI toolkit: a hand-written tokenizer that tags
-//! slices of a command with semantic roles (the TUI maps them to palette styles, the GUI to
-//! theme colours), and a forgiving splitter that lifts a leading `cd <dir> &&` and `NAME=value`
+//! slices of a command with semantic roles for theme colours, and a forgiving splitter that
+//! lifts a leading `cd <dir> &&` and `NAME=value`
 //! assignments off a command so they can be shown apart from the program that runs.
 //!
 //! Both work on whatever text exists so far: a tool call whose arguments are still streaming

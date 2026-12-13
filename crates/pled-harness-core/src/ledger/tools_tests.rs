@@ -106,7 +106,6 @@ fn session() -> (tempfile::TempDir, Arc<Session>) {
         ledger: crate::ledger::FileLedger::new(),
         efforts_cache: Default::default(),
         agent_aliases: std::sync::Mutex::new(Default::default()),
-        accounting: Arc::new(crate::analyze::SessionAccounting::new()),
         git_mark: Default::default(),
         fusion_team: Default::default(),
         submit_lock: tokio::sync::Mutex::new(()),

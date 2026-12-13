@@ -16,52 +16,10 @@ pub(crate) use event_buffer::BufferedSessionEvent;
 pub use panel::{PanelDiff, PanelState, PanelTarget};
 pub use prompts::PromptBatch;
 
-use super::{FilesState, GitState, InputState, PendingCopy, RailState};
+use super::{FilesState, InputState, RailState};
 use crate::state::activity::Phase;
 use crate::state::questions::PendingQuestions;
 use crate::state::transcript::{Transcript, TranscriptRender};
-
-/// Frontend-neutral modifier flags for a multi-key chord prefix (e.g. `ctrl+x`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ChordModifiers {
-    pub ctrl: bool,
-    pub alt: bool,
-    pub shift: bool,
-}
-
-/// Frontend-neutral key code for a multi-key chord prefix.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ChordCode {
-    Char(char),
-}
-
-/// Frontend-neutral chord prefix key stored on [`SessionState::pending_chord`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ChordKey {
-    pub code: ChordCode,
-    pub modifiers: ChordModifiers,
-}
-
-impl ChordKey {
-    pub const fn new(code: ChordCode, modifiers: ChordModifiers) -> Self {
-        Self { code, modifiers }
-    }
-
-    pub const fn ctrl_char(ch: char) -> Self {
-        Self {
-            code: ChordCode::Char(ch),
-            modifiers: ChordModifiers {
-                ctrl: true,
-                alt: false,
-                shift: false,
-            },
-        }
-    }
-
-    pub fn is_ctrl_char(self, ch: char) -> bool {
-        self.modifiers.ctrl && self.code == ChordCode::Char(ch)
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TurnEndMatch {
@@ -78,7 +36,6 @@ mod session_tests;
 pub struct SessionContext {
     pub generation: u64,
     pub deferred_epoch: u64,
-    pub slot: usize,
     pub session: Option<SessionId>,
 }
 
@@ -87,12 +44,10 @@ impl SessionContext {
         &self,
         generation: u64,
         deferred_epoch: u64,
-        slot: usize,
         session: Option<&SessionId>,
     ) -> bool {
         self.generation == generation
             && self.deferred_epoch == deferred_epoch
-            && self.slot == slot
             && self.session.as_ref() == session
     }
 
@@ -109,7 +64,6 @@ impl SessionContext {
 pub struct UiContext {
     pub generation: u64,
     pub deferred_epoch: u64,
-    pub slot: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -166,21 +120,14 @@ pub struct SessionState<T: TranscriptRender = (), D = ()> {
     pub transcript: Transcript<T>,
     pub panel: PanelState<T, D>,
     pub files: FilesState,
-    pub git: GitState<D>,
     pub rail: RailState,
     pub input: InputState,
     pub questions: PendingQuestions,
     pub running_bash: Option<tokio::sync::oneshot::Sender<()>>,
     running_bash_id: Option<u64>,
     next_bash_run_id: u64,
-    pub pending_chord: Option<ChordKey>,
     pub turn_started_at: Option<Instant>,
     last_turn_started: Option<(Option<TurnId>, Instant)>,
-    pub anim_frame: u64,
-    /// The last `/analyze` reading. Held on the state rather than inside the
-    /// overlay so a scroll does not re-ask the daemon, and so a client that
-    /// reconnects while the page is open keeps what it was reading.
-    pub analyze_report: Option<pled_harness_types::analyze::AnalyzeReport>,
     /// The last context-window breakdown (`Request::ContextBreakdown`), for the
     /// GUI's context view. Empty until that view asks.
     pub context_breakdown: Option<pled_harness_types::ContextBreakdown>,
@@ -191,11 +138,6 @@ pub struct SessionState<T: TranscriptRender = (), D = ()> {
     /// Age of the main turn (`turn_started_at`) at the last `tick_phase`: the
     /// thinking line reads the whole turn, like Claude Code.
     pub turn_elapsed_ms: u64,
-    pub started_at: Instant,
-    pub second_parity: bool,
-    pub last_focus_key: u8,
-    pub overlay_since: Option<Instant>,
-    pub pending_copy: Option<PendingCopy>,
     pub pending_requests: VecDeque<Request>,
     pub last_event_seq: Option<u64>,
     pub resync_want: bool,
@@ -234,28 +176,19 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
             transcript: Transcript::new(transcript_cells),
             panel: PanelState::new(transcript_cells),
             files: FilesState::default(),
-            git: GitState::default(),
             rail: RailState::default(),
             input: InputState::default(),
             questions: PendingQuestions::default(),
             running_bash: None,
             running_bash_id: None,
             next_bash_run_id: 0,
-            pending_chord: None,
             turn_started_at: None,
             last_turn_started: None,
-            anim_frame: 0,
-            analyze_report: None,
             context_breakdown: None,
             phase: None,
             provider_wait: None,
             phase_elapsed_ms: 0,
             turn_elapsed_ms: 0,
-            started_at: Instant::now(),
-            second_parity: false,
-            last_focus_key: 0,
-            overlay_since: None,
-            pending_copy: None,
             pending_requests: VecDeque::new(),
             last_event_seq: None,
             resync_want: false,
@@ -284,17 +217,7 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
         let next_user_message_id = self.next_user_message_id;
         let next_attach_token = self.next_attach_token;
         let next_bash_run_id = self.next_bash_run_id;
-        // The composer is the user's, not the session's: the draft, prompt and
-        // `!` histories follow them to the next session. What is tied to the
-        // session leaves: the queue (`leave_active_slot` stashes it per
-        // session), history browsing, and the cwd-keyed completion caches.
-        let mut input = std::mem::take(&mut self.input);
-        input.prompt_queue.clear();
-        input.leave_history();
-        input.at_comp = Default::default();
-        input.bash_comp = Default::default();
         *self = Self::new(transcript_cells);
-        self.input = input;
         self.generation = generation;
         self.deferred_epoch = deferred_epoch;
         self.turn_generation = turn_generation;
@@ -341,17 +264,7 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
         self.invalidate_bash_run();
         self.transcript.loading_history = false;
         self.rail.cancel_agent_page();
-        self.input.at_comp.in_flight = None;
-        self.input.bash_comp.in_flight = None;
-        self.files.preview_in_flight = None;
-        self.files.statused_at = None;
-        self.files.statuses_in_flight = false;
         self.files.diff_in_flight = None;
-        self.rail.task_tail_in_flight = None;
-        self.git.loading = false;
-        self.git.loading_more = false;
-        self.git.log_after = None;
-        self.git.show_in_flight = None;
         self.resync_in_flight = false;
         self.resync_from_prompt = false;
     }

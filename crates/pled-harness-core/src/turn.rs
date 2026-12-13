@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! loop {
-//!   drain due injections into history
+//!   drain queued injections into history
 //!   frozen = the agent's prompt inputs (re-read only after a compaction)
 //!   state_update::sync        // mode / plan / date changed? one message at the END of history
 //!   build CompletionRequest (system_static, system_dynamic, tools, history.for_request())
@@ -17,11 +17,11 @@
 //!   if no tool calls {
 //!     compaction check (the final step is a step too)
 //!     // point B
-//!     match agent.take_due(now) {
-//!       None → plan reminder due? push it; continue — else break
-//!       taken → push render_injections; continue
+//!     match drain_injections(...) {
+//!       Idle → plan reminder due? push it; continue — else break
+//!       Continue → continue
+//!       DeferredAdmission → break
 //!     }
-//!     // taken, not yet delivered → agent.restore_due(taken), unchanged
 //!   }
 //!   run tool calls: consecutive `Tool::runs_concurrently` calls (reads, network, read-only
 //!   Safe bash) in parallel (join_all), others sequentially, each:
@@ -29,7 +29,7 @@
 //!     emit ItemAdded/ItemUpdated(ToolCall …); cancel → stub tool results ("cancelled") then Interrupted
 //!   // point C: urgent interrupt only (cancel token)
 //!   // point D
-//!   history.extend(render_injections(agent.take_due(now)))
+//!   drain_injections(...)
 //!   compaction check (summary asked of the cached prompt when it can be)
 //!   subagent: steps += 1; stop at agents.max_turns with a notice
 //! }
@@ -53,7 +53,7 @@ pub use lifecycle::start_turn;
 use std::sync::Arc;
 
 use pled_harness_types::{
-    AgentStatus, ContentBlock, Event, Message, MessageKind, Role, TurnId, TurnStop, Usage,
+    AgentStatus, ContentBlock, Event, Message, Role, TurnId, TurnStop, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -282,35 +282,6 @@ pub(crate) async fn run_turn(
         // byte-for-byte what it was.
         let model_route = phase.model(&agent_info.model);
 
-        // A context checkpoint, if one is due: a word shown, or a question about one
-        // shown earlier, injected as a user message without starting a new user turn.
-        // Compaction can take it away and the settle can tell "lost" from
-        // "forgotten". Pushed *before* the request is
-        // built, so the word is in the very context it is asked about.
-        let checkpoint_note = {
-            let mut checkpoints = agent
-                .checkpoints
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            checkpoints.due(
-                session.config.ui.analyze_checkpoint_every,
-                agent.compaction_generation(),
-            )
-        };
-        if let Some(note) = checkpoint_note {
-            let (seq, message) = agent
-                .history
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .push(Message::user(note.text()).with_kind(MessageKind::Injected));
-            // Persisted with the rest of the conversation: a checkpoint that
-            // only existed in memory would vanish on resume, and the resumed
-            // session would score differently from the live one.
-            let _ = session
-                .append_agent_message(agent.as_ref(), seq, &message)
-                .await;
-        }
-
         // Re-check the ZDR flag at the resolve point: `SetZdr`/`SetModel`/
         // `SetModelFlag` guards cover the request path, but a turn re-driven
         // by injections or `continue_agent` reaches here without them.
@@ -359,17 +330,11 @@ pub(crate) async fn run_turn(
         }
         // From here on the provider has seen every message in it: none is rewritten
         // until the next compaction (`History::withdraw`, the wire order in `for_model`).
-        let (history_msgs, counts) = {
-            let mut history = agent.history.lock().unwrap_or_else(|p| p.into_inner());
-            (history.for_request(), history.attribution_counts())
-        };
-        // Count before moving the request; provider usage is attached after it returns.
-        let attribution = crate::analyze::RequestAttribution::from_counts(
-            &system_static,
-            &system_dynamic,
-            &tools_def,
-            counts,
-        );
+        let history_msgs = agent
+            .history
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .for_request();
         // Both read the economy's state as of the previous request: before `note_request`.
         let cache_breakpoints =
             crate::economy::cache_milestones(&session, &agent, &model_route, &history_msgs);
@@ -417,9 +382,6 @@ pub(crate) async fn run_turn(
         if !matches!(attempt, request::Attempt::Answered(_))
             && (!observed_usage.is_empty() || recovery.emitted)
         {
-            session
-                .accounting
-                .record_request(attribution.with_usage(&observed_usage), None);
             session.fold_usage(
                 &agent,
                 &served_route,
@@ -457,18 +419,6 @@ pub(crate) async fn run_turn(
         let provider_usage = outcome.usage;
         agent.note_request_usage(&provider_usage);
         crate::economy::note_usage(&agent, &provider_usage);
-        // The agent's own turn usage, and the session's accounting, are two
-        // different questions: this is what the turn cost the budget, the
-        // record below is what the request cost in tokens by category. Both
-        // happen here, after the provider has reported, and neither replaces
-        // the other.
-        session.accounting.record_request(
-            attribution.with_usage(&provider_usage),
-            Some(crate::analyze::RequestLatency {
-                ttft: outcome.first_token_ms.map(std::time::Duration::from_millis),
-                total: request_started.elapsed(),
-            }),
-        );
         throughput::after_request(
             &session,
             &agent,
@@ -515,38 +465,6 @@ pub(crate) async fn run_turn(
             content_blocks.push(ContentBlock::Text {
                 text: outcome.text.clone(),
             });
-        }
-
-        // The checkpoint is answered by a `checkpoint` call in *this* step. A
-        // model that saw the word and answered it in prose instead has not
-        // demonstrated it reached into the context, so prose does not count:
-        // `None` here is an ignored checkpoint, and that is the honest reading.
-        // Calls as the tools see them: through the lazy-tool dispatcher or direct.
-        let called: Vec<(String, serde_json::Value)> = outcome
-            .tool_calls
-            .iter()
-            .map(|call| offered.unwrap_call(call.name.clone(), call.input.clone()))
-            .collect();
-        let checkpoint_answer = called.iter().find_map(|(name, input)| {
-            (name == pled_harness_tools::builtin::checkpoint::NAME)
-                .then(|| input.get("word").and_then(|w| w.as_str()))
-                .flatten()
-                .map(str::to_string)
-        });
-        {
-            let mut checkpoints = agent
-                .checkpoints
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if checkpoints.pending_word().is_some() {
-                checkpoints.settle(checkpoint_answer.as_deref(), agent.compaction_generation());
-                // Published every turn, not only when a checkpoint was asked:
-                // the page reads the scorecard when it is opened, and a
-                // scorecard that only updates on a checkpoint is a stale one.
-                session
-                    .accounting
-                    .record_context_quality(checkpoints.report());
-            }
         }
 
         for call in &outcome.tool_calls {
@@ -617,9 +535,9 @@ pub(crate) async fn run_turn(
             }
         }
 
-        let ran_plan = called
-            .iter()
-            .any(|(name, _)| name == pled_harness_tools::builtin::plan::NAME);
+        let ran_plan = outcome.tool_calls.iter().any(|call| {
+            offered.call_name(&call.name, &call.input) == pled_harness_tools::builtin::plan::NAME
+        });
         let tool_interrupted =
             tools::execute_tool_calls(&session, &agent, &cancel, outcome.tool_calls).await;
         if ran_plan {

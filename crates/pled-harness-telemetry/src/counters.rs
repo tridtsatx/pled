@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use pled_harness_telemetry_wire::{Counts, ErrorCount, MAX_LIST, MAX_STR, ModelUse, ToolUse};
 use pled_harness_types::ClientFrontend;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::IntoDeserializer};
 
 /// What a tool name stands for in a report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,11 +25,24 @@ pub enum ToolClass {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Counters {
+    #[serde(deserialize_with = "deserialize_frontends")]
     pub frontends: BTreeSet<ClientFrontend>,
     pub models: Vec<ModelUse>,
     pub tools: Vec<ToolUse>,
     pub bash: Counts,
     pub errors: Vec<ErrorCount>,
+}
+
+/// Drop the retired frontend from stored periods without losing their other counters.
+fn deserialize_frontends<'de, D>(deserializer: D) -> Result<BTreeSet<ClientFrontend>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Vec::<String>::deserialize(deserializer)?
+        .into_iter()
+        .filter(|name| name != "tui")
+        .map(|name| ClientFrontend::deserialize(name.into_deserializer()))
+        .collect()
 }
 
 /// `s` cut to [`MAX_STR`] bytes on a char boundary.

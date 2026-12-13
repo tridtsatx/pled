@@ -86,29 +86,6 @@ fn test_eviction_cap_at_500() {
 }
 
 #[test]
-fn test_clear_preview() {
-    let mut files = FilesState::new();
-    assert!(files.cached_preview.is_none());
-
-    files.cached_preview = Some(CachedPreview {
-        key: PreviewKey {
-            raw: "test.rs".to_string(),
-        },
-        resolved: std::path::PathBuf::from("test.rs"),
-        text: None,
-    });
-    files.preview_want = Some(PreviewKey {
-        raw: "other.rs".to_string(),
-    });
-    files.preview_in_flight = files.preview_want.clone();
-
-    files.clear_preview();
-    assert!(files.cached_preview.is_none());
-    assert!(files.preview_want.is_none());
-    assert!(files.preview_in_flight.is_none());
-}
-
-#[test]
 fn test_apply_diff_folds_stats_once_per_call() {
     let mut files = FilesState::new();
     files.observe_tool_item("write", &json!({"path": "src/new.rs"}), 100);
@@ -274,33 +251,6 @@ fn title_input_reads_the_multi_file_subject_and_skips_globs() {
     );
     assert_eq!(title_input("edit", "edit src/**/*.rs"), json!({}));
     assert_eq!(title_input("multi_edit", "multi_edit"), json!({"path": ""}));
-}
-
-#[test]
-fn test_status_of_looks_up_the_row_spelling() {
-    // `statuses` is keyed by the exact string the scan was asked about (the
-    // row's own path) — `worktree_statuses` already mapped git's
-    // root-relative output back to it, so the lookup is literal.
-    let mut files = FilesState::new();
-    files
-        .statuses
-        .insert("./src/main.rs".to_string(), FileStatus::Modified);
-    assert_eq!(files.status_of("./src/main.rs"), Some(FileStatus::Modified));
-    // No normalization at read time: a different spelling is a different row.
-    assert_eq!(files.status_of("src/main.rs"), None);
-}
-
-#[test]
-fn test_rows_version_tracks_staleness() {
-    let mut files = FilesState::new();
-    assert_eq!(files.statused_at, None);
-    let v0 = files.rows_version;
-    files.observe_tool_item("read", &json!({"path": "a.rs"}), 100);
-    assert!(files.rows_version > v0);
-    let v1 = files.rows_version;
-    files.apply_statuses(BTreeMap::new(), v1);
-    assert_eq!(files.statused_at, Some(v1));
-    assert!(!files.statuses_in_flight);
 }
 
 #[test]

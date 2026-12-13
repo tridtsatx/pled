@@ -89,6 +89,9 @@ fn a_lazy_registry_sends_the_dispatcher_instead_of_the_lazy_schemas() {
     assert!(!dispatcher.description.contains("not_registered"));
     // Still callable, and a dispatcher call becomes the real call.
     assert!(lazy.get("cron").is_some());
+    assert_eq!(lazy.call_name(NAME, &json!({"name": "cron"})), "cron");
+    assert_eq!(lazy.call_name(NAME, &json!({"name": 1})), NAME);
+    assert_eq!(all.call_name(NAME, &json!({"name": "cron"})), NAME);
     let (name, input) = lazy.unwrap_call(
         NAME.to_string(),
         json!({"name": "cron", "input": {"action": "list"}}),

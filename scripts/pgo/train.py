@@ -1,25 +1,21 @@
 #!/usr/bin/env python3
 """Drives one pled binary through the PGO training scenario, offline and deterministic.
 
-    scripts/pgo/train.sh [--record] [--no-tui] [--no-gui] [--require-gui] [--no-private] [--keep] [--no-sandbox] [--allow-unsafe-fixtures] BINARY
+    scripts/pgo/train.sh [--record] [--no-gui] [--require-gui] [--no-private] [--keep] [--no-sandbox] [--allow-unsafe-fixtures] BINARY
 
 What runs, all against a private world (HOME, XDG_*, a short XDG_RUNTIME_DIR, a scratch copy
 of scripts/pgo/sample, a mock OpenAI-compatible server on 127.0.0.1; no real secrets):
 
   1. `pled run --json` sessions (scenarios.RUN): tools (read, grep, glob, ls, symbols, edit,
      multi_edit, write, bash, batch), parallel calls, reasoning deltas, long markdown;
-  2. the TUI under a pty: a session started with a prompt, scrolled with keys and the mouse
-     wheel and resized; the same session continued in a second TUI; a long one resumed;
-  3. the GUI under Xvfb (skipped when Xvfb or xdotool is missing): a prompt, then wheel scrolling;
-  4. the pickers (scenarios.PICKERS): the model palette, the search, the `@` file mention and the
-     sessions menu in the TUI; the model picker, the palette, the folder picker and the `@` mention
-     in the GUI;
-  5. the private scenarios, if scripts/pgo/fixtures-private exists (convert_sessions.py turns real
-     sessions into them; --no-private skips them): their model replies are replayed like the others, the
-     tools really run, a source tree they need is exported read-only into the sandbox (private.py);
-  6. `pled daemon stop`, so an instrumented binary flushes its profile.
+  2. the private `pled run` scenarios, if scripts/pgo/fixtures-private exists (convert_sessions.py
+     turns real sessions into them; --no-private skips them): the tools really run against a
+     source tree exported read-only into the sandbox when needed (private.py);
+  3. the GUI under Xvfb (skipped while recording or when Xvfb or xdotool is missing): the model
+     picker, palette, folder picker and `@` mention, a prompt, resumed history and scrolling;
+  4. `pled daemon stop`, so an instrumented binary flushes its profile.
 
-Every pled process (the daemon, `run`, the TUI, the GUI) runs inside a bwrap sandbox
+Every pled process (the daemon, `run`, the GUI) runs inside a bwrap sandbox
 (sandbox.py): the scenarios execute the model's tool calls for real, so nothing but the scratch
 dir is writable and the rest of the machine is hidden. The daemon is started here, in its own
 sandbox, because a pid namespace dies with the client that spawned the daemon. --no-sandbox
@@ -51,8 +47,6 @@ import pickers
 import private
 import scenarios
 import sandbox
-from terminal import (ALT_F, ALT_P, BACKSPACE, CTRL_COMMA, CTRL_P, CTRL_U, DOWN, END, ENTER, ESC, HOME, PAGE_DOWN, PAGE_UP,
-                      TAB, UP, Terminal, wheel)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Replay is fast and deterministic: a tight timeout. A real model is slow: a loose one.
@@ -317,82 +311,6 @@ def run_scenarios(world):
     return ids
 
 
-def scroll(term):
-    for key in (PAGE_UP,) * 8 + (PAGE_DOWN,) * 3 + (HOME, END):
-        term.send(key)
-        term.drain(quiet=0.05, limit=0.4)
-    for up in (True,) * 40 + (False,) * 40:
-        term.send(wheel(up))
-        term.drain(quiet=0.01, limit=0.1)
-    term.settle(limit=5, quiet=0.3)
-
-
-def wait_turn(world, term, scenario, turn, limit=180):
-    """Pumps the terminal until the mock has served the requests of turn `turn` (0-based) of
-    `scenario`, then until the screen is still. Without fixtures (recording) it only waits
-    for a quiet screen."""
-    ends = world.turn_ends(scenario)
-    if len(ends) > turn:
-        deadline = time.monotonic() + limit
-        while world.served(scenario) < ends[turn]:
-            if time.monotonic() > deadline:
-                raise Failure(f"{scenario} turn {turn + 1}: the mock saw {world.served(scenario)} of {ends[turn]} requests; screen:\n{term.text()}")
-            term.drain(quiet=0.3, limit=0.5)
-        term.settle(limit=20, quiet=1.5)
-    else:
-        term.settle(limit=max(limit, world.timeout), quiet=4.0)
-
-
-def quit_tui(term, what):
-    term.type("/quit")
-    term.send(ENTER)
-    if not term.wait_exit():
-        raise Failure(f"{what} did not exit cleanly after /quit:\n{term.text()}")
-
-
-def tui_session(world, ids):
-    scenario, prompts = scenarios.TUI
-    base = ["tui", "--mode", "bypass", "-C", world.work]
-
-    def tui(*more):
-        return Terminal(world.sandbox.command(base + list(more), tty=True), world.env, world.work)
-
-    # A prompt goes in as the launch argument: typed behind a finished turn, the next one is
-    # queued by some builds and never sent (see the report), so each turn gets its own TUI.
-    term = tui("--model", f"pgo/{scenario}", prompts[0])
-    try:
-        wait_turn(world, term, scenario, 0)
-        term.type("a draft that is thrown away")
-        term.send(b"\x15")  # Ctrl+U clears the line
-        scroll(term)
-        term.resize(30, 100)
-        term.settle(limit=5, quiet=0.5)
-        scroll(term)
-        term.resize(45, 140)
-        term.settle(limit=5, quiet=0.5)
-        if not term.text().strip():
-            raise Failure("the TUI drew nothing")
-        quit_tui(term, "the TUI")
-    finally:
-        term.kill()
-    term = tui("-c", prompts[1])
-    try:
-        wait_turn(world, term, scenario, 1)
-        scroll(term)
-        quit_tui(term, "the continued TUI")
-    finally:
-        term.kill()
-    # A long finished session: loading the history and scrolling it.
-    term = tui("-s", ids["scn-docs"])
-    try:
-        term.settle(limit=60)
-        scroll(term)
-        quit_tui(term, "the resumed TUI")
-    finally:
-        term.kill()
-    print("  tui: new session, resize, continued session, resumed history, scrolling")
-
-
 def start_xvfb(world):
     read_end, write_end = os.pipe()
     world.xvfb = subprocess.Popen(
@@ -477,21 +395,6 @@ def gui_session(world, ids):
     print("  gui: prompt, resumed history, wheel and page scrolling, Ctrl+Q")
 
 
-def pickers_tui(world):
-    scenario, prompt = scenarios.PICKERS_TUI
-    term = Terminal(world.sandbox.command(["tui", "--mode", "bypass", "-C", world.work, "--model", f"pgo/{scenario}", prompt], tty=True),
-                    world.env, world.work)
-    try:
-        wait_turn(world, term, scenario, 0)
-        pickers.drive_tui(term)
-        term.send(ESC)
-        term.drain(quiet=0.5, limit=2)
-        quit_tui(term, "the picker TUI")
-    finally:
-        term.kill()
-    print("  tui pickers: model palette, search, sessions and files menus, @ mention")
-
-
 def pickers_gui(world, display):
     scenario, prompt = scenarios.PICKERS_GUI
     argv = ["--mode", "bypass", "--model", f"pgo/{scenario}", "-C", world.work, prompt]
@@ -541,7 +444,6 @@ def main():
                         help="private scenarios from real sessions (convert_sessions.py); a missing directory is skipped")
     parser.add_argument("--no-private", action="store_true", help="train on the committed scenarios only")
     parser.add_argument("--record", action="store_true", help="record fixtures from PGO_UPSTREAM_* (mock_server.py)")
-    parser.add_argument("--no-tui", action="store_true")
     parser.add_argument("--no-gui", action="store_true")
     parser.add_argument("--require-gui", action="store_true", help="fail when the GUI scenario cannot run")
     parser.add_argument("--no-sandbox", action="store_true", help="DEBUGGING ONLY: run pled unsandboxed, with your privileges")
@@ -580,12 +482,6 @@ def main():
         world.start_daemon()
         print(f"pgo: {world.binary} in {world.root} (mock on port {port})")
         ids = run_scenarios(world)
-        if not args.no_tui:
-            tui_session(world, ids)
-            try:
-                pickers_tui(world)
-            except Failure as failure:
-                world.warnings.append(f"tui pickers: {failure}")
         if args.no_gui:
             pass
         elif args.record:

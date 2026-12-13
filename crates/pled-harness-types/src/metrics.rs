@@ -16,7 +16,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Local desktop sample, independent of the TUI's `render-metrics.json`.
+/// Local desktop rendering sample.
 pub const GUI_RENDER_REPORT: &str = "gui-render-metrics.json";
 
 /// CPU time through the panel's last paint callback, not GPU presentation.

@@ -33,7 +33,7 @@ fn localized_settings_search_and_retained_input_follow_language_changes(cx: &mut
                 input.text_input().cursor_offset(),
             )
         });
-        let empty = cx.new(|cx| InlineInput::localized("tui-settings-unset", cx));
+        let empty = cx.new(|cx| InlineInput::localized("settings-unset", cx));
         (input, empty, settings, selection, cursor)
     });
 
@@ -59,7 +59,7 @@ fn localized_settings_search_and_retained_input_follow_language_changes(cx: &mut
             settings_catalog::search(&query)
                 .iter()
                 .any(|row| row.entry.dotted_key == entry.dotted_key),
-            "shared GUI/TUI search: {query}"
+            "shared settings search: {query}"
         );
     }
     let english = rank_settings_search(entry.label);

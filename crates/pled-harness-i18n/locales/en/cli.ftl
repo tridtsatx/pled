@@ -78,9 +78,8 @@ cli-update-install-failed = update failed: { $error }
 
 ## Interactive launch
 cli-interactive-chdir-failed = failed to change directory to { $dir }
-cli-interactive-resume-hint = Resume this session with:
-cli-interactive-gui-fallback = pled: { $error }; falling back to TUI
-cli-interactive-no-display-fallback = pled: no graphical display (WAYLAND_DISPLAY/DISPLAY unset); falling back to TUI
+cli-interactive-desktop-required = Interactive sessions require the desktop app and a display.
+    Headless: `pled run` (one turn), `pled acp`, `pled remote pair` (phone), `pled serve` or `pled daemon status`.
 
 ## pled remote connect
 cli-remote-connect-bad-code = the pairing code
@@ -94,14 +93,6 @@ cli-remote-connect-hello-refused = the daemon refused the hello: { $message }
 cli-remote-connect-sessions-count = { $count } session(s)
 cli-remote-connect-list-failed = listing sessions failed: { $message }
 cli-remote-connect-listening = listening for events for { $seconds } s
-cli-remote-tui-pair-prompt = Paste the pairing code shown by `pled remote pair` on the host:
-cli-remote-tui-pair-read-failed = failed to read the pairing code
-cli-remote-tui-folder-read-failed = failed to read the folder
-cli-remote-tui-pair-no-terminal = pairing needs the code typed on a terminal (or pair first with `pled remote connect`)
-cli-remote-tui-pair-empty = no pairing code entered
-cli-remote-tui-folder-prompt = Folder on the host for the first session:
-cli-remote-tui-folder-no-terminal = the host has no session yet, and choosing its first folder needs a terminal
-cli-remote-tui-folder-empty = no folder entered
 
 ## pled remote (host)
 cli-remote-connect-daemon-failed = failed to connect to the daemon
@@ -247,7 +238,6 @@ cli-setup-summary-allowed-models = allowed models  { $models }
 cli-setup-summary-allowed-models-replaces = allowed models  { $models }  (replaces { $current })
 cli-setup-summary-theme = theme           { $theme }
 cli-setup-summary-show-thinking = show thinking   { $value }
-cli-setup-summary-vim = vim keys        { $value }
 cli-setup-outcome-applied = applied
 cli-setup-outcome-skipped = skipped
 cli-setup-outcome-failed = failed
@@ -258,7 +248,6 @@ cli-setup-item-default-model = default model
 cli-setup-item-default-effort = default effort
 cli-setup-item-theme = theme
 cli-setup-item-show-thinking = show thinking
-cli-setup-item-vim-keys = vim keys
 cli-setup-detail-active-account = active account { $label }
 cli-setup-detail-active-account-reason = active account { $label } ({ $reason })
 cli-setup-detail-stored = stored
@@ -282,6 +271,7 @@ cli-setup-passphrase-too-short = the passphrase must be at least { $min } charac
 cli-setup-repeat-passphrase-prompt = Repeat the passphrase:
 cli-setup-passphrase-mismatch = the passphrases do not match
 cli-setup-cancelled = cancelled
+cli-setup-hide-input-failed = could not disable terminal echo for the passphrase
 cli-io-flush-stdout = failed to flush stdout
 cli-io-flush-stderr = failed to flush stderr
 cli-io-read-stdin = failed to read stdin
@@ -354,29 +344,13 @@ cli-stats-opens-header = session opens
 cli-stats-opens-none = none yet
 cli-stats-opens-hist = open (resume included)
 cli-stats-history-pages = history pages served: { $count }
-cli-stats-render-no-client = { $surface } render (no sample)
-cli-stats-render-no-client-hint = run the { $surface } with PLED_FRAME_METRICS=1, then quit to save a sample
-cli-stats-render-no-frames = { $surface } render (no frames recorded)
-cli-stats-render-header = { $surface } render (sampled { $age })
+cli-stats-render-no-client = GUI render (no sample)
+cli-stats-render-no-client-hint = run the desktop app with PLED_FRAME_METRICS=1, then quit to save a sample
+cli-stats-render-no-frames = GUI render (no frames recorded)
+cli-stats-render-header = GUI render (sampled { $age })
 cli-stats-gui-frame = GPUI panel (CPU, excluding GPU presentation)
 cli-stats-gui-layout = render, layout and prepaint
 cli-stats-gui-paint = scene painting
-cli-stats-render-draws = { $draws } draws — { $content } content, { $anim } animation, { $dropped } refused by their gate
-cli-stats-render-frame = frame  (whole frame, sync markers included)
-cli-stats-render-layout = layout (prepare_frame + widgets + font)
-cli-stats-render-backend = backend(ratatui diff + write + flush)
-cli-stats-render-resize = { $count } of those frames also reallocated the buffers (resize);
-cli-stats-render-resize-note = their cost is inside frame/layout and cannot be separated out.
-cli-stats-render-backlog-none = none
-cli-stats-render-cadence = cadence x{ $cadence }   stream backlog peak { $peak } chars, { $last } at the last frame
-cli-stats-explain-render-no-frames = render: no frames
-cli-stats-explain-render-stretched = cadence stretched to x{ $cadence } — the clock is being held back because frames are expensive
-cli-stats-explain-render-nominal = cadence at nominal
-cli-stats-explain-render-resize = { $cadence }; most frames are resizes, so the frame cost is reflow, not steady-state painting
-cli-stats-explain-render-backend = { $cadence }; the backend half dominates (p50 { $backend }us vs layout { $layout }us) —              the terminal is not draining, not this crate's widgets
-cli-stats-explain-render-layout = { $cadence }; layout dominates (p50 { $layout }us, backend { $backend }us) —              transcript/widget work is where to look
-cli-stats-explain-render-dropped = { $cadence }; more frames were refused than painted, so the gate is the constraint              (p50 { $p50 }us, p99 { $p99 }us)
-cli-stats-explain-render-healthy = { $cadence }; healthy (p50 { $p50 }us, p99 { $p99 }us)
 cli-stats-age-secs = { $count }s ago
 cli-stats-age-mins = { $count }m ago
 cli-stats-age-hours = { $count }h ago
@@ -413,14 +387,13 @@ cli-run-stdin-empty = prompt on stdin is empty
 cli-invalid-model = invalid model: { $value }
 cli-invalid-effort = invalid effort level: { $value } (expected low, medium, high, max)
 cli-invalid-mode = invalid mode: { $value } (expected build, auto, plan, bypass)
-cli-remote-no-subcommand = --remote takes no subcommand; use `pled tui --remote` for the terminal UI
+cli-remote-no-subcommand = --remote takes no subcommand
 cli-runtime-create-failed = failed to create the async runtime
 cli-client-logger-failed = failed to initialize the client log
 cli-daemon-logger-failed = failed to initialize the daemon log
 cli-config-load-failed = failed to load the config
 cli-dirs-create-failed = failed to create the Pled Harness directories
 cli-cwd-failed = failed to get the current working directory
-cli-tui-failed = the terminal UI failed
 cli-unexpected-reply = unexpected reply from the daemon: { $reply }
 
 ## pled run

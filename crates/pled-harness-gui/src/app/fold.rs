@@ -345,14 +345,6 @@ impl AppModel {
                 ) {
                     cx.refresh_windows();
                 }
-                self.core.session.transcript.render.show_thinking =
-                    self.core.config.ui.show_thinking;
-                self.core
-                    .session
-                    .panel
-                    .agent_transcript
-                    .render
-                    .show_thinking = self.core.config.ui.show_thinking;
                 let next_theme = self.core.config.gui.theme_name().to_owned();
                 if next_theme != self.theme_rt.active_id {
                     self.apply_theme_name(&next_theme, update, cx);
@@ -478,7 +470,8 @@ impl AppModel {
     }
 
     pub(crate) fn apply_hook_effects(&mut self, effects: HookEffects, update: &mut AppUpdate) {
-        if effects.left_active_slot || effects.context_cleared {
+        update.prompt_insertions.extend(effects.prompt_insertions);
+        if effects.left_session || effects.context_cleared {
             self.clear_fetched();
             self.peek_cache.clear();
             update.session_reset = true;

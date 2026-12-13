@@ -1,5 +1,5 @@
 //! Reasoning-effort clamping: an effort the model does not support never reaches
-//! the session, whichever client asked for it (TUI, ACP, subagent inheritance).
+//! the session, whichever client asked for it (GUI, ACP, subagent inheritance).
 //!
 //! The lookup never waits on the network: a cached catalog answer or the
 //! provider's static `model_info` is returned at once, and a background task

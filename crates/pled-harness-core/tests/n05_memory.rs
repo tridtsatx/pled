@@ -295,9 +295,15 @@ async fn memory_obeys_session_and_global_zdr_and_live_disable() {
     assert!(seen.lock().unwrap().is_empty());
     assert!(!paths.data_dir.join("models").exists());
     // Five allowed batches of three. Local, disabled and denied attempts add nothing.
-    assert_eq!(session.accounting.report().requests_seen(), 15);
-    assert_eq!(session.snapshot().usage.input, 500);
-    assert_eq!(session.snapshot().usage.unpriced_requests, 5);
+    let (_, count) = session
+        .store
+        .usage_with_requests(&session.id)
+        .await
+        .unwrap();
+    assert_eq!(count, 15);
+    let usage = session.snapshot().usage;
+    assert_eq!(usage.input, 500);
+    assert_eq!(usage.unpriced_requests, 5);
 
     // A cancelled tool can leave a blocking backfill behind. Close must stop the
     // stalled second batch, but the first must already be paid for on resume.
@@ -325,7 +331,12 @@ async fn memory_obeys_session_and_global_zdr_and_live_disable() {
     .unwrap();
     let resumed = core.session(&ctx.session).unwrap();
     assert_eq!(resumed.snapshot().usage.input, 550);
-    assert_eq!(resumed.accounting.report().requests_seen(), 16);
+    let (_, count) = resumed
+        .store
+        .usage_with_requests(&resumed.id)
+        .await
+        .unwrap();
+    assert_eq!(count, 16);
     assert!(backfill.await.unwrap().is_err());
     assert!(
         tokio::task::spawn_blocking(move || stale.embed(&["late".into()]))

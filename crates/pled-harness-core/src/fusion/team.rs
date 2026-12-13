@@ -62,12 +62,9 @@ pub(crate) fn note(session: &Arc<Session>, signal: Signal) {
     let Some(lead) = session.main_agent() else {
         return;
     };
-    let notice = Injection::SystemNotice(handover.notice());
-    // A parked notice starts no turn; a delivered one rides the turn the report
-    // or question that caused it is already waking.
-    if !session.hold_notice(&lead, &notice) {
-        lead.injections.push(notice);
-    }
+    // The report or question that caused this notice already wakes the lead.
+    lead.injections
+        .push(Injection::SystemNotice(handover.notice()));
 }
 
 /// The live sidekick agent: the newest one by that name that is not `Failed`

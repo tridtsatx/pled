@@ -194,7 +194,7 @@ impl TransportSummarizer<'_> {
             })?;
         self.sends.fetch_add(1, Ordering::Relaxed);
         let mut text = String::new();
-        let mut billing = ExternalUsage::new(self.session, self.agent, &self.route, None);
+        let mut billing = ExternalUsage::new(self.session, self.agent, &self.route, false);
         let mut total = Usage::default();
         let mut completion = Ok(());
         let finished = loop {

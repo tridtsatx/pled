@@ -17,37 +17,15 @@ app-error-turn-failed-malformed = turn failed{ $sep }malformed
 app-error-turn-failed-http = turn failed{ $sep }http { $code }
 app-error-turn-failed-timeout = turn failed{ $sep }timeout
 
-## Notice lock (`lock.rs`)
+## Prompt sending, clipboard, and queues (`app/prompt.rs`, `state/barriers.rs`, `state/slots.rs`)
 
-app-lock-badge-holding = LOCK { $count }
-app-lock-stats-off = notice lock: off
-app-lock-stats-holding = notice lock: on, holding { $count ->
-    [one] { $count } notice
-   *[other] { $count } notices
-}
-app-lock-stats-holding-dropped = notice lock: on, holding { $count ->
-    [one] { $count } notice
-   *[other] { $count } notices
-}, { $dropped } dropped
-app-lock-stats-draining = notice lock: off, draining { $count ->
-    [one] { $count } notice
-   *[other] { $count } notices
-}
-
-## Prompt sending, paste caps, and queues (`app/prompt.rs`, `state/pasted_text.rs`, `state/barriers.rs`, `state/slots.rs`)
-
-app-prompt-paste-truncated-title = Pasted text truncated to { $cap } bytes
-app-prompt-paste-truncated-detail = { $bytes } bytes received
 app-prompt-queue-full-title = Prompt queue full
 app-prompt-queue-full-detail = Maximum { $max } prompts queued
 app-prompt-request-queue-full = request queue full — not sent
 app-prompt-not-sent-title = prompt not sent
 app-prompt-not-sent-detail = press Enter to retry
 
-app-paste-gone-title = Pasted text is gone
-app-paste-gone-detail = { $token } no longer has its text; delete it or paste again
-app-paste-too-large-title = Prompt too large to send
-app-paste-too-large-detail = { $bytes } bytes with the pastes expanded; the limit is { $limit }
+app-paste-clipboard-empty = Clipboard is empty
 
 app-barriers-dropped-title = { $count ->
     [one] { $count } queued prompt dropped
@@ -93,15 +71,12 @@ app-cmd-sessions-help = pick a session
 app-cmd-login-help = sign in to a model provider
 app-cmd-mcp-help = manage MCP servers
 app-cmd-plugins-help = manage plugins
-app-cmd-keys-help = customize keybindings
-app-cmd-editor-help = edit prompt in $EDITOR
+app-cmd-keys-help = show keyboard shortcuts
 app-cmd-import-help = import MCP servers and skills
-app-cmd-analyze-help = where the tokens went, and whether the context held up
 app-cmd-compact-help = compact the context now
 app-cmd-clear-help = forget the conversation, keep the session
 app-cmd-new-help = start a fresh session; this one stays in /sessions
 app-cmd-export-help = save transcript as markdown
-app-cmd-copy-help = copy the last answer; /copy code: its last code block
 app-cmd-help-help = show keys and commands
 app-cmd-quit-help = exit the client
 app-cmd-init-help = write an AGENTS.md for this repository
@@ -119,13 +94,8 @@ app-cmd-effort-no-control = This model has no reasoning effort control
 app-cmd-effort-unsupported = effort { $effort } is not supported by the current model
 app-cmd-effort-invalid = Invalid effort '{ $arg }'. Valid: { $valid }
 app-cmd-mode-invalid = Invalid mode '{ $arg }'. Valid: build, auto, plan, bypass
-app-cmd-analyze-needs-flag = /analyze needs --analyze-mode at startup
 app-cmd-mcp-invalid-format = Invalid MCP prompt format: /{ $cmd }. Expected /mcp:<server>:<prompt>
 app-cmd-unknown = Unknown command: /{ $name }. Type /help for commands, or start the line with a space to send it as a message.
-
-app-cmd-copy-empty = Nothing to copy yet
-app-cmd-copy-no-code = The last answer has no code block
-app-cmd-copy-usage = Usage: /copy [code]
 
 app-cmd-export-partial = Exported { $count } loaded items to { $path }; older history was not loaded (scroll up to load it, then export again)
 app-cmd-export-ok = Exported { $count } items to { $path }
@@ -194,9 +164,6 @@ app-stats-line = { $verb } for { $duration } · done { $done }
 
 ## Alerts and login toasts (`state/notices.rs`)
 
-app-update-installed = updated to { $version } — restart Pled Harness to use it
-app-update-available = update { $version } available — { $hint }
-app-update-self = run `pled update`
 app-update-managed = Update Pled Harness with { $owner }.
 app-update-package-manager = Update Pled Harness with your package manager.
 
@@ -213,16 +180,7 @@ app-login-signed-in = Signed in
 app-login-cancelled = Login cancelled: { $provider }
 app-login-failed = Login failed: { $provider }
 
-## Remote control (`state/remote.rs`)
-
-app-remote-turned-on = Remote control was off: turned it on. Connecting to the relay…
-app-remote-enable-failed = Could not turn Remote control on: { $error }
-app-remote-relay-unreachable = Could not reach the relay. Check the connection and run /remote again.
-app-remote-relay-unreachable-detail = Could not reach the relay ({ $detail }). Check the connection and run /remote again.
-app-remote-pairing-header = Remote control: scan this in the Pled Harness app (valid 10 minutes, one device)
-app-remote-pairing-code-prompt = or paste this code:
-
-## Daemon events (`state/events.rs`, `state/client_events.rs`, `state/transcript_cell.rs`, `state/activity.rs`)
+## Daemon events (`state/events.rs`, `state/client_events.rs`)
 
 app-events-turn-failed = turn failed
 app-events-permission-needed = Permission needed: { $title }
@@ -249,15 +207,8 @@ app-daemon-kept-busy = daemon is running an older build · left running, a sessi
     { $versions }
     run `pled daemon stop` once it is idle to switch to this build
 
-app-activity-thinking = Thinking…
-app-activity-thinking-ascii = Thinking...
-app-activity-responding = responding…
-app-activity-responding-ascii = responding...
-app-activity-thinking-tokens = { $arrow } { $tokens } tokens
-
 ## Sessions, attach, onboarding, pickers (`state/session_list.rs`, `state/attach.rs`, `state/onboarding.rs`, `state/pickers.rs`)
 
-app-sessions-search-too-long = a query of more than { $max } characters is not searched
 app-sessions-bulk-archive-ok = archived { $done ->
     [one] { $done } session
    *[other] { $done } sessions
@@ -309,7 +260,7 @@ app-pickers-effort-clamped-switch = { $route } does not accept effort { $current
 
 app-price-step = → { $prices } above { $size }
 
-## Devin Fusion: the Lead and Sidekick selectors shared by the GUI picker and the TUI palette (`state/fusion_selectors.rs`)
+## Devin Fusion: the Lead and Sidekick selectors in the GUI picker (`state/fusion_selectors.rs`)
 
 app-fusion-lead = Lead
 app-fusion-sidekick = Sidekick

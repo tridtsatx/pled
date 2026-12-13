@@ -5,7 +5,6 @@
 //! - every type here is a wire or storage contract, so serde shape changes are breaking;
 //! - helpers are small and pure (formatting, arithmetic over the DTOs).
 
-pub mod analyze;
 pub mod at_ref;
 pub mod bash_marker;
 pub mod brand;
@@ -48,9 +47,7 @@ pub mod throughput;
 pub mod time;
 pub mod transcript;
 pub mod update;
-pub mod vcs;
 
-pub use analyze::*;
 pub use at_ref::*;
 pub use config::*;
 pub use context_breakdown::*;
@@ -88,4 +85,3 @@ pub use telemetry::*;
 pub use time::now_ms;
 pub use transcript::*;
 pub use update::*;
-pub use vcs::*;

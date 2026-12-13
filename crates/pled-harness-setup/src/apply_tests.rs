@@ -107,7 +107,7 @@ async fn keys_go_through_the_daemon_as_new_accounts_and_failures_stay_local() {
         Outcome::Applied
     );
     let config = pled_harness_config::load(&paths).unwrap();
-    assert_eq!(config.theme.name, "pled-light");
+    assert_eq!(config.gui.theme.as_deref(), Some("pled-light"));
     assert!(config.ui.show_thinking);
     assert_eq!(
         find(&reports, &t!("cli-setup-item-theme")).outcome,

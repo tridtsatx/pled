@@ -187,7 +187,6 @@ impl AppModel {
             PanelTarget::FileDiff { path } => {
                 self.spawn_file_diff(path.clone());
             }
-            PanelTarget::McpServer(_) | PanelTarget::CommitDiff { .. } => {}
         }
         update.panel = true;
         update.rail = true;

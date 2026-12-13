@@ -11,10 +11,7 @@ use super::OrchestrationHooks;
 use super::attach::fold_attach_finished;
 use super::panel::{fold_load_agents_reply, fold_load_history_reply, fold_load_panel_reply};
 use super::prompt::{fold_barrier_reply, fold_user_message_done, fold_user_message_step_done};
-use super::reply::{
-    ReplyScope, deferred_reply_is_current, handle_reply, reply_scope_is_current,
-    session_reply_is_current,
-};
+use super::reply::{ReplyScope, deferred_reply_is_current, handle_reply, reply_scope_is_current};
 use super::resync::fold_resync_done;
 use crate::action::Action;
 use crate::state::transcript::{Cell, CellKind, TranscriptRender};
@@ -82,66 +79,17 @@ pub enum BgResponse<F = ()> {
         client_context: ClientEventContext,
         result: Result<crate::bash::BashOutput, String>,
     },
-    AtCompleted {
-        context: SessionContext,
-        client_context: ClientEventContext,
-        key: crate::state::input::AtKey,
-        candidates: Vec<crate::at_complete::AtCandidate>,
-    },
-    BashCompletionDone {
-        context: SessionContext,
-        client_context: ClientEventContext,
-        key: crate::state::input::BashKey,
-        candidates: Vec<crate::bash::complete::Candidate>,
-    },
-    FilePreviewReady {
-        context: SessionContext,
-        client_context: ClientEventContext,
-        key: crate::state::files::PreviewKey,
-        resolved: std::path::PathBuf,
-        text: Option<crate::state::files::TextPreview>,
-    },
-    FileStatusesReady {
-        context: SessionContext,
-        client_context: ClientEventContext,
-        statuses: std::collections::BTreeMap<String, pled_harness_vcs::FileStatus>,
-        at_version: u64,
-    },
     FileDiffReady {
         context: SessionContext,
         client_context: ClientEventContext,
         path: String,
         diff: pled_harness_vcs::FileDiff,
     },
-    GitShowReady {
-        context: SessionContext,
-        client_context: ClientEventContext,
-        hash: String,
-        res: Result<Reply, pled_harness_client::ClientError>,
-    },
-    GitDiffReady {
-        context: SessionContext,
-        client_context: ClientEventContext,
-        hash: String,
-        res: Result<Reply, pled_harness_client::ClientError>,
-    },
-    TaskTailReady {
-        context: SessionContext,
-        client_context: ClientEventContext,
-        tail: crate::state::rail::TaskTail,
-    },
     /// A project file index walk finished. Not scoped to a session: the
     /// index names the cwd it was walked for, and readers check that.
     FileIndexReady { index: crate::file_index::FileIndex },
-    /// Frontend-specific background job result (e.g. terminal inline image
-    /// decode/encode results in `pled-harness-tui`).
+    /// A background job owned by the GUI.
     Frontend(F),
-    CopyDone {
-        context: SessionContext,
-        client_context: ClientEventContext,
-        auto: bool,
-        chars: usize,
-    },
     /// The config check an attach asked for (`config_check_want`).
     ConfigChecked {
         context: SessionContext,
@@ -223,10 +171,6 @@ fn fold_bg_response<T: TranscriptRender, D, H: OrchestrationHooks>(
                     };
                     state.lists.on_failed(kind, reason);
                 }
-                if !ok && matches!(kind, crate::cache::ListKind::GitLog) {
-                    state.git.fail_log();
-                    state.dirty = true;
-                }
             }
             let context = match &scope {
                 ReplyScope::Session { context, .. } => Some(context),
@@ -255,132 +199,6 @@ fn fold_bg_response<T: TranscriptRender, D, H: OrchestrationHooks>(
             request,
             result,
         } => fold_user_message_step_done(state, ticket, client_context, request, result, hooks),
-        BgResponse::AtCompleted {
-            context,
-            client_context,
-            key,
-            candidates,
-        } => {
-            if !deferred_reply_is_current(state, &context, &client_context) {
-                return Vec::new();
-            }
-            state.input.at_comp.finish_scan(key, candidates);
-            state.dirty = true;
-            vec![]
-        }
-        BgResponse::BashCompletionDone {
-            context,
-            client_context,
-            key,
-            candidates,
-        } => {
-            if !deferred_reply_is_current(state, &context, &client_context) {
-                return Vec::new();
-            }
-            state.input.bash_comp.finish_scan(key, candidates);
-            state.dirty = true;
-            vec![]
-        }
-        BgResponse::FilePreviewReady {
-            context,
-            client_context,
-            key,
-            resolved,
-            text,
-        } => {
-            if !deferred_reply_is_current(state, &context, &client_context)
-                || state.files.preview_in_flight.as_ref() != Some(&key)
-            {
-                return Vec::new();
-            }
-            state.files.preview_in_flight = None;
-            state.files.cached_preview = Some(crate::state::files::CachedPreview {
-                key,
-                resolved,
-                text,
-            });
-            state.dirty = true;
-            vec![]
-        }
-        BgResponse::FileStatusesReady {
-            context,
-            client_context,
-            statuses,
-            at_version,
-        } => {
-            if !deferred_reply_is_current(state, &context, &client_context) {
-                return Vec::new();
-            }
-            if at_version != state.files.rows_version {
-                state.files.statuses_in_flight = false;
-                return Vec::new();
-            }
-            state.files.apply_statuses(statuses, at_version);
-            state.dirty = true;
-            vec![]
-        }
-        BgResponse::GitShowReady {
-            context,
-            client_context,
-            hash,
-            res,
-        } => {
-            if !session_reply_is_current(state, &context, &client_context)
-                || state.git.show_in_flight.as_deref() != Some(hash.as_str())
-            {
-                return Vec::new();
-            }
-            match res {
-                Ok(Reply::GitShow { hash: h, stat }) => state.git.apply_show(h, stat),
-                Ok(Reply::Error { message }) => state.git.fail_show(hash, message),
-                Ok(_) => state.git.fail_show(hash, "unexpected reply".to_string()),
-                Err(e) => state.git.fail_show(hash, e.to_string()),
-            }
-            state.dirty = true;
-            vec![]
-        }
-        BgResponse::GitDiffReady {
-            context,
-            client_context,
-            hash,
-            res,
-        } => {
-            if !session_reply_is_current(state, &context, &client_context)
-                || !matches!(
-                    &state.panel.target,
-                    Some(PanelTarget::CommitDiff { hash: current }) if current == &hash
-                )
-            {
-                return Vec::new();
-            }
-            match res {
-                Ok(Reply::GitDiff {
-                    hash: h,
-                    patch,
-                    truncated,
-                }) => state.git.apply_diff(h, patch, truncated),
-                Ok(Reply::Error { message }) => state.git.fail_diff(hash, message),
-                Ok(_) => state.git.fail_diff(hash, "unexpected reply".to_string()),
-                Err(e) => state.git.fail_diff(hash, e.to_string()),
-            }
-            state.dirty = true;
-            vec![]
-        }
-        BgResponse::TaskTailReady {
-            context,
-            client_context,
-            tail,
-        } => {
-            if !deferred_reply_is_current(state, &context, &client_context)
-                || state.rail.task_tail_in_flight.as_ref() != Some(&tail.key())
-            {
-                return Vec::new();
-            }
-            state.rail.task_tail_in_flight = None;
-            state.rail.task_tail = Some(tail);
-            state.dirty = true;
-            vec![]
-        }
         BgResponse::FileDiffReady {
             context,
             client_context,
@@ -410,36 +228,15 @@ fn fold_bg_response<T: TranscriptRender, D, H: OrchestrationHooks>(
                 note: diff.note,
                 rendered: None,
             });
-            state.dirty = true;
             vec![]
         }
         BgResponse::FileIndexReady { index } => {
             state.file_index.finish_walk(index);
-            // What the `@` popup shows came from the old index (and a match
-            // still running on it answers nothing now): the standing want
-            // is claimed again and asks the new one.
-            let at = &mut state.input.at_comp;
-            at.ready_key = None;
-            at.ready.clear();
-            at.in_flight = None;
             hooks.on_file_index_ready();
-            state.dirty = true;
             vec![]
         }
         BgResponse::Frontend(bg) => {
             hooks.on_frontend_bg(bg);
-            vec![]
-        }
-        BgResponse::CopyDone {
-            context,
-            client_context,
-            auto,
-            chars,
-        } => {
-            if !deferred_reply_is_current(state, &context, &client_context) {
-                return Vec::new();
-            }
-            hooks.on_copy_done(auto, chars);
             vec![]
         }
         BgResponse::ConfigChecked {
@@ -482,7 +279,6 @@ fn fold_bg_response<T: TranscriptRender, D, H: OrchestrationHooks>(
             {
                 return Vec::new();
             }
-            state.dirty = true;
             match result {
                 Ok(out) => {
                     log::debug!(
@@ -504,7 +300,6 @@ fn fold_bg_response<T: TranscriptRender, D, H: OrchestrationHooks>(
                         stats: None,
                         perm_explain: None,
                     });
-                    state.transcript.scroll_to_bottom();
                 }
                 Err(err) => {
                     log::warn!("bash-mode captured error: {err}");

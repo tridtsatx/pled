@@ -4,7 +4,7 @@ mod runtime;
 
 use pled_harness_types::model::Effort;
 use pled_harness_types::state::Mode;
-use pled_harness_types::{Config, McpMode, Ups};
+use pled_harness_types::{Config, McpMode};
 
 use super::{
     allowlist, find_entry, instructions, models, network, parse_fusion_pair, parse_transport_args,
@@ -127,39 +127,9 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
             }
             _ => {}
         },
-        "ui.ascii_only" => {
-            if let toml::Value::Boolean(b) = value {
-                config.ui.ascii_only = *b;
-            }
-        }
-        "ui.mouse" => {
-            if let toml::Value::Boolean(b) = value {
-                config.ui.mouse = *b;
-            }
-        }
         "ui.auto_copy" => {
             if let toml::Value::Boolean(b) = value {
                 config.ui.auto_copy = *b;
-            }
-        }
-        "ui.ups" => match value {
-            toml::Value::Integer(n) => config.ui.ups = Ups::Fixed(*n as u16),
-            toml::Value::String(s) if s == "dynamic" => config.ui.ups = Ups::Dynamic,
-            toml::Value::String(s) if s == "auto" => config.ui.ups = Ups::Auto,
-            _ => {}
-        },
-        "ui.animation" => {
-            if let toml::Value::String(s) = value
-                && let Some(mode) = pled_harness_types::config::AnimationMode::parse(s)
-            {
-                config.ui.animation = mode;
-            }
-        }
-        "ui.shimmer" => {
-            if let toml::Value::String(s) = value
-                && let Some(mode) = pled_harness_types::config::ShimmerMode::parse(s)
-            {
-                config.ui.shimmer = mode;
             }
         }
         "ui.tool_memory_percent" => {
@@ -175,11 +145,6 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
                 config.ui.tool_memory_split_sessions = *b;
             }
         }
-        "ui.analyze_checkpoint_every" => {
-            if let toml::Value::Integer(n) = value {
-                config.ui.analyze_checkpoint_every = (*n).max(0) as u32;
-            }
-        }
         "ui.fusion" => match value {
             // The `[ui.fusion]` table `validate_candidate` produces.
             toml::Value::Table(_) => config.ui.fusion = value.clone().try_into().ok(),
@@ -189,11 +154,6 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
             toml::Value::String(s) => config.ui.fusion = parse_fusion_pair(s),
             _ => {}
         },
-        "ui.color" => {
-            if let toml::Value::String(s) = value {
-                config.ui.color = s.clone();
-            }
-        }
         "ui.language" => {
             if let toml::Value::String(s) = value {
                 config.ui.language = s.clone();
@@ -202,52 +162,6 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
         "ui.transcript_cells" => {
             if let toml::Value::Integer(n) = value {
                 config.ui.transcript_cells = *n as usize;
-            }
-        }
-        "ui.images" => {
-            if let toml::Value::String(s) = value {
-                config.ui.images = s.clone();
-            }
-        }
-        "ui.image_max_width" => {
-            if let toml::Value::Integer(n) = value
-                && let Ok(n) = u16::try_from(*n)
-            {
-                config.ui.image_max_width = n;
-            }
-        }
-        "ui.image_max_height" => {
-            if let toml::Value::Integer(n) = value
-                && let Ok(n) = u16::try_from(*n)
-            {
-                config.ui.image_max_height = n;
-            }
-        }
-        "ui.images_live" => {
-            if let toml::Value::Integer(n) = value
-                && let Ok(n) = u16::try_from(*n)
-            {
-                config.ui.images_live = n;
-            }
-        }
-        "ui.image_thumbnails" => {
-            if let toml::Value::Boolean(b) = value {
-                config.ui.image_thumbnails = *b;
-            }
-        }
-        "ui.image_show_path" => {
-            if let toml::Value::Boolean(b) = value {
-                config.ui.image_show_path = *b;
-            }
-        }
-        "ui.image_halfblocks" => {
-            if let toml::Value::Boolean(b) = value {
-                config.ui.image_halfblocks = *b;
-            }
-        }
-        "ui.vim" => {
-            if let toml::Value::Boolean(b) = value {
-                config.ui.vim = *b;
             }
         }
         "ui.show_thinking" => {
@@ -260,21 +174,9 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
                 config.ui.easter_eggs = *b;
             }
         }
-        "ui.notify" => {
-            if let toml::Value::String(s) = value
-                && let Some(mode) = pled_harness_types::config::NotifyMode::parse(s)
-            {
-                config.ui.notify = mode;
-            }
-        }
         "ui.notify_after_secs" => {
             if let toml::Value::Integer(n) = value {
                 config.ui.notify_after_secs = (*n).max(0) as u64;
-            }
-        }
-        "ui.terminal_title" => {
-            if let toml::Value::Boolean(b) = value {
-                config.ui.terminal_title = *b;
             }
         }
         "plugins.marketplace" => {
@@ -290,13 +192,6 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
         "keys.double_shift_ms" => {
             if let toml::Value::Integer(n) = value {
                 config.keys.double_shift_ms = Some(*n as u64);
-            }
-        }
-        "ui.agent_view" => {
-            if let toml::Value::String(v) = value
-                && let Some(parsed) = pled_harness_types::config::AgentView::parse(v)
-            {
-                config.ui.agent_view = parsed;
             }
         }
         "ui.folder_picker" => {
@@ -396,26 +291,6 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
         "plugins.hook_timeout_ms" => {
             if let toml::Value::Integer(n) = value {
                 config.plugins.hook_timeout_ms = *n as u64;
-            }
-        }
-        "theme.name" => {
-            if let toml::Value::String(s) = value {
-                config.theme.name = s.clone();
-            }
-        }
-        "font.family" => {
-            if let toml::Value::String(s) = value {
-                config.font.family = if s.is_empty() { None } else { Some(s.clone()) };
-            }
-        }
-        "font.size" => match value {
-            toml::Value::Integer(n) => config.font.size = Some(*n as u16),
-            toml::Value::String(s) if s.is_empty() => config.font.size = None,
-            _ => {}
-        },
-        "font.weight" => {
-            if let toml::Value::String(s) = value {
-                config.font.weight = if s.is_empty() { None } else { Some(s.clone()) };
             }
         }
         "web.default_num_results" => {

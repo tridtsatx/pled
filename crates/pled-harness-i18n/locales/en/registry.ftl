@@ -1,5 +1,5 @@
-## The settings registry's own text: tab, group and entry names shown on the settings
-## screens of the GUI and the TUI. The English source of truth for an entry is its
+## The settings registry's own text: tab, group and entry names shown in desktop
+## settings. The English source of truth for an entry is its
 ## `label` / `description` in crates/pled-harness-config/src/registry.rs; the file repeats it
 ## (a test keeps both equal) so it can be translated. Entries not listed here show the
 ## registry text.
@@ -24,9 +24,7 @@ registry-tab-disk = Disk
 registry-tab-plugins = Plugins
 
 registry-group-language = Language
-registry-group-theme = Theme
 registry-group-transcript = Transcript
-registry-group-images = Images
 registry-group-motion = Motion
 registry-group-notifications = Notifications
 registry-group-defaults = Defaults
@@ -38,7 +36,6 @@ registry-group-standard-profile = Standard profile
 registry-group-flash-profile = Flash profile
 registry-group-nano-profile = Nano profile
 registry-group-keys = Keys
-registry-group-editor = Editor
 registry-group-mouse = Mouse
 registry-group-compaction = Compaction
 registry-group-idle-cache = Idle cache
@@ -47,7 +44,6 @@ registry-group-size-caps = Size caps
 registry-group-instructions = Instructions
 registry-group-memory = Memory
 registry-group-session = Session
-registry-group-analyze = Analyze
 registry-group-reading = Reading
 registry-group-folders = Folders
 registry-group-execution = Execution
@@ -84,109 +80,26 @@ registry-group-skills = Skills
 registry-apply-immediate = immediate
 registry-apply-next-turn = next turn
 registry-apply-restart = restart
-registry-apply-restart-client = restart client
 
 # ui.language
 registry-ui-language-label = Language
 registry-ui-language-desc = Interface language: auto (the system's), en, ru, or <code> of ~/.config/pled/locales/<code>.ftl
 
-# theme.name
-registry-theme-name-label = Theme Name
-registry-theme-name-desc = Active color theme name (use /theme to pick or create)
-
-# theme.overrides
-registry-theme-overrides-label = Theme Overrides
-registry-theme-overrides-desc = Per-role color overrides (customize with /theme)
-
-# ui.color
-registry-ui-color-label = Color Mode
-registry-ui-color-desc = Terminal color fidelity: auto, truecolor, or ansi
-
-# ui.ascii_only
-registry-ui-ascii-only-label = ASCII Only
-registry-ui-ascii-only-desc = Render plain ASCII box drawing and icons
-
-# font.family
-registry-font-family-label = Font Family
-registry-font-family-desc = Terminal font family request; takes effect after restarting the client
-
-# font.size
-registry-font-size-label = Font Size
-registry-font-size-desc = Terminal font size in points; takes effect after restarting the client
-
-# font.weight
-registry-font-weight-label = Font Weight
-registry-font-weight-desc = Terminal font weight: normal or bold
-
 # ui.show_thinking
 registry-ui-show-thinking-label = Show Thinking
-registry-ui-show-thinking-desc = GUI: a streaming thought opens by itself (off: it stays collapsed, click to expand). TUI: reasoning text folded to 6 lines (ctrl+o expands); off shows only the live Thinking line
-
-# ui.agent_view
-registry-ui-agent-view-label = Subagent View
-registry-ui-agent-view-desc = Where a selected subagent's chat opens: replace the main chat or split beside it
+registry-ui-show-thinking-desc = Expand reasoning as it streams. When off, click to expand it.
 
 # ui.transcript_cells
 registry-ui-transcript-cells-label = Transcript Cells
 registry-ui-transcript-cells-desc = Max transcript cells kept in RAM before evicting
 
-# ui.images
-registry-ui-images-label = Inline images
-registry-ui-images-desc = How images are drawn in the chat. auto probes the terminal at start: kitty graphics → sixel → half blocks.
-
-# ui.image_max_width
-registry-ui-image-max-width-label = Max width
-registry-ui-image-max-width-desc = Widest inline image, in terminal columns
-
-# ui.image_max_height
-registry-ui-image-max-height-label = Max height
-registry-ui-image-max-height-desc = Tallest inline image, in terminal rows
-
-# ui.images_live
-registry-ui-images-live-label = Images kept live
-registry-ui-images-live-desc = Newest images drawn with real graphics; older ones fall back to half blocks
-
-# ui.image_thumbnails
-registry-ui-image-thumbnails-label = Paste thumbnails
-registry-ui-image-thumbnails-desc = Show thumbnails of pasted images above the input
-
-# ui.image_show_path
-registry-ui-image-show-path-label = Show file path in message
-registry-ui-image-show-path-desc = Keep a pasted image's @path in the message text next to its chip
-
-# ui.image_halfblocks
-registry-ui-image-halfblocks-label = Half-block fallback
-registry-ui-image-halfblocks-desc = Draw half blocks where real graphics cannot be shown; off leaves the space blank
-
-# ui.animation
-registry-ui-animation-label = Animation Mode
-registry-ui-animation-desc = Animation clock preset: smooth, balanced, or eco
-
-# ui.shimmer
-registry-ui-shimmer-label = Shimmer Sweep
-registry-ui-shimmer-desc = Light band sweeping across live text: classic, kitt, or off
-
-# ui.ups
-registry-ui-ups-label = Updates Per Second
-registry-ui-ups-desc = Render update rate: auto, dynamic, or fixed 1..=240
-
 # ui.easter_eggs
 registry-ui-easter-eggs-label = Easter eggs
 registry-ui-easter-eggs-desc = Rare little surprises in the window; off keeps it plain
 
-# ui.notify
-registry-ui-notify-label = Notifications
-registry-ui-notify-desc =
-    Signal a finished turn, a permission or a question while the terminal is unfocused
-    auto picks OSC 777, OSC 9 or kitty's OSC 99 from the terminal; every mode but off also rings the bell. Inside tmux it needs allow-passthrough.
-
 # ui.notify_after_secs
 registry-ui-notify-after-secs-label = Notify After Seconds
 registry-ui-notify-after-secs-desc = A finished turn notifies only when it ran at least this long
-
-# ui.terminal_title
-registry-ui-terminal-title-label = Window Title
-registry-ui-terminal-title-desc = Set the terminal title to the session and its state (working, needs input, idle)
 
 ## Model
 
@@ -240,10 +153,6 @@ registry-permissions-explain-model-desc = Model for permission explanations (def
 
 ## Input
 
-# keys
-registry-keys-label = Keybindings
-registry-keys-desc = Action keybindings (customize with /keys)
-
 # keys.double_shift
 registry-keys-double-shift-label = Double-Shift Menu
 registry-keys-double-shift-desc = Double-tap Shift opens the menu hub
@@ -251,14 +160,6 @@ registry-keys-double-shift-desc = Double-tap Shift opens the menu hub
 # keys.double_shift_ms
 registry-keys-double-shift-ms-label = Double-Shift Interval
 registry-keys-double-shift-ms-desc = Max milliseconds between the two Shift taps
-
-# ui.vim
-registry-ui-vim-label = Vim Keybindings
-registry-ui-vim-desc = Vim modal editing in prompt
-
-# ui.mouse
-registry-ui-mouse-label = Mouse Support
-registry-ui-mouse-desc = Enable terminal mouse tracking and scrolling; applied to the live terminal
 
 # ui.auto_copy
 registry-ui-auto-copy-label = Auto Copy
@@ -381,10 +282,6 @@ registry-session-plan-reminders-desc = Remind the agent to continue when it stop
 # session.plan_reminders_max
 registry-session-plan-reminders-max-label = Plan Reminders Max
 registry-session-plan-reminders-max-desc = Most plan reminders per user message
-
-# ui.analyze_checkpoint_every
-registry-ui-analyze-checkpoint-every-label = Analyze Checkpoint Interval
-registry-ui-analyze-checkpoint-every-desc = Actions between context-quality checkpoints, used with --analyze-mode (0 = off)
 
 ## Files
 
@@ -703,10 +600,6 @@ registry-web-default-num-results-desc = Default number of search results to retu
 registry-web-request-timeout-secs-label = Web Request Timeout
 registry-web-request-timeout-secs-desc = Request timeout in seconds for web tools
 
-# mcp.servers
-registry-mcp-servers-label = MCP Servers
-registry-mcp-servers-desc = Configured MCP servers (manage with /mcp or /import)
-
 # mcp.sampling
 registry-mcp-sampling-label = MCP Sampling
 registry-mcp-sampling-desc = Enable MCP client sampling capabilities
@@ -783,7 +676,7 @@ registry-provider-codex-salvage-horizon-hours-desc = Spend a reset that expires 
 
 # zdr
 registry-zdr-label = ZDR Mode
-registry-zdr-desc = Zero-data-retention routing: always, session (Alt+Z toggle), or off
+registry-zdr-desc = Zero-data-retention routing: always, session, or off
 
 # privacy.zdr_only
 registry-privacy-zdr-only-label = ZDR Only
@@ -1079,7 +972,7 @@ registry-profiles-nano-default-effort-desc =
 registry-profiles-nano-counter-line-label = Nano: Context Counter Line
 registry-profiles-nano-counter-line-desc = Append the one-line context counter to tool results
 
-# Labels of the enum values of the profile rows, shared by the GUI and the TUI.
+# Labels of the enum values of the profile rows.
 # registry-value-<registry key, tier dropped>-<value>
 registry-value-profiles-default-effort-low = low
 registry-value-profiles-default-effort-medium = medium

@@ -2,7 +2,6 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use pled_harness_types::SessionId;
-use pled_harness_types::vcs::{CommitRow, GitStatus};
 
 use super::disk::{MAX_FILE_BYTES, MAX_TOTAL_BYTES};
 use super::*;
@@ -187,7 +186,6 @@ fn stale_rules_per_kind() {
         ListKind::McpServers,
         ListKind::Sessions,
         ListKind::Commands,
-        ListKind::GitLog,
     ] {
         assert!(
             !is_stale(kind, session_start + 1, now, session_start, ttl),
@@ -221,7 +219,6 @@ fn badge_rules() {
 #[test]
 fn startup_load_filters_mismatched_contexts() {
     let (_tmp, cache) = tmp_cache();
-    let cwd = PathBuf::from("/proj/a");
     cache.write(
         "mcp",
         1,
@@ -238,29 +235,15 @@ fn startup_load_filters_mismatched_contexts() {
             plugins: Vec::new(),
         },
     );
-    cache.write(
-        &ListKind::GitLog.stem(&cwd),
-        1,
-        &GitPayload {
-            status: GitStatus::Ready,
-            commits: vec![CommitRow {
-                hash: "abc".to_string(),
-                ..CommitRow::default()
-            }],
-            has_more: false,
-        },
-    );
 
     // Matching context → all hit.
     let ctx = LoadCtx {
-        cwd: cwd.clone(),
         mcp_sig: "sig-a".to_string(),
         marketplace_source: "owner/repo".to_string(),
     };
     let load = startup_load(&cache, &ctx);
     assert!(load.snapshot.mcp_servers.is_some());
     assert!(load.snapshot.marketplace.is_some());
-    assert_eq!(load.snapshot.git.unwrap().data.commits.len(), 1);
 
     // Re-written after the matching read consumed the files (mismatched reads
     // invalidate, so re-seed first).
@@ -281,27 +264,16 @@ fn startup_load_filters_mismatched_contexts() {
         },
     );
 
-    // Different sig/source/cwd → all miss, and the mismatched files are gone.
-    let other = PathBuf::from("/proj/b");
+    // Different sig/source → all miss, and the mismatched files are gone.
     let ctx = LoadCtx {
-        cwd: other.clone(),
         mcp_sig: "sig-b".to_string(),
         marketplace_source: "other/repo".to_string(),
     };
     let load = startup_load(&cache, &ctx);
     assert!(load.snapshot.mcp_servers.is_none());
     assert!(load.snapshot.marketplace.is_none());
-    assert!(load.snapshot.git.is_none());
     assert!(!cache.dir().join("mcp.v1.json").exists());
     assert!(!cache.dir().join("marketplace.v1.json").exists());
-    // The old project's git file is untouched — it is a different key, not an
-    // eviction (per-project keys are the invalidation mechanism).
-    assert!(
-        cache
-            .dir()
-            .join(format!("{}.v1.json", ListKind::GitLog.stem(&cwd)))
-            .exists()
-    );
 }
 
 #[test]

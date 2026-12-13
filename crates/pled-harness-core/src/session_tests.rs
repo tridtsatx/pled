@@ -4532,7 +4532,7 @@ async fn test_background_fetch_fills_effort_cache() {
     assert_eq!(clamped, Effort::Low);
 }
 
-/// A prompt image the client names by path (a TUI paste temp file) is stored
+/// A prompt image the client names by path (a temporary file) is stored
 /// at admission: the message the model is sent carries a `Stored` ref, so it
 /// no longer depends on the file. The mock model has no vision — that never
 /// refuses the message; the provider renders the placeholder.
@@ -4579,9 +4579,7 @@ async fn a_path_image_is_stored_at_admission() {
     assert!(pled_harness_image::store::load(&stored.hash).is_ok());
 
     // The transcript shows it (spec §6): an `Images` row right after the
-    // user's row, naming the path the TUI wrote into the text. A daemon built
-    // before admission stored prompt paths wrote no such row — the TUI then
-    // had nothing to draw and showed only the `@path`.
+    // user's row, naming the path the client wrote into the text.
     let session = core.session(&session_id).unwrap();
     let main = session.main_agent().unwrap();
     let transcript = main

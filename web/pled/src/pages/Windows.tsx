@@ -8,7 +8,7 @@ export default function Windows() {
       lead={
         <>
           Windows is in beta. The native build runs the whole agent on Windows: the daemon, the desktop
-          app, the terminal UI and the shell tool. WSL2 stays an option when a project needs the Linux
+          app, the headless CLI and the shell tool. WSL2 stays an option when a project needs the Linux
           toolchain. The native install first, then two setups with WSL2.
         </>
       }
@@ -20,8 +20,8 @@ export default function Windows() {
         <CopyCommand command={INSTALL_WINDOWS} />
         <p>
           It installs <Code>%LOCALAPPDATA%\Programs\Pled\pled.exe</Code>, adds it to your user PATH and
-          to the Start menu, and registers it in Installed apps. The desktop app (<Code>pled</Code>) and
-          the terminal UI (<Code>pled tui</Code>) start the daemon in the background on first use;{" "}
+          to the Start menu, and registers it in Installed apps. The desktop app (<Code>pled</Code>)
+          starts the daemon in the background on first use;{" "}
           <Code>pled service install</Code> starts it at logon instead.
         </p>
         <p>
@@ -57,7 +57,8 @@ systemd=true`}</Block>
 pled service status`}</Block>
         <p>
           Without systemd, run <Code>pled serve --detach</Code> from your shell profile instead, or start
-          the daemon by opening Pled once.
+          the daemon by running <Code>pled run</Code> with a prompt. The desktop app needs a graphical
+          display such as WSLg.
         </p>
       </DocSection>
 

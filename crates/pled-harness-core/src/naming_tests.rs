@@ -183,7 +183,15 @@ async fn session_zdr_checks_both_the_explicit_title_and_the_active_fallback() {
     let requests = mock.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].model, "mock-model");
-    assert_eq!(session.accounting.report().requests_seen(), 1);
+    assert_eq!(
+        session
+            .store
+            .usage_with_requests(&session.id)
+            .await
+            .unwrap()
+            .1,
+        1
+    );
 }
 
 #[tokio::test]

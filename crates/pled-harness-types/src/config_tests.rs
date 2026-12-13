@@ -1,7 +1,5 @@
 //! Configuration defaults, overrides and serde compatibility.
 
-use std::time::Duration;
-
 use super::*;
 use crate::state::Mode;
 
@@ -13,25 +11,17 @@ fn empty_toml_gives_defaults() {
     assert_eq!(cfg.provider.catalog_ttl_secs, 86400);
     assert!(cfg.provider.proxy.is_none());
     assert_eq!(cfg.permissions.default_mode, Mode::Build);
-    assert_eq!(cfg.ui.ups, Ups::Fixed(10));
-    assert_eq!(cfg.ui.animation, AnimationMode::Smooth);
-    assert_eq!(cfg.ui.images, "auto");
-    assert!(cfg.ui.images_enabled());
-    assert!(!cfg.ui.vim);
     assert!(cfg.skills.enabled);
     assert!(cfg.skills.dirs.is_empty());
     assert_eq!(cfg.skills.max_body_bytes, 16384);
     assert!(cfg.session.plan_reminders);
     assert_eq!(cfg.session.plan_reminders_max, 3);
-    assert_eq!(cfg.ui.animation, AnimationMode::Smooth);
     // Named serde defaults, checked through a *parse*: a bare
     // `#[serde(default)]` on these would resolve to the field type's zero
     // and never reach the container's default, which is how a configured
     // ceiling silently stopped being split.
-    assert_eq!(cfg.ui.shimmer, ShimmerMode::Classic);
     assert_eq!(cfg.ui.tool_memory_percent, TOOL_MEMORY_DEFAULT_PERCENT);
     assert!(cfg.ui.tool_memory_split_sessions);
-    assert_eq!(cfg.ui.analyze_checkpoint_every, ANALYZE_CHECKPOINT_DEFAULT);
     assert!(cfg.ui.fusion.is_none());
     assert_eq!(cfg.web.default_num_results, 8);
     assert_eq!(cfg.web.request_timeout_secs, 15);
@@ -137,27 +127,6 @@ fn proxy_config_serde() {
 }
 
 #[test]
-fn ui_images_off() {
-    let cfg: Config = serde_json::from_str(r#"{"ui": {"images": "off"}}"#).unwrap();
-    assert_eq!(cfg.ui.images, "off");
-    assert!(!cfg.ui.images_enabled());
-}
-
-/// The image settings default to spec §6 when absent, and a partial table
-/// keeps the defaults of the keys it leaves out.
-#[test]
-fn ui_image_settings_defaults() {
-    let cfg: Config = serde_json::from_str(r#"{"ui": {"image_show_path": true}}"#).unwrap();
-    assert_eq!(cfg.ui.images, "auto");
-    assert_eq!(cfg.ui.image_max_width, 100);
-    assert_eq!(cfg.ui.image_max_height, 20);
-    assert_eq!(cfg.ui.images_live, 8);
-    assert!(cfg.ui.image_thumbnails);
-    assert!(cfg.ui.image_show_path);
-    assert!(cfg.ui.image_halfblocks);
-}
-
-#[test]
 fn default_route_uses_known_providers() {
     let cfg: Config = serde_json::from_value(serde_json::json!({
         "provider": { "default": "bubna/gemini-3.8-flash" },
@@ -167,77 +136,6 @@ fn default_route_uses_known_providers() {
     let route = cfg.default_route().unwrap();
     assert_eq!(route.provider, "bubna");
     assert_eq!(route.model, "gemini-3.8-flash");
-}
-
-#[test]
-fn ups_serde_and_clamping() {
-    let fixed: Ups = serde_json::from_str("10").unwrap();
-    assert_eq!(fixed, Ups::Fixed(10));
-    assert_eq!(fixed.frame_interval(None), Some(Duration::from_millis(100)));
-
-    let dyn_val: Ups = serde_json::from_str("\"dynamic\"").unwrap();
-    assert_eq!(dyn_val, Ups::Dynamic);
-    assert_eq!(dyn_val.frame_interval(Some(60)), None);
-
-    let auto_val: Ups = serde_json::from_str("\"auto\"").unwrap();
-    assert_eq!(auto_val, Ups::Auto);
-    assert_eq!(
-        auto_val.frame_interval(None),
-        Some(Duration::from_millis(100))
-    );
-    assert_eq!(
-        auto_val.frame_interval(Some(60)),
-        Some(Duration::from_millis(16))
-    );
-
-    // Clamping tests
-    assert_eq!(
-        Ups::Fixed(0).frame_interval(None),
-        Some(Duration::from_millis(1000))
-    );
-    assert_eq!(
-        Ups::Fixed(300).frame_interval(None),
-        Some(Duration::from_millis(4))
-    );
-    assert_eq!(
-        Ups::Auto.frame_interval(Some(0)),
-        Some(Duration::from_millis(1000))
-    );
-    assert_eq!(
-        Ups::Auto.frame_interval(Some(300)),
-        Some(Duration::from_millis(4))
-    );
-
-    // Symmetric serialization
-    assert_eq!(serde_json::to_string(&Ups::Fixed(10)).unwrap(), "10");
-    assert_eq!(serde_json::to_string(&Ups::Dynamic).unwrap(), "\"dynamic\"");
-    assert_eq!(serde_json::to_string(&Ups::Auto).unwrap(), "\"auto\"");
-}
-
-#[test]
-fn animation_mode_serde_and_ticks() {
-    // `smooth` is the default both for a missing key and a missing table.
-    let cfg: Config = serde_json::from_str("{}").unwrap();
-    assert_eq!(cfg.ui.animation, AnimationMode::Smooth);
-    assert_eq!(AnimationMode::default(), AnimationMode::Smooth);
-
-    for (raw, want, tick, fast) in [
-        ("smooth", AnimationMode::Smooth, 66, 16),
-        ("balanced", AnimationMode::Balanced, 100, 33),
-        ("eco", AnimationMode::Eco, 240, 70),
-    ] {
-        let cfg: Config =
-            serde_json::from_str(&format!("{{\"ui\": {{\"animation\": \"{raw}\"}}}}")).unwrap();
-        assert_eq!(cfg.ui.animation, want);
-        assert_eq!(want.as_str(), raw);
-        assert_eq!(AnimationMode::parse(raw), Some(want));
-        assert_eq!(want.tick_ms(), tick);
-        assert_eq!(want.fast_tick_ms(), fast);
-        assert_eq!(serde_json::to_string(&want).unwrap(), format!("\"{raw}\""));
-    }
-
-    assert_eq!(AnimationMode::parse("wobbly"), None);
-    assert!(serde_json::from_str::<AnimationMode>("\"wobbly\"").is_err());
 }
 
 #[test]

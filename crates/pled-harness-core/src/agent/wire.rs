@@ -13,7 +13,6 @@ use pled_harness_types::{Message, MessageKind};
 use std::sync::Arc;
 
 use super::History;
-use crate::analyze::attribution::HistoryChars;
 
 /// Characters of a withdrawn message quoted in its marker.
 const WITHDRAWN_QUOTE_CHARS: usize = 80;
@@ -28,20 +27,12 @@ impl History {
         self.for_model()
     }
 
-    /// CLI usage needs the same split without building a second full request or
-    /// advancing the sent watermark.
-    pub(crate) fn attribution_counts(&mut self) -> HistoryChars {
-        self.attribution
-            .count(&self.messages, self.summary.as_deref())
-    }
-
     /// The history was rewritten (compaction): the cached prefix is gone and the
     /// withdrawals it carried were folded into the summary.
     pub(crate) fn forget_wire(&mut self) {
         self.wire_len = 0;
         self.withdrawn.clear();
         self.rewritten = true;
-        self.attribution = Default::default();
     }
 
     /// Take messages out of the model's view. `cancelled`: the user withdrew them.
@@ -66,7 +57,6 @@ impl History {
             } else if index >= self.wire_len {
                 self.message_seqs.remove(index);
                 self.messages.remove(index);
-                self.attribution = Default::default();
             } else {
                 if is_cancelled && self.withdrawn.insert(seq) {
                     quotes.push(quote_of(&self.messages[index]));

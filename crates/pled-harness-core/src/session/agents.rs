@@ -323,7 +323,7 @@ impl Session {
         Ok(())
     }
 
-    /// Stop an agent on the user's behalf (the TUI, `InterruptAll`, a clear):
+    /// Stop an agent on the user's behalf (the GUI, `InterruptAll`, a clear):
     /// the orchestrator may not resume it without asking the user.
     pub async fn stop_agent(&self, id: &AgentId) -> Result<(), CoreError> {
         self.stop_agent_by(id, crate::rpc::StopOrigin::User).await
@@ -359,7 +359,7 @@ impl Session {
         }
         self.mark_admissions_terminal(admissions, "interrupted")
             .await;
-        agent.discard_injections();
+        agent.injections.clear();
         agent.set_status(pled_harness_types::AgentStatus::Stopped, None);
         if let Some(cancel) = agent
             .cancel

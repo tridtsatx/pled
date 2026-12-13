@@ -7,7 +7,6 @@ use std::sync::Arc;
 use pled_harness_types::{Event, ModelRoute, PriceKind, Pricing, Usage, UsageTotals};
 
 use crate::agent::Agent;
-use crate::analyze::RequestAttribution;
 use crate::measurements::Observation;
 use crate::session::Session;
 
@@ -22,7 +21,7 @@ pub(crate) enum SideRequest {
     /// Unattributed part of a silent loop transport's summary.
     SummaryTotal,
     /// A generated session title, including an attempt whose answer was discarded.
-    Title(RequestAttribution),
+    Title,
     Explain,
     /// A remote memory write, recall query or backfill batch.
     Embedding,
@@ -102,45 +101,17 @@ impl Session {
         kind: SideRequest,
         observation: Observation,
     ) {
-        let (prefix, ping, attribution, work) = match kind {
-            SideRequest::WarmPing => (
-                pled_harness_types::WARM_PING_TURN_PREFIX,
-                1,
-                Some(RequestAttribution::default()),
-                "ping",
-            ),
-            SideRequest::Summary => (
-                pled_harness_types::IDLE_COMPACTION_TURN_PREFIX,
-                0,
-                Some(RequestAttribution::default()),
-                "summary",
-            ),
-            SideRequest::SummaryTotal => (
-                pled_harness_types::IDLE_COMPACTION_TURN_PREFIX,
-                0,
-                None,
-                "summary",
-            ),
-            SideRequest::Title(attribution) => (
-                pled_harness_types::TITLE_TURN_PREFIX,
-                0,
-                Some(attribution),
-                "title",
-            ),
-            SideRequest::Explain => (
-                pled_harness_types::IDLE_REQUEST_TURN_PREFIX,
-                0,
-                Some(RequestAttribution::default()),
-                "explain",
-            ),
-            SideRequest::Embedding => (
-                pled_harness_types::IDLE_REQUEST_TURN_PREFIX,
-                0,
-                Some(RequestAttribution::default()),
-                "embedding",
-            ),
+        let (prefix, work) = match kind {
+            SideRequest::WarmPing => (pled_harness_types::WARM_PING_TURN_PREFIX, "ping"),
+            SideRequest::Summary | SideRequest::SummaryTotal => {
+                (pled_harness_types::IDLE_COMPACTION_TURN_PREFIX, "summary")
+            }
+            SideRequest::Title => (pled_harness_types::TITLE_TURN_PREFIX, "title"),
+            SideRequest::Explain => (pled_harness_types::IDLE_REQUEST_TURN_PREFIX, "explain"),
+            SideRequest::Embedding => (pled_harness_types::IDLE_REQUEST_TURN_PREFIX, "embedding"),
         };
-        let call = self.measure_call(route, usage, work, attribution.is_some(), observation);
+        let request = kind != SideRequest::SummaryTotal;
+        let call = self.measure_call(route, usage, work, request, observation);
         let mut entry = pled_harness_store::queries::UsageEntry {
             route: Some(route.clone()),
             ..Default::default()
@@ -160,15 +131,11 @@ impl Session {
             Ok(true) => {}
             Err(error) => log::warn!("failed to persist a {kind:?} request's usage: {error}"),
         }
-        if let Some(attribution) = attribution {
-            self.accounting
-                .record_request(attribution.with_usage(&usage), None);
-        } else {
-            self.accounting.record_aggregate(&usage);
-        }
         let mut u = self.usage.write().unwrap_or_else(|p| p.into_inner());
-        u.add_request(&usage, cost_usd, attribution.is_some());
-        u.warm_pings = u.warm_pings.saturating_add(ping);
+        u.add_request(&usage, cost_usd, request);
+        if kind == SideRequest::WarmPing {
+            u.warm_pings = u.warm_pings.saturating_add(1);
+        }
         self.events.emit(Event::UsageUpdated(u.clone()));
     }
 
@@ -202,11 +169,8 @@ impl Session {
         agent: &Agent,
         route: &ModelRoute,
         usage: Usage,
-        attribution: RequestAttribution,
         duration: std::time::Duration,
     ) {
-        self.accounting
-            .record_request(attribution.with_usage(&usage), None);
         let call = self.measure_call(
             route,
             usage,

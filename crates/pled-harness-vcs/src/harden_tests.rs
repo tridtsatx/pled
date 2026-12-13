@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{commit_diff, file_diff, is_dirty, show_stat, worktree_statuses};
+use crate::{FileStatus, file_diff, is_dirty};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -32,9 +32,9 @@ fn tripwire(dir: &Path) -> (PathBuf, PathBuf) {
     (script, marker)
 }
 
-/// Two commits touching `a.txt`, then every config key that can run a program
+/// A modified `a.txt`, then every config key that can run a program
 /// pointed at the tripwire. Scripts live outside the worktree (`tmp/scripts`).
-fn hostile_repo() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
+fn hostile_repo() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let scripts = tmp.path().join("scripts");
     let repo = tmp.path().join("repo");
@@ -50,8 +50,6 @@ fn hostile_repo() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-qm", "one"]);
     std::fs::write(repo.join("a.txt"), "two\n").unwrap();
-    git(&repo, &["commit", "-qam", "two"]);
-    std::fs::write(repo.join("a.txt"), "three\n").unwrap();
     std::fs::create_dir_all(scripts.join("hooks")).unwrap();
     let hooks = scripts.join("hooks").display().to_string();
     for (key, value) in [
@@ -62,23 +60,12 @@ fn hostile_repo() -> (tempfile::TempDir, PathBuf, PathBuf, String) {
     ] {
         git(&repo, &["config", key, value]);
     }
-    let head = String::from_utf8(
-        Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(&repo)
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap()
-    .trim()
-    .to_string();
-    (tmp, repo, marker, head)
+    (tmp, repo, marker)
 }
 
 #[test]
 fn the_fixture_would_trip_an_unhardened_git() {
-    let (_tmp, repo, marker, _) = hostile_repo();
+    let (_tmp, repo, marker) = hostile_repo();
     git(&repo, &["diff", "HEAD"]);
     assert!(
         marker.exists(),
@@ -88,16 +75,11 @@ fn the_fixture_would_trip_an_unhardened_git() {
 
 #[tokio::test]
 async fn reading_a_repository_never_runs_its_configured_programs() {
-    let (_tmp, repo, marker, head) = hostile_repo();
+    let (_tmp, repo, marker) = hostile_repo();
     assert!(is_dirty(&repo).await.unwrap());
-    let touched = vec!["a.txt".to_string()];
-    let statuses = worktree_statuses(&repo, &touched).await.unwrap();
-    assert!(statuses.contains_key("a.txt"), "{statuses:?}");
     let diff = file_diff(&repo, "a.txt").await;
-    assert!(diff.patch.is_some_and(|p| p.contains("+three")));
-    let (patch, _) = commit_diff(&repo, &head).await.unwrap();
-    assert!(patch.contains("+two"), "{patch}");
-    assert!(show_stat(&repo, &head).await.unwrap().contains("a.txt"));
+    assert_eq!(diff.status, Some(FileStatus::Modified));
+    assert!(diff.patch.is_some_and(|p| p.contains("+two")));
     assert!(
         !marker.exists(),
         "a program named by the repository's config ran"

@@ -93,18 +93,12 @@ pub struct Session {
     /// Catalog efforts per model route (cap 32; see `session_efforts`).
     pub(crate) efforts_cache: crate::session_efforts::EffortsCache,
     /// Per-route user flags (`zdr_capable`, `favorite`) loaded from `prefs.toml`
-    /// at session open; `SetModelFlag` updates this copy, the TUI persists it.
+    /// at session open; `SetModelFlag` updates this copy, the client persists it.
     pub model_flags: RwLock<HashMap<String, ModelFlags>>,
     /// Clone of `Core::global_events` (shared seq + channel): how a session
     /// publishes `Event::SessionStatus` to clients attached to other sessions.
     pub global_events: EventSink,
     pub(crate) idle_watch: crate::core::IdleWatch,
-    /// Where this session's tokens went. Fed on the paths that already know the
-    /// numbers — one record per provider request, one per tool call — so the
-    /// accounting costs a read of what was computed rather than a second
-    /// estimate. Shared, because the report is built for a client that may not
-    /// be the one whose turn produced the records.
-    pub accounting: Arc<crate::analyze::SessionAccounting>,
     /// Refresh state of the branch mark (`meta.git_branch`/`git_dirty`).
     pub(crate) git_mark: crate::git_mark::GitMark,
     /// The resolved sandbox policy, re-resolved at every turn start (`crate::sandbox`).
@@ -392,9 +386,6 @@ impl Session {
             .await?
         {
             return Ok(());
-        }
-        if !remainder.is_empty() {
-            self.accounting.record_aggregate(&remainder);
         }
         {
             let mut u = self.usage.write().unwrap_or_else(|p| p.into_inner());

@@ -1,7 +1,7 @@
 //! First run without a model, and the config report shown on attach.
 //!
 //! Onboarding: the daemon refuses to open a new session while nothing names a
-//! model (`Reply::NoModel`, `ClientError::NoModel`). Instead of exiting, the TUI
+//! model (`Reply::NoModel`, `ClientError::NoModel`). Instead of exiting, the GUI
 //! stays up without a session and opens the model picker in sign-in mode; the
 //! model picked there (after a sign-in, when needed) retries the refused attach
 //! with that model, and becomes the default for the next start.

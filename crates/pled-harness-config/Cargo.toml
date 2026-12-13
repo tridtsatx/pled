@@ -13,7 +13,6 @@ description = "XDG paths, TOML config loading, env overrides, file logger"
 [dependencies]
 pled-harness-i18n = { workspace = true }
 pled-harness-types = { workspace = true }
-pled-harness-render = { workspace = true }
 serde = { workspace = true }
 toml = { workspace = true }
 toml_edit = { workspace = true }

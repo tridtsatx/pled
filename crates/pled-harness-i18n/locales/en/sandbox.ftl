@@ -30,11 +30,6 @@ sandbox-probe-namespaces = unprivileged user namespaces are disabled or restrict
 sandbox-probe-bwrap-failed = bubblewrap cannot create the sandbox on this host
 sandbox-probe-nested-seatbelt = pled already runs inside a Seatbelt sandbox, and macOS does not allow a nested one
 sandbox-probe-seatbelt-failed = Seatbelt cannot create the sandbox on this host
-sandbox-consent-notice = sandbox: review project access — /sandbox approve | /sandbox deny
-sandbox-warning-notice = { $count ->
-    [one] sandbox: { $count } warning — /sandbox status
-   *[other] sandbox: { $count } warnings — /sandbox status
-    }
 sandbox-warning = warning: { $warning }
 sandbox-tmp-failed = cannot create the private tmp dir { $path }: { $error }
 sandbox-policy-retained = sandbox: could not re-resolve the policy; the previous one stays in force

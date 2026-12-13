@@ -3,9 +3,9 @@
 use std::io::IsTerminal;
 
 use anyhow::Context;
-#[cfg(test)]
+#[cfg(all(test, feature = "gui"))]
 use interactive::has_display_env;
-use interactive::{InteractiveArgs, launch_default, launch_tui, prepare_interactive};
+#[cfg(feature = "acp")]
 use pled_harness_client::ClientOptions;
 use pled_harness_config::Paths;
 use pled_harness_i18n::t;
@@ -19,6 +19,7 @@ mod calibrate_cmd;
 mod console;
 #[path = "import_cmd.rs"]
 mod import_cmd;
+#[cfg(feature = "gui")]
 mod interactive;
 #[path = "login_cmd.rs"]
 mod login_cmd;
@@ -29,6 +30,7 @@ mod mcp_call;
 mod mcp_cmd;
 #[path = "memory_cmd.rs"]
 mod memory_cmd;
+#[cfg(feature = "gui")]
 mod open_url;
 #[path = "plugins_cmd.rs"]
 mod plugins_cmd;
@@ -38,6 +40,7 @@ mod remote_cmd;
 mod remote_host_cmd;
 #[path = "remote_host_logic.rs"]
 mod remote_host_logic;
+#[cfg(feature = "gui")]
 mod remote_ui;
 #[path = "run.rs"]
 mod run;
@@ -152,16 +155,12 @@ pub fn main(mut cli: Cli) -> anyhow::Result<()> {
     if let Some(Command::WindowsIntegration { ref action }) = cli.command {
         return win_integration::run(action);
     }
-    let timing = pled_harness_tui::timing::enabled();
-    let t_start = std::time::Instant::now();
-
     if let Some(ref dir) = cli.dir {
-        let dir_display = dir.display();
+        let dir_display = dir.display().to_string();
         std::env::set_current_dir(dir)
-            .with_context(|| format!("failed to change directory to {dir_display}"))?;
+            .with_context(|| t!("cli-interactive-chdir-failed", dir = dir_display))?;
     }
 
-    let t = std::time::Instant::now();
     let paths = Paths::discover();
     // A session command has its endpoint already. Its sandbox need not even
     // show the daemon's profile, much less allow mkdir/chmod there.
@@ -173,9 +172,6 @@ pub fn main(mut cli: Cli) -> anyhow::Result<()> {
         return mcp_cmd::run(action.take(), &paths);
     }
     paths.ensure_dirs().context(t!("cli-dirs-create-failed"))?;
-    pled_harness_tui::timing::mark(timing, "paths_discover+dirs", t);
-
-    let t = std::time::Instant::now();
     let config = pled_harness_config::load(&paths).with_context(|| {
         // A bad value or sibling file need not prevent reading ui.language.
         let table = std::fs::read_to_string(&paths.config_file)
@@ -188,7 +184,6 @@ pub fn main(mut cli: Cli) -> anyhow::Result<()> {
         pled_harness_app::language::apply(&paths, language);
         t!("cli-config-load-failed")
     })?;
-    pled_harness_tui::timing::mark(timing, "config_load", t);
 
     // Every message a person reads from here on comes out in `ui.language`.
     pled_harness_app::language::apply(&paths, &config.ui.language);
@@ -203,17 +198,11 @@ pub fn main(mut cli: Cli) -> anyhow::Result<()> {
         pled_harness_config::logging::level_from_env(std::env::var("PLED_LOG").ok().as_deref())
             .unwrap_or_else(pled_harness_config::logging::default_level);
 
-    if let Some(name) = cli.remote {
-        anyhow::ensure!(cli.command.is_none(), "{}", t!("cli-remote-no-subcommand"));
-        let args = remote_ui::RemoteArgs {
-            name,
-            session: cli.session,
-            prompt: cli.prompt,
-            force_tui: false,
-            pair_code: None,
-        };
-        return remote_ui::run(args, paths, config, log_level, timing, t_start);
-    }
+    anyhow::ensure!(
+        cli.remote.is_none() || cli.command.is_none(),
+        "{}",
+        t!("cli-remote-no-subcommand")
+    );
 
     match cli.command {
         Some(Command::Serve {
@@ -315,10 +304,6 @@ pub fn main(mut cli: Cli) -> anyhow::Result<()> {
             );
             sessions::run(action, Some(socket), paths)
         }
-        Some(Command::OpenUrl { url }) => {
-            let args = open_url::remote_args(&url, &paths)?;
-            remote_ui::run(args, paths, config, log_level, timing, t_start)
-        }
         Some(Command::Remote { action }) => remote_host_cmd::run(action, Some(socket), paths),
         Some(Command::Service { action }) => service_cmd::run(action, socket, paths),
         Some(Command::I18n { action }) => i18n_cmd::run(action, &config.ui.language, &paths),
@@ -385,70 +370,16 @@ pub fn main(mut cli: Cli) -> anyhow::Result<()> {
         Some(Command::ShellWorker { command }) => crate::shell_worker::run(&command),
         #[cfg(windows)]
         Some(Command::WindowsIntegration { action }) => win_integration::run(&action),
-        Some(Command::Tui {
-            prompt,
-            session,
-            continue_latest,
-            model,
-            effort,
-            mode,
-            dir,
-            socket: tui_socket,
-            analyze_mode,
-            remote,
-        }) => {
-            if let Some(name) = remote {
-                let args = remote_ui::RemoteArgs {
-                    name,
-                    session: session.or(cli.session),
-                    prompt: prompt.or(cli.prompt),
-                    force_tui: true,
-                    pair_code: None,
-                };
-                return remote_ui::run(args, paths, config, log_level, timing, t_start);
+        Some(Command::OpenUrl { .. }) | None => {
+            #[cfg(feature = "gui")]
+            if interactive::has_graphical_display() {
+                return interactive::launch(cli, paths, config, socket, log_level);
             }
-            let launch = prepare_interactive(
-                InteractiveArgs {
-                    prompt: prompt.or(cli.prompt),
-                    session: session.or(cli.session),
-                    continue_latest: continue_latest || cli.continue_latest,
-                    model: model.or(cli.model),
-                    effort: effort.or(cli.effort),
-                    mode: mode.or(cli.mode),
-                    dir,
-                    socket: tui_socket,
-                    analyze_mode: analyze_mode || cli.analyze_mode,
-                },
-                paths,
-                config,
-                socket,
-                log_level,
-                timing,
-                t_start,
-            )?;
-            launch_tui(launch)
-        }
-        None => {
-            let launch = prepare_interactive(
-                InteractiveArgs {
-                    prompt: cli.prompt,
-                    session: cli.session,
-                    continue_latest: cli.continue_latest,
-                    model: cli.model,
-                    effort: cli.effort,
-                    mode: cli.mode,
-                    dir: None,
-                    socket: None,
-                    analyze_mode: cli.analyze_mode,
-                },
-                paths,
-                config,
-                socket,
-                log_level,
-                timing,
-                t_start,
-            )?;
-            launch_default(launch)
+            // Invalid links remain usage errors even without a desktop.
+            if let Some(Command::OpenUrl { url }) = cli.command {
+                pled_harness_remote_client::open_url::pairing_code(&url)?;
+            }
+            anyhow::bail!("{}", t!("cli-interactive-desktop-required"))
         }
     }
 }

@@ -62,7 +62,6 @@ pub fn build(
                 .map(|frontend| {
                     match frontend {
                         ClientFrontend::Gui => "gui",
-                        ClientFrontend::Tui => "tui",
                         ClientFrontend::Acp => "acp",
                         ClientFrontend::Run => "run",
                         ClientFrontend::Remote => "remote",

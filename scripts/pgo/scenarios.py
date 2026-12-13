@@ -6,9 +6,9 @@ a pair: changing a prompt list or the number of replies a prompt needs means re-
 (or editing synth.py) for that scenario.
 
 `RUN` scenarios go through `pled run --json`: the first prompt starts the session, each
-later one continues it (`-c`). The TUI and GUI scenarios use the sessions and the prompts below.
+later one resumes it by session id (`-s`). The GUI also reopens the long `scn-docs` session.
 
-Every prompt ends with RULES. The mock server ignores request bodies, so this costs replay
+The built-in RUN prompts end with RULES. The mock server ignores request bodies, so this costs replay
 nothing; it matters when recording a real model, which would otherwise wander (the sandbox in
 sandbox.py and the step cap in mock_server.py are the enforcement, this keeps the fixtures short).
 """
@@ -55,25 +55,16 @@ RUN = {
     ],
 }
 
-# The TUI starts a session with the first prompt and gets the second typed in.
-TUI = ("scn-tui", [
-    "Read crates/sample-vcs/src/parse.rs and write notes on the parser.",
-    "Where is the parser used? Answer with a short usage guide.",
-])
-
 # The GUI is started with this prompt.
 GUI = ("scn-gui", "Read the manifest of sample-skills and describe the crate.")
 
-# The pickers: each is started with this prompt (one reply), then driven by train.py with keys and
-# typing only. No pick is confirmed (that would switch model or session), so nothing else is requested.
-PICKERS_TUI = ("scn-ptui", "Reply with one short line saying the pickers are ready.")
+# One reply before the GUI picker sequence; no model or session switch is confirmed.
 PICKERS_GUI = ("scn-pgui", "Reply with one short line saying the pickers are ready.")
 
 RUN = {name: [prompt + RULES for prompt in prompts] for name, prompts in RUN.items()}
-TUI = (TUI[0], [prompt + RULES for prompt in TUI[1]])
 GUI = (GUI[0], GUI[1] + RULES)
 
-ALL = [*RUN, TUI[0], GUI[0], PICKERS_TUI[0], PICKERS_GUI[0]]
+ALL = [*RUN, GUI[0], PICKERS_GUI[0]]
 
 
 def add(name, prompts):

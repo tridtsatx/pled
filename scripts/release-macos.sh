@@ -26,8 +26,10 @@
 # `git archive HEAD` unpacked into a fresh directory that replaces the old one, only when its commit
 # changed). Only committed work is built: uncommitted changes are not
 # sent. Everything the script leaves on the Mac is under ~/pled-harness-build. Other env:
-# PLED_MAC_HOST (ssh host, default mac), PLED_SIGN_IDENTITY (hash or name; default: the first
-# "Developer ID Application" identity of the Mac's keychain), PGPUI_DIR (default ../pgpui), RUSH_P_DIR (default ../rush-p),
+# PLED_MAC_HOST (ssh host, default mac), PLED_MAC_ROOT (the build root under the Mac's home,
+# default pled-harness-build), PLED_MAC_SSH_CONFIG (an ssh config file for reaching it),
+# PLED_MAC_TOOLCHAIN (a rustup toolchain on the Mac, e.g. 1.100.1), PLED_SIGN_IDENTITY (hash or name; default: the first
+# "Developer ID Application" identity of the Mac's keychain; "-" signs ad hoc, no notarization), PGPUI_DIR (default ../pgpui), RUSH_P_DIR (default ../rush-p),
 # PLED_KEYCHAIN_PASSWORD_FILE (a file on the Mac with the signing keychain's password, and
 # PLED_KEYCHAIN its path, default: the default keychain): an ssh session cannot unlock a
 # keychain by itself, and codesign fails with errSecInternalComponent while it is locked.
@@ -41,13 +43,19 @@ step=build
 sync=1
 plain_dmg=0
 profile="${NOTARY_PROFILE:-}"
-readonly remote_root='$HOME/pled-harness-build'
+# The build root on the Mac, relative to its home (PLED_MAC_ROOT, default pled-harness-build).
+readonly remote_rel="${PLED_MAC_ROOT:-pled-harness-build}"
+readonly remote_root="\$HOME/$remote_rel"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pgpui_dir="$(realpath -m "${PGPUI_DIR:-$repo_root/../pgpui}")"
 rush_p_dir="$(realpath -m "${RUSH_P_DIR:-$repo_root/../rush-p}")"
 
 die() { echo "release-macos: $*" >&2; exit 1; }
+# PLED_MAC_SSH_CONFIG: an ssh config file for reaching the Mac (a jump host, a port), passed to
+# ssh and scp with -F, so ~/.ssh/config needs no entry for it.
+mac_ssh() { ssh ${PLED_MAC_SSH_CONFIG:+-F "$PLED_MAC_SSH_CONFIG"} "$@"; }
+mac_scp() { scp ${PLED_MAC_SSH_CONFIG:+-F "$PLED_MAC_SSH_CONFIG"} "$@"; }
 log() { printf '\n==> %s\n' "$*"; }
 
 while [ $# -gt 0 ]; do
@@ -86,7 +94,7 @@ done
 if [ ${#missing[@]} -gt 0 ]; then
     die "missing tools: ${missing[*]} (rsvg-convert: librsvg, magick: ImageMagick 7)"
 fi
-ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" true 2>/dev/null || die "cannot ssh to '$host' without a password"
+mac_ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" true 2>/dev/null || die "cannot ssh to '$host' without a password"
 
 cd "$repo_root"
 head="$(git rev-parse HEAD)"
@@ -131,7 +139,7 @@ make_dmg_background() { # dir
 
 sync_codeapp() {
     local remote_head range bundle="$work/sync.bundle"
-    remote_head="$(ssh "$host" "git -C $remote_root/codeapp rev-parse HEAD 2>/dev/null" || true)"
+    remote_head="$(mac_ssh "$host" "git -C $remote_root/codeapp rev-parse HEAD 2>/dev/null" || true)"
     if [ "$remote_head" = "$head" ]; then
         echo "  codeapp: the Mac is at ${head:0:7}"
     else
@@ -141,11 +149,13 @@ sync_codeapp() {
             range="$remote_head..HEAD"
         fi
         git bundle create -q "$bundle" "$range"
-        scp -q "$bundle" "$host:pled-harness-build/sync.bundle"
-        ssh "$host" "cd $remote_root/codeapp && git fetch -q $remote_root/sync.bundle HEAD && git reset -q --hard FETCH_HEAD && rm -f $remote_root/sync.bundle"
+        # A fresh build root gets an empty repository to fetch into.
+        mac_ssh "$host" "mkdir -p $remote_root/codeapp && { git -C $remote_root/codeapp rev-parse --git-dir >/dev/null 2>&1 || git -C $remote_root/codeapp init -q; }"
+        mac_scp -q "$bundle" "$host:$remote_rel/sync.bundle"
+        mac_ssh "$host" "cd $remote_root/codeapp && git fetch -q $remote_root/sync.bundle HEAD && git reset -q --hard FETCH_HEAD && rm -f $remote_root/sync.bundle"
         echo "  codeapp: ${remote_head:0:7} -> ${head:0:7} ($(du -h "$bundle" | cut -f1) bundle)"
     fi
-    [ "$(ssh "$host" "git -C $remote_root/codeapp rev-parse HEAD")" = "$head" ] ||
+    [ "$(mac_ssh "$host" "git -C $remote_root/codeapp rev-parse HEAD")" = "$head" ] ||
         die "the Mac's codeapp is not at ${head:0:7} after the sync"
 }
 
@@ -153,15 +163,15 @@ sync_pgpui() {
     [ -d "$pgpui_dir/.git" ] || [ -f "$pgpui_dir/.git" ] || die "no pgpui checkout at $pgpui_dir (PGPUI_DIR)"
     local rev
     rev="$(git -C "$pgpui_dir" rev-parse HEAD)"
-    if [ "$(ssh "$host" "cat $remote_root/pgpui/.synced-rev 2>/dev/null" || true)" = "$rev" ]; then
+    if [ "$(mac_ssh "$host" "cat $remote_root/pgpui/.synced-rev 2>/dev/null" || true)" = "$rev" ]; then
         echo "  pgpui: the Mac is at ${rev:0:7}"
         return
     fi
-    ssh "$host" "rm -rf $remote_root/pgpui.new && mkdir -p $remote_root/pgpui.new"
+    mac_ssh "$host" "rm -rf $remote_root/pgpui.new && mkdir -p $remote_root/pgpui.new"
     # -m: files get the unpack time. git archive stamps them with the commit time, which can be
     # older than the last build: cargo would then call the changed sources fresh.
-    git -C "$pgpui_dir" archive HEAD | ssh "$host" "tar -x -m -C $remote_root/pgpui.new"
-    ssh "$host" "echo $rev > $remote_root/pgpui.new/.synced-rev && rm -rf $remote_root/pgpui.old &&
+    git -C "$pgpui_dir" archive HEAD | mac_ssh "$host" "tar -x -m -C $remote_root/pgpui.new"
+    mac_ssh "$host" "echo $rev > $remote_root/pgpui.new/.synced-rev && rm -rf $remote_root/pgpui.old &&
         { [ ! -e $remote_root/pgpui ] || mv $remote_root/pgpui $remote_root/pgpui.old; } &&
         mv $remote_root/pgpui.new $remote_root/pgpui && rm -rf $remote_root/pgpui.old"
     echo "  pgpui: now ${rev:0:7}"
@@ -171,15 +181,15 @@ sync_rush_p() {
     [ -d "$rush_p_dir/.git" ] || [ -f "$rush_p_dir/.git" ] || die "no rush-p checkout at $rush_p_dir (RUSH_P_DIR)"
     local rev
     rev="$(git -C "$rush_p_dir" rev-parse HEAD)"
-    if [ "$(ssh "$host" "cat $remote_root/rush-p/.synced-rev 2>/dev/null" || true)" = "$rev" ]; then
+    if [ "$(mac_ssh "$host" "cat $remote_root/rush-p/.synced-rev 2>/dev/null" || true)" = "$rev" ]; then
         echo "  rush-p: the Mac is at ${rev:0:7}"
         return
     fi
-    ssh "$host" "rm -rf $remote_root/rush-p.new && mkdir -p $remote_root/rush-p.new"
+    mac_ssh "$host" "rm -rf $remote_root/rush-p.new && mkdir -p $remote_root/rush-p.new"
     # -m: files get the unpack time. git archive stamps them with the commit time, which can be
     # older than the last build: cargo would then call the changed sources fresh.
-    git -C "$rush_p_dir" archive HEAD | ssh "$host" "tar -x -m -C $remote_root/rush-p.new"
-    ssh "$host" "echo $rev > $remote_root/rush-p.new/.synced-rev && rm -rf $remote_root/rush-p.old &&
+    git -C "$rush_p_dir" archive HEAD | mac_ssh "$host" "tar -x -m -C $remote_root/rush-p.new"
+    mac_ssh "$host" "echo $rev > $remote_root/rush-p.new/.synced-rev && rm -rf $remote_root/rush-p.old &&
         { [ ! -e $remote_root/rush-p ] || mv $remote_root/rush-p $remote_root/rush-p.old; } &&
         mv $remote_root/rush-p.new $remote_root/rush-p && rm -rf $remote_root/rush-p.old"
     echo "  rush-p: now ${rev:0:7}"
@@ -187,10 +197,11 @@ sync_rush_p() {
 
 # --- run -------------------------------------------------------------------------------------
 
-remote_env="VERSION=$version"
+remote_env="VERSION=$version BUILD_ROOT=$remote_root"
 [ -z "${PLED_SIGN_IDENTITY:-}" ] || remote_env="$remote_env SIGN_IDENTITY=$(printf '%q' "$PLED_SIGN_IDENTITY")"
 [ -z "${PLED_KEYCHAIN_PASSWORD_FILE:-}" ] || remote_env="$remote_env KEYCHAIN_PASSWORD_FILE=$(printf '%q' "$PLED_KEYCHAIN_PASSWORD_FILE")"
 [ -z "${PLED_KEYCHAIN:-}" ] || remote_env="$remote_env KEYCHAIN=$(printf '%q' "$PLED_KEYCHAIN")"
+[ -z "${PLED_MAC_TOOLCHAIN:-}" ] || remote_env="$remote_env RUSTUP_TOOLCHAIN=$(printf '%q' "$PLED_MAC_TOOLCHAIN")"
 [ "$plain_dmg" = 0 ] || remote_env="$remote_env PLAIN_DMG=1"
 [ -z "$profile" ] || remote_env="$remote_env NOTARY_PROFILE=$(printf '%q' "$profile")"
 remote_steps=()
@@ -215,15 +226,15 @@ make_iconset "$work/macos"
 make_dmg_background "$work/macos"
 cp scripts/macos/bundle.sh scripts/macos/Info.plist.in scripts/macos/entitlements.plist \
     scripts/macos/dmg-settings.py "$work/macos/"
-ssh "$host" "mkdir -p $remote_root/dist-macos && rm -rf $remote_root/dist-macos/macos"
-tar -c -C "$work" macos | ssh "$host" "tar -x -C $remote_root/dist-macos"
+mac_ssh "$host" "mkdir -p $remote_root/dist-macos && rm -rf $remote_root/dist-macos/macos"
+tar -c -C "$work" macos | mac_ssh "$host" "tar -x -C $remote_root/dist-macos"
 
-ssh "$host" "env $remote_env bash $remote_root/dist-macos/macos/bundle.sh ${remote_steps[*]}"
+mac_ssh "$host" "env $remote_env bash $remote_root/dist-macos/macos/bundle.sh ${remote_steps[*]}"
 
 log "copy back"
 name="pled-harness-$version-aarch64-macos.dmg"
-scp -q "$host:pled-harness-build/dist-macos/$name" "dist/$name"
-remote_sum="$(ssh "$host" "shasum -a 256 $remote_root/dist-macos/$name" | awk '{ print $1 }')"
+mac_scp -q "$host:$remote_rel/dist-macos/$name" "dist/$name"
+remote_sum="$(mac_ssh "$host" "shasum -a 256 $remote_root/dist-macos/$name" | awk '{ print $1 }')"
 (cd dist && sha256sum "$name" >"$name.sha256")
 [ "$(awk '{ print $1 }' "dist/$name.sha256")" = "$remote_sum" ] || die "the copy in dist/ differs from the one on the Mac"
 

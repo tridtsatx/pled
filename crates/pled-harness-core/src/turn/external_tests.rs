@@ -956,12 +956,12 @@ async fn interrupt_cancels_inflight_mcp_tool_calls_session_interrupt_and_keeps_p
     let (stop, _) = wait_for_turn_end(&mut events).await;
 
     assert_eq!(stop, TurnStop::Interrupted);
-    let persisted = session.store.usage_totals(&sid).await.unwrap();
+    let (persisted, requests) = session.store.usage_with_requests(&sid).await.unwrap();
+    assert_eq!(requests, 2);
     for totals in [session.snapshot().usage, persisted] {
         assert_eq!((totals.input, totals.output, totals.turns), (70, 7, 1));
         assert_eq!(totals.unpriced_requests, 2);
     }
-    assert_eq!(session.accounting.report().requests_seen(), 2);
     assert!(
         transport.interrupts() >= 1,
         "TransportSession::interrupt must be called"
@@ -1188,16 +1188,9 @@ async fn compaction_summarizes_silently_on_live_session_and_reseeds_next_turn() 
         "Turn 1 + silent compaction prompt on live session"
     );
 
-    let report = session.accounting.report();
-    assert_eq!(
-        (
-            report.reported_input,
-            report.reported_output,
-            report.requests_seen()
-        ),
-        (900, 70, 1)
-    );
-    assert_eq!(session.store.usage_totals(&sid).await.unwrap().turns, 1);
+    let (stored, requests) = session.store.usage_with_requests(&sid).await.unwrap();
+    assert_eq!((stored.input, stored.output, requests), (900, 70, 1));
+    assert_eq!(stored.turns, 1);
 
     // Summary is stored in history, NOT emitted as a normal assistant transcript cell.
     let agent = session.main_agent().unwrap();
@@ -1298,7 +1291,6 @@ async fn silent_summary_uses_the_selected_model_even_on_the_same_transport() {
     assert_eq!((stored.input, stored.turns, requests), (1600, 1, 2));
     assert!((stored.cost_usd.unwrap() - 0.0032).abs() < 1e-12);
     assert_eq!(session.snapshot().usage.cost_usd, stored.cost_usd);
-    assert_eq!(session.accounting.report().requests_seen(), 2);
 }
 
 #[tokio::test]
@@ -1754,14 +1746,8 @@ async fn incomplete_external_reports_keep_steps_but_only_add_unattributed_excess
             (input, output, 509)
         );
     }
-    let live = session.accounting.report();
-    assert_eq!(
-        live.requests
-            .iter()
-            .map(|r| r.reported_input)
-            .collect::<Vec<_>>(),
-        [100, 500, 100, 500]
-    );
+    let (stored, requests) = session.store.usage_with_requests(&sid).await.unwrap();
+    assert_eq!((requests, stored.cache_read), (4, 20));
     core.close_session(&sid).await;
     core.open_session(Attach::Resume {
         session: sid.clone(),
@@ -1770,17 +1756,8 @@ async fn incomplete_external_reports_keep_steps_but_only_add_unattributed_excess
     .unwrap();
     let resumed = core.session(&sid).unwrap();
     for s in [&session, &resumed] {
-        let report = s.accounting.report();
-        assert_eq!(
-            (
-                report.requests_seen(),
-                report.reported_input,
-                report.reported_output,
-                report.cache_read
-            ),
-            (4, 1250, 34, 20)
-        );
         let usage = s.snapshot().usage;
+        assert_eq!(usage.cache_read, 20);
         assert_eq!((usage.input, usage.output, usage.turns), (1250, 34, 2));
         // Two unpriced model-b requests and one unallocated, tiered remainder.
         assert_eq!(usage.unpriced_requests, 3);
@@ -1886,16 +1863,8 @@ async fn multi_request_turn_uses_last_stream_usage_for_context_and_avoids_false_
         })
         .collect();
     assert_eq!(steps, [(350, 20, 0), (770, 50, 0), (770, 50, 10)]);
-    let report = session.accounting.report();
-    assert_eq!(
-        (
-            report.requests_seen(),
-            report.reported_input,
-            report.reported_output
-        ),
-        (2, 770, 50)
-    );
-    let db = session.store.usage_totals(&sid).await.unwrap();
+    let (db, requests) = session.store.usage_with_requests(&sid).await.unwrap();
+    assert_eq!((requests, db.input, db.output), (2, 770, 50));
     for usage in [session.snapshot().usage, db] {
         // 350 + 20*2 below the threshold; 420*3 + 30*4 above it.
         assert!((usage.cost_usd.unwrap() - 0.00177).abs() < 1e-12);
@@ -1997,17 +1966,10 @@ async fn turn_without_per_request_usage_does_not_compact_from_summed_turn_end() 
     assert_eq!(totals.output, 40);
     assert!(totals.context_tokens < 500);
     assert_eq!(totals.cost_usd, None);
-    assert_eq!(
-        session.store.usage_totals(&sid).await.unwrap().cost_usd,
-        None
-    );
-    let report = session.accounting.report();
-    assert_eq!((report.reported_input, report.reported_output), (900, 40));
-    assert_eq!(
-        report.requests_seen(),
-        0,
-        "the CLI supplied no request breakdown"
-    );
+    let (stored, requests) = session.store.usage_with_requests(&sid).await.unwrap();
+    assert_eq!(stored.cost_usd, None);
+    assert_eq!((stored.input, stored.output), (900, 40));
+    assert_eq!(requests, 0, "the CLI supplied no request breakdown");
 }
 
 /// Finding #3: switching model/effort while an external turn is running does not

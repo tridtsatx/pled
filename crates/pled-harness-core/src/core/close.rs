@@ -79,7 +79,7 @@ impl Core {
         for agent in &agents {
             agent.request_stop();
             agent.discard_pending_user_messages();
-            agent.discard_injections();
+            agent.injections.clear();
             // The token is the signal a turn in flight is waiting on, so it goes
             // out before the drain below: a provider that never streams back only
             // leaves this loop through the cancellation.

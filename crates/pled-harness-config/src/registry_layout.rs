@@ -116,11 +116,9 @@ use SettingsTab::{
 /// screen.
 #[rustfmt::skip]
 pub static LAYOUT: &[SettingsGroup] = &[
-    group(Appearance, "Theme", &["theme.name", "theme.overrides", "ui.color", "ui.ascii_only", "font.family", "font.size", "font.weight"]),
-    group(Appearance, "Transcript", &["ui.show_thinking", "ui.agent_view", "ui.transcript_cells"]),
-    group(Appearance, "Images", &["ui.images", "ui.image_max_width", "ui.image_max_height", "ui.images_live", "ui.image_thumbnails", "ui.image_show_path", "ui.image_halfblocks"]),
-    group(Appearance, "Motion", &["ui.animation", "ui.shimmer", "ui.ups", "ui.easter_eggs"]),
-    group(Appearance, "Notifications", &["ui.notify", "ui.notify_after_secs", "ui.terminal_title"]),
+    group(Appearance, "Transcript", &["ui.show_thinking", "ui.transcript_cells"]),
+    group(Appearance, "Motion", &["ui.easter_eggs"]),
+    group(Appearance, "Notifications", &["ui.notify_after_secs"]),
     group(Appearance, "Language", &["ui.language"]),
 
     group(Model, "Defaults", &["provider.default", "provider.effort", "provider.allowed_models"]),
@@ -132,9 +130,8 @@ pub static LAYOUT: &[SettingsGroup] = &[
     group(Model, "Flash profile", &["profiles.flash.prompt", "profiles.flash.edit", "profiles.flash.whole_file_lines", "profiles.flash.pruning", "profiles.flash.keep_turns", "profiles.flash.compact_ceiling", "profiles.flash.default_effort", "profiles.flash.counter_line"]),
     group(Model, "Nano profile", &["profiles.nano.prompt", "profiles.nano.edit", "profiles.nano.whole_file_lines", "profiles.nano.pruning", "profiles.nano.keep_turns", "profiles.nano.compact_ceiling", "profiles.nano.default_effort", "profiles.nano.counter_line"]),
 
-    group(Input, "Keys", &["keys", "keys.double_shift", "keys.double_shift_ms"]),
-    group(Input, "Editor", &["ui.vim"]),
-    group(Input, "Mouse", &["ui.mouse", "ui.auto_copy"]),
+    group(Input, "Keys", &["keys.double_shift", "keys.double_shift_ms"]),
+    group(Input, "Mouse", &["ui.auto_copy"]),
 
     group(Context, "Compaction", &["context.compaction_threshold", "context.compaction_target_ratio", "context.keep_recent_messages", "context.keep_recent_turns", "context.default_context_window"]),
     group(Context, "Idle cache", &["context.idle.mode", "context.idle.warm_for", "context.idle.compact_min_tokens", "context.idle.ttl"]),
@@ -143,7 +140,6 @@ pub static LAYOUT: &[SettingsGroup] = &[
     group(Context, "Instructions", &["context.instruction_files", "context.discover_foreign_instructions", "context.instructions_cap_chars"]),
     group(Context, "Memory", &["memory.enabled", "memory.embedder", "memory.embedding_model", "memory.local_model", "context.memory_cap_chars"]),
     group(Context, "Session", &["session.history_page", "session.plan_reminders", "session.plan_reminders_max"]),
-    group(Context, "Analyze", &["ui.analyze_checkpoint_every"]),
 
     group(Files, "Reading", &["read.outline_threshold"]),
     group(Files, "Folders", &["ui.folder_picker"]),
@@ -164,7 +160,7 @@ pub static LAYOUT: &[SettingsGroup] = &[
     group(Tools, "Permissions", &["permissions.default_mode", "permissions.allow_catastrophic"]),
     group(Tools, "Subagents", &["agents.max_live", "agents.max_turns", "agents.allow_restricted", "agents.restricted_models"]),
     group(Tools, "Web", &["web.default_num_results", "web.request_timeout_secs"]),
-    group(Tools, "MCP", &["mcp.servers", "mcp.sampling", "mcp.sampling_max_tokens", "mcp.idle_timeout_secs", "mcp.mode", "mcp.cli_threshold_tokens"]),
+    group(Tools, "MCP", &["mcp.sampling", "mcp.sampling_max_tokens", "mcp.idle_timeout_secs", "mcp.mode", "mcp.cli_threshold_tokens"]),
 
     group(Providers, "Subscriptions via CLI", &["transports.claude.command", "transports.claude.max_live", "transports.antigravity.command", "transports.antigravity.args"]),
     group(Providers, "Requests", &["provider.stream_idle_secs", "provider.max_retries"]),

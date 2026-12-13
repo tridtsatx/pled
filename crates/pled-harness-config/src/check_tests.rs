@@ -18,7 +18,7 @@ fn keys(report: &ConfigReport) -> Vec<&str> {
 #[test]
 fn a_clean_config_reports_nothing() {
     let report = report_of(
-        "[ui]\nvim = true\n\n[context]\ncompaction_threshold = 0.8\n\n\
+        "[ui]\nshow_thinking = true\n\n[context]\ncompaction_threshold = 0.8\n\n\
          [providers.local]\nbase_url = \"http://localhost:1/v1\"\n",
     );
     assert!(report.is_empty(), "{report:?}");
@@ -26,9 +26,12 @@ fn a_clean_config_reports_nothing() {
 
 #[test]
 fn a_typo_is_reported_with_its_path_and_the_key_it_meant() {
-    let report = report_of("[ui]\nvimm = true\n\n[context]\ncompaction_treshold = 0.8\n");
+    let report = report_of("[ui]\nauto_coppy = true\n\n[context]\ncompaction_treshold = 0.8\n");
     // Tables come out in key order.
-    assert_eq!(keys(&report), ["context.compaction_treshold", "ui.vimm"]);
+    assert_eq!(
+        keys(&report),
+        ["context.compaction_treshold", "ui.auto_coppy"]
+    );
     assert!(
         report.issues[0]
             .to_string()
@@ -38,7 +41,7 @@ fn a_typo_is_reported_with_its_path_and_the_key_it_meant() {
     );
     assert_eq!(
         report.issues[1].kind.to_string(),
-        "unknown key, ignored; did you mean ui.vim?"
+        "unknown key, ignored; did you mean ui.auto_copy?"
     );
 }
 
@@ -105,9 +108,9 @@ fn the_report_is_capped() {
 
 #[test]
 fn edit_distance_counts_single_char_edits() {
-    assert_eq!(edit_distance("ui.vim", "ui.vim"), 0);
-    assert_eq!(edit_distance("ui.vimm", "ui.vim"), 1);
-    assert_eq!(edit_distance("ui.vmi", "ui.vim"), 2);
+    assert_eq!(edit_distance("ui.auto_copy", "ui.auto_copy"), 0);
+    assert_eq!(edit_distance("ui.auto_coppy", "ui.auto_copy"), 1);
+    assert_eq!(edit_distance("ui.auto_coyp", "ui.auto_copy"), 2);
     assert_eq!(edit_distance("", "abc"), 3);
 }
 
@@ -118,9 +121,6 @@ fn every_registry_key_is_a_known_key() {
     let config = pled_harness_types::Config::default();
     let mut checked = 0;
     for entry in registry::all_settings() {
-        if matches!(entry.kind, registry::SettingKind::Action { .. }) {
-            continue;
-        }
         let current = registry::read_value(&config, entry.dotted_key).unwrap_or_default();
         // An unset optional reads back empty: stand in a value of its kind.
         let current = match (current.is_empty(), entry.kind) {

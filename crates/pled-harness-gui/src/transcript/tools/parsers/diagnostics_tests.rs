@@ -4,9 +4,9 @@ use super::*;
 fn parses_clippy_diagnostics_with_ansi_snippets_marks_and_help() {
     let raw = "\
 \x1b[1;32m    Checking\x1b[0m pled-harness-types v1.1.0 (crates/pled-harness-types)
-\x1b[1;32m    Checking\x1b[0m pled-harness-tui v1.1.0 (crates/pled-harness-tui)
+\x1b[1;32m    Checking\x1b[0m pled-harness-gui v1.1.0 (crates/pled-harness-gui)
 \x1b[1;31merror\x1b[0m: this `if` has identical blocks
-   \x1b[1;34m-->\x1b[0m crates/pled-harness-tui/src/model_picker.rs:211:9
+   \x1b[1;34m-->\x1b[0m crates/pled-harness-gui/src/model_picker.rs:211:9
     |
 210 |         let width = if self.compact {
 211 |             area.width - 2
@@ -17,14 +17,14 @@ fn parses_clippy_diagnostics_with_ansi_snippets_marks_and_help() {
     = help: drop the `if`: both branches compute `area.width - 2`
 
 \x1b[1;33mwarning\x1b[0m: unused variable: `width`
-   --> crates/pled-harness-tui/src/model_picker.rs:203:13
+   --> crates/pled-harness-gui/src/model_picker.rs:203:13
     |
 203 |         let width = list.width;
     |             ^^^^^ help: if this is intentional, prefix it with an underscore: `_width`
     |
     = note: `#[warn(unused_variables)]` on by default
 
-\x1b[1;31merror\x1b[0m: could not compile `pled-harness-tui` (lib) due to 1 previous error; 1 warning emitted
+\x1b[1;31merror\x1b[0m: could not compile `pled-harness-gui` (lib) due to 1 previous error; 1 warning emitted
 ";
 
     let clean = crate::transcript::tools::ansi::strip_ansi(raw);
@@ -40,7 +40,7 @@ fn parses_clippy_diagnostics_with_ansi_snippets_marks_and_help() {
     assert_eq!(err.message, "this `if` has identical blocks");
     assert_eq!(
         err.file.as_deref(),
-        Some("crates/pled-harness-tui/src/model_picker.rs")
+        Some("crates/pled-harness-gui/src/model_picker.rs")
     );
     assert_eq!(err.line, Some(211));
     assert_eq!(err.column, Some(9));

@@ -31,12 +31,6 @@ sandbox-probe-namespaces = в системе запрещено или огра�
 sandbox-probe-bwrap-failed = в этой системе bubblewrap не может создать sandbox
 sandbox-probe-nested-seatbelt = pled уже запущен в sandbox Seatbelt, а macOS не допускает вложенных sandbox
 sandbox-probe-seatbelt-failed = в этой системе Seatbelt не может создать sandbox
-sandbox-consent-notice = sandbox: проверьте запрос проекта — /sandbox approve | /sandbox deny
-sandbox-warning-notice = { $count ->
-    [one] sandbox: { $count } предупреждение — /sandbox status
-    [few] sandbox: { $count } предупреждения — /sandbox status
-   *[other] sandbox: { $count } предупреждений — /sandbox status
-    }
 sandbox-warning = Предупреждение: { $warning }
 sandbox-tmp-failed = Не удалось создать временный каталог сессии { $path }: { $error }
 sandbox-policy-retained = Не удалось обновить правила sandbox. Действуют прежние правила. Причина

@@ -8,7 +8,7 @@ use pled_harness_types::{
     Config, EditKind, ModelProfile, ProfileOverride, PromptVariant, PruningKind,
 };
 
-use super::{ApplyMode, Clients, EFFORT_OPTIONS, SettingEntry, SettingKind};
+use super::{ApplyMode, EFFORT_OPTIONS, SettingEntry, SettingKind};
 
 /// The fields of one tier, in row order; the last segment of each dotted key.
 pub(super) const FIELDS: [&str; 8] = [
@@ -39,7 +39,6 @@ macro_rules! tier_rows {
                 default_value: $prompt,
                 kind: SettingKind::Enum { options: PromptVariant::OPTIONS },
                 apply: ApplyMode::NextTurn,
-                clients: Clients::Both,
             },
             SettingEntry {
                 dotted_key: concat!("profiles.", $tier, ".edit"),
@@ -52,7 +51,6 @@ macro_rules! tier_rows {
                 default_value: $edit,
                 kind: SettingKind::Enum { options: EditKind::OPTIONS },
                 apply: ApplyMode::NextTurn,
-                clients: Clients::Both,
             },
             SettingEntry {
                 dotted_key: concat!("profiles.", $tier, ".whole_file_lines"),
@@ -62,7 +60,6 @@ macro_rules! tier_rows {
                 default_value: $lines,
                 kind: SettingKind::Integer { min: 10, max: 5_000 },
                 apply: ApplyMode::NextTurn,
-                clients: Clients::Both,
             },
             SettingEntry {
                 dotted_key: concat!("profiles.", $tier, ".pruning"),
@@ -75,7 +72,6 @@ macro_rules! tier_rows {
                 default_value: $pruning,
                 kind: SettingKind::Enum { options: PruningKind::OPTIONS },
                 apply: ApplyMode::NextTurn,
-                clients: Clients::Both,
             },
             SettingEntry {
                 dotted_key: concat!("profiles.", $tier, ".keep_turns"),
@@ -85,7 +81,6 @@ macro_rules! tier_rows {
                 default_value: $keep,
                 kind: SettingKind::Integer { min: 1, max: 50 },
                 apply: ApplyMode::NextTurn,
-                clients: Clients::Both,
             },
             SettingEntry {
                 dotted_key: concat!("profiles.", $tier, ".compact_ceiling"),
@@ -98,7 +93,6 @@ macro_rules! tier_rows {
                 default_value: $ceiling,
                 kind: SettingKind::Float { min: 0.1, max: 0.95 },
                 apply: ApplyMode::NextTurn,
-                clients: Clients::Both,
             },
             SettingEntry {
                 dotted_key: concat!("profiles.", $tier, ".default_effort"),
@@ -111,7 +105,6 @@ macro_rules! tier_rows {
                 default_value: $effort,
                 kind: SettingKind::Enum { options: EFFORT_OPTIONS },
                 apply: ApplyMode::NextTurn,
-                clients: Clients::Both,
             },
             SettingEntry {
                 dotted_key: concat!("profiles.", $tier, ".counter_line"),
@@ -121,7 +114,6 @@ macro_rules! tier_rows {
                 default_value: $counter,
                 kind: SettingKind::Bool,
                 apply: ApplyMode::NextTurn,
-                clients: Clients::Both,
             },
         ]
     };

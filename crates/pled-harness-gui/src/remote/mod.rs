@@ -2,7 +2,7 @@
 //! (`pled --remote [name]`, or "Connect to a remote Pled Harness…" in the palette).
 //!
 //! The paired-host bookkeeping (directories, names, pairing, connecting) is
-//! `pled_harness_remote_client::hosts`, shared with the terminal UI; this module keeps the
+//! `pled_harness_remote_client::hosts`; this module keeps the
 //! window's own gating and re-exports it for the GUI's callers.
 //!
 //! No local daemon is started for a remote window, and nothing checks the host's version: the

@@ -4,7 +4,7 @@
 
 use pled_harness_types::{Config, RoleTier};
 
-use super::{ApplyMode, Clients, SettingEntry, SettingKind};
+use super::{ApplyMode, SettingEntry, SettingKind};
 
 const fn role(
     dotted_key: &'static str,
@@ -22,7 +22,6 @@ const fn role(
             options: RoleTier::OPTIONS,
         },
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     }
 }
 
@@ -60,7 +59,6 @@ pub(super) const ENTRIES: [SettingEntry; 5] = [
         default_value: "false",
         kind: SettingKind::Bool,
         apply: ApplyMode::NextTurn,
-        clients: Clients::Both,
     },
 ];
 

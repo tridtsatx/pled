@@ -37,7 +37,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         SessionContext {
             generation: self.session.generation,
             deferred_epoch: self.session.deferred_epoch,
-            slot: self.active_slot,
             session: self.meta.as_ref().map(|meta| meta.id.clone()),
         }
     }
@@ -46,14 +45,12 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         UiContext {
             generation: self.session.generation,
             deferred_epoch: self.session.deferred_epoch,
-            slot: self.active_slot,
         }
     }
 
     pub fn ui_context_is_current(&self, context: &UiContext) -> bool {
         context.generation == self.session.generation
             && context.deferred_epoch == self.session.deferred_epoch
-            && context.slot == self.active_slot
     }
 
     pub fn pending_attach_token(&self) -> Option<u64> {
@@ -133,15 +130,14 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
     }
 
     /// The attach to open instead when `attach` named a session the daemon no
-    /// longer has (deleted, or never persisted). `None` unless the frontend
-    /// opted in with [`Self::open_new_on_missing_session`], the target was a
+    /// longer has (deleted, or never persisted). `None` unless the target was a
     /// `Resume`, and `message` is the daemon's "session not found".
     pub fn missing_session_fallback(
         &self,
         attach: &pled_harness_types::Attach,
         message: &str,
     ) -> Option<pled_harness_types::Attach> {
-        if !self.open_new_on_missing_session || !is_session_not_found(message) {
+        if !is_session_not_found(message) {
             return None;
         }
         match attach {
@@ -188,7 +184,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         self.resync_sent_at = None;
         self.cancel_global_refresh();
         self.session.clear_buffered_events();
-        self.dirty = true;
     }
 
     pub fn request_attach_retry(&mut self) -> bool {
@@ -246,16 +241,14 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
 
     pub fn context_is_current(&self, context: &SessionContext) -> bool {
         if self.meta.is_none() {
-            return context.slot == self.active_slot
-                && self
-                    .pending_attach
-                    .as_ref()
-                    .is_some_and(|pending| pending.context == *context);
+            return self
+                .pending_attach
+                .as_ref()
+                .is_some_and(|pending| pending.context == *context);
         }
         context.matches(
             self.session.generation,
             self.session.deferred_epoch,
-            self.active_slot,
             self.meta.as_ref().map(|meta| &meta.id),
         )
     }
@@ -351,7 +344,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         }
         if let Some(pending) = &self.pending_attach {
             if pending.context.generation != self.session.generation
-                || pending.context.slot != self.active_slot
                 || context.session_epoch != pending.client_session_epoch()
                 || !attach_matches_snapshot(&pending.attach, context, snapshot)
             {
@@ -507,8 +499,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             return true;
         }
         self.push_notice_with_level(ToastLevel::Error, t!("app-attach-failed", reason = &reason));
-        self.attach_error = Some(pled_harness_client::ClientError::Daemon(reason));
-        self.quit = true;
         true
     }
 }

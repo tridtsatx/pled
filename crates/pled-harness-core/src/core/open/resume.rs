@@ -38,8 +38,7 @@ pub(super) async fn resume_session(
         .await
         .unwrap_or_default();
 
-    let (usage, requests) = core.deps.store.usage_with_requests(&session_id).await?;
-    let accounting = crate::analyze::SessionAccounting::resume(&usage, requests);
+    let usage = core.deps.store.usage_totals(&session_id).await?;
 
     let mut stored_agents = core.deps.store.agents_with_restore(&session_id).await?;
     let persisted_tasks = core.deps.store.list_tasks(&session_id).await?;
@@ -229,7 +228,6 @@ pub(super) async fn resume_session(
         questions: crate::questions::QuestionState::default(),
         events: crate::transcript::EventSink::new(),
         tasks: core.deps.tasks.clone(),
-        accounting: Arc::new(accounting),
         git_mark: Default::default(),
         fusion_team: Default::default(),
         store: core.deps.store.clone(),

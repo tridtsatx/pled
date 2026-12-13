@@ -43,14 +43,14 @@ fn an_existing_language_keeps_its_text_and_comments_out_what_it_lacks() {
 
 #[test]
 fn check_reports_missing_unused_and_changed_placeables() {
-    let source = "common-reset = Reset\nno-such-id = x\ntui-footer-hint-search = search\n";
+    let source = "common-reset = Reset\nno-such-id = x\nsettings-row-default = default\n";
     let report = check(source);
     assert!(report.unused.contains(&"no-such-id".to_owned()));
     assert!(report.missing.contains(&"common-apply".to_owned()));
     assert!(!report.missing.contains(&"common-reset".to_owned()));
     let (id, english, found) = report.mismatched.first().expect("a mismatch").clone();
-    assert_eq!(id, "tui-footer-hint-search");
-    assert_eq!((english, found), (vec!["key".to_owned()], vec![]));
+    assert_eq!(id, "settings-row-default");
+    assert_eq!((english, found), (vec!["value".to_owned()], vec![]));
     assert!(!report.is_clean());
 }
 

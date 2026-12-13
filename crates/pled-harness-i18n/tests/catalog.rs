@@ -29,7 +29,6 @@ const SAME_AS_ENGLISH_OK: &[&str] = &[
     // values (Remote, Shell, Build/Auto/Plan/Bypass, Frontier/Standard/Flash/Nano) and the
     // benchmark index names of the catalog they come from.
     "app-cmd-skill-desc",
-    "app-activity-thinking-tokens",
     "app-instructions-file",
     "cli-setup-item-api-key",
     "composer-mode-build",
@@ -75,28 +74,6 @@ const SAME_AS_ENGLISH_OK: &[&str] = &[
     "registry-group-daemon",
     "registry-group-skills",
     "registry-ui-fusion-label",
-    "tui-menu-title-skills",
-    "tui-menu-enter-diff",
-    "tui-menu-field-diff",
-    "tui-menu-field-prompts",
-    "tui-menu-root-skills",
-    "tui-menu-import-kind-skill",
-    "tui-menu-title-remote",
-    "tui-menu-root-remote",
-    "tui-models-cap-vision",
-    "tui-models-kind-embedding",
-    "tui-models-kind-rerank",
-    "tui-history-kind-prompt",
-    "tui-history-kind-prompts",
-    "tui-panel-file-worktree",
-    "tui-panel-commit",
-    "tui-rail-session-tokens",
-    "tui-mode-name-build",
-    "tui-mode-name-auto",
-    "tui-mode-name-plan",
-    "tui-mode-name-bypass",
-    "tui-status-context",
-    "tui-status-tokens",
     // The product name and its version: `Pled Harness { $version }`.
     "installer-title-install",
 ];
@@ -212,27 +189,27 @@ fn english_files_hold_no_cyrillic_and_russian_ones_hold_some() {
 fn russian_plural_forms_are_selected_by_count() {
     let (ru, _) = Localizer::load("ru", &UserFiles::default());
     let pick = |n: u32| {
-        ru.get("tui-footer-agents-done", &[("count", Arg::from(n))])
+        ru.get("app-sessions-bulk-delete-ok", &[("done", Arg::from(n))])
             .expect("message")
     };
-    assert_eq!(pick(1), "1 агент закончил");
-    assert_eq!(pick(2), "2 агента закончили");
-    assert_eq!(pick(5), "5 агентов закончили");
-    assert_eq!(pick(11), "11 агентов закончили");
-    assert_eq!(pick(21), "21 агент закончил");
-    assert_eq!(pick(22), "22 агента закончили");
-    assert_eq!(pick(0), "0 агентов закончили");
+    assert_eq!(pick(1), "удалена 1 сессия");
+    assert_eq!(pick(2), "удалены 2 сессии");
+    assert_eq!(pick(5), "удалено 5 сессий");
+    assert_eq!(pick(11), "удалено 11 сессий");
+    assert_eq!(pick(21), "удалена 21 сессия");
+    assert_eq!(pick(22), "удалены 22 сессии");
+    assert_eq!(pick(0), "удалено 0 сессий");
 }
 
 #[test]
 fn english_plural_forms_are_selected_by_count() {
     let en = Localizer::builtin();
     let pick = |n: u32| {
-        en.get("tui-footer-agents-done", &[("count", Arg::from(n))])
+        en.get("app-sessions-bulk-delete-ok", &[("done", Arg::from(n))])
             .expect("message")
     };
-    assert_eq!(pick(1), "1 agent done");
-    assert_eq!(pick(2), "2 agents done");
+    assert_eq!(pick(1), "deleted 1 session");
+    assert_eq!(pick(2), "deleted 2 sessions");
 }
 
 // ---- the sources

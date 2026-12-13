@@ -1,8 +1,7 @@
 //! `/clear`: reset the conversation in place (`Request::ClearContext`).
 //!
-//! The session survives — id, name, cwd, route, effort, mode, zdr, the notice
-//! lock, cron jobs, monitors and running background tasks (processes are not
-//! context).
+//! The session survives — id, name, cwd, route, effort, mode, zdr, cron jobs,
+//! monitors and running background tasks (processes are not context).
 //! What goes is everything the model remembers or a client drew from it: the
 //! main agent's history and transcript, every subagent, the plan, the
 //! context meter and the tasks that already finished (rows and output files).
@@ -194,8 +193,6 @@ async fn clear_locked(session: &Arc<Session>) -> Result<(), CoreError> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
-    // Before the wipe, as in compaction: a checkpoint open across this line
-    // lost the context it was asked in.
     main.note_compacted();
     // `History::clear` keeps `next_seq`, so the live seq space stays monotonic.
     main.history
@@ -228,9 +225,6 @@ async fn clear_locked(session: &Arc<Session>) -> Result<(), CoreError> {
     // `ContextCleared` resets the clients that know it; the meter also rides
     // the event every client already folds (ACP's usage update among them).
     session.events.emit(Event::UsageUpdated(usage));
-    // The sweeps dropped every parked notice without telling the badge; the
-    // switch itself stays where the user put it.
-    session.emit_notice_lock(&main, main.notice_lock.held());
     drop(write_guards);
     Ok(())
 }

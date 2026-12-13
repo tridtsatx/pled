@@ -295,7 +295,7 @@ impl AppModel {
                 update.toasts = true;
                 update.chrome = true;
             }
-            Event::PluginStatus { .. } | Event::NoticeLockChanged { .. } | Event::Resync { .. } => {
+            Event::PluginStatus { .. } | Event::Resync { .. } => {
                 update.chrome = true;
             }
             Event::LoginProgress { .. } | Event::AuthUpdated(_) => {
@@ -427,7 +427,6 @@ pub(crate) fn mark_bg_dirty(bg: &GuiBg, update: &mut AppUpdate) {
                         update.settings = true;
                     }
                     ListKind::Commands => update.chrome = true,
-                    ListKind::GitLog => update.rail = true,
                 }
             } else {
                 update.sessions = true;
@@ -442,23 +441,11 @@ pub(crate) fn mark_bg_dirty(bg: &GuiBg, update: &mut AppUpdate) {
             update.transcript = true;
             update.chrome = true;
         }
-        GuiBg::FileStatusesReady { .. } | GuiBg::FilePreviewReady { .. } => {
-            update.rail = true;
-            update.panel = true;
-        }
-        GuiBg::GitShowReady { .. } | GuiBg::GitDiffReady { .. } => {
-            update.panel = true;
-        }
-        GuiBg::AtCompleted { .. }
-        | GuiBg::BashCompletionDone { .. }
-        | GuiBg::FileIndexReady { .. } => {
+        GuiBg::FileIndexReady { .. } => {
             update.file_index = true;
         }
-        GuiBg::ConfigChecked { .. } | GuiBg::CopyDone { .. } => {
+        GuiBg::ConfigChecked { .. } => {
             update.toasts = true;
-        }
-        GuiBg::TaskTailReady { .. } => {
-            update.panel = true;
         }
         GuiBg::Frontend(_) => {}
     }

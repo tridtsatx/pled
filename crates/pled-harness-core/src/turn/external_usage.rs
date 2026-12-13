@@ -1,12 +1,11 @@
 //! One CLI send may contain several model requests. Only message boundaries
 //! separate requests: usage within a message is a (possibly partial) snapshot.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use pled_harness_types::{ModelRoute, ToolDefinition, Usage};
+use pled_harness_types::{ModelRoute, Usage};
 
 use crate::agent::Agent;
-use crate::analyze::{RequestAttribution, RequestLatency};
 use crate::measurements::Observation;
 use crate::session::Session;
 use crate::session_usage::{SideRequest, update_snapshot};
@@ -16,10 +15,9 @@ pub(crate) struct ExternalUsage<'a> {
     agent: &'a Agent,
     route: &'a ModelRoute,
     // Silent compaction sends never touch the agent's meter.
-    prompt: Option<(&'a str, &'a str, &'a [ToolDefinition])>,
+    live: bool,
     model: Option<String>,
     started: Instant,
-    ttft: Option<Duration>,
     pending: Usage,
     counted: Usage,
 }
@@ -29,19 +27,18 @@ impl<'a> ExternalUsage<'a> {
         session: &'a Session,
         agent: &'a Agent,
         route: &'a ModelRoute,
-        prompt: Option<(&'a str, &'a str, &'a [ToolDefinition])>,
+        live: bool,
     ) -> Self {
-        if prompt.is_some() {
+        if live {
             agent.note_request_usage(&Usage::default());
         }
         Self {
             session,
             agent,
             route,
-            prompt,
+            live,
             model: None,
             started: Instant::now(),
-            ttft: None,
             pending: Usage::default(),
             counted: Usage::default(),
         }
@@ -55,19 +52,14 @@ impl<'a> ExternalUsage<'a> {
             self.started = now;
         }
         self.model = model.filter(|m| !m.is_empty() && *m != self.route.model);
-        if self.prompt.is_some() {
+        if self.live {
             self.agent.note_request_usage(&Usage::default());
         }
     }
 
-    pub(super) fn text(&mut self, now: Instant) {
-        self.ttft
-            .get_or_insert_with(|| now.duration_since(self.started));
-    }
-
     pub(crate) fn observe(&mut self, snapshot: Usage) {
         update_snapshot(&mut self.pending, snapshot);
-        if self.prompt.is_some() {
+        if self.live {
             self.agent.note_request_usage(&self.pending);
             self.agent.set_stream_usage(self.pending);
         }
@@ -75,14 +67,11 @@ impl<'a> ExternalUsage<'a> {
 
     pub(crate) async fn end(&mut self, now: Instant) {
         let usage = std::mem::take(&mut self.pending);
-        if self.prompt.is_some() {
+        if self.live {
             self.agent.take_stream_usage();
             self.agent.note_request_usage(&usage);
         }
-        let latency = RequestLatency {
-            ttft: self.ttft.take(),
-            total: now.duration_since(self.started),
-        };
+        let observation = Observation::external(Some(now.duration_since(self.started)));
         self.started = now;
         let model = self.model.take();
         if usage.is_empty() {
@@ -91,25 +80,14 @@ impl<'a> ExternalUsage<'a> {
         let served = model.map(|model| ModelRoute::new(&self.route.provider, model));
         let route = served.as_ref().unwrap_or(self.route);
         self.counted += usage;
-        let observation = Observation::external(Some(latency.total));
-        let Some((stable, dynamic, tools)) = self.prompt else {
+        if self.live {
+            self.session
+                .fold_usage(self.agent, self.route, route, usage, true, observation);
+        } else {
             self.session
                 .record_side_request(self.agent, route, usage, SideRequest::Summary, observation)
                 .await;
-            return;
-        };
-        let counts = self
-            .agent
-            .history
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .attribution_counts();
-        let attribution = RequestAttribution::from_counts(stable, dynamic, tools, counts);
-        self.session
-            .accounting
-            .record_request(attribution.with_usage(&usage), Some(latency));
-        self.session
-            .fold_usage(self.agent, self.route, route, usage, true, observation);
+        }
     }
 
     /// Also used on cancellation, EOF and stream errors, before any early return.
@@ -119,8 +97,7 @@ impl<'a> ExternalUsage<'a> {
         }
         let excess = total.saturating_sub(self.counted);
         if !excess.is_empty() {
-            if self.prompt.is_some() {
-                self.session.accounting.record_aggregate(&excess);
+            if self.live {
                 self.session.fold_usage(
                     self.agent,
                     self.route,

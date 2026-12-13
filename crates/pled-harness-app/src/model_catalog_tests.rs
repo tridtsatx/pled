@@ -117,10 +117,6 @@ fn match_indices_are_chars_not_bytes() {
 
 #[test]
 fn labels_are_short_and_never_guess() {
-    assert_eq!(ctx_label(Some(200_000)), "200k");
-    assert_eq!(ctx_label(Some(1_048_576)), "1M");
-    assert_eq!(ctx_label(Some(512)), "512");
-    assert_eq!(ctx_label(None), "—");
     let price = |input_per_m, output_per_m| {
         price_label(Some(Pricing {
             input_per_m,
@@ -161,37 +157,6 @@ fn labels_are_short_and_never_guess() {
         "$2 / $10 per M → $4 / $15 above 272k"
     );
     assert_eq!(price_label(Some(stepped)), "$2/10");
-    let mut m = model(None);
-    assert_eq!(intelligence_label(&m, false), "");
-    assert_eq!(speed_label(&m), "");
-    m.intelligence = Some(57.6);
-    m.tokens_per_sec = Some(93.4);
-    assert_eq!(intelligence_label(&m, false), "✦ 58");
-    assert_eq!(intelligence_label(&m, true), "iq 58");
-    assert_eq!(speed_label(&m), "~93t/s");
-    m.tokens_per_sec = Some(7.25);
-    assert_eq!(speed_label(&m), "~7.2t/s");
-    m.tokens_per_sec = Some(0.0);
-    assert_eq!(speed_label(&m), "", "zero is unmeasured");
-}
-
-#[test]
-fn the_capability_filter_cycles_and_keeps_by_capability() {
-    assert_eq!(Capability::All.next(), Capability::Reasoning);
-    assert_eq!(Capability::Vision.next(), Capability::All);
-    let m = model(None);
-    assert!(Capability::Reasoning.keeps(&m));
-    assert!(!Capability::Vision.keeps(&m));
-}
-
-#[test]
-fn kind_tabs_step_and_wrap() {
-    use pled_harness_types::ModelKind;
-    assert_eq!(step_kind(None, 1), Some(ModelKind::Chat));
-    assert_eq!(step_kind(None, -1), Some(ModelKind::Other));
-    assert_eq!(step_kind(Some(ModelKind::Other), 1), None);
-    assert_eq!(kind_label(None), "all");
-    assert_eq!(kind_label(Some(ModelKind::Stt)), "stt");
 }
 
 /// The strip offers only what the model accepts; a model without reasoning
@@ -204,8 +169,6 @@ fn the_thinking_strip_lists_only_accepted_levels() {
     let mut plain = model(None);
     plain.supports_reasoning = false;
     assert!(strip_efforts(&plain).is_empty());
-    assert_eq!(effort_chip(Effort::Medium, false), "◑ med");
-    assert_eq!(effort_chip(Effort::Medium, true), "med");
 }
 
 #[test]

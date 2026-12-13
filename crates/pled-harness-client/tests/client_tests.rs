@@ -242,7 +242,7 @@ async fn handle_reconnect_target_conn(
             Request::Hello(hello) => {
                 assert_eq!(
                     hello.frontend,
-                    Some(pled_harness_types::ClientFrontend::Tui)
+                    Some(pled_harness_types::ClientFrontend::Gui)
                 );
                 let reply = ServerMessage::Reply {
                     id: envelope.id,
@@ -987,7 +987,7 @@ async fn test_reconnect_uses_desired_new_attach() {
 
     let mut opts = ClientOptions::new(Paths::under(dir.path()), "t");
     opts.socket = Some(socket);
-    opts.frontend = Some(pled_harness_types::ClientFrontend::Tui);
+    opts.frontend = Some(pled_harness_types::ClientFrontend::Gui);
     opts.spawn_daemon = false;
     let (client, mut events) = Client::connect(opts).await.unwrap();
     assert!(matches!(

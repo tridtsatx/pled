@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use super::{
-    ARGS_MAX_BYTES, AgentCursor, Attach, GIT_HASH_MAX_CHARS, MARKETPLACE_SOURCE_MAX_CHARS,
-    MAX_BULK_SESSIONS, MAX_HISTORY_PAGE, MAX_SESSION_PAGE, MAX_SESSION_SEARCH_HITS,
-    MAX_TASK_TAIL_LINES, MAX_TOOL_OUTPUT_PAGE_BYTES, MESSAGE_ID_MAX_CHARS, PLUGIN_NAME_MAX_CHARS,
-    PROMPT_MAX_BYTES, PROMPT_MAX_IMAGES, PROVIDER_MAX_CHARS, QUERY_MAX_CHARS, REASON_MAX_CHARS,
-    Request, SERVER_NAME_MAX_CHARS, SUBSCRIBE_MAX_AGENTS,
+    ARGS_MAX_BYTES, AgentCursor, Attach, MARKETPLACE_SOURCE_MAX_CHARS, MAX_BULK_SESSIONS,
+    MAX_HISTORY_PAGE, MAX_SESSION_PAGE, MAX_SESSION_SEARCH_HITS, MAX_TASK_TAIL_LINES,
+    MAX_TOOL_OUTPUT_PAGE_BYTES, MESSAGE_ID_MAX_CHARS, PLUGIN_NAME_MAX_CHARS, PROMPT_MAX_BYTES,
+    PROMPT_MAX_IMAGES, PROVIDER_MAX_CHARS, QUERY_MAX_CHARS, REASON_MAX_CHARS, Request,
+    SERVER_NAME_MAX_CHARS, SUBSCRIBE_MAX_AGENTS,
 };
 use crate::context_breakdown::MAX_CONTEXT_ITEMS;
 use crate::message::ImageSource;
@@ -174,10 +174,7 @@ impl Request {
                 }
                 None => Ok(()),
             },
-            Self::SetEffort { .. }
-            | Self::SetMode { .. }
-            | Self::SetZdr { .. }
-            | Self::SetNoticeLock { .. } => Ok(()),
+            Self::SetEffort { .. } | Self::SetMode { .. } | Self::SetZdr { .. } => Ok(()),
             Self::SetModelFlag { model, .. } => check_chars("model flag", model, TITLE_MAX_CHARS),
             Self::StopAgent { agent } => check_id("stopped agent", agent.as_str()),
             Self::SteerAgent { agent, text, .. } => {
@@ -225,7 +222,7 @@ impl Request {
                 check_page("task tail lines", *tail_lines, MAX_TASK_TAIL_LINES)
             }
             // Carries no caller input: it reads counters the daemon already owns.
-            Self::RuntimeStats | Self::Analyze | Self::ContextBreakdown => Ok(()),
+            Self::RuntimeStats | Self::ContextBreakdown => Ok(()),
             Self::PruneContext { keep } => {
                 check_count("kept context items", keep.len(), MAX_CONTEXT_ITEMS)?;
                 keep.iter()
@@ -350,14 +347,6 @@ impl Request {
                     label.as_deref().unwrap_or(""),
                     TITLE_MAX_CHARS,
                 )
-            }
-            Self::GitLog { after } => check_chars(
-                "git revision",
-                after.as_deref().unwrap_or(""),
-                GIT_HASH_MAX_CHARS,
-            ),
-            Self::GitShow { hash } | Self::GitDiff { hash } => {
-                check_chars("git hash", hash, GIT_HASH_MAX_CHARS)
             }
         }
     }

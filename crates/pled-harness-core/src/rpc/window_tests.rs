@@ -160,70 +160,58 @@ async fn a_message_just_after_the_seal_resumes_and_takes_back_the_report() {
     h.core.shutdown().await;
 }
 
-/// The report went out before the message, while the orchestrator was busy:
-/// queued, or parked by the notice lock. Either way the resume takes it back.
+/// The report was queued while the orchestrator was busy. The resume takes it back.
 #[tokio::test(flavor = "multi_thread")]
 async fn resuming_takes_back_an_unread_report() {
-    for parked in [false, true] {
-        let h = Harness::new().await;
-        h.provider.script(
-            false,
-            vec![
-                tool(
-                    "agent",
-                    json!({"action": "spawn", "name": "tests", "prompt": "work"}),
-                ),
-                tool("gate", json!({})),
-            ],
-        );
-        // The first report waits until the orchestrator is busy in the gate:
-        // one that lands before its next request is read there. The resumed
-        // turn waits for the test: its own report, parked like the first,
-        // would otherwise be counted as the first one still held.
-        let (first, resumed) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
-        h.provider.script(
-            true,
-            vec![
-                gated(&first, text("first report")),
-                gated(&resumed, text("second report")),
-            ],
-        );
-        if parked {
-            h.session.set_notice_lock(true).await;
-        }
-        h.session.submit_user_message("go".into()).await.unwrap();
-        h.gate_entered().await;
-        first.add_permits(1);
-        let sub = h.sub();
-        wait_for("the first report", || {
-            sub.status() == AgentStatus::Finished && !sub.is_running()
-        })
-        .await;
-        if parked {
-            assert_eq!(h.main().notice_lock.held(), 1);
-        }
+    let h = Harness::new().await;
+    h.provider.script(
+        false,
+        vec![
+            tool(
+                "agent",
+                json!({"action": "spawn", "name": "tests", "prompt": "work"}),
+            ),
+            tool("gate", json!({})),
+        ],
+    );
+    // Queue the first report only once the orchestrator is busy in the gate.
+    // Keep the second one out until we have checked the queue.
+    let (first, resumed) = (Arc::new(Semaphore::new(0)), Arc::new(Semaphore::new(0)));
+    h.provider.script(
+        true,
+        vec![
+            gated(&first, text("first report")),
+            gated(&resumed, text("second report")),
+        ],
+    );
+    h.session.submit_user_message("go".into()).await.unwrap();
+    h.gate_entered().await;
+    first.add_permits(1);
+    let sub = h.sub();
+    wait_for("the first report", || {
+        sub.status() == AgentStatus::Finished && !sub.is_running()
+    })
+    .await;
 
-        let outcome = super::send(
-            &h.session,
-            &h.main(),
-            &sub.id(),
-            "part two",
-            super::Consent::Absent,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            outcome,
-            SendOutcome::Resumed {
-                previous_report: Some("first report".into())
-            },
-            "parked={parked}"
-        );
-        assert_eq!(h.main().notice_lock.held(), 0, "parked={parked}");
-        resumed.add_permits(1);
-        h.gate.release.add_permits(1);
-        h.core.shutdown().await;
-    }
+    let outcome = super::send(
+        &h.session,
+        &h.main(),
+        &sub.id(),
+        "part two",
+        super::Consent::Absent,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        outcome,
+        SendOutcome::Resumed {
+            previous_report: Some("first report".into())
+        }
+    );
+    assert!(h.main().injections.is_empty());
+    resumed.add_permits(1);
+    h.gate.release.add_permits(1);
+    h.core.shutdown().await;
 }
 
 /// The orchestrator is interrupted while its `send` is resuming a finished

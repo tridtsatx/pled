@@ -20,11 +20,10 @@ fn missing_session() -> Attach {
 
 /// A connected client with `attach` pending and in flight, as after the first
 /// `Connected` event of a launch.
-fn pending(attach: &Attach, fallback: bool) -> (ClientState, BgResponse<()>) {
+fn pending(attach: &Attach) -> (ClientState, BgResponse<()>) {
     let mut state = ClientState::new(Config::default(), "test".into());
     state.cwd = PathBuf::from("/work/proj");
     state.connection = Connection::Connecting;
-    state.open_new_on_missing_session = fallback;
     state.event_connection_epoch = 1;
     let context = state.begin_attach(attach.clone());
     let token = state.pending_attach_token().unwrap_or_default();
@@ -48,7 +47,7 @@ fn pending(attach: &Attach, fallback: bool) -> (ClientState, BgResponse<()>) {
 
 #[test]
 fn a_missing_session_opens_a_new_one_in_the_project_dir_without_an_error_card() {
-    let (mut state, response) = pending(&missing_session(), true);
+    let (mut state, response) = pending(&missing_session());
 
     let actions = handle_bg_response(response, &mut state, &mut ());
 
@@ -65,8 +64,6 @@ fn a_missing_session_opens_a_new_one_in_the_project_dir_without_an_error_card() 
     );
     assert!(state.pending_attach.is_none());
     assert!(!state.attach_in_flight);
-    assert!(!state.quit);
-    assert!(state.attach_error.is_none());
     assert!(
         state.session.transcript.cells.is_empty(),
         "no error card in the transcript"
@@ -77,7 +74,7 @@ fn a_missing_session_opens_a_new_one_in_the_project_dir_without_an_error_card() 
 
 #[test]
 fn a_missing_session_attach_error_leaves_the_connection_connected() {
-    let (mut state, response) = pending(&missing_session(), true);
+    let (mut state, response) = pending(&missing_session());
 
     handle_bg_response(response, &mut state, &mut ());
 
@@ -92,7 +89,7 @@ fn another_attach_error_keeps_the_connection_and_still_reports_the_failure() {
         effort: None,
         mode: None,
     };
-    let (mut state, mut response) = pending(&attach, true);
+    let (mut state, mut response) = pending(&attach);
     if let BgResponse::AttachFinished { result, .. } = &mut response {
         *result = Err(ClientError::Daemon("attach admission failed".into()));
     }
@@ -105,22 +102,13 @@ fn another_attach_error_keeps_the_connection_and_still_reports_the_failure() {
         "a daemon refusal is not a lost connection: {:?}",
         state.connection
     );
-    assert!(state.attach_error.is_some());
+    assert!(state.transcript.cells.iter().any(|cell| matches!(
+        &cell.kind,
+        crate::state::CellKind::Item(pled_harness_types::TranscriptKind::Notice {
+            level: pled_harness_types::ToastLevel::Error, text,
+        }) if text.contains("attach admission failed")
+    )));
     assert!(state.pending_attach.is_none());
-}
-
-#[test]
-fn without_the_opt_in_a_missing_session_stays_an_error_but_connected() {
-    let (mut state, response) = pending(&missing_session(), false);
-
-    let actions = handle_bg_response(response, &mut state, &mut ());
-
-    assert!(actions.is_empty());
-    assert!(matches!(state.connection, Connection::Connected));
-    assert!(matches!(
-        &state.attach_error,
-        Some(ClientError::Daemon(message)) if message == MISSING
-    ));
 }
 
 #[test]
@@ -128,7 +116,6 @@ fn a_reconnect_that_finds_the_session_gone_queues_a_new_session_attach() {
     let attach = missing_session();
     let mut state: ClientState = ClientState::new(Config::default(), "test".into());
     state.cwd = PathBuf::from("/work/proj");
-    state.open_new_on_missing_session = true;
     state.connection = Connection::Connected;
     state.event_connection_epoch = 1;
     state.begin_attach(attach.clone());
@@ -147,8 +134,6 @@ fn a_reconnect_that_finds_the_session_gone_queues_a_new_session_attach() {
         std::time::Instant::now(),
     ));
 
-    assert!(!state.quit);
-    assert!(state.attach_error.is_none());
     assert!(matches!(state.connection, Connection::Connected));
     assert_eq!(
         state.take_attach_fallback(),

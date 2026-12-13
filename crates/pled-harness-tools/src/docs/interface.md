@@ -1,12 +1,12 @@
 # Interface
 
-Tell the user which keys or slash commands to use; you cannot run them.
+Tell the user which GUI controls or slash commands to use; you cannot run them.
 
 ## CLI
-- `pled` — desktop app if available, else TUI. `pled tui` forces the TUI. Both start or attach to the daemon. `pled "<prompt>"` sets the first prompt.
+- `pled` — desktop GUI; starts or attaches to the daemon. A graphical display is required. `pled "<prompt>"` sets the first prompt.
 - `pled -s <id>` resumes a session; `pled -c` continues the latest session of this directory (or a new one).
-- Flags: `--model provider/model`, `--effort <level>`, `--mode build|auto|plan|bypass`, `-C <dir>`, `--analyze-mode`.
-- `pled run "<prompt>"` — headless turn; takes the session/model/mode flags above. `--json` emits NDJSON. No prompt or `-` reads stdin: `git diff | pled run -c`.
+- Flags: `--model provider/model`, `--effort <level>`, `--mode build|auto|plan|bypass`, `-C <dir>`.
+- `pled run "<prompt>"` — headless, one turn; no display required. Takes `-s`, `-c`, `--model`, `--effort`, `--mode`, `-C`; `--json` prints events as NDJSON. With `-` or no prompt it reads stdin: `git diff | pled run -c`.
 - `pled login [--list | --provider <id>]` — list providers or sign in.
 - `pled import` — import MCP/skills (`--from`, `--mcp`, `--skills`); dry run unless `--apply`; `--force` overwrites.
 - `pled mcp list|describe|call` — session MCP, also in sandboxed `bash`; `add|remove` edit config (pled://docs/mcp).
@@ -16,7 +16,7 @@ Tell the user which keys or slash commands to use; you cannot run them.
 - `pled acp` — an ACP agent over stdio.
 
 ## Sessions
-Sessions survive closing the TUI. Nine slots share one connection; an empty slot opens a session in the same directory.
+Sessions survive closing the GUI. Select them from the sidebar or session picker; open folders to start work in another directory.
 
 ## Slash commands
 - `/model` — model/effort/sign-in; `~$` = plan model's API price.
@@ -25,38 +25,35 @@ Sessions survive closing the TUI. Nine slots share one connection; an empty slot
 - `/sandbox [status]` — fresh grant preview; `approve <token>`, `deny`, `revoke` — review/consent (pled://docs/sandbox).
 - `/login` — sign in to a provider (pled://docs/providers).
 - `/config` (alias `/settings`) — settings (pled://docs/settings).
-- `/keys`, `/theme` — rebind keys, color theme.
-- `/menu` — the menu hub; `/sessions` — pick a session.
+- `/keys`, `/help` — keyboard shortcuts.
+- `/theme` — appearance settings.
+- `/menu` — command palette.
+- `/sessions` — pick a session.
 - `/remote` — pair a phone.
 - `/telemetry` — opt-in usage stats.
 - `/reset-usage` — saved ChatGPT usage resets; `confirm` spends one.
 - `/new` — fresh session; `/clear` — forget the conversation, keep the session.
 - `/compact` — compact the context now (pled://docs/context).
-- `/instructions` — instruction files; `enable` adds them.
-- `/mcp`, `/plugins` — MCP servers (pled://docs/mcp), plugins (pled://docs/extending).
-- `/import` — MCP servers and skills.
-- `/analyze` — token breakdown.
-- `/editor` — edit the prompt in `$EDITOR`.
+- `/instructions` — instruction files; `enable` adds CLAUDE.md etc.
+- `/mcp` — MCP servers (pled://docs/mcp).
+- `/plugins` — plugins (pled://docs/extending).
+- `/import` — import MCP servers and skills.
 - `/export [path]` — transcript as markdown.
-- `/copy [code]` — the last answer, or its last code block.
-- `/help` — keys, commands; `/quit` — exit.
+- `/quit` — exit the client.
 Prompt templates and skills also run as `/<name>` (pled://docs/skills); MCP prompts as `/mcp:<server>:<prompt>`.
 
-## Keys
-Defaults; rebind in `/keys` (`keybindings.toml`).
-- `shift+tab` or `alt+m` — cycle permission mode (`cycle_mode`).
-- `alt+1` … `alt+9` — agent 1 (main) to 9 (`select_agent_1` … `select_agent_9`).
-- `alt+up` / `alt+down` — previous / next agent or task (`prev_agent`, `next_agent`).
-- `alt+b` — follow selected agent (`follow_agent`).
-- `ctrl+alt+1` … `ctrl+alt+9` — session slot 1 to 9 (`select_session_1` … `select_session_9`).
-- `ctrl+p` — session picker (`session_picker`).
-- `alt+p` — model picker (`model_picker`).
-- `alt+f` — files touched this session (`files_overlay`).
-- `alt+r` — plan and agents (`rail_overlay`).
-- `.` on empty input — background tasks (`bg_list`).
-- `ctrl+v` — paste image or text (`paste_clipboard`).
-- `shift+enter` or `alt+enter` — newline (`newline`).
-- `ctrl+o` — expand latest tool output (`expand_output`).
-- `ctrl+,` — search (`menu`); `?` on empty input — help (`help`).
-- `esc` — close, unfollow; twice stops the turn (`cancel`).
-- Not rebindable: `ctrl+c` clears or interrupts, twice quits when idle; `ctrl+d` on empty input quits.
+## GUI keys
+Ctrl below means Cmd on macOS. `/keys` shows the full shortcut sheet.
+- `ctrl+k` or double Shift — command palette.
+- `alt+m` — model picker; `alt+e` — cycle reasoning effort.
+- `ctrl+n` — new session; `ctrl+p` — session picker; `ctrl+o` — open folder.
+- `ctrl+1` … `ctrl+9` — session slot; `ctrl+tab` / `ctrl+shift+tab` — next / previous session.
+- `ctrl+,` — settings; `ctrl+/` — keyboard shortcuts.
+- `ctrl+b` — sidebar; `ctrl+alt+b` — plan and agents rail.
+- `ctrl+alt+c` — context view and token breakdown.
+- `ctrl+f` — transcript search; `ctrl+g` — go to message.
+- `ctrl+shift+o` — expand the latest tool output.
+- `ctrl+r` — retry the turn; `ctrl+l` — clear the conversation.
+- `ctrl+v` — paste an image or text; `shift+enter` — newline.
+- `esc` — close overlays; twice stops the turn.
+- `ctrl+q` — quit the standalone desktop app.

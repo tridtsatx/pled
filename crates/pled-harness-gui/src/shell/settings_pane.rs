@@ -233,16 +233,6 @@ impl SettingsPane {
                     app.list_models(cx);
                 });
             }
-            SettingsAction::Command(cmd) => {
-                let line = if cmd.starts_with('/') {
-                    (*cmd).to_owned()
-                } else {
-                    format!("/{cmd}")
-                };
-                cx.emit(SettingsPaneEvent::Close);
-                self.app
-                    .update(cx, |app, cx| app.submit_prompt(line, Vec::new(), false, cx));
-            }
             SettingsAction::NetworkRefresh => {
                 self.app.update(cx, |app, cx| {
                     app.dispatch_ui_action(Action::Send(Request::NetworkStatus), cx);

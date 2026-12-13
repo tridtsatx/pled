@@ -1,10 +1,9 @@
 # Maintainer: Pled Harness <tridtsat@hdvt.dev>
-# Prebuilt static (musl) binary: no GUI (a bare `pled` starts the TUI), so the
-# desktop entry opens a terminal and there is nothing to depend on at runtime.
+# Static headless server build: no desktop integration or runtime dependencies.
 pkgname=pled-harness-bin
 pkgver=1.2.0
 pkgrel=1
-pkgdesc="Background-first TUI coding agent with a daemon, ACP and remote control (static binary)"
+pkgdesc="Headless coding agent with a CLI, daemon, ACP and remote control (static musl build)"
 arch=('x86_64')
 url="https://pled.sh"
 license=('AGPL-3.0-or-later')
@@ -12,21 +11,12 @@ depends=()
 provides=('pled-harness')
 conflicts=('pled-harness')
 options=('!strip' '!debug')
-source=("pled-harness-${pkgver}-x86_64-linux-musl"::"https://github.com/tridtsatx/pled/releases/download/v${pkgver}/pled-harness-${pkgver}-x86_64-linux-musl"
-        "pled.desktop"
-        "pled-url-handler.desktop"
-        "pled.svg")
-sha256sums=('TODO: sha256 of the musl release binary, see packaging/README.md'
-            'TODO: sha256 of packaging/aur/pled-harness-bin/pled.desktop'
-            'TODO: sha256 of packaging/aur/pled-harness-bin/pled-url-handler.desktop'
-            'TODO: sha256 of packaging/aur/pled-harness-bin/pled.svg')
+source=("pled-harness-${pkgver}-x86_64-linux-musl"::"https://github.com/tridtsatx/pled/releases/download/v${pkgver}/pled-harness-${pkgver}-x86_64-linux-musl")
+sha256sums=('TODO: sha256 of the musl release binary, see packaging/README.md')
 
 package() {
     install -Dm755 "${srcdir}/pled-harness-${pkgver}-x86_64-linux-musl" "${pkgdir}/usr/bin/pled"
     ln -s pled "${pkgdir}/usr/bin/pled-harness"
 
-    install -Dm644 "${srcdir}/pled.desktop" "${pkgdir}/usr/share/applications/pled.desktop"
-    install -Dm644 "${srcdir}/pled-url-handler.desktop" "${pkgdir}/usr/share/applications/pled-url-handler.desktop"
-    install -Dm644 "${srcdir}/pled.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/pled.svg"
     install -Dm644 "${startdir}/../../LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

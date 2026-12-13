@@ -4,7 +4,9 @@
 //! `standalone` feature.
 
 use std::backtrace::Backtrace;
+use std::cell::{Cell, RefCell};
 use std::panic::PanicHookInfo;
+use std::rc::Rc;
 use std::sync::Once;
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
@@ -13,7 +15,7 @@ use pled_harness_i18n::t;
 use tokio::runtime::Handle;
 
 use crate::GuiOptions;
-use crate::app::BridgeRuntime;
+use crate::app::{BridgeRuntime, GuiAppError};
 use crate::embed::HarnessPanel;
 
 #[path = "render_metrics.rs"]
@@ -22,15 +24,25 @@ mod render_metrics;
 /// Why the desktop GUI could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum GuiError {
-    /// A system library the window needs is missing. The binary loads them when a window is
-    /// wanted, not at start-up, so the terminal UI and the daemon run without them.
+    /// A system library the window needs is missing. Headless commands do not need it.
     #[error("{}", t!("shell-gui-display-libraries", error = .0))]
     DisplayLibraries(String),
+    #[error(transparent)]
+    App(#[from] GuiAppError),
+    #[error("{0}")]
+    DisplayConnection(String),
 }
 
+struct Startup {
+    error: Rc<RefCell<Option<GuiError>>>,
+    window_opened: bool,
+}
+
+impl gpui::Global for Startup {}
+
 /// Checks that the system libraries the window needs (xkbcommon, and libxcb on X11) can be
-/// loaded. [`run`] does it first; call it earlier to choose another front end.
-pub fn check_runtime() -> Result<(), GuiError> {
+/// loaded before creating the desktop application.
+fn check_runtime() -> Result<(), GuiError> {
     gpui_platform::check_display_libraries()
         .map_err(|error| GuiError::DisplayLibraries(format!("{error:#}")))
 }
@@ -55,6 +67,11 @@ fn format_panic_report(info: &PanicHookInfo<'_>) -> String {
     format!("GUI panic on thread '{thread_name}' at {location}: {payload}\n{backtrace}")
 }
 
+thread_local! {
+    // GPUI can only open an inherited Wayland socket during startup, where it panics on failure.
+    static CONNECTING_DISPLAY: Cell<bool> = const { Cell::new(false) };
+}
+
 fn install_panic_hook() {
     static INSTALLED: Once = Once::new();
     INSTALLED.call_once(|| {
@@ -63,7 +80,11 @@ fn install_panic_hook() {
             let report = format_panic_report(info);
             log::error!(target: "pled_harness_gui::panic", "{report}");
             log::logger().flush();
-            eprintln!("{report}");
+            if CONNECTING_DISPLAY.get() {
+                eprintln!("pled: {}", t!("cli-interactive-desktop-required"));
+            } else {
+                eprintln!("{report}");
+            }
             prev(info);
         }));
     });
@@ -94,14 +115,26 @@ pub fn run(mut opts: GuiOptions) -> Result<(), GuiError> {
     opts.client.spawn_daemon = local;
     opts.client.replace_outdated_daemon &= local;
 
-    let mut bridge_runtime = match BridgeRuntime::start() {
-        Ok(rt) => rt,
-        Err(err) => {
-            log::error!("failed to start GUI tokio runtime: {err}");
-            return Ok(());
-        }
+    // GPUI consumes startup environment variables before the bridge thread starts.
+    #[cfg(target_os = "linux")]
+    let connect_display = std::env::var_os("WAYLAND_SOCKET").is_none_or(|socket| socket.is_empty());
+    #[cfg(target_os = "linux")]
+    let environment = {
+        let mut environment = gpui::GraphicalEnvironment::detect();
+        environment.activation_token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
+        environment
     };
+    CONNECTING_DISPLAY.set(true);
+    let application = gpui_platform::application();
+    CONNECTING_DISPLAY.set(false);
+
+    let mut bridge_runtime = BridgeRuntime::start()?;
     let rt_handle = bridge_runtime.handle().clone();
+    let startup_error = Rc::new(RefCell::new(None));
+    let startup = Startup {
+        error: startup_error.clone(),
+        window_opened: false,
+    };
 
     {
         // Keep the bridge Tokio runtime context entered on the GPUI main thread across
@@ -113,43 +146,89 @@ pub fn run(mut opts: GuiOptions) -> Result<(), GuiError> {
         // The OS opens `pled://` links in the running app (macOS Apple Events); the callback has
         // no `App`, so the links go through a channel to a task that has one. Awaiting a
         // channel costs nothing at rest.
-        let (url_tx, mut url_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
-        let application = gpui_platform::application();
+        let (url_tx, url_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<String>>();
+        // Inherited Wayland sockets are only supported by GPUI's initial connection path.
+        #[cfg(target_os = "linux")]
+        let application = if connect_display {
+            application.with_windowing(gpui::WindowingRequest::Headless)
+        } else {
+            application
+        };
         application.on_open_urls(move |urls| {
             let _ = url_tx.send(urls);
         });
+        CONNECTING_DISPLAY.set(true);
         application.run(move |cx: &mut App| {
-            // Windows: the taskbar and toast identity (AppUserModelID); elsewhere it just
-            // names the app for notifications. Before any window opens.
-            cx.set_app_identity(crate::window_title::APP_ID, crate::window_title::PRODUCT);
-            render_metrics::install(&opts.client.paths.state_dir, cx);
-
-            cx.on_window_closed(|cx, _window_id| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-
-            let (url_opts, url_runtime) = (opts.clone(), rt_handle.clone());
-            cx.spawn(async move |cx: &mut gpui::AsyncApp| {
-                while let Some(urls) = url_rx.recv().await {
-                    cx.update(|cx| {
-                        crate::remote::open_url::handle(&url_opts, &url_runtime, urls, cx);
-                    });
-                }
-            })
-            .detach();
-
-            match unpaired_remote(&opts) {
-                Some(error) => crate::remote::dialog::open(opts, rt_handle, error, cx),
-                None => open_main_window(opts, rt_handle, cx),
+            CONNECTING_DISPLAY.set(false);
+            cx.set_global(startup);
+            #[cfg(target_os = "linux")]
+            if connect_display {
+                let connecting =
+                    cx.request_windowing(gpui::WindowingRequest::Windowed(environment));
+                cx.spawn(
+                    async move |cx: &mut gpui::AsyncApp| match connecting.await {
+                        Ok(()) => cx.update(|cx| launch(opts, rt_handle, url_rx, cx)),
+                        Err(error) => cx.update(|cx| {
+                            fail_startup(GuiError::DisplayConnection(format!("{error:#}")), cx);
+                        }),
+                    },
+                )
+                .detach();
+            } else {
+                launch(opts, rt_handle, url_rx, cx);
             }
+            #[cfg(not(target_os = "linux"))]
+            launch(opts, rt_handle, url_rx, cx);
         });
     }
 
     bridge_runtime.shutdown();
-    Ok(())
+    let error = startup_error.borrow_mut().take();
+    error.map_or(Ok(()), Err)
+}
+
+fn launch(
+    opts: GuiOptions,
+    runtime: Handle,
+    mut url_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<String>>,
+    cx: &mut App,
+) {
+    // Set the taskbar and notification identity before opening any window.
+    cx.set_app_identity(crate::window_title::APP_ID, crate::window_title::PRODUCT);
+    render_metrics::install(&opts.client.paths.state_dir, cx);
+    cx.on_window_closed(|cx, _window_id| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+
+    let (url_opts, url_runtime) = (opts.clone(), runtime.clone());
+    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+        while let Some(urls) = url_rx.recv().await {
+            cx.update(|cx| {
+                crate::remote::open_url::handle(&url_opts, &url_runtime, urls, cx);
+            });
+        }
+    })
+    .detach();
+
+    match unpaired_remote(&opts) {
+        Some(error) => crate::remote::dialog::open(opts, runtime, error, cx),
+        None => open_main_window(opts, runtime, cx),
+    }
+}
+
+fn fail_startup(error: GuiError, cx: &mut App) {
+    log::error!("{error}");
+    if let Some(startup) = cx.try_global::<Startup>()
+        && !startup.window_opened
+    {
+        *startup.error.borrow_mut() = Some(error);
+    }
+    if cx.windows().is_empty() {
+        cx.quit();
+    }
 }
 
 /// For a remote host that has no saved identity yet: why the connect dialog opens (a broken
@@ -202,12 +281,17 @@ pub(crate) fn open_main_window(opts: GuiOptions, runtime: Handle, cx: &mut App) 
     .detach();
 }
 
-fn opened<V: Render + 'static>(result: gpui::Result<gpui::WindowHandle<V>>, cx: &mut App) {
-    if let Err(error) = result {
-        log::error!("failed to open the main window: {error:#}");
-        if cx.windows().is_empty() {
-            cx.quit();
+pub(crate) fn opened<V: Render + 'static>(
+    result: gpui::Result<gpui::WindowHandle<V>>,
+    cx: &mut App,
+) {
+    match result {
+        Ok(_) => {
+            if cx.has_global::<Startup>() {
+                cx.global_mut::<Startup>().window_opened = true;
+            }
         }
+        Err(error) => fail_startup(GuiAppError::WindowOpen(format!("{error:#}")).into(), cx),
     }
 }
 

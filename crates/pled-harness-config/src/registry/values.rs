@@ -1,7 +1,7 @@
 //! Read effective setting values and identify their origin.
 
+use pled_harness_types::Config;
 use pled_harness_types::model::Effort;
-use pled_harness_types::{Config, Ups};
 
 use super::{
     SettingEntry, allowlist, decimal, instructions, models, network, profiles, remote, sandbox,
@@ -66,19 +66,9 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "transports.antigravity.command" => Some(config.transports.antigravity.command.clone()),
         "transports.antigravity.args" => Some(config.transports.antigravity.args.join(" ")),
         "ui.language" => Some(config.ui.language.clone()),
-        "ui.ascii_only" => Some(config.ui.ascii_only.to_string()),
-        "ui.mouse" => Some(config.ui.mouse.to_string()),
         "ui.auto_copy" => Some(config.ui.auto_copy.to_string()),
-        "ui.ups" => Some(match config.ui.ups {
-            Ups::Fixed(n) => n.to_string(),
-            Ups::Dynamic => "dynamic".to_string(),
-            Ups::Auto => "auto".to_string(),
-        }),
-        "ui.animation" => Some(config.ui.animation.as_str().to_string()),
-        "ui.shimmer" => Some(config.ui.shimmer.as_str().to_string()),
         "ui.tool_memory_percent" => Some(config.ui.tool_memory_percent.to_string()),
         "ui.tool_memory_split_sessions" => Some(config.ui.tool_memory_split_sessions.to_string()),
-        "ui.analyze_checkpoint_every" => Some(config.ui.analyze_checkpoint_every.to_string()),
         "ui.fusion" => Some(
             config
                 .ui
@@ -87,22 +77,10 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
                 .map(|f| format!("{} -> {}", f.planner, f.implementer))
                 .unwrap_or_default(),
         ),
-        "ui.color" => Some(config.ui.color.clone()),
         "ui.transcript_cells" => Some(config.ui.transcript_cells.to_string()),
-        "ui.images" => Some(config.ui.images.clone()),
-        "ui.image_max_width" => Some(config.ui.image_max_width.to_string()),
-        "ui.image_max_height" => Some(config.ui.image_max_height.to_string()),
-        "ui.images_live" => Some(config.ui.images_live.to_string()),
-        "ui.image_thumbnails" => Some(config.ui.image_thumbnails.to_string()),
-        "ui.image_show_path" => Some(config.ui.image_show_path.to_string()),
-        "ui.image_halfblocks" => Some(config.ui.image_halfblocks.to_string()),
-        "ui.vim" => Some(config.ui.vim.to_string()),
         "ui.show_thinking" => Some(config.ui.show_thinking.to_string()),
-        "ui.notify" => Some(config.ui.notify.as_str().to_string()),
         "ui.notify_after_secs" => Some(config.ui.notify_after_secs.to_string()),
-        "ui.terminal_title" => Some(config.ui.terminal_title.to_string()),
         "ui.easter_eggs" => Some(config.ui.easter_eggs.to_string()),
-        "ui.agent_view" => Some(config.ui.agent_view.as_str().to_string()),
         "ui.folder_picker" => Some(config.ui.folder_picker.as_str().to_string()),
         "plugins.marketplace" => Some(config.plugins.marketplace.clone()),
         "exec.yield_after_secs" => Some(config.exec.yield_after_secs.to_string()),
@@ -179,7 +157,6 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "permissions.explain_model" => {
             Some(config.permissions.explain_model.clone().unwrap_or_default())
         }
-        "mcp.servers" => Some(format!("{} servers (/mcp)", config.mcp.servers.len())),
         "mcp.sampling" => Some(config.mcp.sampling.to_string()),
         "mcp.sampling_max_tokens" => Some(config.mcp.sampling_max_tokens.to_string()),
         "mcp.idle_timeout_secs" => Some(config.mcp.idle_timeout_secs.to_string()),
@@ -200,18 +177,6 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "skills.max_listed" => Some(config.skills.max_listed.to_string()),
         "skills.listing_budget_tokens" => Some(config.skills.listing_budget_tokens.to_string()),
         "skills.auto_pinned" => Some(config.skills.auto_pinned.to_string()),
-        "theme.name" => Some(config.theme.name.clone()),
-        "theme.overrides" => Some(format!(
-            "{} overrides (/theme)",
-            config.theme.overrides.len()
-        )),
-        "font.family" => Some(config.font.family.clone().unwrap_or_default()),
-        "font.size" => Some(config.font.size.map(|s| s.to_string()).unwrap_or_default()),
-        "font.weight" => Some(config.font.weight.clone().unwrap_or_default()),
-        "keys" => Some(format!(
-            "{} custom bindings (/keys)",
-            config.keys.bindings.len()
-        )),
         "keys.double_shift" => Some(config.keys.double_shift_enabled().to_string()),
         "keys.double_shift_ms" => Some(config.keys.double_shift_threshold_ms().to_string()),
         "web.default_num_results" => Some(config.web.default_num_results.to_string()),

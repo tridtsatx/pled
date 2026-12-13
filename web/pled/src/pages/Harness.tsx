@@ -13,13 +13,6 @@ export const SHOTS: Shot[] = [
     caption: "Real app and real tool runs; the demo model's replies were scripted for these shots.",
   },
   {
-    src: "/shots/tui-session.webp",
-    width: 2400,
-    height: 1515,
-    alt: "The terminal UI showing the same session: file reads and edits, the unit test run with its output, and the agent's summary, with a session rail on the right.",
-    caption: "The same session in the terminal UI: attach from either, the daemon keeps it running.",
-  },
-  {
     src: "/shots/desktop-permission.webp",
     width: 2400,
     height: 1543,
@@ -48,7 +41,7 @@ export default function Harness() {
       badge="prompt"
       name="Pled Harness"
       audience="For AI enthusiasts"
-      lead="The agent on its own. A terminal UI and a desktop app share one background daemon, so a session keeps running after you close the window, and any of them can pick it up again."
+      lead="Work in the desktop app or run Pled without a display. Run a single turn from a script, connect your editor over ACP or steer a session from your phone."
       status="Available now"
       preview
       mac
@@ -58,7 +51,7 @@ export default function Harness() {
       features={[
         {
           title: "Sessions that outlive the window",
-          text: "The daemon owns every session. Close the terminal and the work goes on; reattach from the TUI or the desktop app and the transcript is still there.",
+          text: "The daemon keeps working when you close the desktop app. Reopen a session to see the full transcript and pick up where you left off.",
           detail: "pled -c   continue this folder's last session",
         },
         {
@@ -89,8 +82,8 @@ export default function Harness() {
         <div className="mt-16 rounded-[3px] border border-line bg-surface p-7">
           <h2 className="text-2xl font-semibold tracking-tight text-strong">Install in one line.</h2>
           <p className="mt-2 max-w-[60ch] text-dim">
-            The script picks the build for your CPU and libc, checks its sha256 and adds a launcher entry. Updates and
-            removal use the same command with <code className="font-mono text-fg">sh -s -- update</code> or{" "}
+            The script picks the build for your CPU and libc, checks its sha256 and adds a launcher for desktop builds.
+            Updates and removal use the same command with <code className="font-mono text-fg">sh -s -- update</code> or{" "}
             <code className="font-mono text-fg">sh -s -- uninstall</code>.
           </p>
           <CopyCommand command={INSTALL} windows={INSTALL_WINDOWS} className="mt-5" />

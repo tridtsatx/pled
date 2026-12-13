@@ -1,6 +1,5 @@
 //! `apply_client_event` seq-gap resync tracking and the `TurnEnded` rail
-//! fail-safe for a dropped terminal `AgentUpdated`; and which events
-//! `events::apply_event` reports as visible (the redraw-only-on-change signal).
+//! fail-safe for a dropped terminal `AgentUpdated`.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -16,29 +15,17 @@ use pled_harness_types::{
 
 use crate::action::Action;
 use crate::app::{BgResponse, attach::snapshot_actions_after_apply, handle_bg_response};
-use crate::state::{
-    ClientState, Connection, EventHooks, PanelTarget, RESYNC_DEBOUNCE_MS, SessionSlot,
-};
+use crate::state::{ClientState, Connection, EventHooks, PanelTarget, RESYNC_DEBOUNCE_MS};
 
 #[derive(Default)]
 struct TestHooks {
     focused_panel: Option<PanelTarget>,
-    overlay_open: bool,
-    files_menu_open: bool,
     context_cleared: bool,
 }
 
 impl EventHooks for TestHooks {
     fn focused_panel_target(&self) -> Option<PanelTarget> {
         self.focused_panel.clone()
-    }
-
-    fn files_menu_open(&self) -> bool {
-        self.files_menu_open
-    }
-
-    fn overlay_open(&self) -> bool {
-        self.overlay_open
     }
 
     fn on_context_cleared(&mut self) {
@@ -79,6 +66,39 @@ fn event_context() -> ClientEventContext {
         session_epoch: 1,
         session: Some(SessionId::new("ses_test")),
     }
+}
+
+#[test]
+fn memory_ignores_foreign_events_and_late_replies_after_switching_project() {
+    use crate::app::reply::handle_reply;
+    use pled_harness_types::MemoryStatus;
+
+    let mut state: ClientState = ClientState::new(Config::default(), "0.1.0".into());
+    let status = |cwd: &str, revision: u64| -> Box<MemoryStatus> {
+        serde_json::from_value(serde_json::json!({
+            "cwd": cwd, "embedder": "off", "revision": revision, "busy": false, "job_id": 0
+        }))
+        .unwrap()
+    };
+    let reply = |state: &mut ClientState, cwd: &str, revision| {
+        handle_reply(
+            Ok(Reply::MemoryStatus(status(cwd, revision))),
+            state,
+            None,
+            &mut (),
+        );
+    };
+    state.cwd = "/a".into();
+    reply(&mut state, "/a", 1);
+    assert_eq!(state.memory_status, Some(status("/a", 1)));
+
+    state.cwd = "/b".into();
+    state.apply_event(1, Event::MemoryStatus(status("/b", 3)), Instant::now());
+    state.apply_event(2, Event::MemoryStatus(status("/a", 4)), Instant::now());
+    reply(&mut state, "/a", 5);
+    // The start reply can arrive after the job's completion event.
+    reply(&mut state, "/b", 2);
+    assert_eq!(state.memory_status, Some(status("/b", 3)));
 }
 
 fn snapshot(seq: u64, cwd: PathBuf) -> SessionSnapshot {
@@ -286,7 +306,7 @@ fn agent_pages_are_fenced_even_when_a_snapshot_repeats_the_cursor() {
         vec![sub_agent("old", AgentStatus::Finished)],
         None,
     );
-    state.leave_active_slot();
+    state.leave_session();
     state.event_connection_epoch = 1;
     state.event_session_epoch = 1;
     agent_snapshot(&mut state, cursor);
@@ -1182,9 +1202,7 @@ fn permission_explained_after_resolve_lands_as_a_notice() {
     }
     assert!(cell.perm_explain.is_none());
 
-    // The aux call finished after the verdict — the answer still lands
-    // rather than vanishing, and (it answers the user's `e`) in view.
-    state.transcript.scroll_from_bottom = 4;
+    // The explanation arrived after the verdict and must still reach the user.
     state.apply_client_event(
         ClientEvent::Event {
             context: event_context(),
@@ -1206,7 +1224,6 @@ fn permission_explained_after_resolve_lands_as_a_notice() {
         }
         other => panic!("expected a notice, got {other:?}"),
     }
-    assert_eq!(state.transcript.scroll_from_bottom, 0);
 }
 
 #[test]
@@ -1243,69 +1260,10 @@ fn permission_explained_without_level_keeps_the_honest_text() {
     );
 }
 
-fn slot(session: &str, status: SessionStatusKind) -> SessionSlot {
-    SessionSlot {
-        id: SessionId::new(session),
-        title: session.to_string(),
-        turns: 0,
-        context_tokens: 0,
-        agents_count: 0,
-        tasks_count: 0,
-        status,
-    }
-}
-
-#[test]
-fn session_status_event_updates_the_named_slot() {
-    let mut state = attached_state();
-    let now = Instant::now();
-    state.slots[1] = Some(slot("ses_b", SessionStatusKind::Idle));
-    state.slots[2] = Some(slot("ses_c", SessionStatusKind::Idle));
-
-    state.apply_client_event(
-        ClientEvent::Event {
-            context: event_context(),
-            seq: 1,
-            event: Event::SessionStatus {
-                session: SessionId::new("ses_b"),
-                status: SessionStatusKind::NeedsInput,
-            },
-        },
-        now,
-    );
-    assert_eq!(
-        state.slots[1].as_ref().unwrap().status,
-        SessionStatusKind::NeedsInput
-    );
-    // Only the named slot moved.
-    assert_eq!(
-        state.slots[2].as_ref().unwrap().status,
-        SessionStatusKind::Idle
-    );
-
-    // An id no slot holds is ignored.
-    state.apply_client_event(
-        ClientEvent::Event {
-            context: event_context(),
-            seq: 2,
-            event: Event::SessionStatus {
-                session: SessionId::new("ses_elsewhere"),
-                status: SessionStatusKind::Done,
-            },
-        },
-        now,
-    );
-    assert_eq!(
-        state.slots[1].as_ref().unwrap().status,
-        SessionStatusKind::NeedsInput
-    );
-}
-
 #[test]
 fn session_status_seq_stays_out_of_session_tracking() {
     let mut state = attached_state();
     let now = Instant::now();
-    state.slots[1] = Some(slot("ses_b", SessionStatusKind::Idle));
     state.last_event_seq = Some(7);
 
     // `SessionStatus` rides the daemon-wide stream — its seq belongs to the
@@ -1362,221 +1320,6 @@ fn auth_update_seq_stays_out_of_session_tracking() {
     assert_eq!(state.auth_providers.len(), 1);
     assert!(!state.resync_want);
     assert_eq!(state.last_event_seq, Some(7));
-}
-
-#[test]
-fn leaving_slot_seeds_its_live_status() {
-    // Quiet on screen -> Idle (a `Done` would be wrong: it was just viewed).
-    let mut state = attached_state();
-    state.leave_active_slot();
-    assert_eq!(
-        state.slots[0].as_ref().unwrap().status,
-        SessionStatusKind::Idle
-    );
-
-    // Running turn -> Working.
-    let mut state = attached_state();
-    state.turn_active = true;
-    state.leave_active_slot();
-    assert_eq!(
-        state.slots[0].as_ref().unwrap().status,
-        SessionStatusKind::Working
-    );
-
-    // Pending permission -> NeedsInput, and it outranks the running turn.
-    let mut state = attached_state();
-    state.turn_active = true;
-    state.apply_event(
-        1,
-        Event::PermissionRequested(perm_request("perm_1")),
-        Instant::now(),
-    );
-    state.leave_active_slot();
-    assert_eq!(
-        state.slots[0].as_ref().unwrap().status,
-        SessionStatusKind::NeedsInput
-    );
-
-    // A live-but-idle subagent -> Working too: between spawn and
-    // `TurnStarted` the subagent is work in flight, not a quiet session.
-    let mut state = attached_state();
-    state.apply_event(
-        1,
-        Event::AgentAdded(sub_agent("sub_1", AgentStatus::Idle)),
-        Instant::now(),
-    );
-    state.leave_active_slot();
-    assert_eq!(
-        state.slots[0].as_ref().unwrap().status,
-        SessionStatusKind::Working
-    );
-}
-
-#[test]
-fn attach_snapshot_reseeds_the_slot_status() {
-    let mut state = attached_state();
-    let now = Instant::now();
-    state.slots[0] = Some(slot("ses_test", SessionStatusKind::Done));
-
-    // A quiet attach clears `Done` — the session is being viewed.
-    state.apply_client_event(
-        ClientEvent::Snapshot {
-            context: event_context(),
-            snapshot: snapshot(5, PathBuf::from("/tmp")),
-        },
-        now,
-    );
-    assert_eq!(
-        state.slots[0].as_ref().unwrap().status,
-        SessionStatusKind::Idle
-    );
-
-    // A snapshot with a running turn seeds Working.
-    let mut snap = snapshot(6, PathBuf::from("/tmp"));
-    snap.turn_active = true;
-    state.apply_client_event(
-        ClientEvent::Snapshot {
-            context: event_context(),
-            snapshot: snap,
-        },
-        now,
-    );
-    assert_eq!(
-        state.slots[0].as_ref().unwrap().status,
-        SessionStatusKind::Working
-    );
-
-    // A snapshot with a pending permission seeds NeedsInput.
-    let mut snap = snapshot(7, PathBuf::from("/tmp"));
-    snap.pending_permissions = vec![perm_request("perm_9")];
-    state.apply_client_event(
-        ClientEvent::Snapshot {
-            context: event_context(),
-            snapshot: snap,
-        },
-        now,
-    );
-    assert_eq!(
-        state.slots[0].as_ref().unwrap().status,
-        SessionStatusKind::NeedsInput
-    );
-
-    // A live-but-idle subagent still seeds Working — the gap between spawn
-    // and `TurnStarted` is work in flight.
-    let mut snap = snapshot(8, PathBuf::from("/tmp"));
-    snap.agents = vec![sub_agent("sub_1", AgentStatus::Idle)];
-    state.apply_client_event(
-        ClientEvent::Snapshot {
-            context: event_context(),
-            snapshot: snap,
-        },
-        now,
-    );
-    assert_eq!(
-        state.slots[0].as_ref().unwrap().status,
-        SessionStatusKind::Working
-    );
-
-    // The main agent's own row does not count — `turn_active` covers it.
-    let mut snap = snapshot(9, PathBuf::from("/tmp"));
-    let mut main = sub_agent("main", AgentStatus::Thinking);
-    main.kind = AgentKind::Main;
-    main.parent = None;
-    snap.agents = vec![main];
-    state.apply_client_event(
-        ClientEvent::Snapshot {
-            context: event_context(),
-            snapshot: snap,
-        },
-        now,
-    );
-    assert_eq!(
-        state.slots[0].as_ref().unwrap().status,
-        SessionStatusKind::Idle
-    );
-}
-
-#[test]
-fn active_slot_status_tracks_asks_and_turn() {
-    use pled_harness_types::SessionStatusKind as Kind;
-
-    let mut state = attached_state();
-    let now = Instant::now();
-    assert_eq!(state.active_slot_status(), Kind::Idle);
-
-    state.turn_active = true;
-    assert_eq!(state.active_slot_status(), Kind::Working);
-
-    // A pending permission outranks the running turn.
-    state.apply_event(1, Event::PermissionRequested(perm_request("perm_1")), now);
-    assert_eq!(state.active_slot_status(), Kind::NeedsInput);
-    state.apply_event(
-        2,
-        Event::PermissionResolved {
-            permission: pled_harness_types::PermissionId::new("perm_1"),
-            decision: pled_harness_types::PermissionDecision::AllowOnce,
-            reason: None,
-        },
-        now,
-    );
-    assert_eq!(state.active_slot_status(), Kind::Working);
-
-    // An unanswered question reads the same.
-    let question = pled_harness_types::Question::new(
-        pled_harness_types::QuestionId::generate(),
-        pled_harness_types::QuestionOrigin::new(
-            AgentId::main(),
-            "main",
-            pled_harness_types::CallId::new("call_1"),
-        ),
-        "pick",
-        "which?",
-        vec![
-            pled_harness_types::QuestionOption::new("a", ""),
-            pled_harness_types::QuestionOption::new("b", ""),
-        ],
-        false,
-        1,
-    )
-    .unwrap();
-    let qid = question.id.clone();
-    state.apply_event(3, Event::QuestionAsked(question), now);
-    assert_eq!(state.active_slot_status(), Kind::NeedsInput);
-    state.apply_event(
-        4,
-        Event::QuestionResolved {
-            question: qid,
-            answer: pled_harness_types::QuestionAnswer::choice(0),
-        },
-        now,
-    );
-    assert_eq!(state.active_slot_status(), Kind::Working);
-}
-
-#[test]
-fn an_idle_subagent_reads_working_and_keeps_the_second_tick() {
-    use pled_harness_types::SessionStatusKind as Kind;
-
-    let mut state = attached_state();
-    let now = Instant::now();
-    assert_eq!(state.active_slot_status(), Kind::Idle);
-    assert!(!state.needs_second_tick());
-
-    // Between spawn and `TurnStarted` a subagent sits in `Idle` — still live:
-    // the slot reads Working and the second tick stays armed so the rail
-    // duration does not freeze.
-    state.apply_event(
-        1,
-        Event::AgentAdded(sub_agent("sub_1", AgentStatus::Idle)),
-        now,
-    );
-    assert_eq!(state.active_slot_status(), Kind::Working);
-    assert!(state.needs_second_tick());
-
-    // And it is not quiet: the session-stats debounce must not start.
-    let turn_active = state.turn_active;
-    assert!(!state.rail.update_idle(turn_active, now));
-    assert!(state.rail.idle_since.is_none());
 }
 
 #[test]
@@ -1692,7 +1435,6 @@ fn context_cleared_drops_everything_drawn_from_the_conversation() {
 
     assert!(state.transcript.cells.is_empty());
     assert!(!state.transcript.has_more_history);
-    assert_eq!(state.transcript.scroll_from_bottom, 0);
     assert!(hooks.context_cleared);
     assert!(state.rail.plan.items.is_empty());
     assert_eq!(
@@ -1729,17 +1471,15 @@ fn running_tool(seq: u64, agent: &AgentId) -> TranscriptItem {
     }
 }
 
-/// B05: an overlay opened over a subagent panel moves the keyboard to
-/// `Focus::Overlay`, and closing it lands on `Focus::Normal` — the panel stays
-/// on screen either way, so its agent's events must keep landing in it.
+/// Agent output must reach its panel whether or not that panel has focus.
 #[test]
 fn a_panel_agent_keeps_streaming_while_the_keyboard_is_elsewhere() {
     let id = AgentId::new("agt_sub1");
-    for overlay_open in [true, false] {
+    for focused_panel in [None, Some(PanelTarget::Agent(id.clone()))] {
         let mut state = attached_state();
         state.panel.target = Some(PanelTarget::Agent(id.clone()));
         let mut hooks = TestHooks {
-            overlay_open,
+            focused_panel,
             ..TestHooks::default()
         };
         let now = Instant::now();
@@ -1916,50 +1656,11 @@ fn prefs_writes_land_in_change_order_whatever_order_the_writers_run() {
     }
 }
 
-/// B12: switching while ↑ shows a history entry brings the real draft back,
-/// not the previewed entry.
 #[test]
-fn a_session_switch_while_browsing_history_keeps_the_real_draft() {
+fn a_session_switch_stashes_the_queue() {
     let mut state = attached_state();
-    state.input.history.push_back("old prompt".into());
-    state.input.text = "my draft".into();
-    state.input.history_up();
-    assert_eq!(state.input.text, "old prompt");
-    state.leave_active_slot();
-    assert_eq!(state.input.text, "my draft");
-    assert_eq!(state.input.history_index, None);
-}
-
-/// B11: `--analyze-mode` is per process; a session switch must not drop it.
-#[test]
-fn a_session_switch_keeps_analyze_mode() {
-    let mut state = attached_state();
-    state.analyze_mode = true;
-    state.leave_active_slot();
-    assert!(state.analyze_mode);
-}
-
-/// B12: the composer belongs to the user — the draft and both histories
-/// survive a switch. Prompts queued behind the left session's turn are not
-/// sent to the next one; they come back when that session is attached again.
-#[test]
-fn a_session_switch_keeps_the_composer_and_stashes_the_queue() {
-    let mut state = attached_state();
-    state.input.text = "half a prompt".into();
-    state.input.history.push_back("earlier prompt".into());
-    state.input.bash_history.push_back("ls".into());
     assert!(state.input.queue_push("queued".into()));
-    state.leave_active_slot();
-
-    assert_eq!(state.input.text, "half a prompt");
-    assert_eq!(
-        state.input.history.back().map(String::as_str),
-        Some("earlier prompt")
-    );
-    assert_eq!(
-        state.input.bash_history.back().map(String::as_str),
-        Some("ls")
-    );
+    state.leave_session();
     assert!(state.input.prompt_queue.is_empty());
 
     // Another session lands: its queue stays empty.
@@ -1969,7 +1670,7 @@ fn a_session_switch_keeps_the_composer_and_stashes_the_queue() {
     assert!(state.input.prompt_queue.is_empty());
 
     // Back to the first one: its queue is handed back.
-    state.leave_active_slot();
+    state.leave_session();
     assert!(state.apply_snapshot(snapshot(1, PathBuf::from("/tmp")), Instant::now()));
     assert_eq!(
         state.input.prompt_queue.iter().collect::<Vec<_>>(),
@@ -2006,185 +1707,6 @@ fn context_cleared_drops_the_agent_transcript_whatever_the_panel_shows() {
     assert_eq!(state.panel.target, Some(task), "a task panel stays open");
 }
 
-fn plain_state() -> ClientState {
-    let mut s = ClientState::new(Config::default(), "0.1.0".into());
-    s.dirty = false;
-    s
-}
-
-fn text_delta(agent: AgentId) -> Event {
-    Event::TextDelta {
-        agent,
-        item_seq: 1,
-        text: "hi".into(),
-    }
-}
-
-fn working(activity: &str) -> AgentInfo {
-    let mut info = sub_agent("sub-1", AgentStatus::Thinking);
-    info.activity = Some(activity.into());
-    info
-}
-
-#[test]
-fn delta_of_unfocused_subagent_is_not_visible() {
-    let mut s = plain_state();
-    let visible = crate::state::events::apply_event(
-        &mut s,
-        0,
-        text_delta(AgentId::new("sub-1")),
-        Instant::now(),
-    );
-    assert!(!visible);
-}
-
-#[test]
-fn main_delta_is_visible() {
-    let mut s = plain_state();
-    assert!(crate::state::events::apply_event(
-        &mut s,
-        0,
-        text_delta(AgentId::main()),
-        Instant::now(),
-    ));
-}
-
-#[test]
-fn agent_update_is_visible_only_when_the_row_changed() {
-    let mut s = plain_state();
-    let now = Instant::now();
-    let apply = |s: &mut ClientState, a: &str| {
-        crate::state::events::apply_event(s, 0, Event::AgentUpdated(working(a)), now)
-    };
-    assert!(apply(&mut s, "reading"));
-    assert!(!apply(&mut s, "reading"));
-    assert!(apply(&mut s, "writing"));
-}
-
-fn update(s: &mut ClientState, info: AgentInfo) -> bool {
-    crate::state::events::apply_event(s, 0, Event::AgentUpdated(info), Instant::now())
-}
-
-/// Three subagents, the rail drew only the first last frame.
-fn rail_with_one_drawn_row() -> ClientState {
-    let mut s = plain_state();
-    for id in ["sub-1", "sub-2", "sub-3"] {
-        s.rail.upsert_agent(sub_agent(id, AgentStatus::Thinking));
-    }
-    s.rail.drawn_agents = Some(0..1);
-    s
-}
-
-fn with_activity(id: &str, activity: &str) -> AgentInfo {
-    let mut info = sub_agent(id, AgentStatus::Thinking);
-    info.activity = Some(activity.into());
-    info
-}
-
-#[test]
-fn an_update_to_a_row_off_the_rail_is_not_visible() {
-    let mut s = rail_with_one_drawn_row();
-    assert!(!update(&mut s, with_activity("sub-3", "reading")));
-    // The state still took it: the row is right once it scrolls into view.
-    assert_eq!(
-        s.rail
-            .agent(&AgentId::new("sub-3"))
-            .and_then(|a| a.activity.as_deref()),
-        Some("reading")
-    );
-    assert!(
-        update(&mut s, with_activity("sub-1", "reading")),
-        "drawn row"
-    );
-}
-
-#[test]
-fn a_status_change_off_the_rail_is_still_visible() {
-    let mut s = rail_with_one_drawn_row();
-    assert!(update(&mut s, sub_agent("sub-3", AgentStatus::Finished)));
-}
-
-#[test]
-fn an_update_to_the_followed_agent_is_visible_off_the_rail() {
-    let mut s = rail_with_one_drawn_row();
-    s.panel.target = Some(PanelTarget::Agent(AgentId::new("sub-3")));
-    assert!(update(&mut s, with_activity("sub-3", "reading")));
-}
-
-#[test]
-fn an_update_under_an_open_overlay_is_visible() {
-    let mut s = rail_with_one_drawn_row();
-    let mut hooks = TestHooks {
-        overlay_open: true,
-        ..TestHooks::default()
-    };
-    assert!(crate::state::events::apply_event_with(
-        &mut s,
-        0,
-        Event::AgentUpdated(with_activity("sub-3", "reading")),
-        Instant::now(),
-        &mut hooks,
-    ));
-}
-
-#[test]
-fn an_unfollowed_subagents_tool_call_shows_only_in_the_files_menus() {
-    let mut s = plain_state();
-    let call = |seq: u64| {
-        Event::ItemAdded(TranscriptItem {
-            seq,
-            agent: AgentId::new("sub-1"),
-            ts_ms: 1,
-            kind: TranscriptKind::ToolCall {
-                call_id: pled_harness_types::CallId::new(format!("call_{seq}")),
-                name: "read".into(),
-                title: "read src/lib.rs".into(),
-                intent: None,
-                status: pled_harness_types::transcript::ToolStatus::Ok,
-                preview: String::new(),
-                diff: None,
-                duration_ms: Some(1),
-                task: None,
-            },
-        })
-    };
-    let now = Instant::now();
-    assert!(!crate::state::events::apply_event(&mut s, 0, call(1), now));
-    let mut hooks = TestHooks {
-        files_menu_open: true,
-        ..TestHooks::default()
-    };
-    assert!(crate::state::events::apply_event_with(
-        &mut s,
-        0,
-        call(2),
-        now,
-        &mut hooks
-    ));
-}
-
-#[test]
-fn an_unchanged_usage_total_is_not_visible() {
-    let mut s = plain_state();
-    let usage = UsageTotals {
-        turns: 1,
-        ..UsageTotals::default()
-    };
-    let now = Instant::now();
-    assert!(crate::state::events::apply_event(
-        &mut s,
-        0,
-        Event::UsageUpdated(usage.clone()),
-        now
-    ));
-    assert!(!crate::state::events::apply_event(
-        &mut s,
-        0,
-        Event::UsageUpdated(usage),
-        now
-    ));
-}
-
 #[test]
 fn the_permission_count_follows_requests_resolutions_and_resets() {
     let mut state = attached_state();
@@ -2194,7 +1716,6 @@ fn the_permission_count_follows_requests_resolutions_and_resets() {
     state.apply_event(1, Event::PermissionRequested(req.clone()), now);
     state.apply_event(2, Event::ItemAdded(perm_item(7, &req)), now);
     assert_eq!(state.transcript.pending_permissions(), 1);
-    assert!(state.has_pending_permission());
     state.apply_event(
         3,
         Event::PermissionResolved {
@@ -2205,15 +1726,14 @@ fn the_permission_count_follows_requests_resolutions_and_resets() {
         now,
     );
     assert_eq!(state.transcript.pending_permissions(), 0);
-    assert!(!state.has_pending_permission());
 
     // A snapshot carries one; `/clear` drops it with the transcript.
     state
         .transcript
         .reset(vec![perm_item(9, &perm_request("perm_2"))], false);
-    assert!(state.has_pending_permission());
+    assert_eq!(state.transcript.pending_permissions(), 1);
     state.apply_event(4, Event::ContextCleared, now);
-    assert!(!state.has_pending_permission());
+    assert_eq!(state.transcript.pending_permissions(), 0);
 }
 
 fn bg_task(id: &str, status: pled_harness_types::TaskStatus) -> pled_harness_types::TaskInfo {
@@ -2259,22 +1779,16 @@ fn context_cleared_empties_finished_tasks_and_changes_but_keeps_running_tasks() 
     state.panel.target = Some(PanelTarget::Task(pled_harness_types::TaskId::new(
         "tsk_done",
     )));
-    state.rail.task_tail_want = Some(crate::state::rail::TaskTailKey {
-        task: pled_harness_types::TaskId::new("tsk_done"),
-        output_bytes: 0,
-    });
 
     state.apply_event(2, Event::ContextCleared, now);
 
     let left: Vec<_> = state.rail.tasks.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(left, vec!["tsk_live"]);
-    assert_eq!(state.rail.failed_unacked_count(), 0);
     assert!(
         state.files.is_empty(),
         "the Changes list is the conversation's"
     );
     assert_eq!(state.panel.target, None, "the closed task's panel goes");
-    assert_eq!(state.rail.task_tail_want, None);
 
     // A running task's panel survives the clear.
     state.panel.target = Some(PanelTarget::Task(pled_harness_types::TaskId::new(

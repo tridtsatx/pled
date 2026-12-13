@@ -20,9 +20,6 @@ pub enum VcsError {
     /// git exited non-zero with a message we do not classify further.
     #[error("git failed: {0}")]
     Failed(String),
-    /// The hash the client sent is not a commit hash (refused before spawn).
-    #[error("invalid commit hash: {0}")]
-    InvalidHash(String),
     /// Process spawn / IO failure other than a missing binary.
     #[error("io: {0}")]
     Io(String),

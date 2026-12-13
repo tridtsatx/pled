@@ -34,7 +34,7 @@ pub enum InputMode {
     /// A message for the model (or a `/command`).
     Prompt,
     /// A leading `!`: a shell command the user runs in the session directory, its output
-    /// landing in the transcript (the TUI's bash mode, the same `pled_harness_app::bash` rules).
+    /// landing in the transcript under the `pled_harness_app::bash` rules.
     Shell,
 }
 

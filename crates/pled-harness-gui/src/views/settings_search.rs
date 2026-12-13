@@ -48,7 +48,7 @@ pub struct RankedSettingsSearch {
 pub fn all_layout_rows() -> Vec<Row> {
     let mut all = Vec::new();
     for tab in SettingsTab::ALL {
-        all.extend(tab_rows(tab).into_iter().filter(|r| r.entry.is_for_gui()));
+        all.extend(tab_rows(tab));
     }
     all
 }

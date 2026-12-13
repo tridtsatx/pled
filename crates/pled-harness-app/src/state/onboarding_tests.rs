@@ -25,16 +25,16 @@ fn notices(state: &ClientState) -> Vec<String> {
 
 #[test]
 fn a_clean_config_says_nothing() {
-    assert_eq!(config_notice(&report("[ui]\nvim = true\n")), None);
+    assert_eq!(config_notice(&report("[ui]\nauto_copy = true\n")), None);
 }
 
 #[test]
 fn the_notice_names_each_key_and_what_it_meant() {
-    let text = config_notice(&report("[ui]\nvimm = true\n")).expect("an issue");
+    let text = config_notice(&report("[ui]\nauto_coppy = true\n")).expect("an issue");
     assert_eq!(
         text,
         "config: 1 issue · ignored or repaired\n\
-         ui.vimm: unknown key, ignored; did you mean ui.vim?"
+         ui.auto_coppy: unknown key, ignored; did you mean ui.auto_copy?"
     );
 }
 
@@ -51,7 +51,7 @@ fn a_long_report_is_cut_with_a_count() {
 #[test]
 fn an_attach_repeats_the_notice_only_once_it_changed() {
     let mut state: ClientState = ClientState::new(Config::default(), "test".into());
-    let first = report("[ui]\nvimm = true\n");
+    let first = report("[ui]\nauto_coppy = true\n");
     state.show_config_notice(Ok(first.clone()));
     state.show_config_notice(Ok(first.clone()));
     assert_eq!(notices(&state).len(), 1);

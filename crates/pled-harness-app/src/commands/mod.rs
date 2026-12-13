@@ -1,8 +1,8 @@
 //! Slash commands typed in the prompt.
 //!
 //! Commands that mutate shared client state or send daemon requests execute
-//! directly here; commands that open a frontend picker, menu, theme, or editor
-//! return [`CommandEffect::Ui`] for the active frontend (TUI or GUI) to handle.
+//! directly here; commands that open a picker or menu or change the theme
+//! return [`CommandEffect::Ui`] for the GUI to handle.
 
 use std::collections::BTreeMap;
 
@@ -15,7 +15,6 @@ use crate::action::Action;
 use crate::state::ClientState;
 use crate::state::transcript::TranscriptRender;
 
-pub mod copy;
 pub mod export;
 pub mod instructions;
 mod model;
@@ -50,11 +49,17 @@ pub enum UiCommand {
     /// Open the provider sign-in / login flow (`/login` with no argument).
     LoginPicker,
     /// Open the model picker, optionally pre-filled with a search `query`.
-    ModelPicker { query: Option<String> },
+    ModelPicker {
+        query: Option<String>,
+    },
     /// Open the reasoning-effort picker, pre-selected at `current_index`.
-    EffortPicker { current_index: usize },
+    EffortPicker {
+        current_index: usize,
+    },
     /// Open the permission-mode picker, pre-selected at `current_index`.
-    ModePicker { current_index: usize },
+    ModePicker {
+        current_index: usize,
+    },
     /// Open the theme picker (`/theme` with no argument).
     ThemePicker,
     /// Apply a named theme (`/theme <name>`).
@@ -63,20 +68,19 @@ pub enum UiCommand {
     OpenMenu(MenuTarget),
     /// Open the settings screen (`/config`, `/settings`).
     OpenSettings,
-    /// Show the remote-control pairing offer (`/remote`): the GUI opens its Remote page,
-    /// the terminal asks for an offer and prints the code.
+    /// Open the remote-control pairing page (`/remote`).
     OpenRemote,
-    /// Open the external `$EDITOR` for the prompt (`/editor`).
-    OpenEditor,
-    /// Open the `/analyze` view (when `--analyze-mode` is active).
-    OpenAnalyze,
     /// `/instructions enable`: add `files` to `[context] instruction_files` and, with
     /// `foreign`, turn on `discover_foreign_instructions`; see
     /// [`instructions::enable_writes`].
-    EnableInstructions { files: Vec<String>, foreign: bool },
-    /// `/new` left the active slot on [`ClientState`]; the frontend should reset
+    EnableInstructions {
+        files: Vec<String>,
+        foreign: bool,
+    },
+    /// `/new` left the active session on [`ClientState`]; the frontend should reset
     /// its own per-session UI state.
     SessionLeft,
+    Quit,
 }
 
 /// Result of executing a slash command via [`execute`].
@@ -202,18 +206,7 @@ pub fn execute<T: TranscriptRender, D>(
             .map(CommandEffect::Action)
             .collect(),
         "keys" => vec![CommandEffect::Ui(UiCommand::OpenMenu(MenuTarget::Keys))],
-        "editor" => vec![CommandEffect::Ui(UiCommand::OpenEditor)],
         "import" => vec![CommandEffect::Ui(UiCommand::OpenMenu(MenuTarget::Import))],
-        "analyze" => {
-            if !state.analyze_mode {
-                state.push_notice(t!("app-cmd-analyze-needs-flag"));
-                return vec![];
-            }
-            vec![
-                CommandEffect::Ui(UiCommand::OpenAnalyze),
-                CommandEffect::Action(Action::Send(Request::Analyze)),
-            ]
-        }
         "compact" => vec![CommandEffect::Action(Action::Send(Request::Compact))],
         // The view resets on `Event::ContextCleared`, not here: a refused
         // clear must leave the transcript as it was, next to the error.
@@ -223,12 +216,8 @@ pub fn execute<T: TranscriptRender, D>(
             .into_iter()
             .map(CommandEffect::Action)
             .collect(),
-        "copy" => copy::run(state, &arg)
-            .into_iter()
-            .map(CommandEffect::Action)
-            .collect(),
         "help" => vec![CommandEffect::Ui(UiCommand::OpenMenu(MenuTarget::Help))],
-        "quit" => vec![CommandEffect::Action(Action::Quit)],
+        "quit" => vec![CommandEffect::Ui(UiCommand::Quit)],
         other if other.starts_with("mcp:") => {
             let parts: Vec<&str> = other.splitn(3, ':').collect();
             if parts.len() == 3 {
@@ -287,9 +276,6 @@ fn run_local<T: TranscriptRender, D>(
         return send_text(line.to_string());
     }
     state.push_notice_with_level(ToastLevel::Warn, t!("app-cmd-unknown", name = name));
-    if state.input.is_empty() {
-        state.input.restore_text(line.to_string());
-    }
     vec![]
 }
 
@@ -329,7 +315,7 @@ fn new_session<T: TranscriptRender, D>(state: &mut ClientState<T, D>) -> Vec<Com
     // Before leaving: the pair lives in the session's meta.
     let fusion = state.new_session_fusion(None);
     log::debug!("new session from /new");
-    state.leave_active_slot();
+    state.leave_session();
     state.begin_attach(attach.clone());
     let mut effects = vec![
         CommandEffect::Ui(UiCommand::SessionLeft),

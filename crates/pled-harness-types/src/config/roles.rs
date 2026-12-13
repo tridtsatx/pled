@@ -92,7 +92,7 @@ pub struct PrivacyConfig {
     pub zdr_only: bool,
 }
 
-/// `[gui]`: settings only the GUI reads, so the TUI's `theme.name` stays its own.
+/// `[gui]`: desktop appearance.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GuiConfig {
@@ -102,6 +102,8 @@ pub struct GuiConfig {
 
 /// The dark built-in theme the GUI starts on.
 pub const DEFAULT_GUI_THEME: &str = "graphite";
+/// The built-in light theme.
+pub const LIGHT_GUI_THEME: &str = "pled-light";
 
 impl GuiConfig {
     /// The theme the GUI shows.

@@ -11,5 +11,5 @@ fn choices_start_with_auto_then_the_built_in_languages() {
 #[test]
 fn only_the_language_key_has_dynamic_choices() {
     assert!(crate::settings_catalog::dynamic_choices("ui.language").is_some());
-    assert!(crate::settings_catalog::dynamic_choices("ui.color").is_none());
+    assert!(crate::settings_catalog::dynamic_choices("ui.show_thinking").is_none());
 }

@@ -13,7 +13,6 @@ use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::Agent;
-use crate::notice_lock::{DueOrigin, Taken};
 use crate::session::Session;
 #[cfg(test)]
 use admission::terminal_stop;
@@ -74,83 +73,63 @@ pub(crate) fn request_turn(session: Arc<Session>, agent: Arc<Agent>) {
         return;
     }
 
-    let Some(taken) = agent.take_due(std::time::Instant::now()) else {
+    let mut remaining = agent.injections.drain();
+    if remaining.is_empty() {
         return;
-    };
-    if taken
-        .items
-        .iter()
-        .any(|item| item.origin == DueOrigin::Held)
-    {
-        session.emit_notice_lock(&agent, agent.notice_lock.held());
     }
-    let prev_due = taken.prev_due;
     let mut seen = HashSet::new();
     let mut admission = None;
-    let mut remaining: Vec<crate::notice_lock::TakenItem> = Vec::new();
-
     let mut cancelled = Vec::new();
-    for item in taken.items {
-        // Matched by reference: `restore_due` has to put an item back in the
-        // deque it came from, and moving the injection out of the wrapper would
-        // leave only half of it — the origin is what says whether the item was
-        // paced or live.
-        match &item.injection {
-            crate::inject::Injection::UserSteer {
-                admission: Some(candidate),
-            } => {
-                let candidate = candidate.clone();
-                if !seen.insert(candidate.clone()) {
-                    continue;
-                }
-                if agent.admission_is_cancelled(&candidate) {
-                    cancelled.push(candidate);
-                } else if admission.is_none() {
-                    admission = Some(candidate);
-                } else {
-                    remaining.push(crate::notice_lock::TakenItem::queued(
-                        crate::inject::Injection::UserSteer {
-                            admission: Some(candidate),
-                        },
-                    ));
-                }
-            }
-            _ => remaining.push(item),
+    remaining.retain_mut(|item| {
+        let crate::inject::Injection::UserSteer {
+            admission: Some(candidate),
+        } = item
+        else {
+            return true;
+        };
+        if !seen.insert(candidate.clone()) {
+            return false;
         }
-    }
+        if agent.admission_is_cancelled(candidate) {
+            cancelled.push(std::mem::take(candidate));
+        } else if admission.is_none() {
+            admission = Some(std::mem::take(candidate));
+        } else {
+            return true;
+        }
+        false
+    });
 
     if agent.turn_generation() != generation || agent.stop_requested() {
         let mut interrupted = cancelled;
         if let Some(candidate) = admission {
             interrupted.push(candidate);
         }
-        let mut retry = Vec::new();
         let keep_non_admissions = !agent.stop_requested();
-        for item in remaining {
-            match item.injection {
-                crate::inject::Injection::UserSteer {
-                    admission: Some(candidate),
-                } => interrupted.push(candidate),
-                _ if keep_non_admissions => retry.push(item),
-                _ => {}
+        remaining.retain_mut(|item| {
+            if let crate::inject::Injection::UserSteer {
+                admission: Some(candidate),
+            } = item
+            {
+                interrupted.push(std::mem::take(candidate));
+                false
+            } else {
+                keep_non_admissions
             }
-        }
+        });
         tokio::spawn(async move {
             session
                 .mark_admissions_terminal(interrupted, "interrupted")
                 .await;
-            agent.restore_due(Taken::new(retry, prev_due));
+            agent.injections.restore(remaining);
             drop(turn_guard);
             session.emit_session_status();
         });
         return;
     }
 
-    // A parked backlog that is *not* in this batch is not work: it is the
-    // user's own backlog, and a turn started for one burns a model round trip
-    // to learn nothing. What this batch released is.
     let has_work = !remaining.is_empty();
-    agent.restore_due(Taken::new(remaining, prev_due));
+    agent.injections.restore(remaining);
     if admission.is_none() && !has_work && agent.injections.is_empty() {
         if !cancelled.is_empty() {
             tokio::spawn(async move {
@@ -165,33 +144,6 @@ pub(crate) fn request_turn(session: Arc<Session>, agent: Arc<Agent>) {
     }
     spawn_mark_admissions_terminal(&session, cancelled, "interrupted");
     start_claimed_turn(session, agent, turn_guard, generation, admission);
-}
-
-/// Re-drive the agent for a parked backlog.
-///
-/// A parked notice is the user's own backlog: a turn started for one burns a
-/// model round trip to learn nothing, and the pacing is the promise the badge
-/// shows. So the wake is a timer, not a push — raced against a push, because a
-/// steer the user is waiting on must never sit behind that backlog. When
-/// nothing is parked this is an ordinary re-drive, which is what every other
-/// caller of [`request_turn`] already does.
-fn spawn_locked_redrive(session: Arc<Session>, agent: Arc<Agent>) {
-    if !agent.notice_lock.wants_work() {
-        request_turn(session, agent);
-        return;
-    }
-    tokio::spawn(async move {
-        match agent.next_release_in(std::time::Instant::now()) {
-            Some(remaining) => {
-                tokio::select! {
-                    _ = tokio::time::sleep(remaining) => {}
-                    _ = agent.injections.wait_nonempty() => {}
-                }
-            }
-            None => agent.injections.wait_nonempty().await,
-        }
-        request_turn(session, agent);
-    });
 }
 
 pub(crate) async fn start_turn_or_steer(
@@ -267,9 +219,7 @@ pub(crate) async fn unwind_unclaimed_turn(
 ) {
     *agent.cancel.lock().unwrap_or_else(|p| p.into_inner()) = None;
     let owes_work = |agent: &Agent| {
-        (!agent.injections.is_empty() || agent.notice_lock.wants_work())
-            && !agent.stop_requested()
-            && agent.may_start_own_turn()
+        !agent.injections.is_empty() && !agent.stop_requested() && agent.may_start_own_turn()
     };
     if !owes_work(&agent) {
         *agent
@@ -283,7 +233,7 @@ pub(crate) async fn unwind_unclaimed_turn(
     // injector that arrived while the lock was held saw `is_running()` and left
     // its wake to whoever held it.
     if owes_work(&agent) {
-        spawn_locked_redrive(session.clone(), agent.clone());
+        request_turn(session, agent);
     }
 }
 
@@ -685,17 +635,14 @@ pub(crate) fn start_claimed_turn(
                 if let Some(parent_id) = &info.parent
                     && let Some(parent) = session.agent(parent_id)
                 {
-                    let injection = crate::inject::Injection::AgentFinished {
-                        agent: info,
-                        answer: capped_answer,
-                    };
-                    // A parked report starts no turn: the parent would spend a
-                    // model round trip reading an empty injection set.
-                    if !session.hold_notice(&parent, &injection) {
-                        parent.injections.push(injection);
-                        if parent.id().is_main() {
-                            request_turn(session.clone(), parent);
-                        }
+                    parent
+                        .injections
+                        .push(crate::inject::Injection::AgentFinished {
+                            agent: info,
+                            answer: capped_answer,
+                        });
+                    if parent.id().is_main() {
+                        request_turn(session.clone(), parent);
                     }
                     if let Some(report) = &sidekick_report {
                         crate::fusion::note(
@@ -745,9 +692,7 @@ pub(crate) fn start_claimed_turn(
         // either already woke the agent (this call finds the turn claimed and
         // returns without doing anything) or will do so itself.
         if owes_turn(&agent, has_recovery) {
-            request_turn(session.clone(), agent.clone());
-        } else if agent.notice_lock.wants_work() {
-            spawn_locked_redrive(session.clone(), agent.clone());
+            request_turn(session, agent);
         }
     });
 }

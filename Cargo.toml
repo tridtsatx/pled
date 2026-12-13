@@ -15,7 +15,6 @@ members = [
     "crates/pled-harness-core",
     "crates/pled-harness-daemon",
     "crates/pled-harness-client",
-    "crates/pled-harness-tui",
     "crates/pled-harness",
     "crates/pled-harness-plugin",
     "crates/pled-harness-import",
@@ -59,7 +58,7 @@ license = "AGPL-3.0-or-later"
 rust-version = "1.100"
 repository = "https://github.com/tridtsatx/pled"
 homepage = "https://pled.sh"
-keywords = ["cli", "tui", "agent", "llm", "terminal"]
+keywords = ["cli", "gui", "agent", "llm"]
 categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
@@ -76,7 +75,6 @@ pled-harness-tools = { path = "crates/pled-harness-tools", version = "1.2.0" }
 pled-harness-core = { path = "crates/pled-harness-core", version = "1.2.0" }
 pled-harness-daemon = { path = "crates/pled-harness-daemon", version = "1.2.0" }
 pled-harness-client = { path = "crates/pled-harness-client", version = "1.2.0" }
-pled-harness-tui = { path = "crates/pled-harness-tui", version = "1.2.0" }
 pled-harness-plugin = { path = "crates/pled-harness-plugin", version = "1.2.0" }
 pled-harness-import = { path = "crates/pled-harness-import", version = "1.2.0" }
 pled-harness-image = { path = "crates/pled-harness-image", version = "1.2.0" }
@@ -151,14 +149,9 @@ webpki-roots = "1.0"
 dom_smoothie = "0.18.1"
 htmd = "0.5.5"
 
-# terminal
-ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
-crossterm = { version = "0.29", features = ["event-stream", "bracketed-paste"] }
-unicode-width = "0.2"
+# text
 unicode-normalization = "0.1"
-unicode-segmentation = "1"
 pulldown-cmark = { version = "0.12", default-features = false }
-arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
 
 # remote control: Noise sessions (pure-Rust crypto, no ring/aws-lc), WebSocket link to the relay, QR codes
 snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
@@ -236,21 +229,7 @@ incremental = true
 [profile.dev.package."*"]
 opt-level = 0
 
-# Hot loops of the terminal/render stack stay optimized in dev builds (same rationale as jcode).
-[profile.dev.package.ratatui]
-opt-level = 3
-[profile.dev.package.ratatui-core]
-opt-level = 3
-[profile.dev.package.ratatui-widgets]
-opt-level = 3
-[profile.dev.package.ratatui-crossterm]
-opt-level = 3
-[profile.dev.package.crossterm]
-opt-level = 3
-[profile.dev.package.unicode-width]
-opt-level = 3
-[profile.dev.package.unicode-segmentation]
-opt-level = 3
+# Keep hot text and storage paths optimized in dev builds.
 [profile.dev.package.regex]
 opt-level = 3
 [profile.dev.package.regex-automata]

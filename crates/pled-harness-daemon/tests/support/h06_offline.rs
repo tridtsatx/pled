@@ -277,7 +277,6 @@ async fn exercise(trap: &str) {
         Request::UpdateStatus,
         Request::ListAuth,
         Request::RefreshModels,
-        Request::GitLog { after: None },
     ]
     .into_iter()
     .enumerate()

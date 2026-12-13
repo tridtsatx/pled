@@ -174,7 +174,7 @@ fn providers(opts: &DaemonOptions) -> Result<(NetworkMode, ProviderRegistry), Pr
 pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> {
     opts.paths.ensure_dirs().map_err(DaemonError::Io)?;
 
-    // Image store: shared with the TUI; LRU-evicted once here (no timer).
+    // Image store: shared with the GUI; LRU-evicted once here (no timer).
     if pled_harness_image::store::init(opts.paths.images_dir())
         && let Some(images) = pled_harness_image::store::global()
         && let Err(err) = images.evict(
@@ -246,15 +246,6 @@ pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> 
 
     // `read` is built with the `[read]` settings (outline threshold) in place.
     let mut tools = builtin_tools_with(&opts.config.web, &opts.config.read);
-    // The context-quality checkpoint tool, at the daemon level on purpose: the
-    // detached MCP refresh rebuilds every session's registry from
-    // `core.deps.tools` plus the MCP set, so anything a session added on its
-    // own is wiped the moment that lands.
-    if opts.config.ui.analyze_checkpoint_every > 0 {
-        tools.register(Arc::new(
-            pled_harness_tools::builtin::checkpoint::CheckpointTool::default(),
-        ));
-    }
     // `[tools.<name>] enabled = false` drops the tool from the model schema and
     // refuses later registrations (plugins, skill, per-session MCP tools).
     tools.apply_disabled(opts.config.disabled_tool_names().map(str::to_string));

@@ -9,7 +9,8 @@
 #   notarize  notarytool + stapler for the app, the dmg rebuilt around the stapled app, notarytool +
 #             stapler for the dmg
 # Env: VERSION (required), SIGN_IDENTITY (default: the first "Developer ID Application" identity
-# of the keychain), NOTARY_PROFILE (a `notarytool store-credentials` profile; notarize only),
+# of the keychain; "-" signs ad hoc: Gatekeeper then asks the user once, nothing can be notarized),
+# BUILD_ROOT (default ~/pled-harness-build: codeapp/, pgpui/, rush-p/, dist-macos/ live there), NOTARY_PROFILE (a `notarytool store-credentials` profile; notarize only),
 # KEYCHAIN_PASSWORD_FILE (+ KEYCHAIN, default: the default keychain): a file on the Mac that holds
 # the keychain's password, used to unlock it for codesign. An ssh session has no GUI login, so a
 # locked keychain makes codesign fail with errSecInternalComponent. The password is read by
@@ -23,7 +24,7 @@ log() { printf '\n==> %s\n' "$*"; }
 
 : "${VERSION:?VERSION is required}"
 here="$(cd "$(dirname "$0")" && pwd)"
-root="$HOME/pled-harness-build"
+root="${BUILD_ROOT:-$HOME/pled-harness-build}"
 src="$root/codeapp"
 stage="$root/dist-macos"
 app="$stage/Pled Harness.app"
@@ -43,10 +44,15 @@ unlock_keychain() {
 
 identity() {
     local id="${SIGN_IDENTITY:-}"
+    # "-" is an ad-hoc signature: no Developer ID, so no keychain and no secure timestamp.
+    [ "$id" != "-" ] || { echo "-"; return; }
     [ -n "$id" ] || id="$(security find-identity -v -p codesigning | awk '/Developer ID Application/ { print $2; exit }')"
     [ -n "$id" ] || die "no 'Developer ID Application' identity in the keychain (security find-identity -v -p codesigning)"
     echo "$id"
 }
+
+# Apple's secure timestamp needs a Developer ID; an ad-hoc signature has none.
+timestamp_flag() { if [ "$1" = "-" ]; then echo "--timestamp=none"; else echo "--timestamp"; fi; }
 
 do_build() {
     log "build (variant macos)"
@@ -93,7 +99,7 @@ make_dmg() {
         "$venv/bin/dmgbuild" -s "$here/dmg-settings.py" \
             -D "app=$app" -D "background=$here/dmg/background.png" "$volname" "$dmg"
     fi
-    codesign --force --sign "$id" --timestamp "$dmg"
+    codesign --force --sign "$id" "$(timestamp_flag "$id")" "$dmg"
     codesign --verify --verbose=2 "$dmg"
 }
 
@@ -114,7 +120,7 @@ do_bundle() {
     iconutil -c icns "$here/pled-harness.iconset" -o "$app/Contents/Resources/pled-harness.icns"
     # Hardened runtime + secure timestamp (both are notarization requirements). The entitlements
     # file says why each entitlement is there. No --deep: the bundle has one executable.
-    codesign --force --sign "$id" --options runtime --timestamp \
+    codesign --force --sign "$id" --options runtime "$(timestamp_flag "$id")" \
         --entitlements "$here/entitlements.plist" "$app"
     codesign --verify --deep --strict --verbose=2 "$app"
     make_dmg "$id"
@@ -138,9 +144,10 @@ do_verify() {
     if [ "${PLAIN_DMG:-}" = 1 ]; then
         echo "  Finder layout: none (plain image)"
     else
-        [ -f "$mnt/.DS_Store" ] && [ -d "$mnt/.background" ] ||
-            die "the image has no .DS_Store or .background: the Finder layout is missing"
-        echo "  Finder layout: .DS_Store and .background present; icon positions (Iloc):"
+        # dmgbuild 1.x stores the background in a .background/ directory, 2.x as .background.tiff.
+        [ -f "$mnt/.DS_Store" ] && { [ -d "$mnt/.background" ] || [ -f "$mnt/.background.tiff" ]; } ||
+            die "the image has no .DS_Store or background: the Finder layout is missing"
+        echo "  Finder layout: .DS_Store and the background present; icon positions (Iloc):"
         "$venv/bin/python" - "$mnt/.DS_Store" <<'PY' || echo "  (could not read the .DS_Store back; not fatal)"
 import sys
 from ds_store import DSStore

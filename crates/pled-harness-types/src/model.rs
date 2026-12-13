@@ -182,8 +182,7 @@ impl ModelFlags {
 /// `gemini-3.8-flash` → `Gemini 3.8 Flash`, `gpt-oss-120b` → `Gpt Oss 120b`,
 /// `qwen3.5:397b` → `Qwen3.5 397b`, `anthropic/claude-opus-5-5` → `Claude Opus 5.5`,
 /// `claude-sonnet-4-5-20250929` → `Claude Sonnet 4.5`. Vendor prefixes (`z-ai/`)
-/// and snapshot dates are dropped; dashed version digits are joined by a dot, as
-/// the TUI's `model_tag` joins them.
+/// and snapshot dates are dropped; dashed version digits are joined by a dot.
 pub fn prettify_model_name(model: &str) -> String {
     let base = model.rsplit('/').next().unwrap_or(model);
     let mut parts: Vec<&str> = base

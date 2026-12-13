@@ -17,8 +17,6 @@ pub fn clear_list_loading<T: TranscriptRender, D>(state: &mut ClientState<T, D>)
     state.lists.marketplace.in_flight = false;
     state.lists.mcp.in_flight = false;
     state.lists.sessions.in_flight = false;
-    state.lists.git.in_flight = false;
-    state.session_list.connection_lost();
 }
 
 pub fn take_resync_action<T: TranscriptRender, D>(
@@ -134,18 +132,12 @@ fn apply_resync_snapshot<T: TranscriptRender, D>(
     {
         return None;
     }
-    let project_changed = state
-        .meta
-        .as_ref()
-        .is_some_and(|meta| meta.cwd != snapshot.meta.cwd);
     if !state.apply_snapshot_with(snapshot, Instant::now(), hooks) {
         return None;
     }
-    let mut actions = super::attach::snapshot_actions_after_apply(state, false, true, true, hooks);
-    if project_changed {
-        actions.push(Action::GitLog { after: None });
-    }
-    Some(actions)
+    Some(super::attach::snapshot_actions_after_apply(
+        state, false, true, true, hooks,
+    ))
 }
 
 fn global_resync_actions() -> Vec<Action> {

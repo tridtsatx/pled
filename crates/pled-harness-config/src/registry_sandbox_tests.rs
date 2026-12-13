@@ -12,7 +12,6 @@ fn every_sandbox_row_is_registered_described_and_placed_on_the_sandbox_tab() {
         assert_eq!(find_entry(entry.dotted_key), Some(entry));
         assert!(entry.dotted_key.starts_with("sandbox."));
         assert!(!entry.summary().is_empty(), "{}", entry.dotted_key);
-        assert!(entry.is_for_gui() && entry.is_for_tui());
         let group = placement(entry.dotted_key).expect("placed");
         assert_eq!(group.tab, SettingsTab::Sandbox, "{}", entry.dotted_key);
         assert_eq!(
@@ -226,7 +225,7 @@ fn a_hand_edited_bad_entry_is_repaired_to_the_default_not_kept() {
 
 #[test]
 fn a_config_file_without_the_section_loads_as_default_mode() {
-    let cfg: Config = toml::from_str("[ui]\nmouse = true\n").unwrap();
+    let cfg: Config = toml::from_str("[ui]\nlanguage = 'en'\n").unwrap();
     assert_eq!(cfg.sandbox.mode, SandboxMode::Default);
     let partial: Config = toml::from_str("[sandbox]\nmode = \"off\"\n").unwrap();
     assert_eq!(partial.sandbox.mode, SandboxMode::Off);

@@ -17,48 +17,15 @@ app-error-turn-failed-malformed = ошибка запроса{ $sep }некор�
 app-error-turn-failed-http = ошибка запроса{ $sep }HTTP { $code }
 app-error-turn-failed-timeout = ошибка запроса{ $sep }тайм-аут
 
-## Пауза уведомлений (`lock.rs`)
+## Отправка запроса, буфер обмена и очереди (`app/prompt.rs`, `state/barriers.rs`, `state/slots.rs`)
 
-app-lock-badge-holding = ПАУЗА { $count }
-app-lock-stats-off = пауза уведомлений: выкл
-app-lock-stats-holding = пауза уведомлений: вкл, { $count ->
-    [one] отложено { $count } уведомление
-    [few] отложено { $count } уведомления
-    [many] отложено { $count } уведомлений
-   *[other] отложено { $count } уведомления
-}
-app-lock-stats-holding-dropped = пауза уведомлений: вкл, { $count ->
-    [one] отложено { $count } уведомление
-    [few] отложено { $count } уведомления
-    [many] отложено { $count } уведомлений
-   *[other] отложено { $count } уведомления
-}, отброшено { $dropped }
-app-lock-stats-draining = пауза уведомлений: выкл, { $count ->
-    [one] показываем { $count } отложенное уведомление
-    [few] показываем { $count } отложенных уведомления
-    [many] показываем { $count } отложенных уведомлений
-   *[other] показываем { $count } отложенных уведомления
-}
-
-## Отправка запроса, ограничения вставки и очереди (`app/prompt.rs`, `state/pasted_text.rs`, `state/barriers.rs`, `state/slots.rs`)
-
-app-prompt-paste-truncated-title = Вставленный текст обрезан до { $cap } байт
-app-prompt-paste-truncated-detail = { $bytes ->
-    [one] получен { $bytes } байт
-    [few] получено { $bytes } байта
-    [many] получено { $bytes } байт
-   *[other] получено { $bytes } байта
-}
 app-prompt-queue-full-title = Очередь prompts заполнена
 app-prompt-queue-full-detail = В очереди может быть не больше { $max } prompts
 app-prompt-request-queue-full = очередь prompts заполнена, не отправлено
 app-prompt-not-sent-title = prompt не отправлен
 app-prompt-not-sent-detail = нажмите Enter, чтобы повторить
 
-app-paste-gone-title = Вставленный текст пропал
-app-paste-gone-detail = У { $token } больше нет текста: удалите метку или вставьте заново
-app-paste-too-large-title = Prompt слишком большой для отправки
-app-paste-too-large-detail = { $bytes } байт с полным текстом вставок; лимит { $limit }
+app-paste-clipboard-empty = Буфер обмена пуст
 
 app-barriers-dropped-title = { $count ->
     [one] Из очереди убран { $count } prompt
@@ -111,15 +78,12 @@ app-cmd-sessions-help = выбрать сессию
 app-cmd-login-help = войти в аккаунт провайдера моделей
 app-cmd-mcp-help = управление серверами MCP
 app-cmd-plugins-help = управление плагинами
-app-cmd-keys-help = настроить горячие клавиши
-app-cmd-editor-help = редактировать prompt в $EDITOR
+app-cmd-keys-help = показать горячие клавиши
 app-cmd-import-help = импортировать серверы MCP и skills
-app-cmd-analyze-help = на что потрачены tokens и как сохранялся контекст
 app-cmd-compact-help = сжать контекст прямо сейчас
 app-cmd-clear-help = забыть диалог, но оставить сессию
 app-cmd-new-help = начать новую сессию; текущая останется в /sessions
 app-cmd-export-help = сохранить диалог в Markdown
-app-cmd-copy-help = скопировать последний ответ; /copy code: последний блок кода из него
 app-cmd-help-help = показать клавиши и команды
 app-cmd-quit-help = выйти из клиента
 app-cmd-init-help = написать AGENTS.md для этого репозитория
@@ -137,13 +101,8 @@ app-cmd-effort-no-control = Для этой модели уровень расс
 app-cmd-effort-unsupported = текущая модель не поддерживает уровень рассуждений { $effort }
 app-cmd-effort-invalid = Неверный уровень рассуждений «{ $arg }». Допустимые: { $valid }
 app-cmd-mode-invalid = Неверный режим «{ $arg }». Допустимые: build, auto, plan, bypass
-app-cmd-analyze-needs-flag = /analyze работает, только если запустить с флагом --analyze-mode
 app-cmd-mcp-invalid-format = Неверный формат MCP prompt: /{ $cmd }. Ожидается /mcp:<server>:<prompt>
 app-cmd-unknown = Неизвестная команда: /{ $name }. Список команд: /help. Чтобы отправить строку как сообщение, начните её с пробела.
-
-app-cmd-copy-empty = Пока нечего копировать
-app-cmd-copy-no-code = В последнем ответе нет блока кода
-app-cmd-copy-usage = Использование: /copy [code]
 
 app-cmd-export-partial = { $count ->
     [one] В { $path } экспортирован { $count } загруженный элемент; более ранняя история не загружена (прокрутите вверх, чтобы подгрузить её, и экспортируйте ещё раз)
@@ -227,9 +186,6 @@ app-stats-line = { $verb } за { $duration } · закончил в { $done }
 
 ## Оповещения и уведомления входа (`state/notices.rs`)
 
-app-update-installed = Обновлено до { $version }. Перезапустите Pled Harness, чтобы перейти на новую версию.
-app-update-available = Доступно обновление { $version } — { $hint }
-app-update-self = выполните `pled update`
 app-update-managed = Обновите Pled Harness через { $owner }.
 app-update-package-manager = Обновите Pled Harness через менеджер пакетов.
 
@@ -246,16 +202,7 @@ app-login-signed-in = Вход выполнен
 app-login-cancelled = Вход отменён: { $provider }
 app-login-failed = Не удалось войти: { $provider }
 
-## Remote (`state/remote.rs`)
-
-app-remote-turned-on = Remote включён. Подключаемся к relay…
-app-remote-enable-failed = Не удалось включить Remote: { $error }
-app-remote-relay-unreachable = Не удалось связаться с relay. Проверьте подключение и выполните /remote ещё раз.
-app-remote-relay-unreachable-detail = Не удалось связаться с relay ({ $detail }). Проверьте подключение и выполните /remote ещё раз.
-app-remote-pairing-header = Remote: отсканируйте код в приложении Pled Harness (действует 10 минут, на одно устройство)
-app-remote-pairing-code-prompt = или вставьте этот код:
-
-## События daemon (`state/events.rs`, `state/client_events.rs`, `state/transcript_cell.rs`, `state/activity.rs`)
+## События daemon (`state/events.rs`, `state/client_events.rs`)
 
 app-events-turn-failed = запрос завершился ошибкой
 app-events-permission-needed = Нужно разрешение: { $title }
@@ -282,20 +229,8 @@ app-daemon-kept-busy = daemon работает на старой сборке ·
     { $versions }
     когда он освободится, выполните `pled daemon stop`, чтобы перейти на эту сборку
 
-app-activity-thinking = Рассуждает…
-app-activity-thinking-ascii = Рассуждает...
-app-activity-responding = отвечает…
-app-activity-responding-ascii = отвечает...
-app-activity-thinking-tokens = { $arrow } { $tokens } tokens
-
 ## Сессии, подключение, первый запуск, выбор (`state/session_list.rs`, `state/attach.rs`, `state/onboarding.rs`, `state/pickers.rs`)
 
-app-sessions-search-too-long = { $max ->
-    [one] запросы длиннее { $max } символа не ищутся
-    [few] запросы длиннее { $max } символов не ищутся
-    [many] запросы длиннее { $max } символов не ищутся
-   *[other] запросы длиннее { $max } символов не ищутся
-}
 app-sessions-bulk-archive-ok = { $done ->
     [one] { $done } сессия перенесена в архив
     [few] { $done } сессии перенесены в архив
@@ -366,7 +301,7 @@ app-pickers-effort-clamped-switch = { $route } не поддерживает у�
 
 app-price-step = → { $prices } при размере prompt больше { $size }
 
-## Devin Fusion: the Lead and Sidekick selectors shared by the GUI picker and the TUI palette (`state/fusion_selectors.rs`)
+## Devin Fusion: выбор ведущей модели и напарника в GUI (`state/fusion_selectors.rs`)
 
 app-fusion-lead = Ведущая
 app-fusion-sidekick = Напарник

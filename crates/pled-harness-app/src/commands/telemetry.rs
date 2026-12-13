@@ -1,5 +1,5 @@
-//! `/telemetry [on|off|status]`: the opt-in anonymous usage stats, in a terminal or the
-//! GUI's prompt. The daemon answers with its status, which prints itself as a notice.
+//! `/telemetry [on|off|status]`: the opt-in anonymous usage stats.
+//! The daemon answers with its status, which prints itself as a notice.
 
 use pled_harness_i18n::t;
 use pled_harness_types::{Request, TELEMETRY_BLURB, TelemetryStatus, ToastLevel};
