@@ -11,6 +11,9 @@
 //! cap, a depth cap and a time budget; whatever it did not reach is flagged `partial`.
 //! Nothing here keeps state between calls.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod actions;
 mod allocated;
 mod layout;

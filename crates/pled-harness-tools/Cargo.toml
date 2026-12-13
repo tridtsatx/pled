@@ -63,6 +63,7 @@ libc = { workspace = true }
 futures = { workspace = true }
 # The `bash` tool's report file from the embedded shell (Windows).
 tempfile = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 pled-harness-tools = { path = ".", features = ["fake-mcp"] }

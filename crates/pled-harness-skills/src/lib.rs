@@ -2,6 +2,9 @@
 //!
 //! Parses `name:` and `description:` out of YAML frontmatter without external YAML dependencies.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use std::collections::{BTreeSet, HashSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};

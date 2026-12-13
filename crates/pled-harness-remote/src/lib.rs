@@ -15,6 +15,9 @@
 //! device pins it; the one-time secret (a Noise PSK) proves the device holds the code;
 //! afterwards each side's static key is checked on every session (`KK`).
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod chunk;
 pub mod device;
 pub mod devices;

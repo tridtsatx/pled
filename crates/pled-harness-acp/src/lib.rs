@@ -2,6 +2,9 @@
 //!
 //! Enables Pled Harness to act as an external ACP agent for editors such as Zed.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod commands;
 pub mod config_options;
 pub mod error;

@@ -11,6 +11,9 @@
 //! succeed without effect, and the peer sees EOF once the whole stream (both halves) is
 //! dropped; data written before that is still delivered.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};

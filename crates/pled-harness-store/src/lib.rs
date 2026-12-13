@@ -7,6 +7,9 @@
 //!
 //! Submodules (to implement): `schema`, `worker`, `queries`, plus the `Store` facade here.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod cache_evidence;
 pub mod capabilities;
 pub mod economy;

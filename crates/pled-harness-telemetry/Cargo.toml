@@ -26,6 +26,7 @@ reqwest = { workspace = true }
 log = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 tempfile = { workspace = true }

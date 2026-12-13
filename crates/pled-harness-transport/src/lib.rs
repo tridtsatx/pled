@@ -10,6 +10,9 @@
 //!
 //! Design: `docs/superpowers/specs/2026-12-08-loop-transports-design.md`.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use std::path::PathBuf;
 use std::pin::Pin;
 

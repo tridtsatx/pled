@@ -12,6 +12,7 @@ description = "Deterministic shell command risk classification (blast radius tie
 
 [dependencies]
 pled-harness-types = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

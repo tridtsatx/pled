@@ -25,6 +25,9 @@
 //! - `plan_reminder`: a main agent that stops with open plan items is
 //!   reminded and its turn goes on, under a per-user-message budget
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod agent;
 mod attach;
 pub mod auth;

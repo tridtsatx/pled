@@ -10,6 +10,9 @@
 //! target itself, so the encrypted resolver only ever sees the proxy's own name
 //! (or, for `socks5`, the target, which that scheme asks the client to resolve).
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use std::fmt;
 use std::str::FromStr;
 

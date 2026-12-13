@@ -13,3 +13,4 @@ description = "Host-link frames and close codes of the pled-harness relay (docs/
 [dependencies]
 bytes = { workspace = true }
 thiserror = { workspace = true }
+pled-harness-workspace-hack.workspace = true

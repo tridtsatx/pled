@@ -24,6 +24,7 @@ libc = { workspace = true }
 chrono = { workspace = true }
 notify = "8.2.0"
 tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 tempfile = { workspace = true }

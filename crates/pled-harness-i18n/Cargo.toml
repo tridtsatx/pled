@@ -19,6 +19,7 @@ unic-langid = { workspace = true }
 sys-locale = { workspace = true }
 arc-swap = { workspace = true }
 thiserror = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 regex = { workspace = true }

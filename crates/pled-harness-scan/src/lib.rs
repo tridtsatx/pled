@@ -22,6 +22,9 @@
 //! negative is what review of third-party skills is for. Scanning is idempotent: a line that
 //! already carries the prefix is not annotated again.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod rules;
 
 #[cfg(test)]
