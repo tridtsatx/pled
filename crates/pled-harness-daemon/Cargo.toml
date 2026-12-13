@@ -33,6 +33,7 @@ thiserror = { workspace = true }
 log = { workspace = true }
 libc = { workspace = true }
 notify = "8.2.0"
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 # Path-only: cargo strips it from the published manifest, so the relay server is not published.

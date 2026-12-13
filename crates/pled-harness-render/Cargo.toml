@@ -15,3 +15,4 @@ pled-harness-types = { workspace = true }
 serde = { workspace = true }
 pulldown-cmark = { workspace = true }
 similar = { workspace = true }
+pled-harness-workspace-hack.workspace = true

@@ -38,6 +38,9 @@
 //! Precedence: built-in < global < project (by `name`); `[rules] disable` removes
 //! names from every layer.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod builtin;
 mod diff;
 mod lazy_regex;

@@ -11,6 +11,9 @@
 //! Portable by construction: paths are printed with forward slashes on every OS, hidden
 //! files and case-insensitive names follow the OS, and text tools accept CRLF input.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use std::path::Path;
 
 mod args;

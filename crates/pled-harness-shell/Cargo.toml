@@ -18,6 +18,7 @@ brush-core = { workspace = true }
 brush-builtins = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+pled-harness-workspace-hack.workspace = true
 
 # Windows: the Job Object a `timeout` command's processes run in.
 [target.'cfg(windows)'.dependencies]

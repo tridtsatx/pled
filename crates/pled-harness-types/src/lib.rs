@@ -1,9 +1,13 @@
 //! Pure data contracts for Pled Harness.
 //!
 //! Rules for this crate:
-//! - no IO, no tokio, no terminal types; only `serde`/`serde_json` as dependencies;
+//! - no IO, no tokio, no terminal types; only `serde`/`serde_json` as dependencies (plus the
+//!   cargo-hakari workspace-hack, which only unifies features);
 //! - every type here is a wire or storage contract, so serde shape changes are breaking;
 //! - helpers are small and pure (formatting, arithmetic over the DTOs).
+
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
 
 pub mod at_ref;
 pub mod bash_marker;

@@ -18,6 +18,7 @@ pled-harness-i18n = { workspace = true }
 tokio = { workspace = true, features = ["rt", "io-util"] }
 thiserror = { workspace = true }
 log = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # `gethostname`: the default name a paired device goes by.

@@ -65,6 +65,7 @@ libc = { workspace = true }
 futures = { workspace = true }
 # The `bash` tool's report file from the embedded shell (Windows).
 tempfile = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rusqlite = { workspace = true, features = ["backup"] }

@@ -19,6 +19,9 @@
 //!
 //! The host link frames are in [`wire`]; a device sends and receives its payload bare.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod alive;
 pub mod config;
 mod conn;

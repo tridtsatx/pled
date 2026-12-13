@@ -6584,6 +6584,7 @@ dependencies = [
  "pled-harness-transport",
  "pled-harness-types",
  "pled-harness-update",
+ "pled-harness-workspace-hack",
  "serde_json",
  "shlex 1.3.0",
  "tempfile",
@@ -6607,6 +6608,7 @@ dependencies = [
  "pled-harness-image",
  "pled-harness-ipc",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -6644,6 +6646,7 @@ dependencies = [
  "pled-harness-sys",
  "pled-harness-types",
  "pled-harness-vcs",
+ "pled-harness-workspace-hack",
  "qrcode",
  "rand 0.9.5",
  "serde",
@@ -6662,6 +6665,7 @@ dependencies = [
  "pled-harness-net",
  "pled-harness-sys",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "rand 0.9.5",
  "reqwest",
  "serde",
@@ -6685,6 +6689,7 @@ dependencies = [
  "pled-harness-provider",
  "pled-harness-transport",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "serde",
  "serde_json",
@@ -6703,6 +6708,7 @@ dependencies = [
  "pled-harness-config",
  "pled-harness-ipc",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
@@ -6722,6 +6728,7 @@ dependencies = [
  "notify",
  "pled-harness-i18n",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "serde",
  "serde_ignored",
  "tempfile",
@@ -6772,6 +6779,7 @@ dependencies = [
  "pled-harness-types",
  "pled-harness-update",
  "pled-harness-vcs",
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "rand 0.9.5",
  "regex",
@@ -6796,6 +6804,7 @@ dependencies = [
  "globset",
  "ignore",
  "libc",
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "regex",
  "serde_json",
@@ -6829,6 +6838,7 @@ dependencies = [
  "pled-harness-telemetry",
  "pled-harness-tools",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
@@ -6845,6 +6855,7 @@ dependencies = [
  "pled-harness-exec",
  "pled-harness-memory",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "tempfile",
  "thiserror 2.0.20",
  "windows-sys 0.101.0",
@@ -6880,6 +6891,7 @@ dependencies = [
  "pled-harness-sandbox",
  "pled-harness-shell",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "regex",
  "serde_json",
  "tempfile",
@@ -6929,6 +6941,7 @@ dependencies = [
  "arc-swap",
  "fluent-bundle",
  "fluent-syntax",
+ "pled-harness-workspace-hack",
  "regex",
  "sys-locale",
  "tempfile",
@@ -6942,6 +6955,7 @@ version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "image",
+ "pled-harness-workspace-hack",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.20",
@@ -6952,6 +6966,7 @@ name = "pled-harness-import"
 version = "1.2.0"
 dependencies = [
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "serde",
  "serde_json",
  "thiserror 2.0.20",
@@ -6982,6 +6997,7 @@ name = "pled-harness-ipc"
 version = "1.2.0"
 dependencies = [
  "interprocess",
+ "pled-harness-workspace-hack",
  "tempfile",
  "tokio",
  "widestring",
@@ -7002,6 +7018,7 @@ dependencies = [
  "pled-harness-sandbox",
  "pled-harness-sys",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "reqwest",
  "serde",
  "serde_json",
@@ -7018,6 +7035,7 @@ version = "1.2.0"
 dependencies = [
  "log",
  "pled-harness-scan",
+ "pled-harness-workspace-hack",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.20",
@@ -7031,6 +7049,7 @@ dependencies = [
  "hickory-resolver",
  "log",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "reqwest",
  "rustls",
  "rustls-native-certs",
@@ -7046,6 +7065,7 @@ dependencies = [
 name = "pled-harness-outline"
 version = "1.2.0"
 dependencies = [
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "thiserror 2.0.20",
  "tree-sitter",
@@ -7080,6 +7100,7 @@ dependencies = [
  "mlua",
  "pled-harness-net",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "reqwest",
  "serde",
  "serde_json",
@@ -7108,6 +7129,7 @@ dependencies = [
  "pled-harness-net",
  "pled-harness-transport",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "rand 0.9.5",
  "reqwest",
@@ -7134,6 +7156,7 @@ dependencies = [
  "pled-harness-sys",
  "pled-harness-telemetry-wire",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "serde",
  "serde_json",
  "tempfile",
@@ -7149,6 +7172,7 @@ name = "pled-harness-relay-wire"
 version = "1.2.0"
 dependencies = [
  "bytes",
+ "pled-harness-workspace-hack",
  "thiserror 2.0.20",
 ]
 
@@ -7165,6 +7189,7 @@ dependencies = [
  "pled-harness-relay-wire",
  "pled-harness-sys",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "rand 0.9.5",
  "rustls",
  "rustls-native-certs",
@@ -7190,6 +7215,7 @@ dependencies = [
  "pled-harness-config",
  "pled-harness-i18n",
  "pled-harness-remote",
+ "pled-harness-workspace-hack",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
@@ -7200,6 +7226,7 @@ name = "pled-harness-render"
 version = "1.2.0"
 dependencies = [
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "pulldown-cmark",
  "serde",
  "similar",
@@ -7210,6 +7237,7 @@ name = "pled-harness-risk"
 version = "1.2.0"
 dependencies = [
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "tempfile",
 ]
@@ -7218,6 +7246,7 @@ dependencies = [
 name = "pled-harness-rules"
 version = "1.2.0"
 dependencies = [
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "regex",
  "similar",
@@ -7246,6 +7275,9 @@ dependencies = [
 [[package]]
 name = "pled-harness-scan"
 version = "1.2.0"
+dependencies = [
+ "pled-harness-workspace-hack",
+]
 
 [[package]]
 name = "pled-harness-setup"
@@ -7259,6 +7291,7 @@ dependencies = [
  "pled-harness-net",
  "pled-harness-sys",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "reqwest",
  "serde",
  "serde_json",
@@ -7278,6 +7311,7 @@ dependencies = [
  "pled-harness-exec",
  "pled-harness-risk",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "rush-p-builtins",
  "rush-p-core",
  "tempfile",
@@ -7292,6 +7326,7 @@ version = "1.2.0"
 dependencies = [
  "log",
  "pled-harness-scan",
+ "pled-harness-workspace-hack",
  "serde",
  "serde_json",
  "tempfile",
@@ -7305,6 +7340,7 @@ version = "1.2.0"
 dependencies = [
  "log",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "rusqlite",
  "serde",
@@ -7319,6 +7355,7 @@ name = "pled-harness-symbols"
 version = "1.2.0"
 dependencies = [
  "insta",
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "thiserror 2.0.20",
  "tree-sitter",
@@ -7345,6 +7382,7 @@ name = "pled-harness-sys"
 version = "1.2.0"
 dependencies = [
  "libc",
+ "pled-harness-workspace-hack",
  "tempfile",
  "tokio",
  "windows-sys 0.101.0",
@@ -7361,6 +7399,7 @@ dependencies = [
  "pled-harness-sys",
  "pled-harness-telemetry-wire",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "rand 0.9.5",
  "reqwest",
  "serde",
@@ -7377,6 +7416,7 @@ dependencies = [
 name = "pled-harness-telemetry-wire"
 version = "1.2.0"
 dependencies = [
+ "pled-harness-workspace-hack",
  "serde",
  "serde_json",
 ]
@@ -7416,6 +7456,7 @@ dependencies = [
  "pled-harness-sys",
  "pled-harness-tools",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "regex",
  "reqwest",
@@ -7441,6 +7482,7 @@ dependencies = [
  "pled-harness-exec",
  "pled-harness-sys",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "serde",
  "serde_json",
  "tempfile",
@@ -7453,6 +7495,7 @@ dependencies = [
 name = "pled-harness-types"
 version = "1.2.0"
 dependencies = [
+ "pled-harness-workspace-hack",
  "pretty_assertions",
  "psl",
  "rand 0.9.5",
@@ -7468,6 +7511,7 @@ dependencies = [
  "pled-harness-net",
  "pled-harness-sys",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "reqwest",
  "serde",
  "serde_json",
@@ -7483,9 +7527,136 @@ version = "1.2.0"
 dependencies = [
  "pled-harness-exec",
  "pled-harness-types",
+ "pled-harness-workspace-hack",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
+]
+
+[[package]]
+name = "pled-harness-workspace-hack"
+version = "0.1.0"
+dependencies = [
+ "aead",
+ "aho-corasick",
+ "anyhow",
+ "bit-set 0.8.0",
+ "bitflags",
+ "block-buffer 0.12.2",
+ "bstr",
+ "chacha20",
+ "chacha20poly1305",
+ "cipher",
+ "clap",
+ "clap_builder",
+ "crc32fast",
+ "crossbeam-epoch",
+ "crossbeam-utils",
+ "crypto-common 0.1.7",
+ "crypto-common 0.2.2",
+ "ctutils",
+ "curve25519-dalek",
+ "data-encoding",
+ "derive_more",
+ "derive_more-impl",
+ "digest 0.10.7",
+ "digest 0.11.3",
+ "either",
+ "errno",
+ "fastrand",
+ "fnv",
+ "foldhash",
+ "futures",
+ "futures-channel",
+ "futures-core",
+ "futures-io",
+ "futures-sink",
+ "futures-util",
+ "getrandom 0.4.3",
+ "gimli 0.33.0",
+ "h2",
+ "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
+ "hybrid-array",
+ "hyper",
+ "hyper-util",
+ "i18n-embed",
+ "icu_locale_core",
+ "icu_provider",
+ "indexmap 2.14.2",
+ "ipnet",
+ "libc",
+ "linux-raw-sys",
+ "litemap",
+ "lock_api",
+ "log",
+ "memchr",
+ "mime_guess",
+ "mio",
+ "nom 7.1.3",
+ "nom 8.0.0",
+ "num-traits",
+ "object 0.39.1",
+ "once_cell",
+ "parking_lot",
+ "peg-runtime",
+ "percent-encoding",
+ "phf_shared 0.11.3",
+ "portable-atomic",
+ "postcard",
+ "potential_utf",
+ "proc-macro2",
+ "pulley-interpreter",
+ "quote",
+ "rand 0.10.2",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "rusqlite",
+ "rustix",
+ "rustls",
+ "semver",
+ "serde",
+ "serde_core",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha2 0.11.3",
+ "simd-adler32",
+ "similar",
+ "slab",
+ "smallvec",
+ "stable_deref_trait",
+ "strum",
+ "subtle",
+ "syn 2.0.119",
+ "syn 3.0.5",
+ "sync_wrapper",
+ "thiserror 2.0.20",
+ "tinystr",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "toml_edit 0.22.27",
+ "tower",
+ "tracing",
+ "typenum",
+ "unic-langid",
+ "unic-langid-impl",
+ "wasm-encoder 0.254.0",
+ "wasmparser 0.254.0",
+ "wasmtime-environ",
+ "wasmtime-internal-core",
+ "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
+ "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
+ "winnow 1.0.5",
+ "writeable",
+ "yoke",
+ "zerofrom",
+ "zeroize",
+ "zerotrie",
+ "zerovec",
 ]
 
 [[package]]

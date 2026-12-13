@@ -6,6 +6,9 @@
 //! generated ([`valid_id`]); it is the only key to read or delete the stored reports, so it
 //! must not be guessable.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]

@@ -2,6 +2,9 @@
 //! tool set. Tools never see `Session`; everything they need arrives through
 //! [`ToolCtx`].
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod builtin;
 pub mod docs;
 pub mod hashline;

@@ -25,6 +25,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
 tempfile = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 # Windows: `!command` runs in the embedded shell (`pled shell-worker`), not `$SHELL`.
 [target.'cfg(windows)'.dependencies]

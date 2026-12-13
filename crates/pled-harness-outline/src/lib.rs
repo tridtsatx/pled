@@ -15,6 +15,9 @@
 //! ([`OutlineOpts::max_input_bytes`]), parse time ([`OutlineOpts::parse_timeout`]) and
 //! visited nodes ([`OutlineOpts::node_budget`]). Nothing is cached between calls.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod build;
 mod lang;
 mod names;

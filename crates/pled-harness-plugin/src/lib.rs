@@ -1,5 +1,8 @@
 //! Plugin execution runtime and host for Pled Harness.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod error;
 pub mod host;
 pub mod lua;

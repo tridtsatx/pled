@@ -9,6 +9,9 @@
 //!   and prompts.
 //! - Server status: `ServerStatus` enum (`Stopped`, `Starting`, `Ready`, `Failed`).
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod blobs;
 pub mod cache;
 pub mod cli_describe;

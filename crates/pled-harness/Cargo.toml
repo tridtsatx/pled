@@ -70,6 +70,7 @@ mimalloc = { version = "0.1", optional = true, default-features = false }
 shlex = { workspace = true }
 # the login-shell probe's scratch output (src/login_env.rs)
 tempfile = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 pled-harness-exec = { workspace = true }

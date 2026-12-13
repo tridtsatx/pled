@@ -11,6 +11,9 @@
 //! one atomic load. The process-wide instance below is what the daemon's hooks call;
 //! [`Telemetry`] is the same thing without the global, for tests.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};

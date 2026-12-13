@@ -12,6 +12,7 @@ description = "The anonymous telemetry report (opt-in): one schema for the pled-
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 serde_json = { workspace = true }

@@ -19,6 +19,9 @@
 //! - Text deltas are already coalesced by the core. `Subscribe` narrows which agents'
 //!   deltas/items/updates a connection receives ([`interest`]).
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod connection;
 mod idle_schedule;
 pub mod interest;

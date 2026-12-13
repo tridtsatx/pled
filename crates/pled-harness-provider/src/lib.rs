@@ -4,6 +4,9 @@
 //! ChatGPT login; `devin` is its own transport. [`ProviderRegistry`] resolves
 //! `provider/model` routes from the config and the builtin table.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod anthropic;
 mod budget;
 pub mod builtin;

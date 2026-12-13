@@ -6,6 +6,9 @@
 //! does with the daemon works unchanged. When the link drops, the client re-dials through
 //! the relay with the saved identity on its own (`Reconnecting` / `Connected` events).
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

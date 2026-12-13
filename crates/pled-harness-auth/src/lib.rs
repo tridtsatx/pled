@@ -9,6 +9,9 @@
 //! - [`catalog`]: Static login provider descriptor table and resolver.
 //! - [`error`]: Strongly typed `AuthError` enum based on `thiserror`.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod browser;
 pub mod callback;
 pub mod catalog;

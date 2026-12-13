@@ -12,6 +12,9 @@
 //!
 //! A run holds no prompt text or credential in its output: records carry counts and timings.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod analyze;
 pub mod estimate;
 pub mod history;

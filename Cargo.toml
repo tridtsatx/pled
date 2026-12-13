@@ -49,6 +49,7 @@ members = [
     "crates/pled-harness-ipc",
     "crates/pled-harness-installer",
     "crates/pled-harness-calibrate",
+    "crates/pled-harness-workspace-hack",
 ]
 
 [workspace.package]
@@ -62,6 +63,9 @@ keywords = ["cli", "gui", "agent", "llm"]
 categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
+# cargo-hakari feature unification (see .config/hakari.toml); the version points published crates
+# at the empty stub on crates.io.
+pled-harness-workspace-hack = { version = "0.1", path = "crates/pled-harness-workspace-hack" }
 pled-harness-types = { path = "crates/pled-harness-types", version = "1.2.0" }
 pled-harness-config = { path = "crates/pled-harness-config", version = "1.2.0" }
 pled-harness-risk = { path = "crates/pled-harness-risk", version = "1.2.0" }

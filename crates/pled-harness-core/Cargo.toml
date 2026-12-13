@@ -65,6 +65,7 @@ similar = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 chrono = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 # macOS: process stats via proc_pidinfo
 [target.'cfg(target_os = "macos")'.dependencies]

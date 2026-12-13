@@ -29,6 +29,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 rand = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rustls-native-certs = { workspace = true }

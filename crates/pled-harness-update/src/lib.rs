@@ -8,6 +8,9 @@
 //! replace itself ([`target`]) and do the replacement ([`install`]). It owns no timer
 //! and no thread: callers decide when to ask.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod install;
 pub mod listing;
 pub mod ownership;

@@ -15,6 +15,9 @@
 //! - [`apply`]: applying a bundle (keys through the daemon, defaults and UI prefs
 //!   through the config/prefs write paths) and the human summaries.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod apply;
 pub mod bundle;
 pub mod create;

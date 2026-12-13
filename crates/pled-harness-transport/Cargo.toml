@@ -21,6 +21,7 @@ tempfile = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 tokio = { workspace = true, features = ["rt", "process", "io-util", "sync", "time", "macros"] }
+pled-harness-workspace-hack.workspace = true
 
 # Windows: the Job Object every CLI tree runs in (`pled_harness_exec::job`).
 [target.'cfg(windows)'.dependencies]

@@ -12,6 +12,7 @@ description = "Local sockets for pled-harness: Unix domain sockets on Unix, name
 
 [dependencies]
 tokio = { workspace = true, features = ["net", "io-util"] }
+pled-harness-workspace-hack.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 interprocess = { workspace = true, features = ["tokio"] }
