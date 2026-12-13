@@ -33,6 +33,7 @@ bytes = { workspace = true }
 ruzstd = { workspace = true }
 # `cache_priors`: the built-in table is TOML.
 toml = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util"] }

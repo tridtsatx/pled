@@ -27,6 +27,7 @@ chrono = { workspace = true }
 # boundary without a JSON round-trip. `stdio` is the transport the pled-harness ACP
 # server listens on.
 agent-client-protocol = { version = "=5.7.0", features = ["schemars", "stdio"] }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 pled-harness-ipc = { workspace = true }

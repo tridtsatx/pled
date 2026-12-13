@@ -6,6 +6,9 @@
 //! - [`embed`]: optional, off-by-default semantic layer (trait + hybrid scoring only).
 //! - Legacy `memory.md` files are imported once on first open ([`legacy`]).
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod db;
 pub mod embed;
 mod error;

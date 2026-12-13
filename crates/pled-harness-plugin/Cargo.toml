@@ -28,6 +28,7 @@ reqwest = { workspace = true }
 flate2 = { workspace = true }
 tar = { workspace = true }
 log = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 flate2 = { workspace = true }

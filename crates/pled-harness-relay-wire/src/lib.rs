@@ -13,6 +13,9 @@
 //!                 0x20 KICK    [slot u8]                          close that device (revocation)
 //! ```
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use bytes::{BufMut, Bytes, BytesMut};
 
 /// WebSocket close codes the relay sends.

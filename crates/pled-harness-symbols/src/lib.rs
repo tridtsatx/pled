@@ -2,6 +2,9 @@
 //! the outline builder used by the `symbols` tool. Pure logic — no IO, no tokio;
 //! [`extract`] is synchronous CPU work that callers run inside `spawn_blocking`.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod extract;
 pub mod language;
 pub mod queries;

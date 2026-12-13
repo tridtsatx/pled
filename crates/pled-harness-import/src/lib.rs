@@ -1,6 +1,9 @@
 //! Pure, IO-light library that discovers MCP servers and skills configured
 //! for other coding agents and normalizes them into Pled Harness's shapes.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod apply;
 pub mod error;
 pub mod instructions;

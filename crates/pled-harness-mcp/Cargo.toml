@@ -36,6 +36,7 @@ reqwest = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
 base64 = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 # Windows: finds `npx.cmd` and the other shims (`pled_harness_sys::launcher`); the Job Object
 # every stdio server runs in, so its whole tree ends with it (`pled_harness_exec::job`).

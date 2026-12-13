@@ -33,6 +33,9 @@
 //!
 //! Builds and is tested on every OS; only the Windows binary uses it.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};

@@ -1,6 +1,9 @@
 //! Pled Harness client state: daemon event reducers, the transcript model,
 //! permissions and questions, slash commands, caches and file completion.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod action;
 pub mod app;
 pub mod at_complete;

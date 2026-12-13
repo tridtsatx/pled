@@ -20,6 +20,9 @@
 //!   are coalesced into one resync marker, while control events are retained or
 //!   terminate the stream explicitly.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod connection;
 pub mod daemon_ctl;
 #[cfg(windows)]

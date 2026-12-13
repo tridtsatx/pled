@@ -6,6 +6,9 @@
 //! - [`console`]: child processes without a console window on Windows.
 //! - `session_end` (Windows): logoff and shutdown as a hidden window sees them.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod console;
 pub mod launcher;
 pub mod private;

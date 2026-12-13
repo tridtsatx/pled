@@ -16,6 +16,9 @@
 //! `%LOCALAPPDATA%\Pled\{data,state,cache}`, runtime (pid file) in `%LOCALAPPDATA%\Pled\run`;
 //! the daemon listens on a named pipe derived from that path (`pled-harness-ipc`).
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod check;
 mod edit;
 pub mod logging;

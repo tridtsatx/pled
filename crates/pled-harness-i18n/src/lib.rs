@@ -13,6 +13,9 @@
 //! English lacks comes out as its key (never a panic; the source scan in `tests/` fails the
 //! build for it). See `README.md` for how to add a string.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod arg;
 pub mod catalog;
 mod global;

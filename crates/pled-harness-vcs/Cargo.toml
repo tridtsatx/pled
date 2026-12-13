@@ -14,6 +14,7 @@ description = "Bounded, read-only git worktree status and per-file diffs"
 pled-harness-types = { workspace = true }
 pled-harness-exec = { workspace = true }
 thiserror = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 tempfile = { workspace = true }

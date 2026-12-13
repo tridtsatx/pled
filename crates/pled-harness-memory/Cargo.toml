@@ -15,6 +15,7 @@ rusqlite = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 pled-harness-scan = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 tempfile = { workspace = true }

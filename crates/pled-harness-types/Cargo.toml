@@ -14,6 +14,7 @@ description = "Pure data contracts shared by every pled-harness crate: ids, mess
 rand = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

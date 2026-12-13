@@ -11,3 +11,4 @@ categories.workspace = true
 description = "Deterministic scanner for text that enters the model's context as data (skills, recalled memory)"
 
 [dependencies]
+pled-harness-workspace-hack.workspace = true
