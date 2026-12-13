@@ -1,8 +1,10 @@
 //! Task creation parameters.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
+use pled_harness_sandbox::SandboxLaunch;
 use pled_harness_types::{AgentId, CallId, SessionId};
 use tokio_util::sync::CancellationToken;
 
@@ -37,6 +39,11 @@ pub struct TaskSpec {
     /// Inject the `commit-msg` hook that drops `Co-Authored-By:` trailers
     /// (see [`crate::git_hooks`]). The host sets it from `[exec].strip_co_authored_by`.
     pub strip_co_authored_by: bool,
+    /// The session's OS sandbox: when set, the shell runs inside it (or the
+    /// spawn is refused, strict mode). `None`: unconfined.
+    pub sandbox: Option<Arc<SandboxLaunch>>,
+    #[cfg(windows)]
+    pub endpoint: Option<Arc<dyn crate::job::TaskEndpoint>>,
 }
 
 impl TaskSpec {
@@ -59,6 +66,9 @@ impl TaskSpec {
             call: None,
             kill_if_abandoned: false,
             strip_co_authored_by: false,
+            sandbox: None,
+            #[cfg(windows)]
+            endpoint: None,
         }
     }
 }

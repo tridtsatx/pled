@@ -238,6 +238,16 @@ pub struct ClientState<T: TranscriptRender = (), D = ()> {
     pub update_notices: bool,
     /// What the last such notice said, so the same release is announced once.
     pub update_noticed: Option<String>,
+    /// The semantic memory layer (`Reply`/`Event::MemoryStatus`): embedder, local model, vector
+    /// counts and the running job; `None` until the first `Request::Memory` answers.
+    pub memory_status: Option<Box<pled_harness_types::MemoryStatus>>,
+    /// The attached session's sandbox (`Reply`/`Event::SandboxStatus`): mode, a
+    /// project file awaiting approval, warnings, a degraded OS layer. `None`
+    /// until the first answer after an attach.
+    pub sandbox_status: Option<Box<pled_harness_types::SandboxStatus>>,
+    /// SHA-256 of the project file whose consent prompt the user denied: the
+    /// prompt stays hidden until the file's content changes.
+    pub sandbox_dismissed: Option<String>,
     pub sessions: Vec<SessionMeta>,
     /// Scope, paging, armed delete and FTS hits of `sessions`.
     pub session_list: session_list::SessionList,
@@ -379,6 +389,9 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             telemetry_announce: false,
             update_notices: false,
             update_noticed: None,
+            memory_status: None,
+            sandbox_status: None,
+            sandbox_dismissed: None,
             sessions: Vec::new(),
             session_list: Default::default(),
             plugins: Vec::new(),

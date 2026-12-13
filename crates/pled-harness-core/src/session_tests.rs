@@ -115,6 +115,11 @@ pub(crate) async fn build_test_core_with(
 
     let mut config = Config::default();
     config.provider.default = Some("mock/mock-model".to_string());
+    #[cfg(windows)]
+    {
+        // A task fixture must not propagate temporary ACLs through the host's Cargo cache.
+        config.sandbox.presets.rust = false;
+    }
     configure(&mut config);
 
     let paths = Paths::under(temp_dir.path());

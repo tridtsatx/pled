@@ -243,6 +243,7 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::DiskUsage
         | Request::DiskClearCache
         | Request::DiskDeleteOldLogs
+        | Request::Memory { .. }
         | Request::DebugStats => false,
         // Session-scoped: the report is this session's, so it waits for an
         // attach rather than flying early and reading an empty ledger.
@@ -288,7 +289,10 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::StopMonitor { .. }
         | Request::GitLog { .. }
         | Request::GitShow { .. }
-        | Request::GitDiff { .. } => true,
+        | Request::GitDiff { .. }
+        | Request::SandboxStatus
+        | Request::SandboxApprove { .. }
+        | Request::SandboxRevoke => true,
     }
 }
 
@@ -507,6 +511,17 @@ pub fn handle_reply<T: TranscriptRender, D>(
         }
         Ok(Reply::RemotePairing(offer)) => {
             state.apply_remote_pairing(offer);
+            vec![]
+        }
+        Ok(Reply::MemoryStatus(status)) => {
+            if state.apply_memory_status(status) {
+                state.dirty = true;
+            }
+            vec![]
+        }
+        Ok(Reply::SandboxStatus(status)) => {
+            state.sandbox_status = Some(status);
+            state.dirty = true;
             vec![]
         }
         Ok(Reply::Sessions {

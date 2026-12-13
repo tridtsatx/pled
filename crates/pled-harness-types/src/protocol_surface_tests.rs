@@ -10,6 +10,7 @@ use crate::config::{DnsMode, DnsProtocol};
 use crate::context_breakdown::ContextKind;
 use crate::fusion::FusionRefusal;
 use crate::mcp_cli::McpCliOp;
+use crate::memory_status::{MemoryJob, MemoryOp};
 use crate::message::{ContentBlock, ImageSource, MessageKind, Role};
 use crate::model::{Effort, ModelKind};
 use crate::path_read::PathKind;
@@ -114,6 +115,8 @@ fn surface() -> String {
         UpdatePhase => Internal("kind"),
         PathKind => External,
         McpCliOp => Internal("op"),
+        MemoryOp => Internal("op"),
+        MemoryJob => Internal("kind"),
         ClientFrontend => External,
         UpdateSource => External,
     ];

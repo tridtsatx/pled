@@ -135,23 +135,6 @@ async fn shutdown_half_closes_on_unix() {
 
 #[cfg(windows)]
 #[test]
-fn pipe_owner_does_not_default_to_the_administrators_group() {
-    use interprocess::os::windows::security_descriptor::AsSecurityDescriptorExt;
-    use windows_sys::Win32::Security::{IsWellKnownSid, WinBuiltinAdministratorsSid};
-
-    let descriptor = windows::pipe_security().unwrap();
-    let (owner, defaulted) = descriptor.owner().unwrap();
-    // Require an explicit owner even on CI where the token default happens to be the user.
-    assert!(!owner.is_null() && !defaulted);
-    // SAFETY: the descriptor owns the SID for the duration of this call.
-    assert_eq!(
-        unsafe { IsWellKnownSid(owner.cast_mut(), WinBuiltinAdministratorsSid) },
-        0
-    );
-}
-
-#[cfg(windows)]
-#[test]
 fn the_pipe_is_named_per_user_and_path() {
     let path_a = r"C:\Users\a\AppData\Local\Pled\run\daemon.sock";
     let a = Endpoint::new(path_a);

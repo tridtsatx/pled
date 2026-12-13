@@ -1,5 +1,5 @@
 # Tools
 
-A tool most tasks never call is not sent with its full schema: `tool` lists it, one line with its argument names, and you call it through `tool` with `name` and `input`. It works like any other tool (permissions, output caps). Which tools are listed so depends on your model's profile.
+`tool` lists rarely used tools by name and arguments instead of sending full schemas. Call them through `tool` with `name` and `input`. The list depends on your model's profile; permissions and output caps still apply.
 
 `read` `pled://docs/tools/<name>` gives any of your tools' full description and argument schema.

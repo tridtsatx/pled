@@ -241,6 +241,16 @@ pub(crate) fn snapshot(
     Ok((pinned, recent))
 }
 
+/// Live (neither forgotten nor superseded) entries.
+pub(crate) fn count_live(conn: &Connection) -> Result<usize, MemoryError> {
+    let n: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM memory_entries e WHERE {LIVE}"),
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(n as usize)
+}
+
 pub(crate) fn count_all(conn: &Connection) -> Result<i64, MemoryError> {
     conn.query_row("SELECT COUNT(*) FROM memory_entries", [], |r| r.get(0))
         .map_err(Into::into)

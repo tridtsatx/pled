@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::helpers::{ask_secret_read, parse_input, preview_body};
+use crate::sandbox::WalkFilter;
 use crate::{DefinitionCache, Tool, ToolCtx, ToolError, ToolKind, ToolOutput};
 use lane::search_long_lines;
 
@@ -91,11 +92,8 @@ impl Tool for GrepTool {
             return Err(ToolError::invalid("pattern cannot be empty"));
         }
 
-        let search_root = args
-            .path
-            .as_deref()
-            .map(|p| ctx.resolve(Path::new(p)))
-            .unwrap_or_else(|| ctx.cwd.clone());
+        let search_root = ctx.check_read_root(args.path.as_deref())?;
+        let filter = ctx.path_gate().walk_filter(&search_root);
         // A secret named outright asks as `read` does; a tree search skips the
         // secrets inside it (`search`).
         if let Some(shown) = args.path.as_deref() {
@@ -129,9 +127,11 @@ impl Tool for GrepTool {
             hits: hits_count,
             too_long,
             secrets_skipped,
-        } = tokio::task::spawn_blocking(move || search(&query, search_root, &cwd, &cancel))
-            .await
-            .map_err(|e| ToolError::failed(e.to_string()))??;
+        } = tokio::task::spawn_blocking(move || {
+            search(&query, search_root, &filter, &cwd, &cancel)
+        })
+        .await
+        .map_err(|e| ToolError::failed(e.to_string()))??;
 
         let mut content = output_lines.join("\n");
         // The search stops at the limit, so whether more matches exist is
@@ -199,6 +199,7 @@ const LINE_BUFFER_LIMIT: usize = 1024 * 1024;
 fn search(
     query: &Query,
     search_root: PathBuf,
+    filter: &WalkFilter,
     cwd: &Path,
     cancel: &CancellationToken,
 ) -> Result<Found, ToolError> {
@@ -240,7 +241,7 @@ fn search(
     let mut secrets_skipped = 0;
     let files: Vec<&crate::walk::WalkEntry> = entries
         .iter()
-        .filter(|entry| entry.is_file)
+        .filter(|entry| entry.is_file && filter.allows(&entry.rel))
         .filter(|entry| {
             query.glob.as_ref().is_none_or(|gm| {
                 gm.is_match(entry.rel.file_name().unwrap_or_default()) || gm.is_match(&entry.rel)

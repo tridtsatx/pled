@@ -570,6 +570,20 @@ impl AppModel {
     }
 
     /// Runs a single `pled-harness-app` [`Action`] on the bridge runtime and emits an [`AppUpdate`].
+    /// A memory request (status, local-model download, index rebuild) for the current
+    /// project; the answer and a job's progress arrive as `Reply`/`Event::MemoryStatus`.
+    pub(crate) fn send_memory_op(
+        &mut self,
+        op: pled_harness_types::MemoryOp,
+        cx: &mut Context<Self>,
+    ) {
+        let cwd = self.core.cwd();
+        self.dispatch_ui_action(
+            Action::Send(pled_harness_types::Request::Memory { op, cwd }),
+            cx,
+        );
+    }
+
     pub(crate) fn dispatch_ui_action(&mut self, action: Action, cx: &mut Context<Self>) {
         let mut update = AppUpdate::default();
         self.dispatch_ui_action_into(action, &mut update);

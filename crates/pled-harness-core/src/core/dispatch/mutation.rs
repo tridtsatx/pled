@@ -30,6 +30,8 @@ impl Core {
                 | Request::SetFusion { .. }
                 | Request::SetEffort { .. }
                 | Request::SetNoticeLock { .. }
+                | Request::SandboxApprove { .. }
+                | Request::SandboxRevoke
                 | Request::KillTask { .. }
                 | Request::AddCronJob { .. }
                 | Request::RemoveCronJob { .. }

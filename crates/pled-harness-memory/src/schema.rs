@@ -3,7 +3,11 @@
 
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 3;
+
+#[cfg(test)]
+#[path = "schema_tests.rs"]
+mod tests;
 
 const V1: &str = r#"
 BEGIN IMMEDIATE;
@@ -44,15 +48,45 @@ CREATE TRIGGER IF NOT EXISTS memory_au AFTER UPDATE OF title, text, tags ON memo
     INSERT INTO memory_fts(rowid, title, text, tags) VALUES (new.seq, new.title, new.text, new.tags);
 END;
 
--- Optional semantic layer (see embed.rs); empty unless an Embedder is configured.
-CREATE TABLE IF NOT EXISTS memory_embeddings (
+COMMIT;
+"#;
+
+/// V2: the semantic layer (see embed.rs). Any v1 `memory_embeddings` table is dropped: it
+/// held f32 blobs, and nothing ever filled it (no embedder shipped). `vector` is the int8
+/// blob of `quant.rs`; a row is valid only for the `embedder_id` and `dim` it was made with.
+const V2: &str = r#"
+DROP TABLE IF EXISTS memory_embeddings;
+CREATE TABLE memory_embeddings (
     entry_id    TEXT NOT NULL REFERENCES memory_entries(id) ON DELETE CASCADE,
     embedder_id TEXT NOT NULL,
     dim         INTEGER NOT NULL,
     vector      BLOB NOT NULL,
     PRIMARY KEY (entry_id, embedder_id)
 );
-COMMIT;
+CREATE INDEX memory_embeddings_embedder ON memory_embeddings(embedder_id);
+"#;
+
+/// Invalidate in the same statement that hides or edits a note. Keep the generation
+/// even when no vectors remain: another connection may still be awaiting a response.
+const V3: &str = r#"
+CREATE TRIGGER memory_vector_invalidate AFTER UPDATE OF title, text, deleted_ms, superseded_by
+ON memory_entries WHEN new.deleted_ms IS NOT NULL OR new.superseded_by IS NOT NULL
+    OR old.title <> new.title OR old.text <> new.text BEGIN
+    DELETE FROM memory_embeddings WHERE entry_id = old.id;
+END;
+DELETE FROM memory_embeddings WHERE NOT EXISTS (
+    SELECT 1 FROM memory_entries e WHERE e.id = entry_id
+    AND e.deleted_ms IS NULL AND e.superseded_by IS NULL
+);
+CREATE TABLE memory_vector_index (
+    generation INTEGER NOT NULL,
+    embedder_id TEXT NOT NULL,
+    dim INTEGER NOT NULL
+);
+INSERT INTO memory_vector_index
+    SELECT 0, embedder_id, dim FROM memory_embeddings ORDER BY rowid DESC LIMIT 1;
+INSERT INTO memory_vector_index SELECT 0, '', 0 WHERE NOT EXISTS (SELECT 1 FROM memory_vector_index);
+DELETE FROM memory_embeddings WHERE (embedder_id, dim) <> (SELECT embedder_id, dim FROM memory_vector_index);
 "#;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
@@ -60,7 +94,28 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if version >= SCHEMA_VERSION {
         return Ok(());
     }
-    conn.execute_batch(V1)?;
-    conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    Ok(())
+    if version < 1 {
+        conn.execute_batch(V1)?;
+    }
+    // The version is re-read under the write lock: two processes migrating at once must not
+    // drop the table a faster one has just filled.
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
+    let step = (|| {
+        let now: i32 = conn.query_row("PRAGMA user_version;", [], |r| r.get(0))?;
+        if now < 2 {
+            conn.execute_batch(V2)?;
+        }
+        if now < 3 {
+            conn.execute_batch(V3)?;
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
+        Ok::<(), rusqlite::Error>(())
+    })();
+    match step {
+        Ok(()) => conn.execute_batch("COMMIT;"),
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(e)
+        }
+    }
 }

@@ -9,6 +9,7 @@ mod file;
 use file::{Loaded, MAX_LINE_BYTES, MAX_WINDOW_BYTES, MAX_WINDOW_LINES, load_file, long_line};
 
 use async_trait::async_trait;
+use pled_harness_sandbox::Access;
 use pled_harness_types::ReadConfig;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -135,7 +136,8 @@ impl ReadTool {
         if crate::docs::is_docs_url(&args.path) {
             return read_doc(&args, ctx);
         }
-        let full_path = ctx.resolve(Path::new(&args.path));
+        // Sandbox first: a refused path never reaches the secret-read prompt.
+        let full_path = ctx.check_path(Path::new(&args.path), Access::Read)?;
         // Reading a credential or secret file pulls it into the model's
         // context. `read` is ToolKind::ReadOnly (allowed in every mode without
         // a prompt), so route a secret read through the same predicate the

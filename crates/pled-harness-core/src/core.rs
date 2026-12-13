@@ -9,6 +9,7 @@ pub(crate) mod evict;
 pub(crate) mod global;
 mod leases;
 pub(crate) mod mcp_cli;
+pub(crate) mod memory_ops;
 mod messages;
 pub mod network;
 pub(crate) mod open;
@@ -74,6 +75,8 @@ pub struct Core {
     /// In-flight OAuth login tasks keyed by canonical provider ID (single-flight per provider).
     /// Cap: at most one entry per catalog OAuth provider; removed on completion or cancel.
     pub(crate) active_logins: tokio::sync::Mutex<BTreeMap<String, auth_handlers::ActiveLogin>>,
+    /// The memory job (model download, index rebuild) and how the last one ended.
+    pub(crate) memory_slot: std::sync::Mutex<memory_ops::MemorySlot>,
     pub(crate) sessions: RwLock<BTreeMap<SessionId, Arc<Session>>>,
     session_locks: RwLock<BTreeMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
     leases: SessionLeases,
@@ -114,6 +117,8 @@ pub struct Core {
     pub(crate) transport_probe_running: AtomicBool,
     /// Release detection and self-update (owner: `core/update.rs`).
     pub(crate) update: update::UpdateService,
+    /// Live `[sandbox]` config, consent store and host facts of every session's policy.
+    pub(crate) sandbox: Arc<crate::sandbox::SandboxCtl>,
 }
 
 impl Core {
@@ -132,6 +137,7 @@ impl Core {
         let auth_driver: RwLock<Arc<dyn crate::auth::AuthDriver>> =
             RwLock::new(Arc::new(crate::auth::DefaultAuthDriver));
         let user_message_ids = warm_message_admissions(&deps.store).await;
+        let sandbox = crate::sandbox::SandboxCtl::new(&deps.paths, &deps.config.sandbox);
         let core = Arc::new(Core {
             network,
             deps,
@@ -140,6 +146,7 @@ impl Core {
             auth_driver,
             next_login_id: AtomicU64::new(1),
             active_logins: tokio::sync::Mutex::new(BTreeMap::new()),
+            memory_slot: std::sync::Mutex::new(memory_ops::MemorySlot::default()),
             sessions: RwLock::new(BTreeMap::new()),
             session_locks: RwLock::new(BTreeMap::new()),
             leases: SessionLeases::default(),
@@ -160,6 +167,7 @@ impl Core {
             transport_statuses: std::sync::Mutex::new(Default::default()),
             transport_probe_running: AtomicBool::new(false),
             update: update::UpdateService::new(),
+            sandbox,
         });
 
         let core_weak = Arc::downgrade(&core);
@@ -250,6 +258,14 @@ impl Core {
         });
     }
 
+    /// Probe the OS sandbox runner so its status is known before the first
+    /// session resolves, then confine the MCP servers by it. The daemon calls
+    /// it once at start.
+    pub async fn probe_os_sandbox(&self) {
+        self.sandbox.probe_os().await;
+        self.sandbox.refresh_mcp(&self.deps.mcp).await;
+    }
+
     /// `Attach::New` creates a session (persisted immediately); `Resume` loads meta,
     /// plan, agents (as finished), tasks (as finished/killed) and the main agent's
     /// history (compaction summary + messages after it) from the store; `Latest`
@@ -323,12 +339,26 @@ impl Core {
             report.removed.len(),
             report.unchanged.len()
         );
+        if self.sandbox.set_config(&config.sandbox)
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            // The MCP servers are daemon-wide, so they follow the config, not a turn.
+            let sandbox = Arc::clone(&self.sandbox);
+            let mcp = Arc::clone(&self.deps.mcp);
+            handle.spawn(async move { sandbox.refresh_mcp(&mcp).await });
+        }
         let previous = self.config();
         let catalog_changed = previous.provider.allowed_models != config.provider.allowed_models
             || previous.privacy.zdr_only != config.privacy.zdr_only
             || previous.providers != config.providers;
+        let memory_changed = previous.memory != config.memory
+            || (catalog_changed
+                && config.memory.embedder == pled_harness_types::MemoryEmbedder::Provider);
         if let Ok(mut c) = self.config.write() {
             *c = Arc::new(config);
+        }
+        if memory_changed {
+            self.push_memory_status();
         }
         // A changed CLI command or a new transport changes what the probe sees.
         self.invalidate_transport_statuses();
@@ -453,15 +483,17 @@ impl Core {
         self.session(id).map(|s| s.snapshot())
     }
 
-    /// Resolves after a session's status changed since the last wait (see
+    /// Resolves after session or memory job activity since the last wait (see
     /// [`Core::is_idle`]); lets the daemon re-plan idle housekeeping without polling.
     pub fn activity(&self) -> &tokio::sync::Notify {
         &self.activity
     }
 
-    /// No session busy in the [`crate::session::Session::is_busy`] sense (cron jobs
-    /// included) — the idle-timeout's test.
+    /// No memory job, request outliving its client or busy session (cron jobs included).
     pub fn is_idle(&self) -> bool {
+        if self.memory_job_running() || self.leases.has_detached_requests() {
+            return false;
+        }
         let sessions = match self.sessions.read() {
             Ok(s) => s,
             Err(p) => p.into_inner(),

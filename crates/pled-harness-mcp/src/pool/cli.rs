@@ -37,21 +37,14 @@ const NAMES_IN_ERROR: usize = 20;
 
 impl McpPool {
     pub fn set_cli_policy(&self, default_mode: McpMode, threshold_tokens: u32) {
-        *self.cli_policy.write().unwrap_or_else(|p| p.into_inner()) = CliPolicy {
-            default_mode,
-            threshold_tokens,
-        };
-        self.invalidate_cli_index();
-    }
-
-    pub(super) fn invalidate_cli_index(&self) {
-        self.cli_revision.fetch_add(1, Ordering::Release);
-    }
-
-    /// Read before building the index: a concurrent discovery then invalidates
-    /// the snapshot even if it finishes while the index is being rendered.
-    pub fn cli_revision(&self) -> u64 {
-        self.cli_revision.load(Ordering::Acquire)
+        let mut policy = self.cli_policy.write().unwrap_or_else(|p| p.into_inner());
+        if policy.default_mode != default_mode || policy.threshold_tokens != threshold_tokens {
+            *policy = CliPolicy {
+                default_mode,
+                threshold_tokens,
+            };
+            self.cli_index_revision.fetch_add(1, Ordering::Release);
+        }
     }
 
     fn policy(&self) -> CliPolicy {

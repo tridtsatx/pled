@@ -14,6 +14,32 @@ use crate::{
     ToolOutput,
 };
 
+/// Native and shell calls must present the same detail: it also keys session grants.
+pub(super) fn call_permission(
+    messages: &pled_harness_i18n::Localizer,
+    name: &str,
+    server: &str,
+    tool: &str,
+    arguments: String,
+) -> Result<(String, String), ToolError> {
+    use pled_harness_i18n::key;
+    let args = [
+        ("name", name.into()),
+        ("server", server.into()),
+        ("tool", tool.into()),
+        ("arguments", arguments.into()),
+    ];
+    let text = |key| {
+        messages
+            .get(key, &args)
+            .ok_or_else(|| ToolError::failed(format!("missing permission message: {key}")))
+    };
+    Ok((
+        text(key!("common-mcp-call-title"))?,
+        text(key!("common-mcp-call-detail"))?,
+    ))
+}
+
 pub struct McpTool {
     pool: Arc<McpPool>,
     server: String,
@@ -151,13 +177,13 @@ impl Tool for McpTool {
             map.remove(ACCEPT_LARGE_OUTPUT_KEY);
         }
 
-        let title = format!("MCP: {}", self.name);
-        let detail = format!(
-            "Server: {}\nTool: {}\nArguments: {}",
-            self.server,
-            self.info.name,
-            serde_json::to_string_pretty(&args).unwrap_or_else(|_| args.to_string())
-        );
+        let (title, detail) = call_permission(
+            &ctx.host.permission_messages(),
+            &self.name,
+            &self.server,
+            &self.info.name,
+            serde_json::to_string_pretty(&args).unwrap_or_else(|_| args.to_string()),
+        )?;
         ctx.require_permission(title, detail, None).await?;
 
         let result = self

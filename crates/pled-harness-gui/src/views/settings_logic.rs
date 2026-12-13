@@ -110,6 +110,24 @@ pub enum SettingsAction {
     RemoteRevoke {
         device: String,
     },
+    /// Ask the daemon for the session's sandbox (`Request::SandboxStatus`).
+    SandboxRefresh,
+    /// Ask the daemon for the memory layer's state.
+    MemoryRefresh,
+    /// Download the local embedding model (an explicit click; nothing downloads on its own).
+    MemoryDownload,
+    /// Rebuild the vector index for the configured embedder.
+    MemoryReindex,
+    /// Cancel only the job whose status is displayed.
+    MemoryCancel {
+        job_id: u64,
+    },
+    /// Approve the project sandbox file with this content (`Request::SandboxApprove`).
+    SandboxApprove {
+        sha256: String,
+    },
+    /// Withdraw the project sandbox approval (`Request::SandboxRevoke`).
+    SandboxRevoke,
     /// Write `[providers.<provider>] proxy`; `None` = inherit (remove the key).
     SetProviderProxy {
         provider: String,
@@ -253,6 +271,14 @@ pub struct SettingsInput {
     pub telemetry_status: Option<Box<pled_harness_types::TelemetryStatus>>,
     /// What Pled Harness occupies on disk (Settings › Disk); `None` until the daemon answers.
     pub disk_usage: Option<Box<pled_harness_types::DiskUsage>>,
+    /// The session's sandbox (Settings › Sandbox); `None` until the daemon answers.
+    pub sandbox_status: Option<Box<pled_harness_types::SandboxStatus>>,
+    /// The semantic memory layer (Settings › Context › Memory); `None` until the daemon answers.
+    pub memory_status: Option<Box<pled_harness_types::MemoryStatus>>,
+    /// Project whose memory the page may display.
+    pub memory_cwd: std::path::PathBuf,
+    /// Project file sha whose consent prompt `/sandbox deny` already hid.
+    pub sandbox_dismissed: Option<String>,
     /// The model picker's Simple / Advanced view (GUI-only, `gui_prefs.json`).
     pub model_picker_view: ModelPickerView,
     /// The remote host the window drives: only this computer's settings (and the host's disk
@@ -283,6 +309,10 @@ impl Default for SettingsInput {
             remote_pairing: None,
             telemetry_status: None,
             disk_usage: None,
+            sandbox_status: None,
+            memory_status: None,
+            memory_cwd: std::path::PathBuf::new(),
+            sandbox_dismissed: None,
             model_picker_view: ModelPickerView::default(),
             remote_host: None,
         }

@@ -20,15 +20,15 @@ fn corpus_embedded() {
         let script = script.to_str().expect("UTF-8 script");
         let cwd = std::env::current_dir().expect("cwd");
         let streams = Streams {
-            // The parent already nulls stdin and stderr. Windows temp files are visible in cwd.
-            stdin: None,
+            // The parent already redirects stdin and stderr to null. On Windows,
+            // temporary files in this cwd would be visible to find and dotglob.
             stdout: Some(
                 fs::OpenOptions::new()
                     .append(true)
                     .open(out)
                     .expect("open out"),
             ),
-            stderr: None,
+            ..Streams::default()
         };
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

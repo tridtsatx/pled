@@ -24,6 +24,7 @@ use super::settings_logic::{
     SelectOptionItem, SettingsAction, SettingsEvent, SettingsInput, TextCommitResult,
     prepare_text_commit, resolve_setting_lock,
 };
+use super::settings_memory::MemoryPageState;
 use super::settings_network::NetworkPageState;
 use super::settings_privacy::PrivacyPageState;
 use super::settings_provider_auth::ProviderAuthInputs;
@@ -31,6 +32,7 @@ use super::settings_provider_overrides::ProviderOverridesState;
 use super::settings_remote::RemotePageState;
 use super::settings_render::{render_header, render_main_pane, render_nav};
 use super::settings_row::render_select_popover;
+use super::settings_sandbox::SandboxPageState;
 use super::settings_search::{
     RankedSettingHit, RankedSettingsSearch, SettingsFocusTarget, rank_settings_search_with_input,
 };
@@ -65,6 +67,8 @@ pub struct SettingsView {
     pub(super) update: UpdatePageState,
     pub(super) privacy: PrivacyPageState,
     pub(super) disk: DiskPageState,
+    pub(super) memory: MemoryPageState,
+    pub(super) sandbox: SandboxPageState,
     pub(super) cli: CliPageState,
     /// Themes listed in the Appearance picker; empty while another tab is showing.
     pub(super) themes: Vec<crate::theme::ThemeListing>,
@@ -157,6 +161,8 @@ impl SettingsView {
             update: UpdatePageState::default(),
             privacy: PrivacyPageState::default(),
             disk: DiskPageState::default(),
+            memory: MemoryPageState::default(),
+            sandbox: SandboxPageState::default(),
             cli: CliPageState::default(),
             themes,
             theme_dwell: None,
@@ -254,6 +260,12 @@ impl SettingsView {
         }
         if tab == SettingsTab::Disk {
             self.request_disk_once(cx);
+        }
+        if tab == SettingsTab::Sandbox {
+            self.request_sandbox_status_once(cx);
+        }
+        if tab == SettingsTab::Context {
+            self.request_memory_status_once(cx);
         }
         if tab == SettingsTab::Shell {
             self.request_cli_status_once(cx);

@@ -102,8 +102,9 @@ fn walk(
             Ok(meta) if meta.is_dir() => {
                 truncated |= walk(&child, &child_shown, depth + 1, budget, out, errors);
             }
-            Ok(_) => push_file(&child, &child_shown, out, errors),
-            Err(_) => {}
+            Ok(meta) if meta.is_file() => push_file(&child, &child_shown, out, errors),
+            // Like grep -r, follow only links named on the command line.
+            Ok(_) | Err(_) => {}
         }
     }
     truncated
@@ -128,8 +129,7 @@ fn read_text(path: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
-/// `grep ...`: search input lines for a pattern.
-pub fn grep(args: &[String], stdin: Option<&[u8]>, cwd: &Path) -> UtilResult {
+pub(crate) fn options(args: &[String]) -> Result<crate::args::Parsed, UtilError> {
     const SPEC: &[Flag] = &[
         sw("i", 'i', "ignore-case"),
         sw("v", 'v', "invert-match"),
@@ -154,7 +154,12 @@ pub fn grep(args: &[String], stdin: Option<&[u8]>, cwd: &Path) -> UtilResult {
         val("group", '\0', "group-separator"),
         sw("nogroup", '\0', "no-group-separator"),
     ];
-    let p = parse(args, SPEC, true)?;
+    parse(args, SPEC, true)
+}
+
+/// `grep ...`: search input lines for a pattern.
+pub fn grep(args: &[String], stdin: Option<&[u8]>, cwd: &Path) -> UtilResult {
+    let p = options(args)?;
     let (patterns, files): (Vec<String>, Vec<String>) = if p.has("e") {
         (
             p.all("e").iter().map(|s| s.to_string()).collect(),

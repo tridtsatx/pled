@@ -35,7 +35,7 @@
 //! `stream_idle_secs × effort factor` ends with `ProviderError::IdleTimeout`.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -71,14 +71,14 @@ mod reasoning;
 const DEFAULT_CONNECT_SECS: u64 = 30;
 
 pub struct OpenAiCompat {
-    id: String,
-    cfg: ProviderConfig,
+    pub(crate) id: String,
+    pub(crate) cfg: ProviderConfig,
     /// Wire quirks of the endpoint behind `cfg.base_url`.
     compat: Compat,
-    defaults: ProviderDefaults,
-    api_key: Option<String>,
+    pub(crate) defaults: ProviderDefaults,
+    pub(crate) api_key: Option<String>,
     pricing: BTreeMap<String, Pricing>,
-    client: pled_harness_net::HttpClient,
+    pub(crate) client: pled_harness_net::HttpClient,
     catalog_cache: Mutex<Option<Vec<ModelInfo>>>,
     /// models.dev reference the registry enriches the picker rows from; `None` outside a registry.
     reference: Option<Arc<ReferenceCatalog>>,
@@ -86,7 +86,7 @@ pub struct OpenAiCompat {
     /// Single-flight for `list_models`: concurrent misses share one catalogue GET.
     catalog_fetch: tokio::sync::Mutex<()>,
     /// First retry backoff step; only tuned down by tests.
-    backoff_base: Duration,
+    pub(crate) backoff_base: Duration,
     /// Levels models accepted after rejecting a higher one.
     effort_ceilings: crate::effort_fallback::EffortCeilings,
 }
@@ -151,6 +151,12 @@ impl OpenAiCompat {
     pub(crate) fn with_zdr_only(mut self, strict: Arc<AtomicBool>) -> Self {
         self.zdr_only = Some(strict);
         self
+    }
+
+    pub(crate) fn zdr_only(&self) -> bool {
+        self.zdr_only
+            .as_ref()
+            .is_some_and(|on| on.load(Ordering::Relaxed))
     }
 
     /// Shorten the retry backoff schedule (tests drive real retries without real waits).
@@ -309,6 +315,10 @@ impl Provider for OpenAiCompat {
             return Ok(None);
         };
         kind.fetch(&self.client, &self.cfg.base_url, key).await
+    }
+
+    async fn embed(&self, model: &str, inputs: &[String]) -> Result<Vec<Vec<f32>>, ProviderError> {
+        self.embed_inputs(model, inputs).await
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {

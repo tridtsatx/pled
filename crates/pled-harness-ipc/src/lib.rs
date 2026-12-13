@@ -67,6 +67,12 @@ pub fn bind(endpoint: &Endpoint) -> io::Result<Listener> {
     sys::bind(&endpoint.path).map(|inner| Listener { inner })
 }
 
+/// A separate local pipe for one restricted launch, never the daemon listener.
+#[cfg(windows)]
+pub fn bind_launch(endpoint: &Endpoint, capability: [u32; 4]) -> io::Result<Listener> {
+    sys::bind_launch(&endpoint.path, capability).map(|inner| Listener { inner })
+}
+
 impl Listener {
     /// The next client.
     pub async fn accept(&self) -> io::Result<Stream> {

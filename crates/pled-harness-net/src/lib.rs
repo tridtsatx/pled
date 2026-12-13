@@ -17,6 +17,10 @@ mod client;
 pub mod dns;
 pub mod http1_hosts;
 pub mod runtime;
+#[cfg(unix)]
+pub mod sandbox_bridge;
+#[cfg(any(unix, windows))]
+pub mod sandbox_proxy;
 mod state_file;
 mod tls;
 

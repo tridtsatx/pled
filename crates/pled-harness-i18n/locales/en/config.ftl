@@ -27,6 +27,7 @@ config-invalid-duration = invalid duration '{ $value }': expected a number with 
 config-invalid-model = invalid allowed_models entry '{ $value }': use provider/model or provider/*, up to { $max } characters without spaces or control characters
 config-invalid-relay = invalid relay URL '{ $value }': use wss://host[/path] (ws:// only for loopback), up to { $max } characters without spaces, credentials, query or fragment
 config-invalid-instruction = invalid instruction file '{ $value }': expected a bare file name, not a path
+config-invalid-sandbox-path = Invalid path { $value }: use a nonempty absolute, ~/ or $VAR path up to { $max } characters, without control characters or ~user.
 config-skill-list-limit = A skill list can contain at most { $limit } names.
 config-skill-name-long = Skill name '{ $value }' is longer than { $max } characters.
 config-exceeds = { $value } exceeds { $key }={ $ceiling }

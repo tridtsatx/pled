@@ -482,6 +482,7 @@ mod zdr {
             )])),
             global_events: crate::transcript::EventSink::new(),
             idle_watch: crate::core::IdleWatch::default(),
+            sandbox: Default::default(),
             ledger: crate::ledger::FileLedger::new(),
             efforts_cache: Default::default(),
         });
@@ -766,6 +767,73 @@ mod zdr {
             tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
         panic!("the request was never put up for a decision");
+    }
+
+    #[tokio::test]
+    async fn route_permission_uses_the_configured_language_and_both_routes() {
+        for (language, word) in [("ru", "субагента"), ("en", "subagent")] {
+            let mut cfg = pled_harness_types::Config::default();
+            cfg.ui.language = language.into();
+            let (_tmp, session) = new_session_with_config(cfg, |_| Default::default());
+            add_main_agent(&session);
+            let host = SessionHost {
+                session: session.clone(),
+                agent: AgentId::main(),
+            };
+            let spawn =
+                tokio::spawn(
+                    async move { host.spawn_agent(agent_spec(Some("other-model"))).await },
+                );
+            let id = await_pending_permission(&session).await;
+            let pending = session.permissions.pending();
+            assert!(pending[0].title.contains(word), "{}", pending[0].title);
+            assert!(pending[0].title.contains("mock/other-model"));
+            assert!(pending[0].detail.contains("mock/mock-model"));
+            assert!(pending[0].detail.contains("mock/other-model"));
+            assert!(session.resolve_permission(&id, PermissionDecision::Deny, None));
+            assert!(matches!(
+                spawn.await.unwrap(),
+                Err(pled_harness_tools::ToolError::Denied(_))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn localized_route_session_consent_survives_headless_attach() {
+        for language in ["ru", "en"] {
+            let mut cfg = pled_harness_types::Config::default();
+            cfg.ui.language = language.into();
+            let (_tmp, session) = new_session_with_config(cfg, |_| Default::default());
+            session.store.upsert_session(&session.meta()).await.unwrap();
+            add_main_agent(&session);
+            let host = SessionHost {
+                session: session.clone(),
+                agent: AgentId::main(),
+            };
+            let spawn =
+                tokio::spawn(
+                    async move { host.spawn_agent(agent_spec(Some("other-model"))).await },
+                );
+            let id = await_pending_permission(&session).await;
+            assert!(session.resolve_permission(&id, PermissionDecision::AllowSession, None));
+            let first = spawn.await.unwrap().unwrap();
+            session.stop_agent(&first).await.unwrap();
+
+            let _headless = session.attach_headless();
+            let host = SessionHost {
+                session: session.clone(),
+                agent: AgentId::main(),
+            };
+            let next = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                host.spawn_agent(agent_spec(Some("other-model"))),
+            )
+            .await
+            .expect("session consent must not prompt again")
+            .expect("localized consent must cover the same route");
+            assert!(session.permissions.pending().is_empty());
+            session.stop_agent(&next).await.unwrap();
+        }
     }
 
     #[tokio::test]

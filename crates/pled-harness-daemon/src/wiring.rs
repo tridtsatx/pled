@@ -304,8 +304,6 @@ pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> 
     {
         log::warn!("sweeping the MCP result files: {err}");
     }
-    // Commands of a session reach this daemon (`pled mcp ...`) by it.
-    tasks.set_daemon_socket(opts.socket.clone());
     // MCP servers declared by installed plugins join the configured ones under a
     // `<plugin>/<server>` name, so two plugins cannot collide on `github`.
     let mut mcp_servers = BTreeMap::new();
@@ -329,6 +327,11 @@ pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> 
         }
     }
 
+    // The pool is daemon-wide: one running server answers every session. Its stdio
+    // servers are confined by the user's `[sandbox]` config alone (never a project
+    // file), in `Paths::mcp_work_dir`; `Core::probe_os_sandbox` hands the pool its
+    // launch below (`McpPool::set_sandbox`), and a config change re-resolves it.
+    // Policy and rationale: `pled_harness_core::sandbox::mcp`.
     let mcp = McpPool::new(mcp_servers, Some(opts.paths.mcp_cache_dir()), None);
     mcp.set_idle_timeout_secs(opts.config.mcp.idle_timeout_secs);
     mcp.set_cli_policy(opts.config.mcp.mode, opts.config.mcp.cli_threshold_tokens);
@@ -371,6 +374,9 @@ pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> 
     };
 
     let core = Core::with_network(deps, network).await;
+    core.configure_mcp_cli(opts.socket.clone(), std::env::current_exe()?)?;
+    // Before any session resolves its policy: is the OS sandbox usable here?
+    core.probe_os_sandbox().await;
     if let Ok(mut slot) = core_slot.write() {
         *slot = Some(Arc::downgrade(&core));
     }

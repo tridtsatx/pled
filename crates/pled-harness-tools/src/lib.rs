@@ -10,6 +10,9 @@ pub mod output;
 pub mod prompts;
 pub mod read_delivery;
 pub mod registry;
+pub mod sandbox;
+#[cfg(test)]
+mod sandbox_fixture;
 pub mod test_support;
 pub mod threads;
 pub mod walk;

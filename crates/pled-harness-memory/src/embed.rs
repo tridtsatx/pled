@@ -1,35 +1,58 @@
-//! Optional semantic layer: trait, vector math, blob encoding and the hybrid scoring
-//! function. OFF by default (`[memory] embeddings = false`) and no embedder
-//! implementation ships here.
+//! Optional semantic layer: the [`Embedder`] trait and f32 vector math. OFF by default
+//! (`[memory] embedder = "off"`); `pled-harness-embed` supplies the two implementations (a
+//! provider's `/embeddings` endpoint and a local static model).
 //!
 //! Why no external vector database: Pled Harness is a single binary, a person's memory is a
 //! few hundred short notes per scope, and FTS5 (BM25 + prefix) already finds most hits.
-//! A brute-force cosine scan over at most [`MAX_VECTOR_SCAN`] vectors (5000 x 768 f32
-//! ~ 15 MB, a few ms) is simpler and cheaper than running or linking a vector index,
-//! and keeps everything in the one SQLite file next to the entries.
+//! A brute-force cosine scan over at most [`MAX_VECTORS`] int8 vectors (5000 x 256 ~ 1.3 MB,
+//! a few ms) is simpler and cheaper than running or linking a vector index, and keeps
+//! everything in the one SQLite file next to the entries.
 //!
-//! Hybrid recall: `score = bm25_norm * 0.6 + cosine * 0.4`, where `bm25_norm` is the
-//! relevance divided by the best relevance among the candidates (0..=1) and `cosine`
-//! is clamped to 0..=1. Entry boosts (recency, pin, recall count) multiply afterwards.
+//! Recall fuses the BM25 and the vector ranking with reciprocal rank fusion (see [`crate::rrf`]);
+//! entry boosts (recency, pin, recall count) multiply afterwards.
 
 use crate::error::MemoryError;
 
-/// Cap on vectors scanned per scope.
-pub const MAX_VECTOR_SCAN: usize = 5000;
-pub const BM25_WEIGHT: f64 = 0.6;
-pub const COSINE_WEIGHT: f64 = 0.4;
+/// Cap on vectors stored and scanned per scope; the least recently updated entries lose
+/// theirs first and are re-embedded on demand.
+pub const MAX_VECTORS: usize = 5000;
+/// Texts per [`Embedder::embed`] call made by the store (the embedder may split further).
+pub const EMBED_BATCH: usize = 32;
+/// Characters of a text handed to an embedder (entries are already capped below this; the
+/// query is not).
+pub const MAX_EMBED_CHARS: usize = 2500;
 
-/// Produces embeddings for texts. Implementations must be cheap to share.
+/// Produces embeddings for texts. Called from blocking threads only (the store is
+/// synchronous); implementations may block on the network. Cheap to share.
 pub trait Embedder: Send + Sync {
-    /// One vector per input text, each of length [`Embedder::dim`].
+    /// One vector per input text, in order; all of the same dimension.
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, MemoryError>;
-    fn dim(&self) -> usize;
-    /// Stable id (model name); vectors from different ids are never mixed.
+    /// Stable id of the model (and anything that changes its output); vectors of different
+    /// ids are never mixed and a change of id invalidates the stored ones.
     fn id(&self) -> &str;
 }
 
-pub fn hybrid_score(bm25_norm: f64, cosine: f64) -> f64 {
-    bm25_norm.clamp(0.0, 1.0) * BM25_WEIGHT + cosine.clamp(0.0, 1.0) * COSINE_WEIGHT
+/// Embed `texts` and check the answer: one vector each, one common non-zero dimension.
+pub(crate) fn embed_checked(
+    emb: &dyn Embedder,
+    texts: &[String],
+) -> Result<Vec<Vec<f32>>, MemoryError> {
+    let out = emb.embed(texts)?;
+    let dim = out.first().map_or(0, Vec::len);
+    if out.len() != texts.len()
+        || !(1..=crate::quant::MAX_DIM).contains(&dim)
+        || out
+            .iter()
+            .any(|v| v.len() != dim || !v.iter().all(|x| x.is_finite()))
+    {
+        return Err(MemoryError::Embedder(format!(
+            "embedder '{}' returned an unexpected shape ({} vectors for {} texts)",
+            emb.id(),
+            out.len(),
+            texts.len()
+        )));
+    }
+    Ok(out)
 }
 
 /// Cosine similarity; 0.0 for mismatched or zero vectors.
@@ -49,17 +72,4 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
     } else {
         dot / (na.sqrt() * nb.sqrt())
     }
-}
-
-/// f32 little-endian blob.
-pub fn vector_to_blob(v: &[f32]) -> Vec<u8> {
-    v.iter().flat_map(|f| f.to_le_bytes()).collect()
-}
-
-pub fn blob_to_vector(b: &[u8]) -> Vec<f32> {
-    b.as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| f32::from_le_bytes(*c))
-        .collect()
 }

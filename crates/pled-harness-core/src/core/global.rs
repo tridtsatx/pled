@@ -232,6 +232,7 @@ impl Core {
             }),
             Request::ListAuth => Some(self.handle_list_auth().await),
             Request::NetworkStatus | Request::NetworkRetest => self.handle_network(req),
+            Request::Memory { op, cwd } => Some(self.handle_memory(op, cwd).await),
             Request::UpdateStatus | Request::UpdateCheck | Request::UpdateInstall => {
                 self.handle_update(req)
             }

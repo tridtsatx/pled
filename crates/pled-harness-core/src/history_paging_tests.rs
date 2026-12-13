@@ -83,6 +83,12 @@ async fn live_and_paged_user_images_have_the_same_seqs() {
 
     let main = session.main_agent().unwrap();
     let (live, _) = main.transcript_tail(None, 32);
+    // Sandbox degradation can add live-only notices before the first durable cell.
+    let first = live
+        .iter()
+        .position(|item| !matches!(item.kind, TranscriptKind::Notice { .. }))
+        .unwrap();
+    let live = &live[first..];
     assert!(matches!(&live[0].kind, TranscriptKind::User { text } if text == "look"));
     assert!(matches!(&live[1].kind, TranscriptKind::Images { .. }));
     main.transcript.lock().unwrap().retire(0, 0);

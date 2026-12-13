@@ -166,6 +166,22 @@ fn render_row2_with_right(
     Line::from(out)
 }
 
+/// The idle row's trailing status: the plugin's, then the sandbox notice
+/// (pending consent, degraded OS layer, warnings), each after ` · `.
+fn status_suffix(state: &AppState) -> String {
+    let sandbox = state.core.sandbox_status.as_deref().and_then(|status| {
+        pled_harness_app::sandbox_view::notice_line(status, state.core.sandbox_dismissed.as_deref())
+    });
+    state
+        .plugin_status
+        .as_ref()
+        .map(|(_, text)| text.clone())
+        .into_iter()
+        .chain(sandbox)
+        .map(|text| format!(" · {text}"))
+        .collect()
+}
+
 fn render_row2(width: usize, state: &AppState, opts: &RenderOptions) -> Line<'static> {
     if let Some(t) = state.ctrl_c_at
         && std::time::Instant::now().saturating_duration_since(t)
@@ -416,11 +432,7 @@ fn render_row2(width: usize, state: &AppState, opts: &RenderOptions) -> Line<'st
                             right_spans.iter().map(|s| display_width(&s.content)).sum();
 
                         let perm_base = format!("{} {perm_line}", opts.glyphs.chevrons);
-                        let plugin_status_str = state
-                            .plugin_status
-                            .as_ref()
-                            .map(|(_, t)| format!(" · {t}"))
-                            .unwrap_or_default();
+                        let plugin_status_str = status_suffix(state);
                         let counts_or_idle =
                             if state.rail.show_session_stats && state.rail.usage.turns > 0 {
                                 let done_count = state

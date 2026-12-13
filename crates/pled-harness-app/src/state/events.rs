@@ -27,6 +27,24 @@ pub(crate) fn apply_event<T: TranscriptRender, D>(
     apply_event_with(state, seq, event, now, &mut ())
 }
 
+impl<T: TranscriptRender, D> ClientState<T, D> {
+    pub(crate) fn apply_memory_status(
+        &mut self,
+        status: Box<pled_harness_types::MemoryStatus>,
+    ) -> bool {
+        if status.cwd != self.cwd()
+            || self
+                .memory_status
+                .as_ref()
+                .is_some_and(|seen| seen.cwd == status.cwd && seen.revision > status.revision)
+        {
+            return false;
+        }
+        self.memory_status = Some(status);
+        true
+    }
+}
+
 /// Fold one event into the state using frontend-specific `hooks`.
 pub fn apply_event_with<T: TranscriptRender, D>(
     state: &mut ClientState<T, D>,
@@ -500,6 +518,8 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             state.apply_remote_status(status);
             visible = false;
         }
+        Event::SandboxStatus(status) => state.sandbox_status = Some(status),
+        Event::MemoryStatus(status) => visible = state.apply_memory_status(status),
         // The daemon dropped events for this client; the stream-continuity
         // logic that asks for a snapshot owns it, nothing to fold here.
         Event::Resync { .. } => visible = false,

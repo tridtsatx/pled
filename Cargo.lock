@@ -6833,31 +6833,39 @@ dependencies = [
  "libc",
  "log",
  "mimalloc",
+ "pled-harness",
  "pled-harness-acp",
  "pled-harness-app",
  "pled-harness-auth",
  "pled-harness-calibrate",
  "pled-harness-client",
  "pled-harness-config",
+ "pled-harness-core",
  "pled-harness-daemon",
+ "pled-harness-embed",
  "pled-harness-exec",
  "pled-harness-gui",
  "pled-harness-i18n",
  "pled-harness-import",
  "pled-harness-ipc",
  "pled-harness-mcp",
+ "pled-harness-memory",
+ "pled-harness-net",
  "pled-harness-outline",
  "pled-harness-plugin",
  "pled-harness-provider",
  "pled-harness-relay",
  "pled-harness-remote",
  "pled-harness-remote-client",
+ "pled-harness-sandbox",
  "pled-harness-setup",
  "pled-harness-shell",
+ "pled-harness-skills",
  "pled-harness-store",
  "pled-harness-symbols",
  "pled-harness-sys",
  "pled-harness-telemetry",
+ "pled-harness-tools",
  "pled-harness-transport",
  "pled-harness-tui",
  "pled-harness-types",
@@ -7030,7 +7038,9 @@ dependencies = [
  "pled-harness-config",
  "pled-harness-core",
  "pled-harness-disk",
+ "pled-harness-embed",
  "pled-harness-exec",
+ "pled-harness-i18n",
  "pled-harness-image",
  "pled-harness-import",
  "pled-harness-ipc",
@@ -7041,6 +7051,7 @@ dependencies = [
  "pled-harness-provider",
  "pled-harness-risk",
  "pled-harness-rules",
+ "pled-harness-sandbox",
  "pled-harness-shell",
  "pled-harness-skills",
  "pled-harness-store",
@@ -7130,11 +7141,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "pled-harness-embed"
+version = "1.2.0"
+dependencies = [
+ "log",
+ "pled-harness-memory",
+ "pled-harness-net",
+ "pled-harness-provider",
+ "pled-harness-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tokio",
+ "unicode-normalization",
+ "url",
+]
+
+[[package]]
 name = "pled-harness-exec"
 version = "1.2.0"
 dependencies = [
+ "ctor",
  "libc",
  "log",
+ "pled-harness-sandbox",
+ "pled-harness-shell",
  "pled-harness-types",
  "regex",
  "serde_json",
@@ -7258,6 +7292,7 @@ dependencies = [
  "pled-harness-exec",
  "pled-harness-mcp",
  "pled-harness-net",
+ "pled-harness-sandbox",
  "pled-harness-sys",
  "pled-harness-types",
  "reqwest",
@@ -7489,6 +7524,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pled-harness-sandbox"
+version = "1.2.0"
+dependencies = [
+ "dirs 5.0.1",
+ "libc",
+ "log",
+ "pled-harness-i18n",
+ "pled-harness-sys",
+ "pled-harness-types",
+ "serde",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.20",
+ "toml 0.8.23",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "pled-harness-scan"
 version = "1.2.0"
 
@@ -7646,6 +7699,7 @@ dependencies = [
  "pled-harness-config",
  "pled-harness-coreutils",
  "pled-harness-exec",
+ "pled-harness-i18n",
  "pled-harness-image",
  "pled-harness-mcp",
  "pled-harness-memory",
@@ -7654,6 +7708,7 @@ dependencies = [
  "pled-harness-plugin",
  "pled-harness-render",
  "pled-harness-risk",
+ "pled-harness-sandbox",
  "pled-harness-scan",
  "pled-harness-skills",
  "pled-harness-symbols",
@@ -7663,6 +7718,7 @@ dependencies = [
  "pretty_assertions",
  "regex",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "similar",
@@ -7733,6 +7789,7 @@ name = "pled-harness-types"
 version = "1.2.0"
 dependencies = [
  "pretty_assertions",
+ "psl",
  "rand 0.9.5",
  "serde",
  "serde_json",
@@ -8105,6 +8162,21 @@ dependencies = [
  "quote",
  "syn 3.0.5",
 ]
+
+[[package]]
+name = "psl"
+version = "2.1.276"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ba9e896b2b7fc423fa1a62cd6445ff72757bb8aae68aaa27f5ae93624a175a1"
+dependencies = [
+ "psl-types",
+]
+
+[[package]]
+name = "psl-types"
+version = "2.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
 
 [[package]]
 name = "pulldown-cmark"
@@ -10856,6 +10928,15 @@ name = "unicode-linebreak"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "unicode-properties"

@@ -89,6 +89,14 @@ impl SessionLeases {
             .is_some_and(|leases| !leases.is_empty())
     }
 
+    pub(super) fn has_detached_requests(&self) -> bool {
+        let held = self.held.read().unwrap_or_else(|p| p.into_inner());
+        let detached = self.detached.read().unwrap_or_else(|p| p.into_inner());
+        held.iter().any(|(id, leases)| {
+            detached.contains(id) && leases.iter().all(|(kind, _)| *kind == LeaseKind::Request)
+        })
+    }
+
     fn is_candidate(&self, session: &SessionId) -> bool {
         !self.holds(session)
             && self
@@ -131,15 +139,56 @@ impl Drop for RequestLease<'_> {
 }
 
 #[derive(Clone, Default)]
-pub struct IdleWatch(Option<std::sync::Weak<Core>>);
+pub struct IdleWatch {
+    core: Option<std::sync::Weak<Core>>,
+    // One receiver per remote embedding call, until its last usage row lands.
+    embeddings: std::sync::OnceLock<tokio::sync::watch::Sender<()>>,
+}
 
 impl IdleWatch {
     pub(crate) fn attach(core: &Core) -> Self {
-        Self(core.self_weak.get().cloned())
+        Self {
+            core: core.self_weak.get().cloned(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn core(&self) -> Option<Arc<Core>> {
+        self.core.as_ref()?.upgrade()
+    }
+
+    pub(crate) fn start_embedding(
+        &self,
+        session: &Session,
+    ) -> Option<tokio::sync::watch::Receiver<()>> {
+        let core = self.core()?;
+        // Register under the same lock as eviction, then check for an explicit close.
+        let sessions = core.sessions.read().ok()?;
+        if !std::ptr::eq(sessions.get(&session.id)?.as_ref(), session) {
+            return None;
+        }
+        let closing = self
+            .embeddings
+            .get_or_init(|| tokio::sync::watch::Sender::new(()))
+            .subscribe();
+        (!session.closed.load(AtomicOrdering::SeqCst)).then_some(closing)
+    }
+
+    pub(crate) fn embedding_busy(&self) -> bool {
+        self.embeddings
+            .get()
+            .is_some_and(|tx| tx.receiver_count() > 0)
+    }
+
+    pub(super) async fn drain_embeddings(&self) {
+        if let Some(tx) = self.embeddings.get() {
+            tx.send_replace(());
+            tx.closed().await;
+        }
     }
 
     pub(crate) fn notify(&self, session: &Session) {
-        let Some(core) = self.0.as_ref().and_then(std::sync::Weak::upgrade) else {
+        let Some(core) = self.core() else {
             return;
         };
         // Whatever the daemon's idle housekeeping decided from the core's state
@@ -188,6 +237,7 @@ impl Core {
 
     pub fn release_lease(&self, lease: &SessionLease) {
         if self.leases.release(lease) {
+            self.activity.notify_one();
             self.spawn_idle_eviction(lease.session());
         }
     }
@@ -273,7 +323,11 @@ impl Core {
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             match sessions.get(id) {
-                Some(current) if Arc::ptr_eq(current, &session) => {
+                Some(current)
+                    if Arc::ptr_eq(current, &session)
+                        && !self.is_leased(id)
+                        && !session.idle_watch.embedding_busy() =>
+                {
                     sessions.remove(id);
                     true
                 }

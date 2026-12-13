@@ -143,24 +143,35 @@ pub const SNAPSHOT_MAX_PENDING_PERMISSIONS: usize = 64;
 /// `pled://pair/…`, file links `pled://file/…`); v27 adds `McpCli` with `Reply::McpCli`
 /// (`McpCliOp`): `pled mcp list|describe|call` of a session's command, answered from the
 /// daemon's MCP pool; and `SetFusion` with `SessionMeta.fusion` (Devin Fusion: a lead model
-/// plus one persistent sidekick; the session's model is the lead's route); v28 adds
-/// `ReadPath.image` and `PathPage.image_base64` for bounded image previews; v29 adds the
-/// optional frontend kind to `ClientHello` for opt-in usage reports; v30 adds
-/// `FusionRejected` so each client can translate a refusal independently; v31 adds
-/// `UpdateStatus.source` for the daemon's installer or package manager; v32 pages
-/// agent cards via `SessionSnapshot.next_agent`, `GetAgents` and `Reply::Agents`.
+/// plus one persistent sidekick; the session's model is the lead's route).
+///
+/// v32 unifies two independently numbered wire histories:
+/// - `nightly` v28 added `SandboxStatus`/`SandboxApprove`/`SandboxRevoke` and
+///   `Memory` (`MemoryOp`, `MemoryJob`) with sandbox and memory status replies/events;
+///   v29 added `UsageTotals.unpriced_requests` to snapshots and `Event::UsageUpdated`;
+///   v30 scoped memory snapshots to a project and added cancellation by job id.
+/// - `dev` v28 added `ReadPath.image` and `PathPage.image_base64` for bounded previews;
+///   v29 added the optional `ClientHello.frontend` for opt-in usage reports;
+///   v30 added `FusionRejected` for localized refusals; v31 added `UpdateStatus.source`
+///   for the daemon's installer or package manager.
+///
+/// v33 requires a complete sandbox grant preview before approval; older clients
+/// display only a sample, and older daemons send only a sample.
+///
+/// v34 combines `nightly` v33 with `dev` v32: agent cards now page via
+/// `SessionSnapshot.next_agent`, `GetAgents` and `Reply::Agents`.
 ///
 /// A client and a daemon of different builds that agree on this number trust
 /// each other's wire, so a forgotten bump turns into a request the daemon cannot
 /// parse and a client that waits for a reply that never comes. The guard test
 /// next to [`PROTOCOL_SURFACE`] fails when the variant set changes without one.
-pub const PROTOCOL_VERSION: u32 = 32;
+pub const PROTOCOL_VERSION: u32 = 34;
 
 /// `(PROTOCOL_VERSION, hash of the variant names of Request/Reply/Event and of
 /// every enum they carry)` as of the last bump. Changing a variant set fails
 /// `protocol_surface_tests`, whose message gives the new value; bump
 /// [`PROTOCOL_VERSION`] together with it. A new wire enum belongs in that test's list.
-pub const PROTOCOL_SURFACE: (u32, u64) = (32, 0xea9e_a3d9_f2cb_06b9);
+pub const PROTOCOL_SURFACE: (u32, u64) = (34, 0x58ee_3e7b_9f98_98d7);
 
 /// Message of the `Reply::Error` a daemon sends to a `Hello` with another protocol.
 /// Clients of later builds read `daemon requires N` out of it to talk to an older
@@ -323,6 +334,10 @@ impl Request {
             Request::DiskUsage => "disk_usage",
             Request::DiskClearCache => "disk_clear_cache",
             Request::DiskDeleteOldLogs => "disk_delete_old_logs",
+            Request::SandboxStatus => "sandbox_status",
+            Request::SandboxApprove { .. } => "sandbox_approve",
+            Request::SandboxRevoke => "sandbox_revoke",
+            Request::Memory { .. } => "memory",
         }
     }
 }

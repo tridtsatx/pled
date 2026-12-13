@@ -4,8 +4,8 @@ use pled_harness_types::model::Effort;
 use pled_harness_types::{Config, Ups};
 
 use super::{
-    SettingEntry, allowlist, decimal, instructions, models, network, profiles, remote, skills,
-    tool_toggle_key,
+    SettingEntry, allowlist, decimal, instructions, models, network, profiles, remote, sandbox,
+    skills, tool_toggle_key,
 };
 
 #[cfg(test)]
@@ -29,6 +29,9 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         return Some(value);
     }
     if let Some(value) = remote::read(config, dotted_key) {
+        return Some(value);
+    }
+    if let Some(value) = sandbox::read(config, dotted_key) {
         return Some(value);
     }
     if let Some(value) = models::read(config, dotted_key) {
@@ -214,7 +217,9 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "web.default_num_results" => Some(config.web.default_num_results.to_string()),
         "web.request_timeout_secs" => Some(config.web.request_timeout_secs.to_string()),
         "memory.enabled" => Some(config.memory.enabled.to_string()),
-        "memory.embeddings" => Some(config.memory.embeddings.to_string()),
+        "memory.embedder" => Some(config.memory.embedder.as_str().to_string()),
+        "memory.embedding_model" => Some(config.memory.embedding_model.clone()),
+        "memory.local_model" => Some(config.memory.local_model.clone()),
         "update.check" => Some(config.update.check.to_string()),
         "update.auto" => Some(config.update.auto.to_string()),
         "telemetry.enabled" => Some(config.telemetry.enabled.to_string()),

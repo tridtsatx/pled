@@ -29,6 +29,8 @@ mod skills;
 
 #[path = "registry_models.rs"]
 mod models;
+#[path = "registry_sandbox.rs"]
+mod sandbox;
 
 #[path = "registry_profiles.rs"]
 mod profiles;
@@ -190,6 +192,7 @@ const IMAGE_OPTIONS: &[&str] = &["auto", "kitty", "sixel", "iterm2", "halfblocks
 const AGENT_VIEW_OPTIONS: &[&str] = &["replace", "panel"];
 const FOLDER_PICKER_OPTIONS: &[&str] = &["builtin", "system"];
 const ANIMATION_OPTIONS: &[&str] = &["smooth", "balanced", "eco"];
+const MEMORY_EMBEDDER_OPTIONS: &[&str] = &["off", "provider", "local"];
 const SHIMMER_OPTIONS: &[&str] = &["classic", "kitt", "off"];
 const NOTIFY_OPTIONS: &[&str] = &["auto", "osc777", "osc9", "bell", "off"];
 const PERM_OPTIONS: &[&str] = &["build", "auto", "plan", "bypass"];
@@ -427,7 +430,9 @@ pub static SETTINGS: &[SettingEntry] = &[
 
     // memory
     SettingEntry { dotted_key: "memory.enabled", label: "Memory Injection", description: "Inject pinned memories and a recent-memory index into the system prompt", section: "memory", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::NextTurn, clients: Clients::Both },
-    SettingEntry { dotted_key: "memory.embeddings", label: "Memory Embeddings", description: "Hybrid semantic recall (requires an embedder; none ships yet)", section: "memory", default_value: "false", kind: SettingKind::Bool, apply: ApplyMode::Restart, clients: Clients::Both },
+    SettingEntry { dotted_key: "memory.embedder", label: "Memory Embeddings", description: "Semantic recall for memory next to keyword search: off, a provider's embedding model, or a local model\nOff sends and downloads nothing. provider embeds memory text and queries with the model in Embedding Model; local computes them in-process with the model in Local Model, which must be downloaded first (the GUI's Download button, or pled memory download). Switching rebuilds the index.", section: "memory", default_value: "off", kind: SettingKind::Enum { options: MEMORY_EMBEDDER_OPTIONS }, apply: ApplyMode::NextTurn, clients: Clients::Both },
+    SettingEntry { dotted_key: "memory.embedding_model", label: "Embedding Model", description: "Provider embedding model for memory as provider/model (e.g. opencode-go/text-embedding-3-small)\nUsed when Memory Embeddings is provider. The settings screen lists the catalog models of kind embedding; privacy.zdr_only applies.", section: "memory", default_value: "", kind: SettingKind::String, apply: ApplyMode::NextTurn, clients: Clients::Both },
+    SettingEntry { dotted_key: "memory.local_model", label: "Local Model", description: "Local memory embedding model (empty = potion-base-8M, English, 30 MB, MIT)\nUsed when Memory Embeddings is local. Downloaded only on request: the GUI's Download button, or pled memory download.", section: "memory", default_value: "", kind: SettingKind::String, apply: ApplyMode::NextTurn, clients: Clients::Both },
 
     // update
     SettingEntry { dotted_key: "update.check", label: "Check for Updates", description: "Ask the release server for a newer Pled Harness when the daemon starts and at most once a day after a turn ends (no timer runs in between)", section: "update", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::Immediate, clients: Clients::Both },
@@ -446,6 +451,11 @@ pub static SETTINGS: &[SettingEntry] = &[
     // remote control (registry_remote.rs)
     remote::ENTRIES[0], remote::ENTRIES[1],
 
+    // sandbox (registry_sandbox.rs)
+    sandbox::ENTRIES[0], sandbox::ENTRIES[1], sandbox::ENTRIES[2], sandbox::ENTRIES[3],
+    sandbox::ENTRIES[4], sandbox::ENTRIES[5], sandbox::ENTRIES[6], sandbox::ENTRIES[7],
+    sandbox::ENTRIES[8], sandbox::ENTRIES[9], sandbox::ENTRIES[10], sandbox::ENTRIES[11],
+    sandbox::ENTRIES[12], sandbox::ENTRIES[13], sandbox::ENTRIES[14],
     // roles, privacy, gui (registry_models.rs)
     models::ENTRIES[0], models::ENTRIES[1], models::ENTRIES[2], models::ENTRIES[3], models::ENTRIES[4],
 

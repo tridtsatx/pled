@@ -183,10 +183,22 @@ impl Paths {
         self.state_dir.join("auth.json")
     }
 
+    /// The user's approvals of project `.pled/sandbox.toml` files
+    /// (`pled_harness_sandbox::ConsentStore`). The sandbox keeps it write-protected.
+    pub fn sandbox_consent_file(&self) -> PathBuf {
+        self.state_dir.join("sandbox-consent.toml")
+    }
+
     /// How many times each skill was loaded (`pled_harness_skills`), the "most used"
     /// half of the prompt's skill list.
     pub fn skill_usage_file(&self) -> PathBuf {
         self.state_dir.join("skill-usage.json")
+    }
+
+    /// Parent of the per-session private tmp dirs
+    /// (`pled_harness_sandbox::private_tmp_path`); mode 0700, swept by the daemon.
+    pub fn sandbox_tmp_base(&self) -> PathBuf {
+        self.cache_dir.join("sandbox-tmp")
     }
 
     pub fn db_file(&self) -> PathBuf {
@@ -235,6 +247,13 @@ impl Paths {
 
     pub fn mcp_cache_dir(&self) -> PathBuf {
         self.cache_dir.join("mcp")
+    }
+
+    /// Working directory (and, under a sandbox, the one writable root) of the
+    /// daemon's MCP stdio servers: they are shared by every session, so they
+    /// belong to no project. Created when the servers' sandbox is resolved.
+    pub fn mcp_work_dir(&self) -> PathBuf {
+        self.cache_dir.join("mcp-work")
     }
 
     /// Content-addressed image store (`pled_harness_image::store`), shared by the daemon and

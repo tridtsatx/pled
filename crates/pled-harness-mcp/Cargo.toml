@@ -25,6 +25,7 @@ fake-server = []
 
 [dependencies]
 pled-harness-types = { workspace = true }
+pled-harness-sandbox = { workspace = true }
 tokio = { workspace = true, features = ["rt", "process", "io-util", "sync", "time", "macros", "net"] }
 tokio-util = { workspace = true }
 serde = { workspace = true }

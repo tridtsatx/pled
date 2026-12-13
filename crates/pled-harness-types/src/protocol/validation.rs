@@ -88,6 +88,8 @@ impl Request {
             | Self::DiskUsage
             | Self::DiskClearCache
             | Self::DiskDeleteOldLogs
+            | Self::SandboxStatus
+            | Self::SandboxRevoke
             | Self::ShutdownIfIdle
             | Self::Shutdown { .. } => Ok(()),
             Self::Subscribe { agents, .. } => {
@@ -144,6 +146,19 @@ impl Request {
             }
             Self::ExplainPermission { permission } => {
                 check_id("explained permission", permission.as_str())
+            }
+            Self::SandboxApprove { sha256 } => check_chars("sandbox sha256", sha256, 64),
+            Self::Memory { op, cwd } => {
+                check_bytes("memory cwd", &cwd.to_string_lossy(), PATH_MAX_BYTES)?;
+                match op {
+                    crate::memory_status::MemoryOp::Download { model: Some(model) } => {
+                        check_chars("memory model", model, NAME_MAX_CHARS)
+                    }
+                    crate::memory_status::MemoryOp::Download { model: None }
+                    | crate::memory_status::MemoryOp::Status
+                    | crate::memory_status::MemoryOp::Cancel { .. }
+                    | crate::memory_status::MemoryOp::Reindex => Ok(()),
+                }
             }
             Self::SetModel(route) => check_route(route),
             Self::SetFusion { fusion } => match fusion {

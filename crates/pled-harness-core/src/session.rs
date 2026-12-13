@@ -107,6 +107,8 @@ pub struct Session {
     pub accounting: Arc<crate::analyze::SessionAccounting>,
     /// Refresh state of the branch mark (`meta.git_branch`/`git_dirty`).
     pub(crate) git_mark: crate::git_mark::GitMark,
+    /// The resolved sandbox policy, re-resolved at every turn start (`crate::sandbox`).
+    pub sandbox: crate::sandbox::SessionSandbox,
     /// What the Fusion switching rules track (`crate::fusion`); idle outside Fusion mode.
     pub(crate) fusion_team: crate::fusion::Team,
 }
@@ -194,7 +196,9 @@ impl Session {
     /// Running work, or an enabled cron job that needs this daemon to fire.
     /// Keeps the idle-timeout and eviction from dropping a scheduled session.
     pub fn is_busy(&self) -> bool {
-        self.has_running_work() || self.scheduler.jobs().iter().any(|job| job.enabled)
+        self.idle_watch.embedding_busy()
+            || self.has_running_work()
+            || self.scheduler.jobs().iter().any(|job| job.enabled)
     }
 
     /// Work a daemon exit would destroy: a running turn or live subagent, a

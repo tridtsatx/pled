@@ -20,7 +20,7 @@ impl Core {
     /// Unload sessions that have been idle for at least `max_idle`; returns how many.
     ///
     /// A session is evicted only when ALL hold: no running turn, no live subagent and no
-    /// running task (`Session::is_busy`); no event subscriber; no live monitor; no enabled
+    /// running task (`Session::is_busy`); no lease, subscriber or live monitor; no enabled
     /// cron job due within `max_idle`; `meta.updated_at_ms` older than `max_idle`; and
     /// this method has seen it in that state for `max_idle` across calls (the first call
     /// that sees it idle only starts the clock, so a session that was just resumed and
@@ -95,7 +95,9 @@ impl Core {
                 let mut sessions = self.sessions.write().unwrap_or_else(|p| p.into_inner());
                 // Re-check under the write lock: a client may have attached meanwhile.
                 match sessions.get(&id) {
-                    Some(session) if is_idle(session, max_idle, now_ms) => sessions.remove(&id),
+                    Some(session) if !self.is_leased(&id) && is_idle(session, max_idle, now_ms) => {
+                        sessions.remove(&id)
+                    }
                     _ => None,
                 }
             };

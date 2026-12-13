@@ -189,7 +189,7 @@ impl Tool for BashTool {
         // A pure pipeline of supported text utilities (`wc -l f | sort -n`) runs in-process:
         // no fork, same output shape. Anything else, or any failure, takes the normal path.
         if !args.background
-            && let Some(out) = super::utils::try_in_process(&args.command, &ctx.cwd).await
+            && let Some(out) = super::utils::try_in_process_checked(&args.command, ctx).await
         {
             let (mut content, preview) = super::utils::render_for_bash(&out);
             if let Some(hint) = &hint {
@@ -288,12 +288,13 @@ pub(crate) async fn run_authorized(
         spec.env
             .push((RISK_CEILING_ENV.to_string(), risk_name(ceiling).to_string()));
         if !args.background {
-            report = tempfile::Builder::new()
-                .prefix("pled-shell-")
-                .suffix(".json")
-                .tempfile()
-                .ok()
-                .map(tempfile::NamedTempFile::into_temp_path);
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("pled-shell-").suffix(".json");
+            let file = match ctx.host.sandbox_policy().filter(|p| p.is_enforced()) {
+                Some(policy) => builder.tempfile_in(&policy.tmp_dir),
+                None => builder.tempfile(),
+            };
+            report = file.ok().map(tempfile::NamedTempFile::into_temp_path);
         }
         if let Some(path) = &report {
             spec.env

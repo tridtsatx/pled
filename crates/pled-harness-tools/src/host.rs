@@ -126,6 +126,12 @@ pub trait ToolHost: Send + Sync {
     fn skills(&self) -> Option<Arc<pled_harness_skills::SkillRegistry>> {
         None
     }
+    /// The embedder `[memory]` selects for semantic recall; `None` (the default) = keyword
+    /// search only. Resolved per call so a settings change applies at once. Its `embed`
+    /// blocks, so tools use it from `spawn_blocking` only.
+    async fn memory_embedder(&self) -> Option<Arc<dyn pled_harness_memory::Embedder>> {
+        None
+    }
     async fn stop_agent(&self, agent: &AgentId) -> Result<(), ToolError>;
     /// The caller's subagent `agent`, if the user stopped it: resuming it
     /// takes the user's say-so ([`Self::ask_question`]), passed as `consent`
@@ -175,6 +181,15 @@ pub trait ToolHost: Send + Sync {
     fn plan(&self) -> Plan;
     fn set_plan(&self, plan: Plan);
 
+    /// The session's resolved sandbox policy, `None` when the host has none
+    /// (tests) — then no path is checked. The built-in file tools judge every
+    /// path through [`ToolCtx::check_path`]; the command runners read it to
+    /// confine what they spawn. The policy is re-resolved at the start of each
+    /// turn, so a tool call sees one policy for its whole run.
+    fn sandbox_policy(&self) -> Option<Arc<pled_harness_sandbox::SandboxPolicy>> {
+        None
+    }
+
     // --- context economy ---
     /// Record a `context` hint; the reply is the model-facing confirmation. Hosts
     /// without an economy refuse it.
@@ -195,6 +210,11 @@ pub trait ToolHost: Send + Sync {
     }
 
     // --- UI ---
+    /// The daemon serves sessions in different languages; do not switch the global UI.
+    fn permission_messages(&self) -> pled_harness_i18n::Localizer {
+        pled_harness_i18n::Localizer::builtin()
+    }
+
     /// Stream a bounded preview of in-progress output to the transcript row.
     fn emit_preview(&self, call_id: &CallId, preview: String);
     /// Emit a user-visible notice in the session transcript.

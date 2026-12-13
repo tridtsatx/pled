@@ -1,7 +1,5 @@
 //! `ls`: directory listing.
 
-use std::path::Path;
-
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -57,11 +55,8 @@ impl Tool for LsTool {
     /// 500 entries with a `… N more` line.
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
         let args = parse_input::<LsInput>(input)?;
-        let dir_path = args
-            .path
-            .as_deref()
-            .map(|p| ctx.resolve(Path::new(p)))
-            .unwrap_or_else(|| ctx.cwd.clone());
+        let dir_path = ctx.check_read_root(args.path.as_deref())?;
+        let filter = ctx.path_gate().walk_filter(&dir_path);
 
         let cancel = ctx.cancel.clone();
         let show_all = args.all;
@@ -99,6 +94,7 @@ impl Tool for LsTool {
 
                 let mut items: Vec<Item> = entries
                     .iter()
+                    .filter(|entry| filter.allows(&entry.rel))
                     .map(|entry| Item {
                         name: entry.rel.to_string_lossy().to_string(),
                         is_dir: entry.is_dir,

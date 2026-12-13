@@ -156,6 +156,7 @@ async fn serve_connection_inner<R, W>(
     let mut background_tasks = JoinSet::new();
     let mut request_tasks = JoinSet::new();
     let mut pending_requests: VecDeque<RequestJob> = VecDeque::with_capacity(MAX_PENDING_REQUESTS);
+    let mut memory_watch = None;
     let mut control_streak = 0;
 
     'serve: loop {
@@ -222,6 +223,17 @@ async fn serve_connection_inner<R, W>(
                 let request = match into_connection_request(envelope.envelope.req) {
                     Ok(request) => request,
                     Err(request) => {
+                        if let Request::Memory { cwd, .. } = &request {
+                            if let Err(error) = request.validate() {
+                                if !wire.send_reply(id, Reply::Error { message: error.to_string() }).await {
+                                    break;
+                                }
+                                continue;
+                            }
+                            events::watch_memory(
+                                &mut memory_watch, cwd, &core, &wire, &dropped_events, &mut background_tasks,
+                            );
+                        }
                         let job = RequestJob {
                             id,
                             request,

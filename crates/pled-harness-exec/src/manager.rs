@@ -90,6 +90,9 @@ pub enum ExecError {
     Cancelled,
     #[error("spawn failed: {0}")]
     Spawn(std::io::Error),
+    /// The sandbox policy refuses to run the command (strict mode without an OS sandbox).
+    #[error(transparent)]
+    Sandbox(pled_harness_sandbox::WrapError),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
     /// Machine memory or spool disk is low; carries the full user-facing text.
@@ -97,6 +100,19 @@ pub enum ExecError {
     LowResources(String),
     #[error("tool memory limit: {0}")]
     MemoryLimit(#[source] std::io::Error),
+}
+
+/// Undo what `spawn` created before the process existed.
+fn discard_spawn_files(
+    spool_file: tokio::fs::File,
+    spool_path: &std::path::Path,
+    task_group: Option<&std::path::Path>,
+) {
+    drop(spool_file);
+    let _ = std::fs::remove_file(spool_path);
+    if let Some(group) = task_group {
+        let _ = std::fs::remove_dir(group);
+    }
 }
 
 /// Capacity of the task-event broadcast channel (owner: exec; cap: this constant;
@@ -283,76 +299,91 @@ impl TaskManager {
             crate::git_hooks::strip_co_authored_by(&mut env, &spec.cwd).await;
         }
 
-        let mut cmd = crate::shell::task_command(&spec.command);
-        cmd.current_dir(&spec.cwd);
-        cmd.envs(env.iter().cloned());
-        #[cfg(unix)]
-        cmd.process_group(0);
-        cmd.stdin(std::process::Stdio::null());
-        cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::piped());
-        cmd.kill_on_drop(false);
-        #[cfg(unix)]
-        {
-            let nice = self.state.nice.clamp(0, 19);
-            let setup = plan.setup.clone();
-            // Without a task cgroup, the tree walk is what finds a kill's
-            // victims: as a child subreaper the root adopts what is orphaned
-            // inside the task, instead of init. Preserved across exec, never
-            // inherited by children. Not the daemon itself: it would adopt every
-            // orphan of every process it runs, and reap none of them.
-            let subreaper = setup.task_group().is_none();
-            // SAFETY: only async-signal-safe syscalls run between fork and exec:
-            // setpriority(2), prctl(2), and `SpawnSetup::install`, which is
-            // documented and implemented as bare syscalls on memory allocated
-            // before the fork — no allocator, no locks, no Rust runtime state.
-            unsafe {
-                cmd.pre_exec(move || {
-                    if nice > 0 {
-                        libc::setpriority(libc::PRIO_PROCESS, 0, nice);
-                    }
-                    #[cfg(target_os = "linux")]
-                    if subreaper {
-                        let on: libc::c_ulong = 1;
-                        // Result ignored: it fails only on kernels before 3.4,
-                        // and a task that cannot adopt its orphans should still
-                        // run; its kill then reaches what the walk can find.
-                        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, on);
-                    }
-                    #[cfg(not(target_os = "linux"))]
-                    let _ = subreaper;
-                    setup.install()
-                });
-            }
-        }
-
+        let mut std_cmd = crate::shell::task_std_command(&spec.command);
+        std_cmd.current_dir(&spec.cwd);
+        std_cmd.envs(env.iter().cloned());
         #[cfg(not(windows))]
-        let spawned = cmd.spawn().map(|child| {
-            let group = plan.setup.task_group().map(PathBuf::from);
-            let tree = ProcessTree::new(child.id(), group);
-            (child, tree)
-        });
+        let spawned = {
+            // Everything below (stdio, process group, pre_exec) goes on the command
+            // that is actually spawned, which is bwrap when the policy confines it.
+            let std_cmd = match &spec.sandbox {
+                Some(launch) => match launch.wrap(std_cmd) {
+                    Ok(wrapped) => wrapped,
+                    Err(error) => {
+                        discard_spawn_files(spool_file, &spool_path, plan.setup.task_group());
+                        return Err(ExecError::Sandbox(error));
+                    }
+                },
+                None => std_cmd,
+            };
+            let mut cmd = tokio::process::Command::from(std_cmd);
+            #[cfg(unix)]
+            cmd.process_group(0);
+            cmd.stdin(std::process::Stdio::null());
+            cmd.stdout(std::process::Stdio::piped());
+            cmd.stderr(std::process::Stdio::piped());
+            cmd.kill_on_drop(false);
+            #[cfg(unix)]
+            {
+                let nice = self.state.nice.clamp(0, 19);
+                let setup = plan.setup.clone();
+                // Without a task cgroup, the tree walk is what finds a kill's
+                // victims: as a child subreaper the root adopts what is orphaned
+                // inside the task, instead of init. Preserved across exec, never
+                // inherited by children. Not the daemon itself: it would adopt every
+                // orphan of every process it runs, and reap none of them.
+                let subreaper = setup.task_group().is_none();
+                // SAFETY: only async-signal-safe syscalls run between fork and exec:
+                // setpriority(2), prctl(2), and `SpawnSetup::install`, which is
+                // documented and implemented as bare syscalls on memory allocated
+                // before the fork — no allocator, no locks, no Rust runtime state.
+                unsafe {
+                    cmd.pre_exec(move || {
+                        if nice > 0 {
+                            libc::setpriority(libc::PRIO_PROCESS, 0, nice);
+                        }
+                        #[cfg(target_os = "linux")]
+                        if subreaper {
+                            let on: libc::c_ulong = 1;
+                            // Result ignored: it fails only on kernels before 3.4,
+                            // and a task that cannot adopt its orphans should still
+                            // run; its kill then reaches what the walk can find.
+                            libc::prctl(libc::PR_SET_CHILD_SUBREAPER, on);
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        let _ = subreaper;
+                        setup.install()
+                    });
+                }
+            }
+
+            cmd.spawn()
+                .map(|child| {
+                    let group = plan.setup.task_group().map(PathBuf::from);
+                    let tree = ProcessTree::new(child.id(), group);
+                    (child, tree)
+                })
+                .map_err(ExecError::Spawn)
+        };
         // Windows: in the task's own Job Object, which also carries the cap.
         #[cfg(windows)]
-        let spawned = crate::job::spawn(
-            &mut cmd,
+        let spawned = crate::job::launch(
+            std_cmd,
+            spec.sandbox.take(),
             plan.setup.job_memory(),
             self.state.nice > 0,
-            Some(&spec.session),
+            Some(&spec),
         )
+        .await
         .map(|(child, job)| {
-            let tree = ProcessTree::new(child.id(), None).with_job(job);
+            let tree = ProcessTree::new(Some(job.root), None).with_job(job);
             (child, tree)
         });
         let (child, tree) = match spawned {
             Ok(spawned) => spawned,
             Err(error) => {
-                drop(spool_file);
-                let _ = std::fs::remove_file(&spool_path);
-                if let Some(group) = plan.setup.task_group() {
-                    let _ = std::fs::remove_dir(group);
-                }
-                return Err(ExecError::Spawn(error));
+                discard_spawn_files(spool_file, &spool_path, plan.setup.task_group());
+                return Err(error);
             }
         };
         let tree = Arc::new(tree);

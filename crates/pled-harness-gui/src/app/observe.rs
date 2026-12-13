@@ -333,10 +333,10 @@ impl AppModel {
             Event::RequestThroughput { .. } => {
                 update.chrome = true;
             }
-            Event::NetworkStatus(_) | Event::RemoteStatus(_) => {
+            Event::NetworkStatus(_) | Event::MemoryStatus(_) | Event::RemoteStatus(_) => {
                 update.settings = true;
             }
-            Event::UpdateStatus(_) => {
+            Event::SandboxStatus(_) | Event::UpdateStatus(_) => {
                 update.settings = true;
                 update.chrome = true;
             }

@@ -317,7 +317,14 @@ async fn a_request_lease_pins_a_detached_session() {
     assert!(h.core.is_leased(&session_id));
     assert!(!h.core.is_eviction_candidate(&session_id));
     assert!(!session.has_live_work());
+    assert!(!h.core.is_idle(), "the detached request is still running");
     assert!(!h.core.evict_if_idle(&session_id).await);
+    // The daemon's independent idle sweep must also respect the owner's lease.
+    let now = std::time::Instant::now();
+    let idle = Duration::from_secs(60);
+    let later = session.meta().updated_at_ms + 120_000;
+    assert_eq!(h.core.evict_idle_at(idle, now, later), 0);
+    assert_eq!(h.core.evict_idle_at(idle, now + idle, later), 0);
     assert!(
         h.core.session(&session_id).is_some(),
         "an in-flight request must pin its session"
@@ -326,6 +333,7 @@ async fn a_request_lease_pins_a_detached_session() {
 
     assert_eq!(pending.await.unwrap(), Reply::Ok);
     assert_eq!(h.core.lease_count(&session_id, LeaseKind::Request), 0);
+    assert!(h.core.is_idle());
     assert_unloads_when_idle(&h.core, &session_id).await;
 }
 
@@ -644,3 +652,7 @@ mod clear_tests;
 #[cfg(test)]
 #[path = "context_breakdown_tests.rs"]
 mod context_breakdown_tests;
+
+// The sandbox wiring, through the same harness.
+#[path = "sandbox_session_tests.rs"]
+mod sandbox_session_tests;

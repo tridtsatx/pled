@@ -230,6 +230,19 @@ fn tools_call(id: &Value, params: &Value) -> Value {
             std::thread::sleep(Duration::from_secs(3));
             reply(id, text_result("slow done", false))
         }
+        Some("count_and_wait") => {
+            let path = args["counter"].as_str().unwrap();
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .unwrap()
+                .write_all(b"1")
+                .unwrap();
+            loop {
+                std::thread::park();
+            }
+        }
         Some("crash_once") => {
             let flag_file = args.get("flag_file").and_then(Value::as_str);
             if flag_file.is_some_and(|f| std::path::Path::new(f).exists()) {
@@ -253,6 +266,12 @@ fn handle(method: &str, id: &Value, params: &Value) -> Value {
     let prompts = flag("FAKE_MCP_PROMPTS");
     match method {
         "initialize" => {
+            if let Ok(path) = std::env::var("FAKE_MCP_HANDSHAKE_GATE") {
+                std::fs::write(format!("{path}.ready"), "ready").unwrap();
+                while !std::path::Path::new(&path).exists() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
             let mut caps = json!({"tools": {}});
             if resources {
                 caps["resources"] = json!({});

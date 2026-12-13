@@ -27,6 +27,8 @@ mod mcp_bridge;
 mod mcp_call;
 #[path = "mcp_cmd.rs"]
 mod mcp_cmd;
+#[path = "memory_cmd.rs"]
+mod memory_cmd;
 mod open_url;
 #[path = "plugins_cmd.rs"]
 mod plugins_cmd;
@@ -41,6 +43,7 @@ mod remote_ui;
 mod run;
 #[path = "run_wait.rs"]
 mod run_wait;
+mod sandbox_bridge;
 #[path = "serve.rs"]
 mod serve;
 #[path = "service_cmd.rs"]
@@ -95,7 +98,39 @@ pub use overrides::{
     parse_model_override, resolve_prompt,
 };
 
-pub fn main(cli: Cli) -> anyhow::Result<()> {
+#[cfg(windows)]
+fn show_sandbox(config: &pled_harness_sandbox::SandboxConfig, paths: &Paths) -> anyhow::Result<()> {
+    use pled_harness_sandbox as sandbox;
+
+    let cwd = std::env::current_dir().context(t!("cli-cwd-failed"))?;
+    let consent_file = paths.sandbox_consent_file();
+    let consent = sandbox::ConsentStore::load(&consent_file)?;
+    // Match SandboxCtl's profile rules without creating or sweeping session directories.
+    let env = sandbox::ResolveEnv {
+        own_secret_files: vec![paths.providers_file(), paths.auth_file()],
+        own_protected_files: vec![paths.config_file(), consent_file],
+        own_read_dirs: vec![paths.spool_dir(), paths.tool_output_dir()],
+        ..sandbox::ResolveEnv::from_process()?
+    };
+    let resolved = sandbox::resolve_policy(&sandbox::ResolveRequest {
+        config,
+        project_root: &cwd,
+        consent: &consent,
+        env: &env,
+        tmp_dir: &sandbox::private_tmp_path(&paths.sandbox_tmp_base(), "preview"),
+    })?;
+    let os = resolved
+        .policy
+        .is_enforced()
+        .then(sandbox::probe_os_sandbox);
+    let status = sandbox::sandbox_status(&resolved, os.as_ref());
+    for line in pled_harness_app::sandbox_view::status_lines(&status) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+pub fn main(mut cli: Cli) -> anyhow::Result<()> {
     // After clap: `--help` and usage errors still reach the console.
     #[cfg(windows)]
     if console::is_windowless_start(&cli, cfg!(feature = "gui")) {
@@ -103,6 +138,14 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
     }
     if let Some(Command::McpBridge { ref socket }) = cli.command {
         return mcp_bridge::run(socket);
+    }
+    if let Some(Command::SandboxBridge {
+        ref socket,
+        port,
+        ref command,
+    }) = cli.command
+    {
+        std::process::exit(sandbox_bridge::run(socket, port, command));
     }
     // Before the config load below: a broken config must not block an uninstall.
     #[cfg(windows)]
@@ -120,6 +163,15 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
 
     let t = std::time::Instant::now();
     let paths = Paths::discover();
+    // A session command has its endpoint already. Its sandbox need not even
+    // show the daemon's profile, much less allow mkdir/chmod there.
+    if cli.remote.is_none()
+        && let Some(Command::Mcp { action }) = &mut cli.command
+        && mcp_call::is_session_action(action.as_ref())
+    {
+        pled_harness_i18n::set_language(&std::env::var("PLED_LANGUAGE").unwrap_or_default());
+        return mcp_cmd::run(action.take(), &paths);
+    }
     paths.ensure_dirs().context(t!("cli-dirs-create-failed"))?;
     pled_harness_tui::timing::mark(timing, "paths_discover+dirs", t);
 
@@ -227,6 +279,10 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Some(Command::Stats { json }) => stats_cmd::run(Some(socket), paths, json),
+        #[cfg(windows)]
+        Some(Command::Sandbox {
+            action: None | Some(args::SandboxAction::Status | args::SandboxAction::Explain),
+        }) => show_sandbox(&config.sandbox, &paths),
         Some(Command::Calibrate {
             route,
             ttl,
@@ -267,6 +323,7 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Service { action }) => service_cmd::run(action, socket, paths),
         Some(Command::I18n { action }) => i18n_cmd::run(action, &config.ui.language, &paths),
         Some(Command::Mcp { action }) => mcp_cmd::run(action, &paths),
+        Some(Command::Memory { action }) => memory_cmd::run(action, &config, &paths),
         Some(Command::Plugins { action }) => plugins_cmd::run(action, &config),
         Some(Command::Import {
             from,
@@ -323,6 +380,8 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
             pled_harness_acp::run(client_opts, config).context("ACP agent failed")
         }
         Some(Command::McpBridge { socket }) => mcp_bridge::run(&socket),
+        // Exited above, before the config loads: a sandbox init must start instantly.
+        Some(Command::SandboxBridge { .. }) => Ok(()),
         Some(Command::ShellWorker { command }) => crate::shell_worker::run(&command),
         #[cfg(windows)]
         Some(Command::WindowsIntegration { action }) => win_integration::run(&action),

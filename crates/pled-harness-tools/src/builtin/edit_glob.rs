@@ -25,6 +25,7 @@ use super::helpers::{
 use super::landing::{self, FileWrite};
 use crate::registry::{MAX_PERMISSION_DETAIL_BYTES, MAX_SOURCE_FILE_BYTES, cap_output_bytes};
 use crate::{PermissionSubject, ToolCtx, ToolError, ToolFileSnapshot, ToolOutput, WriteIntent};
+use pled_harness_sandbox::Access;
 
 /// Files one glob-wide replace may change.
 const MAX_GLOB_FILES: usize = 200;
@@ -58,6 +59,8 @@ struct Scan {
     paths: Vec<(PathBuf, String)>,
     /// Matching-by-name files skipped as credentials or secrets.
     protected: Vec<String>,
+    /// Matching-by-name files the sandbox does not let this session write.
+    refused: usize,
 }
 
 /// One file's change, ready to diff and write.
@@ -227,6 +230,7 @@ async fn scan(ctx: &ToolCtx, glob: &str, r: Replace<'_>) -> Result<Scan, ToolErr
         .map_err(|err| ToolError::invalid(format!("invalid glob pattern: {err}")))?
         .compile_matcher();
     let root = canonicalize_best_effort(&ctx.cwd);
+    let gate = ctx.path_gate();
     let glob = glob.to_string();
     let cancel = ctx.cancel.clone();
     tokio::task::spawn_blocking(move || -> Result<Scan, ToolError> {
@@ -262,13 +266,19 @@ async fn scan(ctx: &ToolCtx, glob: &str, r: Replace<'_>) -> Result<Scan, ToolErr
         let mut scan = Scan {
             paths: Vec::new(),
             protected: Vec::new(),
+            refused: 0,
         };
         let (mut read, mut kept) = (0u64, 0u64);
         for rel in &named {
             if cancel.is_cancelled() {
                 return Err(ToolError::Cancelled);
             }
-            let full = root.join(rel);
+            // The file the write would really touch; a link out of the
+            // writable roots, or a read-only file, is left out.
+            let Ok(full) = gate.check(&root.join(rel), Access::Write) else {
+                scan.refused += 1;
+                continue;
+            };
             let rel = rel.to_string_lossy().into_owned();
             if pled_harness_risk::is_protected_read(&rel)
                 || pled_harness_risk::is_protected_read(&full.to_string_lossy())
@@ -305,7 +315,7 @@ async fn scan(ctx: &ToolCtx, glob: &str, r: Replace<'_>) -> Result<Scan, ToolErr
             }
         }
         if scan.paths.is_empty() {
-            let skipped = if scan.protected.is_empty() {
+            let mut skipped = if scan.protected.is_empty() {
                 String::new()
             } else {
                 format!(
@@ -313,6 +323,12 @@ async fn scan(ctx: &ToolCtx, glob: &str, r: Replace<'_>) -> Result<Scan, ToolErr
                     scan.protected.len()
                 )
             };
+            if scan.refused > 0 {
+                skipped.push_str(&format!(
+                    " ({} file(s) were skipped: the sandbox does not allow writing them)",
+                    scan.refused
+                ));
+            }
             let what = if matcher.is_regex() {
                 "the pattern"
             } else {

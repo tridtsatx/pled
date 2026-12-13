@@ -1,68 +1,32 @@
 //! Per-scope candidate gathering and scoring for recall, lexical or hybrid.
+//!
+//! Hybrid recall fuses two rankings with reciprocal rank fusion: the BM25 order of the FTS
+//! candidates and the cosine order of the vectors above [`SEMANTIC_MIN_COSINE`]. The fused
+//! score is then multiplied by the entry boost (recency, pin, recall count), as in the
+//! lexical-only path.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 
-use crate::embed::{MAX_VECTOR_SCAN, blob_to_vector, cosine, hybrid_score, vector_to_blob};
 use crate::error::MemoryError;
-use crate::ops::{self, LIVE};
+use crate::ops;
 use crate::rank::boost;
+use crate::rrf;
 use crate::types::{Entry, Hit, Kind, Scope};
+use crate::vectors;
 
 /// FTS candidates fetched per scope before ranking.
 const FTS_CANDIDATES: usize = 100;
-/// Semantic-only candidates (no lexical match) added per scope.
-const SEMANTIC_EXTRA: usize = 20;
-const SEMANTIC_MIN_COSINE: f64 = 0.3;
+/// Vector candidates per scope entering the fusion.
+const VECTOR_CANDIDATES: usize = 50;
+/// A vector below this cosine is noise, not a match, and stays out of the fusion.
+pub(crate) const SEMANTIC_MIN_COSINE: f64 = 0.25;
 
 /// Query vector plus the id of the embedder that produced it.
 pub(crate) struct QueryVec<'a> {
     pub vector: &'a [f32],
     pub embedder_id: &'a str,
-}
-
-pub(crate) fn upsert_embedding(
-    conn: &Connection,
-    entry_id: &str,
-    embedder_id: &str,
-    vector: &[f32],
-) -> Result<(), MemoryError> {
-    conn.execute(
-        "INSERT INTO memory_embeddings (entry_id, embedder_id, dim, vector) \
-         VALUES (?1, ?2, ?3, ?4) \
-         ON CONFLICT(entry_id, embedder_id) DO UPDATE SET dim = ?3, vector = ?4",
-        params![
-            entry_id,
-            embedder_id,
-            vector.len() as i64,
-            vector_to_blob(vector)
-        ],
-    )?;
-    Ok(())
-}
-
-/// Vectors of live entries for one embedder, most recently updated first, capped.
-fn scan_vectors(
-    conn: &Connection,
-    embedder_id: &str,
-    dim: usize,
-) -> Result<Vec<(String, Vec<f32>)>, MemoryError> {
-    let sql = format!(
-        "SELECT m.entry_id, m.vector FROM memory_embeddings m \
-         JOIN memory_entries e ON e.id = m.entry_id \
-         WHERE m.embedder_id = ?1 AND m.dim = ?2 AND {LIVE} \
-         ORDER BY e.updated_ms DESC LIMIT ?3"
-    );
-    let mut stmt = conn.prepare_cached(&sql)?;
-    let rows = stmt.query_map(
-        params![embedder_id, dim as i64, MAX_VECTOR_SCAN as i64],
-        |r| {
-            let blob: Vec<u8> = r.get(1)?;
-            Ok((r.get::<_, String>(0)?, blob_to_vector(&blob)))
-        },
-    )?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
 
 fn get_many(
@@ -102,39 +66,35 @@ pub(crate) fn rank_scope(
             .collect());
     };
 
-    let vectors = scan_vectors(conn, qv.embedder_id, qv.vector.len())?;
-    let cos: HashMap<&str, f64> = vectors
-        .iter()
-        .map(|(id, v)| (id.as_str(), cosine(qv.vector, v)))
+    let mut semantic: Vec<(String, f64)> = vectors::scan(conn, qv.embedder_id, qv.vector)?
+        .into_iter()
+        .filter(|(_, c)| *c >= SEMANTIC_MIN_COSINE)
         .collect();
-    let max_rel = lexical.iter().map(|(_, r)| *r).fold(0.0f64, f64::max);
+    semantic.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    semantic.truncate(VECTOR_CANDIDATES);
 
-    let mut hits: Vec<Hit> = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    for (e, rel) in &lexical {
-        let norm = if max_rel > 0.0 { rel / max_rel } else { 0.0 };
-        let c = cos.get(e.id.as_str()).copied().unwrap_or(0.0);
-        hits.push(Hit {
-            entry: e.clone(),
-            score: hybrid_score(norm, c) * boost(e, now_ms),
-        });
-        seen.insert(e.id.as_str());
-    }
-    let mut extra: Vec<(&str, f64)> = Vec::new();
-    for (id, c) in &cos {
-        if *c >= SEMANTIC_MIN_COSINE && !seen.contains(id) {
-            extra.push((*id, *c));
-        }
-    }
-    extra.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    extra.truncate(SEMANTIC_EXTRA);
-    let ids: Vec<&str> = extra.iter().map(|(id, _)| *id).collect();
-    for e in get_many(conn, scope, &ids, kind)? {
-        let c = cos.get(e.id.as_str()).copied().unwrap_or(0.0);
-        hits.push(Hit {
-            score: hybrid_score(0.0, c) * boost(&e, now_ms),
-            entry: e,
-        });
-    }
-    Ok(hits)
+    let lex_ids: Vec<&str> = lexical.iter().map(|(e, _)| e.id.as_str()).collect();
+    let sem_ids: Vec<&str> = semantic.iter().map(|(id, _)| id.as_str()).collect();
+    let fused = rrf::fuse(&[&lex_ids, &sem_ids]);
+
+    let mut entries: HashMap<&str, &Entry> =
+        lexical.iter().map(|(e, _)| (e.id.as_str(), e)).collect();
+    // Vector-only candidates are loaded (and filtered by kind) after the fusion.
+    let vector_only: Vec<&str> = sem_ids
+        .iter()
+        .copied()
+        .filter(|id| !entries.contains_key(id))
+        .collect();
+    let loaded = get_many(conn, scope, &vector_only, kind)?;
+    entries.extend(loaded.iter().map(|e| (e.id.as_str(), e)));
+
+    Ok(fused
+        .into_iter()
+        .filter_map(|(id, rrf_score)| {
+            entries.get(id).map(|e| Hit {
+                entry: (*e).clone(),
+                score: rrf_score * boost(e, now_ms),
+            })
+        })
+        .collect())
 }

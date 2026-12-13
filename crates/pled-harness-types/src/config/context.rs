@@ -131,6 +131,41 @@ impl Default for RulesConfig {
     }
 }
 
+/// Where memory recall gets embeddings from (`[memory] embedder`). Off by default: recall is
+/// then BM25 only and nothing is embedded, sent anywhere or downloaded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryEmbedder {
+    #[default]
+    Off,
+    /// A provider's `/embeddings` endpoint (`embedding_model`).
+    Provider,
+    /// A static model computed in this process (`local_model`), downloaded on request.
+    Local,
+}
+
+impl MemoryEmbedder {
+    pub const ALL: [MemoryEmbedder; 3] = [
+        MemoryEmbedder::Off,
+        MemoryEmbedder::Provider,
+        MemoryEmbedder::Local,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MemoryEmbedder::Off => "off",
+            MemoryEmbedder::Provider => "provider",
+            MemoryEmbedder::Local => "local",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+}
+
 /// `[memory]`: shared (global) and per-project agent memory (`pled-harness-memory`). The prompt
 /// injection size reuses `[context].memory_cap_chars`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,15 +173,22 @@ impl Default for RulesConfig {
 pub struct MemoryConfig {
     /// Inject pinned entries + a recent index into the system prompt.
     pub enabled: bool,
-    /// Hybrid semantic recall (needs an embedder; none ships yet, so this is a no-op).
-    pub embeddings: bool,
+    /// Semantic recall on top of BM25 (rank fusion): off, a provider's embeddings, or a local
+    /// static model.
+    pub embedder: MemoryEmbedder,
+    /// `embedder = "provider"`: the `provider/model` route of an embedding model.
+    pub embedding_model: String,
+    /// `embedder = "local"`: id of a downloadable model (empty = the default one).
+    pub local_model: String,
 }
 
 impl Default for MemoryConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            embeddings: false,
+            embedder: MemoryEmbedder::Off,
+            embedding_model: String::new(),
+            local_model: String::new(),
         }
     }
 }

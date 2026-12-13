@@ -355,7 +355,20 @@ pub fn build_settings_input(app: &AppModel, initial_tab: SettingsTab) -> Setting
         initial_query: None,
         locked: BTreeMap::new(),
         lock_env_overrides: true,
-        select_options: dynamic_select_options(),
+        select_options: {
+            let mut options = dynamic_select_options();
+            options.insert(
+                crate::views::settings_memory_logic::EMBEDDING_MODEL_KEY.to_owned(),
+                crate::views::settings_memory_logic::embedding_model_options(
+                    &app.core.models,
+                    &app.core.auth_providers,
+                    &app.core.model_flags,
+                    app.core.session.meta.as_ref().is_some_and(|meta| meta.zdr),
+                    &app.core.config,
+                ),
+            );
+            options
+        },
         providers: app.core.auth_providers.clone(),
         models: app
             .core
@@ -389,6 +402,10 @@ pub fn build_settings_input(app: &AppModel, initial_tab: SettingsTab) -> Setting
             None
         },
         disk_usage: app.core.disk_usage.clone(),
+        sandbox_status: app.core.sandbox_status.clone(),
+        memory_status: app.core.memory_status.clone(),
+        memory_cwd: app.core.cwd(),
+        sandbox_dismissed: app.core.sandbox_dismissed.clone(),
         model_picker_view: app.picker_view,
         remote_host: app
             .remote()

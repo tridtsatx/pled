@@ -5,8 +5,8 @@ use pled_harness_types::Config;
 
 use super::{
     SETTINGS, SettingEntry, SettingKind, allowlist, apply_to_config, find_entry, instructions,
-    parse_fusion_pair, parse_restricted_models, parse_transport_args, read_value, remote, skills,
-    tool_toggle_key,
+    parse_fusion_pair, parse_restricted_models, parse_transport_args, read_value, remote, sandbox,
+    skills, tool_toggle_key,
 };
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq)]
@@ -45,6 +45,14 @@ pub enum ValidationError {
     InvalidRelayUrl { value: String },
     #[error("{}", t!("config-invalid-instruction", value = .value))]
     InvalidInstructionFile { value: String },
+    #[error("{}", t!("config-invalid-sandbox-path", value = format!("{:?}", .value), max = pled_harness_types::config::sandbox_config::MAX_ENTRY_CHARS))]
+    InvalidSandboxPath { value: String },
+    #[error("{}", t!("registry-sandbox-network-invalid-host", pattern = format!("{:?}", .pattern)))]
+    InvalidSandboxHost { pattern: String },
+    #[error("{}", t!("registry-sandbox-network-invalid-wildcard", pattern = format!("{:?}", .pattern)))]
+    InvalidSandboxWildcard { pattern: String },
+    #[error("{}", t!("registry-sandbox-list-limit", limit = .limit.to_string()))]
+    SandboxListLimit { limit: usize },
     #[error("{}", t!("config-skill-list-limit", limit = .limit.to_string()))]
     SkillListLimit { limit: usize },
     #[error("{}", t!("config-skill-name-long", value = .value, max = .max.to_string()))]
@@ -212,6 +220,8 @@ pub fn validate_candidate(
                 result
             } else if let Some(result) = skills::validate(entry.dotted_key, trimmed) {
                 result
+            } else if let Some(result) = sandbox::validate(entry.dotted_key, trimmed) {
+                result
             } else if entry.dotted_key == "agents.restricted_models" {
                 Ok(toml::Value::Array(
                     parse_restricted_models(trimmed)
@@ -307,6 +317,10 @@ pub fn cross_field_violation(config: &Config) -> Option<ConfigValidationError> {
 
 pub fn validate_config(config: &Config) -> Result<(), ConfigValidationError> {
     for entry in SETTINGS {
+        if entry.dotted_key == sandbox::NETWORK_ALLOW {
+            sandbox::checked_hosts(config)?;
+            continue;
+        }
         if matches!(entry.kind, SettingKind::Action { .. }) {
             continue;
         }
@@ -372,6 +386,20 @@ fn repaired_value(entry: &'static SettingEntry, current: &str) -> Option<toml::V
 pub fn repair_config(config: &mut Config) -> Vec<ConfigRepair> {
     let mut repairs = Vec::new();
     for entry in SETTINGS {
+        if entry.dotted_key == sandbox::NETWORK_ALLOW {
+            match sandbox::checked_hosts(config) {
+                Ok(hosts) => config.sandbox.network_allow = hosts,
+                Err(error) => {
+                    config.sandbox.network_allow.clear();
+                    repairs.push(ConfigRepair {
+                        key: error.key,
+                        reason: error.reason,
+                        chosen: toml::Value::Array(Vec::new()),
+                    });
+                }
+            }
+            continue;
+        }
         if matches!(entry.kind, SettingKind::Action { .. }) {
             continue;
         }

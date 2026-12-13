@@ -1,5 +1,6 @@
 //! Forward global and session events, recovering after lag and fencing snapshots.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
@@ -7,10 +8,43 @@ use std::time::Duration;
 use pled_harness_core::Core;
 use pled_harness_types::{Event, Reply, SessionId, SessionSnapshot};
 use tokio::sync::{broadcast, mpsc, watch};
-use tokio::task::JoinHandle;
+use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 
 use super::MAX_CONTROL_BURST;
 use super::wire::{ResyncControl, WireSender};
+
+/// At most one project per connection. Switch in wire order, not request completion order.
+pub(super) fn watch_memory(
+    watch: &mut Option<(PathBuf, AbortHandle)>,
+    cwd: &Path,
+    core: &Arc<Core>,
+    wire: &WireSender,
+    dropped_events: &Arc<AtomicUsize>,
+    tasks: &mut JoinSet<()>,
+) {
+    if watch.as_ref().is_some_and(|(project, _)| project == cwd) {
+        return;
+    }
+    if let Some((_, previous)) = watch.take() {
+        previous.abort();
+    }
+    let mut updates = core.watch_memory(cwd.to_owned());
+    let core = core.clone();
+    let wire = wire.clone();
+    let dropped = dropped_events.clone();
+    let task = tasks.spawn(async move {
+        while let Some(status) = updates.changed(&core).await {
+            let seq = status.revision;
+            if !wire
+                .send_event(seq, Event::MemoryStatus(Box::new(status)), &dropped)
+                .await
+            {
+                break;
+            }
+        }
+    });
+    *watch = Some((cwd.to_owned(), task));
+}
 
 pub(super) fn spawn_global_forwarder(
     core: &Arc<Core>,

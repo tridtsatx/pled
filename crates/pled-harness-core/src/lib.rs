@@ -61,6 +61,7 @@ pub mod prompt;
 pub mod questions;
 pub(crate) mod rpc;
 pub mod sampling;
+pub mod sandbox;
 pub mod schedule;
 mod secrets;
 pub mod session;

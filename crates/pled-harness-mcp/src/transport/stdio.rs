@@ -6,10 +6,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
+#[cfg(windows)]
+use pled_harness_exec::job::Child;
+use pled_harness_sandbox::SandboxLaunch;
 use pled_harness_types::McpServerConfig;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+#[cfg(not(windows))]
+use tokio::process::Child;
+use tokio::process::ChildStdin;
 use tokio::sync::{Mutex, oneshot};
 use tokio::task::JoinHandle;
 
@@ -63,33 +68,48 @@ impl StdioTransport {
         sampling_handler: Option<Arc<dyn SamplingHandler>>,
         sampling_enabled: bool,
         sampling_max_tokens: u32,
+        sandbox: Option<Arc<SandboxLaunch>>,
     ) -> Result<Self, McpError> {
-        let mut cmd = Command::new(program(cfg));
-        cmd.args(&cfg.args);
+        // The server is a model-reachable subprocess: under a sandbox policy it runs
+        // confined like a `bash` command, and a refusal (strict mode without an OS
+        // sandbox) stops the start rather than running it bare.
+        let mut std_cmd = std::process::Command::new(program(cfg));
+        std_cmd.args(&cfg.args);
 
-        for (k, v) in std::env::vars() {
-            cmd.env(k, v);
-        }
-        for (k, v) in &cfg.env {
-            cmd.env(k, v);
-        }
+        // Windows inherits its UTF-16 block, including cmd's hidden `=C:` drive
+        // entries. Replaying those as explicit overrides makes them invalid keys.
+        #[cfg(not(windows))]
+        std_cmd.envs(std::env::vars());
+        std_cmd.envs(&cfg.env);
 
         if let Some(dir) = cwd {
-            cmd.current_dir(dir);
+            std_cmd.current_dir(dir);
         }
-        cmd.stdin(std::process::Stdio::piped());
-        cmd.stdout(std::process::Stdio::piped());
-        cmd.stderr(std::process::Stdio::piped());
-        cmd.kill_on_drop(true);
-
         let spawn_error = |source| McpError::Spawn {
             server: name.to_string(),
             source,
         };
         #[cfg(windows)]
-        let (mut child, job) = pled_harness_exec::job::spawn_tree(&mut cmd).map_err(spawn_error)?;
+        let (mut child, job) = pled_harness_exec::job::launch(std_cmd, sandbox, None, false, None)
+            .await
+            .map_err(|error| spawn_error(std::io::Error::other(error)))?;
         #[cfg(not(windows))]
-        let mut child = cmd.spawn().map_err(spawn_error)?;
+        let mut child = {
+            let std_cmd = match sandbox {
+                Some(launch) => launch.wrap(std_cmd).map_err(|error| McpError::Spawn {
+                    server: name.to_string(),
+                    source: std::io::Error::other(error.to_string()),
+                })?,
+                None => std_cmd,
+            };
+            let mut cmd = tokio::process::Command::from(std_cmd);
+            cmd.stdin(std::process::Stdio::piped());
+            cmd.stdout(std::process::Stdio::piped());
+            cmd.stderr(std::process::Stdio::piped());
+            cmd.kill_on_drop(true);
+
+            cmd.spawn().map_err(spawn_error)?
+        };
 
         let stdin = child.stdin.take().ok_or_else(|| McpError::Spawn {
             server: name.to_string(),
@@ -398,6 +418,7 @@ impl StdioTransport {
         #[cfg(windows)]
         self.job.terminate();
         let mut child = self.child.lock().await;
+        #[cfg(not(windows))]
         let _ = child.kill().await;
         let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
     }

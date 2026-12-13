@@ -53,6 +53,9 @@ pub(super) fn isolate(config: &mut Config) {
     config.telemetry.enabled = false;
     config.telemetry.heartbeat = false;
     config.network.autotune.prewarm = false;
+    // Keep keyword recall and file policy, without vector jobs or allowlist proxies.
+    config.memory.embedder = pled_harness_types::MemoryEmbedder::Off;
+    config.sandbox.network = pled_harness_types::SandboxNetwork::Off;
     config.plugins.marketplace.clear();
     // A session-start hook can itself run an arbitrary network client.
     config.hooks = Default::default();

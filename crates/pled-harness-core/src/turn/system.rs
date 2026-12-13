@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use pled_harness_types::ToolDefinition;
+use pled_harness_types::{MessageKind, ToolDefinition};
 
 use crate::agent::Agent;
 use crate::prompt::{DynamicContext, FrozenPrompt, InstructionSources, PromptOpts};
@@ -60,7 +60,7 @@ pub(super) async fn frozen_prompt(
         // Read once, like the rest: a SKILL.md added mid-session joins after
         // the next compaction.
         skills: skill_listing(session),
-        mcp_revision: session.mcp.cli_revision(),
+        mcp_revision: session.mcp.cli_index_revision(),
         mcp_index: pled_harness_mcp::cli_index::render_index(&session.mcp.cli_servers_cached()),
     });
     *agent
@@ -68,6 +68,54 @@ pub(super) async fn frozen_prompt(
         .lock()
         .unwrap_or_else(|p| p.into_inner()) = Some(frozen.clone());
     frozen
+}
+
+pub(crate) const EMPTY_MCP_INDEX: &str =
+    "No MCP servers are currently available through `pled mcp`.";
+
+const MCP_INDEX_START: &str = "<mcp_cli_index>\n";
+const MCP_INDEX_END: &str = "\n</mcp_cli_index>";
+
+/// Rebuild only when discovery or the request's actual tool set changes.
+pub(crate) fn current_mcp_index(session: &Session, bash: bool) -> String {
+    let servers = session.mcp.cli_servers_cached();
+    if bash {
+        pled_harness_mcp::cli_index::render_index(&servers)
+    } else {
+        pled_harness_mcp::cli_index::render_unavailable(&servers)
+    }
+    .unwrap_or_else(|| EMPTY_MCP_INDEX.to_string())
+}
+
+pub(crate) fn mcp_index_update(index: &str) -> String {
+    format!(
+        "MCP CLI index changed. This replaces any earlier MCP CLI index.\n\
+         {MCP_INDEX_START}{index}{MCP_INDEX_END}"
+    )
+}
+
+/// A copied or resumed history may carry a replacement newer than its old prefix.
+pub(crate) fn carried_mcp_index(agent: &Agent) -> Option<String> {
+    let history = agent.history.lock().unwrap_or_else(|p| p.into_inner());
+    history
+        .messages
+        .iter()
+        .rev()
+        .filter(|message| message.meta.kind == MessageKind::SystemReminder)
+        .find_map(|message| {
+            let text = message.text();
+            if !text.starts_with("<state_update>\n") {
+                return None;
+            }
+            let (_, rest) = text.split_once(MCP_INDEX_START)?;
+            let (index, _) = rest.rsplit_once(MCP_INDEX_END)?;
+            Some(
+                index
+                    .chars()
+                    .take(pled_harness_mcp::cli_index::MAX_INDEX_CHARS + 100)
+                    .collect(),
+            )
+        })
 }
 
 /// The pinned part of the session's skills, under the configured budget.

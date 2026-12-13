@@ -1,6 +1,7 @@
 //! Named pipes through `interprocess`.
 
 use std::io;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -11,55 +12,19 @@ use interprocess::ConnectWaitMode;
 use interprocess::os::windows::named_pipe::PipeListenerOptions;
 use interprocess::os::windows::named_pipe::pipe_mode::Bytes;
 use interprocess::os::windows::named_pipe::tokio::{DuplexPipeStream, PipeListener};
-use interprocess::os::windows::security_descriptor::{
-    AsSecurityDescriptorMutExt, SecurityDescriptor,
-};
+use interprocess::os::windows::security_descriptor::SecurityDescriptor;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use widestring::u16cstr;
-use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
-use windows_sys::Win32::Security::{GetLengthSid, GetTokenInformation, TOKEN_QUERY, TokenUser};
-use windows_sys::Win32::System::Memory::{LMEM_FIXED, LocalAlloc};
-use windows_sys::Win32::System::SystemServices::SE_TOKEN_USER;
+use widestring::{U16CStr, U16CString};
+use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::{
+    GetTokenInformation, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-/// OW means the object's owner. An elevated token can default to Administrators, not the user.
-pub(super) fn pipe_security() -> io::Result<SecurityDescriptor> {
-    let mut descriptor = SecurityDescriptor::deserialize(u16cstr!("D:P(A;;GA;;;OW)(A;;GA;;;SY)"))?;
-    let mut token = std::ptr::null_mut();
-    let mut user = SE_TOKEN_USER::default();
-    let mut bytes = 0;
-    // SAFETY: SE_TOKEN_USER holds TOKEN_USER and its maximum inline SID. Keep it in place
-    // until the SID is copied to the local heap required by SecurityDescriptor::set_owner.
-    unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let ok = GetTokenInformation(
-            token,
-            TokenUser,
-            (&raw mut user).cast(),
-            size_of_val(&user) as u32,
-            &mut bytes,
-        );
-        let error = (ok == 0).then(io::Error::last_os_error);
-        CloseHandle(token);
-        if let Some(error) = error {
-            return Err(error);
-        }
-        let sid = user.Anonymous1.User.Sid;
-        let len = GetLengthSid(sid) as usize;
-        let owner = LocalAlloc(LMEM_FIXED, len);
-        if owner.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        std::ptr::copy_nonoverlapping(sid.cast::<u8>(), owner.cast::<u8>(), len);
-        if let Err(error) = descriptor.set_owner(owner, false) {
-            LocalFree(owner);
-            return Err(error);
-        }
-    }
-    Ok(descriptor)
-}
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod windows_tests;
 
 /// How long `connect` waits for a free pipe instance (`ERROR_PIPE_BUSY`). The listener makes
 /// the next instance right after each accept, so a wait means a burst of clients; a listener
@@ -99,12 +64,65 @@ pub(crate) fn display(path: &Path) -> String {
     format!(r"\\.\pipe\{}", pipe_name(path))
 }
 
+/// An elevated token can default to Administrators as owner. A restricted
+/// token needs a literal user ACE for its first access check, not OWNER RIGHTS.
+fn user_sid() -> io::Result<String> {
+    const USER_BYTES: usize = size_of::<TOKEN_USER>() + SECURITY_MAX_SID_SIZE as usize;
+    let mut token = std::ptr::null_mut();
+    let mut user = [0usize; USER_BYTES.div_ceil(size_of::<usize>())];
+    let mut bytes = 0;
+    // SAFETY: OpenProcessToken returns a fresh handle; the pointer-aligned buffer holds
+    // TOKEN_USER and its trailing SID, and stays live until the SID has been copied.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let token = OwnedHandle::from_raw_handle(token);
+        if GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            user.as_mut_ptr().cast(),
+            size_of_val(&user) as u32,
+            &mut bytes,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let sid = (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+        let mut text = std::ptr::null_mut();
+        if ConvertSidToStringSidW(sid, &mut text) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let user = U16CStr::from_ptr_str(text).to_string_lossy();
+        LocalFree(text.cast());
+        Ok(user)
+    }
+}
+
+fn private_descriptor(launch: Option<[u32; 4]>) -> io::Result<SecurityDescriptor> {
+    let user = user_sid()?;
+    let mut sddl = format!("O:{user}D:P(A;;GA;;;{user})(A;;GA;;;SY)");
+    if let Some([a, b, c, d]) = launch {
+        // Only the separate one-shot pipe admits this restricting SID.
+        sddl.push_str(&format!("(A;;GRGW;;;S-1-5-21-{a}-{b}-{c}-{d})"));
+    }
+    SecurityDescriptor::deserialize(&U16CString::from_str(sddl).map_err(io::Error::other)?)
+}
+
 /// The first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a name another
 /// process (another daemon, or a squatter) already holds fails instead of being shared.
 pub(crate) fn bind(path: &Path) -> io::Result<Listener> {
+    listen(path, None)
+}
+
+pub(crate) fn bind_launch(path: &Path, capability: [u32; 4]) -> io::Result<Listener> {
+    listen(path, Some(capability))
+}
+
+fn listen(path: &Path, launch: Option<[u32; 4]>) -> io::Result<Listener> {
     PipeListenerOptions::new()
         .path(display(path))
-        .security_descriptor(Some(pipe_security()?))
+        .security_descriptor(Some(private_descriptor(launch)?))
         .accept_remote(false)
         .input_buffer_size_hint(BUFFER_BYTES)
         .output_buffer_size_hint(BUFFER_BYTES)

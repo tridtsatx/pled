@@ -10,6 +10,7 @@
 //!   symlinks. The device's user sees the project the session works on, not the host's disk;
 //!   anything else goes through the agent and its permission rules.
 //! * The machine's own user ([`Caller::Local`]): anything else they can read.
+//! * Both callers also obey the session's effective sandbox read policy.
 //!
 //! Cost: one bounded window per page (at most `MAX_TOOL_OUTPUT_PAGE_BYTES`), one image
 //! decode at a time (the attachment pipeline's byte, dimension and pixel limits), at most
@@ -19,13 +20,15 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use base64::prelude::*;
 use pled_harness_image::prepare::{MAX_INPUT_BYTES, PrepareError, prepare};
 use pled_harness_types::output_page::{PageCut, cut_page, page_size};
 use pled_harness_types::{
-    DirEntry, MAX_COUNTED_ENTRIES, MAX_DIR_ENTRIES, MAX_STAT_PATHS, MAX_TOOL_OUTPUT_PAGE_BYTES,
-    PathKind, PathPage, PathStat, TOOL_OUTPUT_PAGE_BYTES,
+    Access, DirEntry, MAX_COUNTED_ENTRIES, MAX_DIR_ENTRIES, MAX_STAT_PATHS,
+    MAX_TOOL_OUTPUT_PAGE_BYTES, PathKind, PathPage, PathStat, SandboxPolicy,
+    TOOL_OUTPUT_PAGE_BYTES,
 };
 
 use crate::tool_output::{read_len, whole_lines, window_start};
@@ -40,12 +43,17 @@ pub enum Caller {
 }
 
 /// The existing, served paths among `paths`, resolved against `cwd`.
-pub(crate) async fn stat_paths(cwd: PathBuf, paths: Vec<String>, caller: Caller) -> Vec<PathStat> {
+pub(crate) async fn stat_paths(
+    cwd: PathBuf,
+    paths: Vec<String>,
+    caller: Caller,
+    policy: Arc<SandboxPolicy>,
+) -> Vec<PathStat> {
     tokio::task::spawn_blocking(move || {
         paths
             .iter()
             .take(MAX_STAT_PATHS)
-            .filter_map(|asked| stat_one(&cwd, asked, caller))
+            .filter_map(|asked| stat_one(&cwd, asked, caller, &policy))
             .collect()
     })
     .await
@@ -60,6 +68,7 @@ pub(crate) async fn read_path(
     max_bytes: u32,
     image: bool,
     caller: Caller,
+    policy: Arc<SandboxPolicy>,
 ) -> Result<PathPage, String> {
     // Limit peak decode memory across devices, even if a client disconnects mid-read.
     static DECODE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -70,7 +79,7 @@ pub(crate) async fn read_path(
     };
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        read_blocking(&cwd, &path, offset, max_bytes, image, caller)
+        read_blocking(&cwd, &path, offset, max_bytes, image, caller, &policy)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -86,6 +95,18 @@ pub(crate) fn resolve(cwd: &Path, asked: &str) -> PathBuf {
         .or_else(|| raw.strip_prefix("file://localhost"))
         .or_else(|| raw.strip_prefix("file://"))
         .unwrap_or(raw);
+    // A standard Windows file URL leaves `/C:/...` after its scheme is removed.
+    #[cfg(windows)]
+    let raw = raw
+        .strip_prefix('/')
+        .filter(|path| {
+            let bytes = path.as_bytes();
+            bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && matches!(bytes[2], b'/' | b'\\')
+        })
+        .unwrap_or(raw);
     if let Some(rest) = raw.strip_prefix("~/")
         && let Some(home) = std::env::home_dir()
     {
@@ -95,7 +116,12 @@ pub(crate) fn resolve(cwd: &Path, asked: &str) -> PathBuf {
 }
 
 /// Where `asked` resolves when it exists and `caller` may look at it; `Err` says why not.
-pub(crate) fn served(cwd: &Path, asked: &str, caller: Caller) -> Result<PathBuf, String> {
+pub(crate) fn served(
+    cwd: &Path,
+    asked: &str,
+    caller: Caller,
+    policy: &SandboxPolicy,
+) -> Result<PathBuf, String> {
     let full = resolve(cwd, asked);
     let canonical = full
         .canonicalize()
@@ -117,7 +143,8 @@ pub(crate) fn served(cwd: &Path, asked: &str, caller: Caller) -> Result<PathBuf,
             }
         }
     }
-    Ok(canonical)
+    pled_harness_sandbox::check_path(policy, &canonical, Access::Read)
+        .map_err(|error| error.to_string())
 }
 
 /// `path` as a client gets it. Windows' `canonicalize` answers `\\?\C:\x`; a client builds
@@ -127,8 +154,8 @@ fn shown(path: &Path) -> String {
     pled_harness_types::strip_verbatim(path.to_string_lossy().into_owned())
 }
 
-fn stat_one(cwd: &Path, asked: &str, caller: Caller) -> Option<PathStat> {
-    let path = served(cwd, asked, caller).ok()?;
+fn stat_one(cwd: &Path, asked: &str, caller: Caller, policy: &SandboxPolicy) -> Option<PathStat> {
+    let path = served(cwd, asked, caller, policy).ok()?;
     let meta = std::fs::metadata(&path).ok()?;
     let (kind, bytes, entries, entries_capped) = if meta.is_dir() {
         let counted = std::fs::read_dir(&path)
@@ -157,11 +184,13 @@ fn read_blocking(
     max_bytes: u32,
     image: bool,
     caller: Caller,
+    policy: &SandboxPolicy,
 ) -> Result<PathPage, String> {
-    let path = served(cwd, asked, caller)?;
+    let path = served(cwd, asked, caller, policy)?;
     let shown_path = shown(&path);
     if path.is_dir() {
-        let (entries, more_entries) = list_dir(&path).map_err(|error| error.to_string())?;
+        let (entries, more_entries) =
+            list_dir(&path, cwd, caller, policy).map_err(|error| error.to_string())?;
         return Ok(PathPage {
             asked: asked.to_owned(),
             path: shown_path,
@@ -263,7 +292,12 @@ fn read_window(path: &Path, offset: u64, size: usize) -> std::io::Result<(Vec<u8
 
 /// Folders first, then by name; at most [`MAX_DIR_ENTRIES`], and whether there were more. Up to
 /// [`MAX_COUNTED_ENTRIES`] names are sorted; a fuller folder lists the first ones read.
-fn list_dir(path: &Path) -> std::io::Result<(Vec<DirEntry>, bool)> {
+fn list_dir(
+    path: &Path,
+    cwd: &Path,
+    caller: Caller,
+    policy: &SandboxPolicy,
+) -> std::io::Result<(Vec<DirEntry>, bool)> {
     let mut entries: Vec<DirEntry> = Vec::new();
     let mut more = false;
     for (ix, entry) in std::fs::read_dir(path)?.enumerate() {
@@ -297,9 +331,17 @@ fn list_dir(path: &Path) -> std::io::Result<(Vec<DirEntry>, bool)> {
         entries.truncate(MAX_DIR_ENTRIES);
         more = true;
     }
-    // Sizes only for what is listed: one stat per shown entry.
+    // Names in an allowed parent are visible, but denied targets must not leak metadata.
     for entry in entries.iter_mut().filter(|entry| !entry.dir) {
-        entry.bytes = std::fs::metadata(path.join(&entry.name)).map_or(0, |meta| meta.len());
+        entry.bytes = served(
+            cwd,
+            &path.join(&entry.name).to_string_lossy(),
+            caller,
+            policy,
+        )
+        .ok()
+        .and_then(|path| std::fs::metadata(path).ok())
+        .map_or(0, |meta| meta.len());
     }
     Ok((entries, more))
 }

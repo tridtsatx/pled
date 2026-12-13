@@ -3,15 +3,14 @@
 Hooks, style-guard rules, plugins.
 
 ## Hooks
-Shell commands in `config.toml`, one table per rule:
+One table per rule in `config.toml`. Hooks run in the session cwd via `sh -c`
+on Unix or `%COMSPEC% /s /c` (normally `cmd.exe`) on Windows, not the `bash` tool.
 ```toml
 [[hooks.pre_tool_use]]
 matcher = "^(edit|write|multi_edit)$"  # regex on the tool name; empty or .* = all
-command = "./scripts/guard.sh"         # Unix example; runs in the session cwd
+command = "./scripts/guard.sh"         # Unix example
 timeout_secs = 10                      # default 10
 ```
-Commands use `sh -c` on Unix; Windows uses `%COMSPEC%` (default `cmd.exe`)
-with `/s /c`, not the embedded shell. Use Windows syntax there.
 
 Events:
 - `hooks.pre_tool_use` — before a tool call. Exit 2 blocks the call; its stderr

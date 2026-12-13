@@ -17,6 +17,7 @@ use pled_harness_types::paths::{path_key_of, strip_verbatim};
 use pled_harness_types::vcs::CommitRow;
 
 use crate::error::VcsError;
+use crate::harden;
 use crate::parse::{LOG_FORMAT, parse_log};
 
 /// Commits per page (spec §5.10: `-n 200`).
@@ -95,12 +96,7 @@ pub async fn show_stat(cwd: &Path, hash: &str) -> Result<String, VcsError> {
     validate_hash(hash)?;
     let parent = format!("{hash}^");
     let out = match run_git(
-        &[
-            "diff".to_string(),
-            "--stat".to_string(),
-            parent,
-            hash.to_string(),
-        ],
+        &harden::subcommand("diff", ["--stat".to_string(), parent, hash.to_string()]),
         cwd,
         STAT_CAP_BYTES,
     )
@@ -109,12 +105,14 @@ pub async fn show_stat(cwd: &Path, hash: &str) -> Result<String, VcsError> {
         Ok(out) => out,
         Err(VcsError::Failed(_)) => {
             run_git(
-                &[
-                    "show".to_string(),
-                    "--stat".to_string(),
-                    "--format=".to_string(),
-                    hash.to_string(),
-                ],
+                &harden::subcommand(
+                    "show",
+                    [
+                        "--stat".to_string(),
+                        "--format=".to_string(),
+                        hash.to_string(),
+                    ],
+                ),
                 cwd,
                 STAT_CAP_BYTES,
             )
@@ -131,7 +129,7 @@ pub async fn commit_diff(cwd: &Path, hash: &str) -> Result<(String, bool), VcsEr
     validate_hash(hash)?;
     let parent = format!("{hash}^");
     let out = match run_git(
-        &["diff".to_string(), parent, hash.to_string()],
+        &harden::subcommand("diff", [parent, hash.to_string()]),
         cwd,
         DIFF_CAP_BYTES,
     )
@@ -140,11 +138,7 @@ pub async fn commit_diff(cwd: &Path, hash: &str) -> Result<(String, bool), VcsEr
         Ok(out) => out,
         Err(VcsError::Failed(_)) => {
             run_git(
-                &[
-                    "show".to_string(),
-                    "--format=".to_string(),
-                    hash.to_string(),
-                ],
+                &harden::subcommand("show", ["--format=".to_string(), hash.to_string()]),
                 cwd,
                 DIFF_CAP_BYTES,
             )
@@ -386,12 +380,14 @@ pub async fn file_diff(cwd: &Path, raw_path: &str) -> FileDiff {
 
     if in_tree {
         match run_git(
-            &[
-                "diff".to_string(),
-                "HEAD".to_string(),
-                "--".to_string(),
-                abs.to_string_lossy().into_owned(),
-            ],
+            &harden::subcommand(
+                "diff",
+                [
+                    "HEAD".to_string(),
+                    "--".to_string(),
+                    abs.to_string_lossy().into_owned(),
+                ],
+            ),
             cwd,
             DIFF_CAP_BYTES,
         )
@@ -434,15 +430,17 @@ pub async fn file_diff(cwd: &Path, raw_path: &str) -> FileDiff {
     let exists = std::fs::metadata(&abs).is_ok_and(|m| m.is_file());
     if head_blind && exists {
         let nul = if cfg!(windows) { "NUL" } else { "/dev/null" };
-        let args = vec![
-            "diff".to_string(),
-            "--no-index".to_string(),
-            "--".to_string(),
-            nul.to_string(),
-            // A verbatim `\\?\` prefix (what canonicalize returns on Windows) is
-            // refused by git's own path handling; the plain drive path is not.
-            strip_verbatim(abs.to_string_lossy().into_owned()),
-        ];
+        let args = harden::subcommand(
+            "diff",
+            [
+                "--no-index".to_string(),
+                "--".to_string(),
+                nul.to_string(),
+                // A verbatim `\\?\` prefix (what canonicalize returns on Windows) is
+                // refused by git's own path handling; the plain drive path is not.
+                strip_verbatim(abs.to_string_lossy().into_owned()),
+            ],
+        );
         // `spawn_git` directly: `--no-index` exits 1 when the sides differ —
         // that exit code *is* the patch, not a failure `run_git` may classify.
         if let Ok(cap) = spawn_git(&args, cwd, DIFF_CAP_BYTES).await
@@ -532,9 +530,19 @@ const REPO_ENV_VARS: &[&str] = &[
 ];
 
 /// The one place this crate starts `git`: bounded by [`GIT_TIMEOUT`] and `cap`,
-/// with [`REPO_ENV_VARS`] scrubbed so the repository is the one `cwd` is in.
+/// with [`REPO_ENV_VARS`] scrubbed so the repository is the one `cwd` is in, and
+/// [`harden::NO_EXEC_CONFIG`] applied.
 async fn spawn_git(args: &[String], cwd: &Path, cap: usize) -> Result<CapturedOutput, ExecError> {
-    run_capture_without_env(&git_program(), args, cwd, GIT_TIMEOUT, cap, REPO_ENV_VARS).await
+    let hardened = harden::full_args(args);
+    run_capture_without_env(
+        &git_program(),
+        &hardened,
+        cwd,
+        GIT_TIMEOUT,
+        cap,
+        REPO_ENV_VARS,
+    )
+    .await
 }
 
 /// The git to run. On Windows a bare `git` only resolves when Git's `cmd` directory is on

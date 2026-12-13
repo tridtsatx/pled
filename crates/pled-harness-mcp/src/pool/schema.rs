@@ -1,5 +1,7 @@
 //! Discover tools, resources and prompts, and cache their schemas in memory and on disk.
 
+use std::sync::atomic::Ordering;
+
 use pled_harness_types::McpServerConfig;
 
 use super::McpPool;
@@ -29,7 +31,7 @@ impl McpPool {
                     prompts: prompts.to_vec(),
                 },
             );
-            self.invalidate_cli_index();
+            self.cli_index_revision.fetch_add(1, Ordering::Release);
         }
 
         if let Some(cache_dir) = &self.cache_dir {
@@ -66,7 +68,7 @@ impl McpPool {
         if let Some(cache_dir) = &self.cache_dir {
             let disk_result = load_disk_cache(cache_dir, server, cfg, &mut mem);
             if disk_result.is_some() {
-                self.invalidate_cli_index();
+                self.cli_index_revision.fetch_add(1, Ordering::Release);
                 log::debug!("MCP schema cache disk hit for '{server}'");
             } else {
                 log::debug!("MCP schema cache miss for '{server}'");

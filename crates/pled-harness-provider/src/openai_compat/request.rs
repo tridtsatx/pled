@@ -1,7 +1,5 @@
 //! Build Chat Completions headers, messages and request bodies.
 
-use std::sync::atomic::Ordering;
-
 use pled_harness_types::{
     ContentBlock, ImageSource, ImageTransport, Role, ThinkingMode, ToolResultMode,
 };
@@ -328,11 +326,7 @@ impl OpenAiCompat {
             deep_merge(&mut body_val, extra);
         }
         if let Value::Object(body) = &mut body_val {
-            let strict = self
-                .zdr_only
-                .as_ref()
-                .is_some_and(|on| on.load(Ordering::Relaxed));
-            crate::zdr::route_zdr_only(body, &self.cfg.base_url, strict);
+            crate::zdr::route_zdr_only(body, &self.cfg.base_url, self.zdr_only());
         }
         body_val
     }

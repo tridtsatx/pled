@@ -148,6 +148,7 @@ fn tab_icon(tab: SettingsTab, opts: &RenderOptions) -> Option<&'static str> {
         SettingsTab::Context => "▤",
         SettingsTab::Files => "▣",
         SettingsTab::Shell => "$",
+        SettingsTab::Sandbox => "⛨",
         SettingsTab::Tools => "⚒",
         SettingsTab::Providers => "⇄",
         SettingsTab::Network => "≋",

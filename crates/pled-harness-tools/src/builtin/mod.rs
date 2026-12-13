@@ -8,7 +8,9 @@
 //!   once, by the turn loop, for every tool, and no argument lifts it. A tool
 //!   still shapes its own output where that is a feature (`read` pages by line,
 //!   `batch` splits a budget between its operations);
-//! - paths are resolved with `ctx.resolve`; the shared walk does not follow
+//! - paths go through `ctx.check_path` (sandbox policy, symlinks resolved; the
+//!   tool operates on the path it returns), and walkers filter entries with
+//!   `ctx.path_gate().walk_filter(root)`; the shared walk does not follow
 //!   symlinks; writes outside `ctx.cwd` require permission even in Auto mode
 //!   (spec §6.3 "writes stay inside cwd").
 
@@ -145,3 +147,6 @@ pub fn orchestrator_tools(all: &ToolRegistry, fusion: bool) -> ToolRegistry {
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod mod_tests;
+#[cfg(test)]
+#[path = "sandbox_tools_tests.rs"]
+mod sandbox_tools_tests;

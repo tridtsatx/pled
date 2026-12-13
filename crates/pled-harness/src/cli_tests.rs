@@ -751,6 +751,39 @@ mod tests {
     }
 
     #[test]
+    fn parse_sandbox_bridge_keeps_command_flags() {
+        let cli = Cli::try_parse_from([
+            "pled",
+            "sandbox-bridge",
+            "--socket",
+            "/s/p.sock",
+            "--port",
+            "3128",
+            "--",
+            "sh",
+            "-c",
+            "echo hi",
+        ])
+        .expect("sandbox-bridge");
+        match cli.command {
+            Some(Command::SandboxBridge {
+                socket,
+                port,
+                command,
+            }) => {
+                assert_eq!(socket, PathBuf::from("/s/p.sock"));
+                assert_eq!(port, 3128);
+                assert_eq!(command, ["sh", "-c", "echo hi"]);
+            }
+            other => panic!("expected SandboxBridge, got {other:?}"),
+        }
+        assert!(
+            Cli::try_parse_from(["pled", "sandbox-bridge", "--socket", "/s", "--port", "1"])
+                .is_err()
+        );
+    }
+
+    #[test]
     fn parse_invalid_flag() {
         assert!(Cli::try_parse_from(["pled", "--unknown-flag"]).is_err());
     }

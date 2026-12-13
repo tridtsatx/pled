@@ -94,6 +94,7 @@ impl Core {
         }
         let turn_guards = crate::session::lock_turns(&agents).await;
         crate::naming::drain_title(id).await;
+        session.idle_watch.drain_embeddings().await;
         let _submit_guard = session.submit_lock.lock().await;
         for agent in &agents {
             let agent_id = agent.id();
@@ -163,12 +164,18 @@ impl Core {
         crate::style_guard::forget_session(id);
         self.leases.forget(id);
         self.user_message_ids.write().await.remove(id);
+        // Last: the tasks that used it are gone, and a reopen (which takes the
+        // lifecycle lock this runs under) finds the dir recreated, not removed.
+        session.sandbox.cleanup().await;
+        // A detached CloseSession just forgot its own lease.
+        self.activity.notify_one();
     }
 
     /// Close every session, stop the router, shut down tasks and MCP servers, close
     /// the store.
     pub async fn shutdown(&self) {
         self.closing.store(true, AtomicOrdering::SeqCst);
+        self.push_memory_status();
         let ids = self.session_ids();
         for id in ids {
             self.close_session(&id).await;
@@ -193,6 +200,8 @@ impl Core {
             let _ = handle.await;
         }
         self.deps.mcp.shutdown().await;
+        #[cfg(windows)]
+        self.sandbox.cleanup_mcp().await;
         self.deps.store.clone().close().await;
     }
 }

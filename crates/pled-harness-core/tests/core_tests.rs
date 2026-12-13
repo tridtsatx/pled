@@ -319,6 +319,11 @@ async fn setup_test_core_with(
     let mut config = Config::default();
     config.provider.default = Some("mock/mock-model".to_string());
     config.context.keep_recent_messages = 4;
+    #[cfg(windows)]
+    {
+        // Keep the host's Cargo cache out of the fixture's ACL leases.
+        config.sandbox.presets.rust = false;
+    }
     configure(&mut config);
 
     let paths = Paths::under(temp_dir.path());

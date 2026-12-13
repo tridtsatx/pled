@@ -21,8 +21,6 @@ fn value_short(name: &str) -> &'static [char] {
         "od" => &['A', 'j', 'N', 't', 'w'],
         "mktemp" => &['p'],
         "stat" => &['c'],
-        "sed" => &['e'],
-        "grep" => &['e', 'm', 'A', 'B', 'C'],
         "printf" => &[],
         "ls" => &[],
         "find" => &[],
@@ -127,16 +125,26 @@ pub fn path_operands(name: &str, args: &[String]) -> Vec<String> {
     if name == "printf" {
         return Vec::new();
     }
-    let script_first = (name == "awk" && !args.iter().any(|a| a == "-f" || a.starts_with("-f")))
-        || name == "jq"
-        || (name == "grep"
-            && !args
-                .iter()
-                .any(|a| a == "-e" || a.starts_with("--expression") || a.starts_with("-e")))
-        || (name == "sed"
-            && !args
-                .iter()
-                .any(|a| a == "-e" || a.starts_with("--expression")));
+    if matches!(name, "grep" | "sed") {
+        // An attached or grouped -e makes the first positional word a file.
+        let parsed = if name == "grep" {
+            crate::grep::options(args)
+        } else {
+            crate::sed::options(args).map(|(parsed, _)| parsed)
+        };
+        let Ok(parsed) = parsed else {
+            return Vec::new();
+        };
+        let implicit_script = usize::from(!parsed.has("e"));
+        let recursive = parsed.has("r");
+        let mut files: Vec<_> = parsed.operands.into_iter().skip(implicit_script).collect();
+        if files.is_empty() && recursive {
+            files.push(".".to_owned());
+        }
+        return files;
+    }
+    let script_first =
+        (name == "awk" && !args.iter().any(|a| a == "-f" || a.starts_with("-f"))) || name == "jq";
     let mut out = Vec::new();
     let mut skip = 0usize;
     let mut after_dashdash = false;
@@ -186,13 +194,22 @@ pub fn path_operands(name: &str, args: &[String]) -> Vec<String> {
     out
 }
 
-/// START operands of `find` (every word before the first test).
+/// `find` walks START (default `.`) and also stats `-newer` references.
 fn find_operands(args: &[String]) -> Vec<String> {
-    args.iter()
-        .take_while(|a| !a.starts_with('-'))
-        .filter(|a| *a != "-")
+    let mut paths: Vec<_> = args
+        .iter()
+        .take_while(|a| !a.starts_with('-') && !matches!(a.as_str(), "!" | "(" | ")"))
         .cloned()
-        .collect()
+        .collect();
+    if paths.is_empty() {
+        paths.push(".".to_owned());
+    }
+    for pair in args.windows(2) {
+        if pair[0] == "-newer" {
+            paths.push(pair[1].clone());
+        }
+    }
+    paths
 }
 
 #[cfg(test)]

@@ -259,6 +259,11 @@ pub enum Event {
     RemoteStatus(Box<crate::remote::RemoteStatus>),
     /// A release check or an install started or finished. Global.
     UpdateStatus(Box<crate::update::UpdateStatus>),
+    /// The session's sandbox changed: resolved at open, re-resolved at a turn's
+    /// start after a settings or project-file change, or a consent decision.
+    SandboxStatus(Box<crate::sandbox_status::SandboxStatus>),
+    /// Project-specific update on the watching connection, independent of session sequence.
+    MemoryStatus(Box<crate::memory_status::MemoryStatus>),
 }
 
 impl Event {
@@ -276,6 +281,7 @@ impl Event {
                 | Event::NetworkStatus(_)
                 | Event::RemoteStatus(_)
                 | Event::UpdateStatus(_)
+                | Event::MemoryStatus(_)
         )
     }
 }

@@ -12,6 +12,54 @@ fn state() -> ClientState {
     ClientState::new(Config::default(), "0.1.0".into())
 }
 
+#[test]
+fn memory_ignores_foreign_events_and_late_replies_after_switching_project() {
+    use pled_harness_types::{Event, MemoryStatus};
+    let mut state = state();
+    let status = |cwd: &str, revision: u64| -> Box<MemoryStatus> {
+        serde_json::from_value(serde_json::json!({
+            "cwd": cwd, "embedder": "off", "revision": revision, "busy": false, "job_id": 0
+        }))
+        .unwrap()
+    };
+    state.cwd = "/a".into();
+    handle_reply(
+        Ok(Reply::MemoryStatus(status("/a", 1))),
+        &mut state,
+        None,
+        &mut (),
+    );
+    assert_eq!(
+        state.memory_status.as_ref().unwrap().cwd,
+        PathBuf::from("/a")
+    );
+    state.cwd = "/b".into();
+    let event = |state: &mut ClientState, cwd, revision| {
+        crate::state::events::apply_event(
+            state,
+            1,
+            Event::MemoryStatus(status(cwd, revision)),
+            std::time::Instant::now(),
+        );
+    };
+    event(&mut state, "/b", 3);
+    event(&mut state, "/a", 4);
+    handle_reply(
+        Ok(Reply::MemoryStatus(status("/a", 5))),
+        &mut state,
+        None,
+        &mut (),
+    );
+    // The start reply can arrive after the job's completion event.
+    handle_reply(
+        Ok(Reply::MemoryStatus(status("/b", 2))),
+        &mut state,
+        None,
+        &mut (),
+    );
+    assert_eq!(state.memory_status, Some(status("/b", 3)));
+}
+
 /// (a) A query the daemon refuses (`Reply::Error`) or a transport failure
 /// (`Err`) comes back as a failed `SessionSearch`, which frees the slot.
 #[test]

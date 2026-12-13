@@ -424,6 +424,8 @@ impl ChatModel {
             | Event::RequestThroughput { .. }
             | Event::TransportEvicted { .. }
             | Event::NetworkStatus(_)
+            | Event::SandboxStatus(_)
+            | Event::MemoryStatus(_)
             | Event::RemoteStatus(_)
             | Event::UpdateStatus(_) => {}
         }

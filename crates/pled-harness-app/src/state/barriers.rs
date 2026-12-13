@@ -88,6 +88,7 @@ impl RequestBarrier {
             | Request::DiskUsage
             | Request::DiskClearCache
             | Request::DiskDeleteOldLogs
+            | Request::Memory { .. }
             | Request::SetApiKey { .. }
             | Request::Logout { .. }
             | Request::SetAuthAccount { .. }
@@ -127,7 +128,10 @@ impl RequestBarrier {
             | Request::StopMonitor { .. }
             | Request::GitLog { .. }
             | Request::GitShow { .. }
-            | Request::GitDiff { .. } => None,
+            | Request::GitDiff { .. }
+            | Request::SandboxStatus
+            | Request::SandboxApprove { .. }
+            | Request::SandboxRevoke => None,
         }
     }
 }

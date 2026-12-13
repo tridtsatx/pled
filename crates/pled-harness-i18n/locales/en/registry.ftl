@@ -13,6 +13,7 @@ registry-tab-input = Input
 registry-tab-context = Context
 registry-tab-files = Files
 registry-tab-shell = Shell
+registry-tab-sandbox = Sandbox
 registry-tab-tools = Tools
 registry-tab-providers = Providers
 registry-tab-network = Network
@@ -54,6 +55,11 @@ registry-group-output = Output
 registry-group-memory-ceiling = Memory ceiling
 registry-group-resource-guard = Resource guard
 registry-group-daemon = Daemon
+registry-group-mode = Mode
+registry-group-toolchains = Toolchains
+registry-group-credentials = Credentials
+registry-group-directories = Directories
+registry-group-allowed-hosts = Allowed hosts
 registry-group-built-in-tools = Built-in tools
 registry-group-permissions = Permissions
 registry-group-subagents = Subagents
@@ -342,9 +348,23 @@ registry-context-instructions-cap-chars-desc = Cap for all instruction files tog
 registry-memory-enabled-label = Memory Injection
 registry-memory-enabled-desc = Inject pinned memories and a recent-memory index into the system prompt
 
-# memory.embeddings
-registry-memory-embeddings-label = Memory Embeddings
-registry-memory-embeddings-desc = Hybrid semantic recall (requires an embedder; none ships yet)
+# memory.embedder
+registry-memory-embedder-label = Memory Embeddings
+registry-memory-embedder-desc =
+    Semantic recall for memory next to keyword search: off, a provider's embedding model, or a local model
+    Off sends and downloads nothing. provider embeds memory text and queries with the model in Embedding Model; local computes them in-process with the model in Local Model, which must be downloaded first (the GUI's Download button, or pled memory download). Switching rebuilds the index.
+
+# memory.embedding_model
+registry-memory-embedding-model-label = Embedding Model
+registry-memory-embedding-model-desc =
+    Provider embedding model for memory as provider/model (e.g. opencode-go/text-embedding-3-small)
+    Used when Memory Embeddings is provider. The settings screen lists the catalog models of kind embedding; privacy.zdr_only applies.
+
+# memory.local_model
+registry-memory-local-model-label = Local Model
+registry-memory-local-model-desc =
+    Local memory embedding model (empty = potion-base-8M, English, 30 MB, MIT)
+    Used when Memory Embeddings is local. Downloaded only on request: the GUI's Download button, or pled memory download.
 
 # context.memory_cap_chars
 registry-context-memory-cap-chars-label = Memory Cap Chars
@@ -465,6 +485,101 @@ registry-daemon-idle-timeout-secs-desc = Seconds of inactivity before daemon shu
 # daemon.socket
 registry-daemon-socket-label = Socket Path
 registry-daemon-socket-desc = Custom unix domain socket path for daemon IPC
+
+## Sandbox
+
+# sandbox.mode
+registry-sandbox-mode-label = Sandbox Mode
+registry-sandbox-mode-desc =
+    How far commands and file tools can reach: off, default (writes only to the project and caches, secrets unreadable) or strict (only the project and system files visible, home hidden)
+    Applies to commands started after the change. A project's .pled/sandbox.toml can narrow this, but widens it only after you approve that exact file.
+
+# sandbox.network
+registry-sandbox-network-label = Strict Mode Network
+registry-sandbox-network-desc =
+    Network inside strict mode: off, or allowlist (only the allowed hosts)
+    Default mode always keeps the network.
+
+# sandbox.allow_read
+registry-sandbox-allow-read-label = Extra Readable Directories
+registry-sandbox-allow-read-desc =
+    Comma-separated directories shown read-only in strict mode (/usr, a few /etc files and the project are always shown)
+    Default mode already reads everywhere except secrets. Entries are absolute, ~/ or $VAR paths; none of them can reopen a secret.
+
+# sandbox.allow_write
+registry-sandbox-allow-write-label = Extra Writable Directories
+registry-sandbox-allow-write-desc =
+    Comma-separated directories commands and file tools may write besides the project and the session's private tmp
+    Entries are absolute, ~/ or $VAR paths; none of them can reopen a secret.
+
+# sandbox.deny_read
+registry-sandbox-deny-read-label = Extra Secret Paths
+registry-sandbox-deny-read-desc =
+    Comma-separated paths that can be neither read nor written, on top of the built-in secret list
+    Built in: ~/.ssh, ~/.gnupg, ~/.aws, ~/.azure, ~/.config/gcloud, ~/.kube, ~/.docker/config.json, ~/.netrc, ~/.git-credentials, password stores, keyrings, browser profiles and pled's own credentials.
+
+# sandbox.network_allow
+registry-sandbox-network-allow-label = Allowed Hosts
+registry-sandbox-network-invalid-host = Invalid host { $pattern }: use example.com or *.example.com without a scheme, port or empty labels.
+registry-sandbox-network-invalid-wildcard = Invalid wildcard { $pattern }: use *.example.com, not a public suffix or an IP address.
+registry-sandbox-list-limit = The list can contain at most { $limit } entries.
+registry-sandbox-network-allow-desc =
+    Comma-separated hosts strict mode may reach when its network is allowlist: example.com, or *.example.com for its subdomains
+    HTTP(S) only, through pled's own proxy.
+
+# sandbox.presets.rust
+registry-sandbox-presets-rust-label = Rust toolchain
+registry-sandbox-presets-rust-desc =
+    Make the Rust toolchain usable: ~/.rustup and ~/.cargo/bin read-only, the cargo registry and git caches writable
+    Works in default and strict mode; a directory the machine does not have is skipped.
+
+# sandbox.presets.node
+registry-sandbox-presets-node-label = Node.js toolchain
+registry-sandbox-presets-node-desc =
+    Make the Node toolchains usable: npm, pnpm, yarn and bun caches writable, nvm, volta and bun binaries read-only
+    Works in default and strict mode; a directory the machine does not have is skipped.
+
+# sandbox.presets.python
+registry-sandbox-presets-python-label = Python toolchain
+registry-sandbox-presets-python-desc =
+    Make the Python toolchains usable: pip and uv caches writable, pyenv and uv-managed interpreters read-only
+    Works in default and strict mode; a directory the machine does not have is skipped.
+
+# sandbox.presets.go
+registry-sandbox-presets-go-label = Go toolchain
+registry-sandbox-presets-go-desc =
+    Make Go usable: the module and build caches writable, ~/go/bin read-only
+    Works in default and strict mode; a directory the machine does not have is skipped.
+
+# sandbox.presets.java
+registry-sandbox-presets-java-label = Java toolchain
+registry-sandbox-presets-java-desc =
+    Make Java builds usable: the gradle and maven repository caches writable, sdkman installs read-only
+    Works in default and strict mode; a directory the machine does not have is skipped.
+
+# sandbox.presets.github_cli
+registry-sandbox-presets-github-cli-label = GitHub CLI Login
+registry-sandbox-presets-github-cli-desc =
+    Let commands and file tools read and write ~/.config/gh, which holds the gh login token
+    Off by default: the token is a secret. Turn it on to let the agent use gh.
+
+# sandbox.presets.npm_auth
+registry-sandbox-presets-npm-auth-label = npm / yarn / pnpm Tokens
+registry-sandbox-presets-npm-auth-desc =
+    Let commands and file tools read ~/.npmrc, ~/.yarnrc, ~/.yarnrc.yml and the pnpm auth file, which hold registry tokens
+    Off by default: the tokens are secrets. Turn it on to let the agent install from or publish to a private registry.
+
+# sandbox.presets.docker
+registry-sandbox-presets-docker-label = Docker / Podman Sockets
+registry-sandbox-presets-docker-desc =
+    Let commands reach the docker, podman and containerd sockets
+    Off by default: access to these sockets is root-equivalent control of the machine (a container can mount any path).
+
+# sandbox.presets.ssh_agent
+registry-sandbox-presets-ssh-agent-label = SSH and GPG Agents
+registry-sandbox-presets-ssh-agent-desc =
+    Let commands use the running ssh-agent, gpg-agent and keyring sockets
+    Off by default: a command that can use the agent can sign and log in with your keys, even though ~/.ssh stays unreadable.
 
 ## Tools
 

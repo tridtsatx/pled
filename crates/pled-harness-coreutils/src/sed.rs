@@ -175,8 +175,7 @@ fn edit_in_place(
     Ok(result)
 }
 
-/// `sed [-n] [-E|-r] [-s] [-i[SUFFIX]] (-e SCRIPT)... | SCRIPT [FILE...]`
-pub fn sed(args: &[String], stdin: Option<&[u8]>, cwd: &Path) -> UtilResult {
+pub(crate) fn options(args: &[String]) -> Result<(crate::args::Parsed, Option<String>), UtilError> {
     const SPEC: &[Flag] = &[
         sw("n", 'n', "quiet"),
         sw("n", '\0', "silent"),
@@ -186,7 +185,12 @@ pub fn sed(args: &[String], stdin: Option<&[u8]>, cwd: &Path) -> UtilResult {
         val("e", 'e', "expression"),
     ];
     let (rest, in_place) = extract_in_place(args);
-    let p = parse(&rest, SPEC, false)?;
+    Ok((parse(&rest, SPEC, false)?, in_place))
+}
+
+/// `sed [-n] [-E|-r] [-s] [-i[SUFFIX]] (-e SCRIPT)... | SCRIPT [FILE...]`
+pub fn sed(args: &[String], stdin: Option<&[u8]>, cwd: &Path) -> UtilResult {
+    let (p, in_place) = options(args)?;
     let scripts = p.all("e");
     let (script, files): (String, Vec<String>) = if scripts.is_empty() {
         match p.operands.split_first() {

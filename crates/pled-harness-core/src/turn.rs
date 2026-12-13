@@ -123,6 +123,9 @@ pub(crate) async fn run_turn(
             Usage::default(),
         );
     }
+    // The policy tools enforce for this turn: picks up a changed `[sandbox]`
+    // config, project file or consent decision.
+    crate::sandbox::refresh(&session).await;
     let _ = session
         .plugins
         .run_hooks(&pled_harness_plugin::HookEvent::TurnStart)

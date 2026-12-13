@@ -402,3 +402,28 @@ app-cmd-instructions-usage = Использование: /instructions [enable <
 app-cmd-instructions-bad-name = «{ $name }» — не имя файла; укажите только имя, например CLAUDE.md, или foreign.
 app-cmd-instructions-saved = Сохранено. Новые сессии будут читать: { $targets }.
 app-cmd-instructions-failed = Не удалось сохранить настройку: { $error }
+
+## Операции с памятью на стороне daemon
+app-memory-no-model = Укажите провайдера и модель в memory.embedding_model в формате provider/model.
+app-memory-unknown-route = Неизвестный маршрут для эмбеддингов: { $route }
+app-memory-wrong-kind = Модель { $route } не поддерживает эмбеддинги.
+app-memory-provider-error = Провайдер эмбеддингов недоступен: { $error }
+app-memory-unknown-local = Неизвестная локальная модель «{ $model }».
+app-memory-missing = Локальная модель «{ $model }» не скачана. Выполните `pled memory download`.
+app-memory-size = { $file }: ожидаемый размер — { $expected } байт, получено — { $got }.
+app-memory-checksum = { $file }: контрольная сумма не совпадает. Ожидалась { $expected }, получена { $got }. Модель не установлена.
+app-memory-no-job = Эта операция с памятью уже завершилась.
+app-memory-off = Эмбеддинги для памяти отключены. Сначала задайте для memory.embedder значение local или provider.
+app-memory-shutdown = daemon завершает работу.
+app-memory-busy = Уже выполняется другая операция с памятью.
+app-memory-changed = Настройки памяти или состояние задачи изменились. Повторите попытку.
+app-memory-download-cancelled = Загрузка отменена.
+app-memory-installed = Модель { $model } установлена ({ $size }). Чтобы её использовать, задайте memory.embedder = "local".
+app-memory-download-failed = Не удалось скачать { $model }: { $error }
+app-memory-global = Общая память
+app-memory-project = Память проекта
+app-memory-report = { $scope }: создано векторов: { $embedded }, удалено векторов: { $purged }, записей без вектора: { $unindexed }
+app-memory-rebuilt = Индекс для { $model } перестроен. { $report }
+app-memory-reindex-cancelled = Перестройка индекса отменена. Часть записей могла остаться без векторов.
+app-memory-reindex-failed = Не удалось перестроить индекс: { $error }
+app-memory-reindex-stopped = Перестройка индекса прервана: { $error }

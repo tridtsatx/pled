@@ -373,6 +373,7 @@ fn post_attach_actions<T: TranscriptRender, D>(
         }),
         Action::Send(Request::ListModels),
         Action::Send(Request::UpdateStatus),
+        Action::Send(Request::SandboxStatus),
         Action::GitLog { after: None },
     ]);
     // No `BrowseMarketplace` here: the catalogue is a network fetch (a GitHub raw file by

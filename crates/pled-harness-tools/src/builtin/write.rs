@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
+use pled_harness_sandbox::Access;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -70,7 +71,7 @@ impl Tool for WriteTool {
         if args.content.contains('\0') {
             return Err(ToolError::invalid("content contains NUL byte"));
         }
-        let full_path = ctx.resolve(Path::new(&args.path));
+        let full_path = ctx.check_path(Path::new(&args.path), Access::Write)?;
         // Read, ledger check and write all happen under the ledger lock and the
         // path's write lock (always taken in that order).
         let held = landing::lock(ctx, std::slice::from_ref(&full_path)).await?;

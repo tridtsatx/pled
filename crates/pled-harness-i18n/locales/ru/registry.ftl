@@ -12,6 +12,7 @@ registry-tab-input = Ввод
 registry-tab-context = Контекст
 registry-tab-files = Файлы
 registry-tab-shell = Shell
+registry-tab-sandbox = Sandbox
 registry-tab-tools = Инструменты
 registry-tab-providers = Провайдеры
 registry-tab-network = Сеть
@@ -53,6 +54,11 @@ registry-group-output = Вывод
 registry-group-memory-ceiling = Лимит памяти
 registry-group-resource-guard = Защита ресурсов
 registry-group-daemon = Daemon
+registry-group-mode = Режим
+registry-group-toolchains = Toolchains
+registry-group-credentials = Учётные данные
+registry-group-directories = Каталоги
+registry-group-allowed-hosts = Разрешённые хосты
 registry-group-built-in-tools = Встроенные инструменты
 registry-group-permissions = Разрешения
 registry-group-subagents = Субагенты
@@ -341,9 +347,23 @@ registry-context-instructions-cap-chars-desc = Лимит для всех фай
 registry-memory-enabled-label = Память в prompt
 registry-memory-enabled-desc = Добавлять закреплённые записи памяти и список недавних записей в system prompt
 
-# memory-embeddings
-registry-memory-embeddings-label = Эмбеддинги памяти
-registry-memory-embeddings-desc = Гибридный семантический поиск по памяти (нужен embedder; встроенного пока нет)
+# memory.embedder
+registry-memory-embedder-label = Эмбеддинги памяти
+registry-memory-embedder-desc =
+    Семантический поиск по памяти в дополнение к поиску по словам: выключен, модель эмбеддингов провайдера или локальная модель
+    off ничего не отправляет и не скачивает. provider получает эмбеддинги текста памяти и запросов от модели из настройки «Модель эмбеддингов»; local вычисляет их в текущем процессе с помощью модели из настройки «Локальная модель». Её нужно сначала скачать: кнопкой «Скачать локальную модель» в GUI или командой pled memory download. При смене настройки индекс перестраивается.
+
+# memory.embedding_model
+registry-memory-embedding-model-label = Модель эмбеддингов
+registry-memory-embedding-model-desc =
+    Модель эмбеддингов провайдера для памяти в виде provider/model (например, opencode-go/text-embedding-3-small)
+    Используется, когда «Эмбеддинги памяти» = provider. Экран настроек показывает модели каталога вида embedding; действует privacy.zdr_only.
+
+# memory.local_model
+registry-memory-local-model-label = Локальная модель
+registry-memory-local-model-desc =
+    Локальная модель эмбеддингов памяти (пусто = potion-base-8M, английская, 30 МБ, MIT)
+    Используется, когда «Эмбеддинги памяти» = local. Скачивается только по запросу: кнопкой «Скачать локальную модель» в GUI или командой pled memory download.
 
 # context-memory-cap-chars
 registry-context-memory-cap-chars-label = Лимит памяти, симв.
@@ -464,6 +484,101 @@ registry-daemon-idle-timeout-secs-desc = Через сколько секунд 
 # daemon-socket
 registry-daemon-socket-label = Путь к сокету
 registry-daemon-socket-desc = Свой путь к Unix-сокету для IPC с daemon
+
+## Sandbox
+
+# sandbox.mode
+registry-sandbox-mode-label = Режим sandbox
+registry-sandbox-mode-desc =
+    Доступ команд и файловых инструментов: off, default (запись только в проект и кэши, секреты недоступны для чтения) или strict (видны только проект и системные файлы, домашний каталог скрыт)
+    Действует для команд, запущенных после изменения. Файл проекта .pled/sandbox.toml может сузить доступ, а расширить — только после одобрения именно этой версии файла.
+
+# sandbox.network
+registry-sandbox-network-label = Сеть в режиме strict
+registry-sandbox-network-desc =
+    Сеть внутри режима strict: off или allowlist (только разрешённые хосты)
+    В режиме default сеть есть всегда.
+
+# sandbox.allow_read
+registry-sandbox-allow-read-label = Дополнительные каталоги для чтения
+registry-sandbox-allow-read-desc =
+    Каталоги через запятую, видимые только для чтения в режиме strict (/usr, несколько файлов /etc и проект видны всегда)
+    В режиме default уже доступно чтение всего, кроме секретов. Пути абсолютные, с ~/ или $VAR; доступ к секретам остаётся закрытым.
+
+# sandbox.allow_write
+registry-sandbox-allow-write-label = Дополнительные каталоги для записи
+registry-sandbox-allow-write-desc =
+    Каталоги через запятую, куда команды и файловые инструменты могут писать помимо проекта и отдельного временного каталога сессии
+    Пути абсолютные, с ~/ или $VAR; доступ к секретам остаётся закрытым.
+
+# sandbox.deny_read
+registry-sandbox-deny-read-label = Дополнительные секретные пути
+registry-sandbox-deny-read-desc =
+    Дополнительные пути через запятую, недоступные для чтения и записи, в дополнение к встроенному списку секретов
+    Встроены: ~/.ssh, ~/.gnupg, ~/.aws, ~/.azure, ~/.config/gcloud, ~/.kube, ~/.docker/config.json, ~/.netrc, ~/.git-credentials, хранилища паролей, связки ключей, профили браузеров и собственные учётные данные pled.
+
+# sandbox.network_allow
+registry-sandbox-network-allow-label = Разрешённые хосты
+registry-sandbox-network-invalid-host = Недопустимый хост { $pattern }: укажите example.com или *.example.com без схемы, порта и пустых частей имени.
+registry-sandbox-network-invalid-wildcard = Недопустимый шаблон { $pattern }: используйте *.example.com, а не публичный суффикс или IP-адрес.
+registry-sandbox-list-limit = Максимальное число записей в списке: { $limit }.
+registry-sandbox-network-allow-desc =
+    Хосты через запятую, доступные в режиме strict при sandbox.network = "allowlist": example.com или *.example.com для поддоменов
+    Только HTTP(S), через собственный прокси pled.
+
+# sandbox.presets.rust
+registry-sandbox-presets-rust-label = Rust toolchain
+registry-sandbox-presets-rust-desc =
+    Открывает доступ к toolchain Rust: ~/.rustup и ~/.cargo/bin только для чтения, кэши реестра cargo и git доступны для записи
+    Работает в режимах default и strict; каталог, которого на машине нет, пропускается.
+
+# sandbox.presets.node
+registry-sandbox-presets-node-label = Node.js toolchain
+registry-sandbox-presets-node-desc =
+    Открывает доступ к toolchains Node.js: кэши npm, pnpm, yarn и bun доступны для записи, исполняемые файлы nvm, volta и bun — только для чтения
+    Работает в режимах default и strict; каталог, которого на машине нет, пропускается.
+
+# sandbox.presets.python
+registry-sandbox-presets-python-label = Python toolchain
+registry-sandbox-presets-python-desc =
+    Открывает доступ к toolchains Python: кэши pip и uv доступны для записи, интерпретаторы pyenv и uv — только для чтения
+    Работает в режимах default и strict; каталог, которого на машине нет, пропускается.
+
+# sandbox.presets.go
+registry-sandbox-presets-go-label = Go toolchain
+registry-sandbox-presets-go-desc =
+    Открывает доступ к Go: кэши модулей и сборки доступны для записи, ~/go/bin — только для чтения
+    Работает в режимах default и strict; каталог, которого на машине нет, пропускается.
+
+# sandbox.presets.java
+registry-sandbox-presets-java-label = Java toolchain
+registry-sandbox-presets-java-desc =
+    Открывает доступ для сборки Java: кэши репозиториев gradle и maven доступны для записи, каталоги установок sdkman — только для чтения
+    Работает в режимах default и strict; каталог, которого на машине нет, пропускается.
+
+# sandbox.presets.github_cli
+registry-sandbox-presets-github-cli-label = Вход GitHub CLI
+registry-sandbox-presets-github-cli-desc =
+    Разрешает командам и файловым инструментам читать и изменять ~/.config/gh, где хранится token для входа в gh
+    Выключено по умолчанию: token — секрет. Включите, чтобы агент мог пользоваться gh.
+
+# sandbox.presets.npm_auth
+registry-sandbox-presets-npm-auth-label = Tokens npm / yarn / pnpm
+registry-sandbox-presets-npm-auth-desc =
+    Разрешает командам и файловым инструментам читать ~/.npmrc, ~/.yarnrc, ~/.yarnrc.yml и файл авторизации pnpm, где хранятся tokens реестров
+    Выключено по умолчанию: tokens — секреты. Включите, чтобы агент мог устанавливать пакеты из приватного реестра или публиковать в него.
+
+# sandbox.presets.docker
+registry-sandbox-presets-docker-label = Сокеты Docker / Podman
+registry-sandbox-presets-docker-desc =
+    Разрешает командам доступ к сокетам docker, podman и containerd
+    Выключено по умолчанию: доступ к этим сокетам равен правам root на машине (контейнер может смонтировать любой путь).
+
+# sandbox.presets.ssh_agent
+registry-sandbox-presets-ssh-agent-label = Агенты SSH и GPG
+registry-sandbox-presets-ssh-agent-desc =
+    Разрешает командам пользоваться запущенными ssh-agent, gpg-agent и сокетами связки ключей
+    Выключено по умолчанию: команда с доступом к агенту может подписывать данные и проходить аутентификацию с вашими ключами, хотя ~/.ssh остаётся недоступным для чтения.
 
 ## Инструменты
 

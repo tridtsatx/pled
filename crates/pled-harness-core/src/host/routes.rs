@@ -9,13 +9,34 @@ use pled_harness_types::{
 
 use super::SessionHost;
 
-pub(super) fn detail(from: &ModelRoute, to: &ModelRoute) -> String {
-    format!("Subagent route {to} differs from orchestrator route {from}")
+fn route_permission(
+    language: &str,
+    from: &ModelRoute,
+    to: &ModelRoute,
+) -> Result<(String, String), ToolError> {
+    use pled_harness_i18n::key;
+    let messages = super::permission_messages(language);
+    let args = [
+        ("route", to.to_string().into()),
+        ("from", from.to_string().into()),
+    ];
+    let text = |key| {
+        messages
+            .get(key, &args)
+            .ok_or_else(|| ToolError::failed(format!("missing permission message: {key}")))
+    };
+    Ok((
+        text(key!("common-subagent-route-title"))?,
+        text(key!("common-subagent-route-detail"))?,
+    ))
 }
 
 impl SessionHost {
     pub(super) fn route_granted(&self, from: &ModelRoute, to: &ModelRoute) -> bool {
-        let key = crate::permissions::session_key("agent.route", &detail(from, to));
+        let Ok((_, detail)) = route_permission(&self.session.config.ui.language, from, to) else {
+            return false;
+        };
+        let key = crate::permissions::session_key("agent.route", &detail);
         self.session.permissions.is_allowed_for_session(&key)
     }
 
@@ -170,14 +191,19 @@ impl SessionHost {
                     self.route_denial(&asked_route, "headless sessions cannot ask for consent")
                 );
             }
+            let (title, detail) = route_permission(
+                &self.session.config.ui.language,
+                &authorized_from,
+                &asked_route,
+            )?;
             let outcome = self
                 .request_permission_inner(
                     PermissionDraft {
                         agent: owner_id.clone(),
                         agent_name: owner_name,
                         call_id: CallId::generate(),
-                        title: format!("Authorize subagent route {asked_route}"),
-                        detail: detail(&authorized_from, &asked_route),
+                        title,
+                        detail,
                         risk: None,
                         tool_name: Some("agent.route".to_string()),
                         tool_kind: Some(pled_harness_tools::ToolKind::Control),

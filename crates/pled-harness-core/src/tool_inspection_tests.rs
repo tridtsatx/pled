@@ -86,6 +86,7 @@ async fn build(store: pled_harness_store::Store) -> (tempfile::TempDir, Arc<Sess
         model_flags: RwLock::new(HashMap::new()),
         global_events: crate::transcript::EventSink::new(),
         idle_watch: crate::core::IdleWatch::default(),
+        sandbox: Default::default(),
         ledger: crate::ledger::FileLedger::new(),
         efforts_cache: Default::default(),
     });

@@ -21,6 +21,7 @@ pub mod instructions;
 mod model;
 mod registry;
 pub mod reset_usage;
+mod sandbox;
 pub mod telemetry;
 pub mod templates;
 
@@ -196,6 +197,10 @@ pub fn execute<T: TranscriptRender, D>(
                 MenuTarget::Plugins { discover },
             ))]
         }
+        "sandbox" => sandbox::run(state, &arg)
+            .into_iter()
+            .map(CommandEffect::Action)
+            .collect(),
         "keys" => vec![CommandEffect::Ui(UiCommand::OpenMenu(MenuTarget::Keys))],
         "editor" => vec![CommandEffect::Ui(UiCommand::OpenEditor)],
         "import" => vec![CommandEffect::Ui(UiCommand::OpenMenu(MenuTarget::Import))],

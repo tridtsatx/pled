@@ -17,6 +17,7 @@ pub mod language;
 pub mod lock;
 pub mod model_catalog;
 pub mod qr;
+pub mod sandbox_view;
 pub mod settings_catalog;
 pub mod state;
 pub mod timing;

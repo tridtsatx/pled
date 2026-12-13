@@ -141,6 +141,12 @@ pub const COMMANDS: &[SlashCommand] = &[
         arg_hint: Cow::Borrowed(""),
     },
     SlashCommand {
+        name: Cow::Borrowed("sandbox"),
+        usage: Cow::Borrowed("/sandbox"),
+        help: Cow::Borrowed(key!("app-cmd-sandbox-help")),
+        arg_hint: Cow::Borrowed("[status|show|approve|deny|revoke]"),
+    },
+    SlashCommand {
         name: Cow::Borrowed("plugins"),
         usage: Cow::Borrowed("/plugins"),
         help: Cow::Borrowed(key!("app-cmd-plugins-help")),

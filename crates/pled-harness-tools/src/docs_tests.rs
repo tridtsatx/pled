@@ -15,8 +15,8 @@ const BODY_MAX: usize = 4_000;
 const INDEX_MAX: usize = 1_200;
 const SECTION_MAX: usize = 4_000;
 const SETTINGS_ROOT_MAX: usize = 2_500;
-// 42 500: the `tools` doc (2026-12-11) replaced the per-request tool inventory.
-const HAND_WRITTEN_MAX: usize = 42_500;
+// Includes the sandbox page and the lazy `tools` guide instead of a per-request inventory.
+const HAND_WRITTEN_MAX: usize = 45_000;
 
 fn invalid_message(url: &str) -> String {
     match resolve(url) {
@@ -149,7 +149,7 @@ fn doc_names_are_unique_and_grammatical() {
         assert!(re.is_match(name), "{name}");
         assert!(seen.insert(name), "{name} twice");
     }
-    assert_eq!(seen.len(), 13);
+    assert_eq!(seen.len(), 14);
 }
 
 #[test]

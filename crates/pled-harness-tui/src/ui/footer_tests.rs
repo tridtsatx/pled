@@ -782,3 +782,34 @@ fn the_double_esc_hint_is_the_mockup_row() {
     let row = render_row2(87, &state, &mono);
     assert!(row.spans[0].style.add_modifier.contains(Modifier::REVERSED));
 }
+
+#[test]
+fn the_idle_row_carries_the_sandbox_notice_until_the_prompt_is_denied() {
+    use pled_harness_types::{NetworkPolicy, SandboxConsentRequest, SandboxMode, SandboxStatus};
+
+    let mut state = make_test_state();
+    let opts = RenderOptions::new(200, false);
+    let row = |state: &AppState| line_text(&render_row2(200, state, &opts));
+    assert!(!row(&state).contains("sandbox"));
+
+    state.core.sandbox_status = Some(Box::new(SandboxStatus {
+        mode: SandboxMode::Default,
+        network: NetworkPolicy::Full,
+        project_root: "/p".into(),
+        pending_consent: Some(SandboxConsentRequest {
+            project_root: "/p".into(),
+            file: "/p/.pled/sandbox.toml".into(),
+            sha256: "abc".into(),
+            allow_read: vec![],
+            allow_write: vec!["/w".into()],
+            network_allow: vec![],
+        }),
+        consent_approved: false,
+        degraded: None,
+        warnings: vec![],
+    }));
+    assert!(row(&state).contains("/sandbox approve | /sandbox deny"));
+
+    state.core.sandbox_dismissed = Some("abc".into());
+    assert!(!row(&state).contains("sandbox"));
+}

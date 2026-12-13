@@ -607,3 +607,42 @@ settings-cli-state-other = Другая pled уже лежит в { $path }, е�
 settings-cli-button-install = Установить
 settings-cli-button-remove = Удалить
 settings-cli-removed = Удалено.
+
+## Семантическая память
+settings-memory-heading = Семантический поиск по памяти
+settings-memory-embedder = Embedder памяти: { $embedder }
+settings-memory-local-model = локальная модель  { $details }
+settings-memory-waiting = ждём ответа daemon…
+settings-memory-off = выключен
+settings-memory-provider-no-model = провайдер · модель не выбрана
+settings-memory-provider = провайдер · { $model }
+settings-memory-local = локальный · { $model }
+settings-memory-keyword-only = Поиск по памяти — только по ключевым словам
+settings-memory-in-use = Поиск по памяти использует { $model }
+settings-memory-unavailable = Не используется: { $reason }
+settings-memory-scope-global = общая
+settings-memory-scope-project = проект
+settings-memory-index = { $scope }: { $entries ->
+    [one] { $entries } запись
+    [few] { $entries } записи
+   *[many] { $entries } записей
+    }, { $vectors ->
+    [one] { $vectors } вектор
+    [few] { $vectors } вектора
+   *[many] { $vectors } векторов
+    }
+settings-memory-index-stale = { $count ->
+    [one] { $index }, { $count } устаревший
+   *[other] { $index }, { $count } устаревших
+    }
+settings-memory-installed = установлена
+settings-memory-not-downloaded = не скачана
+settings-memory-local-details = { $model } · { $size } МБ · { $license } · { $state }
+settings-memory-approx-size = ≈{ $size } МБ
+settings-memory-download = Скачать локальную модель
+settings-memory-download-size = Скачать локальную модель ({ $size })
+settings-memory-reindex = Перестроить индекс
+settings-memory-reindexing = Перестраиваем…
+settings-memory-cancel = Отменить
+settings-memory-progress = Скачано: { $percent }% · { $file }
+settings-memory-not-set = не задана

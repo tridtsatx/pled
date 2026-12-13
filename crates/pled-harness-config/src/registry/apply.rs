@@ -8,7 +8,7 @@ use pled_harness_types::{Config, McpMode, Ups};
 
 use super::{
     allowlist, find_entry, instructions, models, network, parse_fusion_pair, parse_transport_args,
-    profiles, remote, skills, tool_toggle_key, validate_candidate,
+    profiles, remote, sandbox, skills, tool_toggle_key, validate_candidate,
 };
 
 pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Value) {
@@ -31,6 +31,9 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
         return;
     }
     if remote::apply(config, dotted_key, value) {
+        return;
+    }
+    if sandbox::apply(config, dotted_key, value) {
         return;
     }
     if models::apply(config, dotted_key, value) {
@@ -435,9 +438,21 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
                 config.memory.enabled = *b;
             }
         }
-        "memory.embeddings" => {
-            if let toml::Value::Boolean(b) = value {
-                config.memory.embeddings = *b;
+        "memory.embedder" => {
+            if let toml::Value::String(s) = value
+                && let Some(embedder) = pled_harness_types::MemoryEmbedder::parse(s)
+            {
+                config.memory.embedder = embedder;
+            }
+        }
+        "memory.embedding_model" => {
+            if let toml::Value::String(s) = value {
+                config.memory.embedding_model = s.trim().to_string();
+            }
+        }
+        "memory.local_model" => {
+            if let toml::Value::String(s) = value {
+                config.memory.local_model = s.trim().to_string();
             }
         }
         "update.check" => {

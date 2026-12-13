@@ -12,16 +12,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use rusqlite::TransactionBehavior;
 
 use crate::db::{ScopeDb, legacy_path};
-use crate::embed::Embedder;
+use crate::embed::{Embedder, MAX_EMBED_CHARS, embed_checked};
 use crate::error::MemoryError;
 use crate::hybrid::{self, QueryVec};
 use crate::id::new_id;
+use crate::index::IndexMode;
 use crate::inject::{PINNED_CAP, RECENT_CAP, ScopeSnapshot, Snapshot};
-use crate::text::fts_query;
+use crate::text::{fts_query, truncate_chars};
 use crate::types::{
     Entry, Hit, Kind, MAX_RECALL_LIMIT, NewEntry, RecallRequest, Scope, WriteOutcome,
 };
-use crate::{ops, rank};
+use crate::{ops, rank, vectors};
 
 type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 
@@ -46,10 +47,54 @@ pub fn global_db_path(config_dir: &Path) -> PathBuf {
 }
 
 pub struct MemoryStore {
-    paths: [PathBuf; 2],
-    dbs: [Mutex<Option<ScopeDb>>; 2],
+    pub(crate) paths: [PathBuf; 2],
+    pub(crate) dbs: [Mutex<Option<ScopeDb>>; 2],
     embedder: Mutex<Option<Arc<dyn Embedder>>>,
     clock: Clock,
+}
+
+/// Capture the model before leaving the lock. Explicit `_with` calls are independent
+/// of the default, which may be replaced while its request is in flight.
+pub(crate) struct Model<'a> {
+    emb: &'a dyn Embedder,
+    pub(crate) id: String,
+    default: Option<&'a Arc<dyn Embedder>>,
+}
+
+impl<'a> Model<'a> {
+    pub(crate) fn new(emb: &'a dyn Embedder) -> Self {
+        Self {
+            emb,
+            id: emb.id().to_owned(),
+            default: None,
+        }
+    }
+
+    fn from_default(emb: &'a Arc<dyn Embedder>) -> Self {
+        Self {
+            default: Some(emb),
+            ..Self::new(emb.as_ref())
+        }
+    }
+
+    pub(crate) fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, MemoryError> {
+        embed_checked(self.emb, texts)
+    }
+
+    pub(crate) fn check(&self, store: &MemoryStore) -> Result<(), MemoryError> {
+        if self.emb.id() != self.id
+            || self.default.is_some_and(|expected| {
+                lock(&store.embedder)
+                    .as_ref()
+                    .is_none_or(|current| !Arc::ptr_eq(current, expected))
+            })
+        {
+            return Err(MemoryError::Embedder(
+                "model changed during embedding".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl MemoryStore {
@@ -73,7 +118,8 @@ impl MemoryStore {
         self
     }
 
-    /// Enable the semantic layer. Callers do this only when `[memory] embeddings = true`.
+    /// Default embedder of [`Self::write`] and [`Self::recall`] (callers with their own
+    /// configuration use the `_with` variants instead). `None` = lexical recall only.
     pub fn set_embedder(&self, embedder: Option<Arc<dyn Embedder>>) {
         *lock(&self.embedder) = embedder;
     }
@@ -82,11 +128,11 @@ impl MemoryStore {
         lock(&self.embedder).clone()
     }
 
-    fn now(&self) -> i64 {
+    pub(crate) fn now(&self) -> i64 {
         (self.clock)()
     }
 
-    fn idx(scope: Scope) -> usize {
+    pub(crate) fn idx(scope: Scope) -> usize {
         match scope {
             Scope::Global => 0,
             Scope::Project => 1,
@@ -96,7 +142,7 @@ impl MemoryStore {
     /// Run `f` on the scope database, opening it if needed. With `create == false`
     /// nothing is created: `Ok(None)` when neither the database nor a legacy
     /// `memory.md` exists yet.
-    fn with_db<T>(
+    pub(crate) fn with_db<T>(
         &self,
         scope: Scope,
         create: bool,
@@ -119,6 +165,29 @@ impl MemoryStore {
 
     /// Store a memory, or update the near-duplicate already there.
     pub fn write(&self, scope: Scope, entry: NewEntry) -> Result<WriteOutcome, MemoryError> {
+        self.write_inner(
+            scope,
+            entry,
+            self.embedder().as_ref().map(Model::from_default),
+        )
+    }
+
+    /// [`Self::write`] embedding with `embedder` (best effort) instead of the store's own.
+    pub fn write_with(
+        &self,
+        scope: Scope,
+        entry: NewEntry,
+        embedder: Option<&Arc<dyn Embedder>>,
+    ) -> Result<WriteOutcome, MemoryError> {
+        self.write_inner(scope, entry, embedder.map(|e| Model::new(e.as_ref())))
+    }
+
+    fn write_inner(
+        &self,
+        scope: Scope,
+        entry: NewEntry,
+        model: Option<Model<'_>>,
+    ) -> Result<WriteOutcome, MemoryError> {
         let n = entry.normalize()?;
         let now = self.now();
         let out = self.with_db(scope, true, |db| {
@@ -140,75 +209,122 @@ impl MemoryStore {
                 Some(old) => ops::supersede(&tx, old, &id, now)?,
                 None => false,
             };
+            let generation = model
+                .as_ref()
+                .map(|_| vectors::generation(&tx))
+                .transpose()?;
             tx.commit()?;
-            Ok(WriteOutcome {
-                id,
-                scope,
-                created,
-                superseded,
-            })
+            Ok((
+                WriteOutcome {
+                    id,
+                    scope,
+                    created,
+                    superseded,
+                },
+                generation,
+            ))
         })?;
-        let out = out.ok_or_else(|| MemoryError::invalid("memory database unavailable"))?;
-        self.embed_entry(scope, &out.id, &n);
+        let (out, generation) =
+            out.ok_or_else(|| MemoryError::invalid("memory database unavailable"))?;
+        if let (Some(model), Some(generation)) = (model, generation)
+            && let Err(e) = self.embed_entry(&out, &n, &model, generation)
+        {
+            log::warn!("embedding failed: {e}");
+        }
         Ok(out)
     }
 
-    /// Best effort: a failing embedder never fails the write.
-    fn embed_entry(&self, scope: Scope, id: &str, n: &NewEntry) {
-        let Some(emb) = self.embedder() else { return };
-        let input = vec![format!("{}\n{}", n.title, n.text)];
-        let vec = match emb.embed(&input) {
-            Ok(mut v) if v.len() == 1 && v[0].len() == emb.dim() => v.remove(0),
-            Ok(_) => {
-                log::warn!("embedder '{}' returned an unexpected shape", emb.id());
-                return;
+    fn embed_entry(
+        &self,
+        out: &WriteOutcome,
+        n: &NewEntry,
+        model: &Model<'_>,
+        generation: i64,
+    ) -> Result<(), MemoryError> {
+        let input = [vectors::embed_text(&n.title, &n.text)];
+        let vecs = model.embed(&input)?;
+        let vector = &vecs[0];
+        self.with_db(out.scope, false, |db| {
+            let tx = db
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            model.check(self)?;
+            vectors::activate(&tx, generation, &model.id, vector.len(), false)?;
+            // A stale note must not even switch the index to the responding model.
+            if vectors::insert(&tx, &out.id, &input[0], &model.id, vector)? != 0 {
+                vectors::evict(&tx)?;
+                tx.commit()?;
             }
-            Err(e) => {
-                log::warn!("embedding failed: {e}");
-                return;
-            }
-        };
-        let res = self.with_db(scope, true, |db| {
-            hybrid::upsert_embedding(&db.conn, id, emb.id(), &vec)
-        });
-        if let Err(e) = res {
-            log::warn!("storing embedding failed: {e}");
-        }
+            Ok(())
+        })?;
+        Ok(())
     }
 
     /// Ranked recall across the requested scopes. Bumps `last_recalled_ms` and
     /// `recall_count` of the returned entries. A blank query lists pinned + recent.
     pub fn recall(&self, req: &RecallRequest) -> Result<Vec<Hit>, MemoryError> {
+        self.recall_inner(req, self.embedder().as_ref().map(Model::from_default))
+    }
+
+    /// [`Self::recall`] with `embedder` instead of the store's own. With one, the query is
+    /// embedded, a bounded batch of entries still lacking a vector is embedded too
+    /// ([`crate::index::BACKFILL_PER_RECALL`]), and the BM25 and vector rankings are fused (RRF). Any
+    /// embedder failure falls back to lexical recall.
+    pub fn recall_with(
+        &self,
+        req: &RecallRequest,
+        embedder: Option<&Arc<dyn Embedder>>,
+    ) -> Result<Vec<Hit>, MemoryError> {
+        self.recall_inner(req, embedder.map(|e| Model::new(e.as_ref())))
+    }
+
+    fn recall_inner(
+        &self,
+        req: &RecallRequest,
+        model: Option<Model<'_>>,
+    ) -> Result<Vec<Hit>, MemoryError> {
         let limit = req.limit.clamp(1, MAX_RECALL_LIMIT);
         let now = self.now();
         let fts = fts_query(&req.query);
-        let embedder = self.embedder();
-        // Query embedding happens before any database lock is taken.
-        let qvec: Option<Vec<f32>> = match (&fts, &embedder) {
-            (Some(_), Some(emb)) => match emb.embed(std::slice::from_ref(&req.query)) {
-                Ok(mut v) if v.len() == 1 && v[0].len() == emb.dim() => Some(v.remove(0)),
-                Ok(_) => None,
-                Err(e) => {
-                    log::warn!("query embedding failed, falling back to FTS: {e}");
+        let mut scopes = Vec::new();
+        for &scope in &req.scopes {
+            if !scopes.iter().any(|&(s, _)| s == scope) {
+                let generation = if fts.is_some() && model.is_some() {
+                    self.index_generation(scope)?
+                } else {
                     None
-                }
-            },
-            _ => None,
-        };
-        let mut scopes: Vec<Scope> = Vec::new();
-        for s in &req.scopes {
-            if !scopes.contains(s) {
-                scopes.push(*s);
+                };
+                scopes.push((scope, generation));
             }
         }
+        let qvec: Option<Vec<f32>> = match (&fts, &model) {
+            (Some(_), Some(model)) => {
+                let query = [truncate_chars(&req.query, MAX_EMBED_CHARS)];
+                match model.embed(&query) {
+                    Ok(mut v) if model.check(self).is_ok() => Some(v.remove(0)),
+                    Ok(_) => None,
+                    Err(e) => {
+                        log::warn!("query embedding failed, falling back to FTS: {e}");
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
         let mut hits: Vec<Hit> = Vec::new();
-        for scope in scopes {
+        for (scope, generation) in scopes {
+            if let (Some(v), Some(model), Some(generation)) = (&qvec, &model, generation)
+                && let Err(e) =
+                    self.index_scope(scope, model, generation, v.len(), IndexMode::Recall)
+            {
+                log::warn!("memory backfill ({}) failed: {e}", scope.as_str());
+            }
             let part = self.with_db(scope, false, |db| match &fts {
                 Some(q) => {
-                    let qv = match (&qvec, &embedder) {
-                        (Some(v), Some(emb)) => Some(QueryVec {
+                    let qv = match (&qvec, &model) {
+                        (Some(v), Some(model)) if model.check(self).is_ok() => Some(QueryVec {
                             vector: v,
-                            embedder_id: emb.id(),
+                            embedder_id: &model.id,
                         }),
                         _ => None,
                     };

@@ -20,6 +20,13 @@ async fn turn(root: &Path, calls: &[(&str, Value)]) -> Vec<Value> {
     script.push_str("[[responses]]\nkind = 'text'\ntext = 'W01 complete'\n");
     let file = root.join("mock.toml");
     fs::write(&file, script).unwrap();
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(
+        home.join("config.toml"),
+        "[sandbox.presets]\nrust = false\n",
+    )
+    .unwrap();
     let mut cmd = pled(root);
     cmd.env("PLED_MOCK_SCRIPT", file);
     let daemon = serve(root, cmd).await;
@@ -86,8 +93,8 @@ async fn mock_turn_edits_long_ntfs_paths_preserves_crlf_and_runs_brush() {
 async fn unc_reads_keep_the_share_root_in_both_spellings() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    // Creating an SMB share needs elevation. Without a pre-provisioned share, compare
-    // the native missing-share error to the tool's, with a readable local decoy.
+    // Missing shares fail closed during sandbox resolution, before the tool
+    // can open either spelling or fall back to the readable local decoy.
     let share = format!("w01-{}", root.file_name().unwrap().to_string_lossy());
     let local = root.join("127.0.0.1").join(&share);
     fs::create_dir_all(&local).unwrap();
@@ -103,15 +110,17 @@ async fn unc_reads_keep_the_share_root_in_both_spellings() {
     )
     .await;
     for (result, path) in results.iter().zip([unc, verbatim]) {
-        let error = fs::metadata(path).unwrap_err();
-        assert_eq!(result["status"], "error", "{result}");
-        let code = error.raw_os_error().unwrap();
+        let error = fs::metadata(&path).unwrap_err();
+        assert_eq!(result["status"], "denied", "{result}");
         assert!(
-            result["preview"]
-                .as_str()
-                .unwrap()
-                .contains(&format!("(os error {code})")),
+            result["preview"].as_str().unwrap().contains(&share),
             "{result}"
+        );
+        let code = error.raw_os_error().unwrap();
+        let reason = pled_harness_sandbox::resolve_path(Path::new(&path)).unwrap_err();
+        assert!(
+            reason.to_string().contains(&format!("(os error {code})")),
+            "{reason}"
         );
     }
 
@@ -127,7 +136,7 @@ async fn unc_reads_keep_the_share_root_in_both_spellings() {
             file.to_str().unwrap().trim_start_matches('\\')
         );
         let results = turn(
-            root,
+            dir.path(),
             &[
                 ("read", json!({"path": extended})),
                 (

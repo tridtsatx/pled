@@ -178,6 +178,8 @@ pub struct StubToolHost {
     pub landed: Mutex<Vec<String>>,
     /// Tasks handed to `delegate`; it answers `delegated: <task>` (`None` host support = refused).
     pub delegated: Mutex<Vec<String>>,
+    /// Answered by `sandbox_policy`; `None` = no sandbox.
+    pub policy: Option<Arc<pled_harness_sandbox::SandboxPolicy>>,
     /// What `edit_format` answers.
     pub edit_format: pled_harness_types::EditFormat,
 }
@@ -197,6 +199,7 @@ impl Default for StubToolHost {
             parent_reply: Mutex::new(None),
             landed: Mutex::new(Vec::new()),
             delegated: Mutex::new(Vec::new()),
+            policy: None,
             edit_format: pled_harness_types::EditFormat::StrReplace,
         }
     }
@@ -204,6 +207,10 @@ impl Default for StubToolHost {
 
 #[async_trait]
 impl ToolHost for StubToolHost {
+    fn sandbox_policy(&self) -> Option<Arc<pled_harness_sandbox::SandboxPolicy>> {
+        self.policy.clone()
+    }
+
     async fn request_permission(&self, draft: PermissionDraft) -> crate::host::PermissionOutcome {
         self.drafts
             .lock()

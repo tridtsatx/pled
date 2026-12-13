@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use pled_harness_coreutils::argscan::path_operands;
 use pled_harness_coreutils::is_read_only_invocation;
 use pled_harness_coreutils::pipeline::{self, PipelineOutput, Stage};
+use pled_harness_sandbox::Access;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -119,18 +120,80 @@ const BASH_FAST_PATH: &[&str] = &[
     "sed",
 ];
 
+/// Directory walkers that default to the cwd. `grep -r` and `find` include
+/// their implicit roots in `path_operands` instead.
+const DIR_WALKERS: &[&str] = &["tree", "du", "ls"];
+
+/// Check every file operand of `stages` against the sandbox for reading; the
+/// first refused one is the error. Globs are already expanded, so each file a
+/// pattern names is judged on its own. A directory walker must not reach a hidden subtree:
+/// this process is not confined, so such a walk is refused here.
+fn check_operands(stages: &[Stage], ctx: &ToolCtx) -> Result<(), ToolError> {
+    let gate = ctx.path_gate();
+    for stage in stages {
+        let mut operands = path_operands(&stage.name, &stage.args);
+        if stage.name == "find"
+            && stage.args.iter().any(|arg| arg == "-L")
+            && ctx.host.sandbox_policy().is_some_and(|p| p.is_enforced())
+        {
+            return Err(ToolError::Denied(
+                "`find -L` can follow links outside the sandbox; use `bash` instead".into(),
+            ));
+        }
+        let default_root = DIR_WALKERS.contains(&stage.name.as_str());
+        if default_root && operands.is_empty() {
+            operands.push(".".to_string());
+        }
+        let walks = default_root || matches!(stage.name.as_str(), "grep" | "find");
+        for operand in operands {
+            let resolved = gate.check(&ctx.resolve(Path::new(&operand)), Access::Read)?;
+            if walks && gate.hides_inside(&resolved) {
+                return Err(ToolError::Denied(format!(
+                    "`{}` would list {operand}, which holds paths the sandbox hides \
+                     (`sandbox.deny_read`); name a narrower directory, or run it through \
+                     `bash`, where the sandbox hides them",
+                    stage.name
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `command`'s stages when every one is a [`BASH_FAST_PATH`] utility.
+fn fast_path_stages(command: &str, cwd: &Path) -> Option<Vec<Stage>> {
+    let stages = pipeline::parse(command, cwd, false).ok()?;
+    stages
+        .iter()
+        .all(|s| {
+            BASH_FAST_PATH.contains(&s.name.as_str()) && is_read_only_invocation(&s.name, &s.args)
+        })
+        .then_some(stages)
+}
+
+/// [`try_in_process`] for a session with a sandbox: a pipeline that names a
+/// path the sandbox refuses is not run here (this process is not confined) but
+/// left to the real shell, where the OS layer judges it.
+pub(crate) async fn try_in_process_checked(command: &str, ctx: &ToolCtx) -> Option<PipelineOutput> {
+    let stages = fast_path_stages(command, &ctx.cwd)?;
+    check_operands(&stages, ctx).ok()?;
+    let cwd = ctx.cwd.clone();
+    let out = tokio::task::spawn_blocking(move || pipeline::run_pipeline(&stages, None, &cwd))
+        .await
+        .ok()?;
+    if out.is_benign() { Some(out) } else { None }
+}
+
 /// For `bash`: run `command` in-process when it is a pure pipeline of supported utilities
 /// (no redirection, globs, subshells or expansion) that succeeds. Returns `None` when the
 /// command must go to a real shell, including whenever the in-process run reported any
 /// failure other than `diff` finding differences. This includes an incomplete intermediate
 /// stream; truncating the final answer for display does not require a second run.
+/// Does not consult the sandbox: `bash` uses [`try_in_process_checked`]; this form is
+/// the tests' baseline.
+#[cfg(test)]
 pub(crate) async fn try_in_process(command: &str, cwd: &Path) -> Option<PipelineOutput> {
-    let stages = pipeline::parse(command, cwd, false).ok()?;
-    if !stages.iter().all(|s| {
-        BASH_FAST_PATH.contains(&s.name.as_str()) && is_read_only_invocation(&s.name, &s.args)
-    }) {
-        return None;
-    }
+    let stages = fast_path_stages(command, cwd)?;
     let cwd = cwd.to_path_buf();
     let out = tokio::task::spawn_blocking(move || pipeline::run_pipeline(&stages, None, &cwd))
         .await
@@ -192,6 +255,7 @@ impl Tool for UtilTool {
             )));
         }
 
+        check_operands(&stages, ctx)?;
         let outside = outside_paths(&stages, &ctx.cwd);
         if !outside.is_empty() {
             let first_60: String = args.cmd.chars().take(60).collect();

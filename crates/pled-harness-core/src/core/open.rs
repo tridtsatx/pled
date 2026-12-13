@@ -362,7 +362,9 @@ async fn open_session_unlocked(
                 ),
                 global_events: core.global_events.clone(),
                 idle_watch: crate::core::IdleWatch::attach(core),
+                sandbox: crate::sandbox::SessionSandbox::new(core.sandbox.clone(), &id),
             });
+            crate::sandbox::refresh(&session).await;
             session.seed_context_window();
 
             start_scheduler(&session).await;

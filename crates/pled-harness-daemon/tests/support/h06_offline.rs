@@ -1,7 +1,10 @@
 //! Real IPC and HTTP boundaries. A child test process isolates the environment and
 //! the process-wide telemetry and DNS runtimes, including between the two homes.
 use super::*;
-use pled_harness_types::{AgentId, ContentBlock, ModelTier, ProviderWait, TurnStop};
+use pled_harness_types::{
+    AgentId, ContentBlock, MemoryEmbedder, MemoryOp, ModelTier, NetworkPolicy, ProviderWait,
+    SandboxMode, TurnStop,
+};
 use tokio::net::TcpListener;
 
 #[tokio::test]
@@ -55,6 +58,8 @@ async fn offline_daemon() {
             child.env(name, format!("http://{addr}"));
         }
         if case != "empty" {
+            // The GUI script runs bash even on hosts without an OS sandbox.
+            let mode = if case == "gui" { "default" } else { "strict" };
             std::fs::write(
                 home.path().join("config.toml"),
                 format!(
@@ -69,6 +74,13 @@ auto = true
 base_url = "http://{addr}"
 [plugins]
 marketplace = "https://{addr}/marketplace.json"
+[memory]
+embedder = "provider"
+embedding_model = "pgo/example"
+[sandbox]
+mode = "{mode}"
+network = "allowlist"
+network_allow = ["example.com"]
 [network.autotune]
 prewarm = true
 [network.dns]
@@ -208,6 +220,7 @@ async fn exercise(trap: &str) {
         return;
     }
     let core = build_core(&opts).await.unwrap();
+    assert_eq!(core.config().memory.embedder, MemoryEmbedder::Off);
     let provider = if port.is_some() { "pgo" } else { "mock" };
     assert_eq!(core.providers().ids(), [provider]);
     let server = start_test_daemon(&socket, paths.clone(), config, core.clone()).await;
@@ -216,6 +229,7 @@ async fn exercise(trap: &str) {
     let session = attach_new(&mut writer, &mut lines, 2, &cwd).await;
     // Change the file under the watcher. Wait for a real reload, not a debounce delay.
     let mut text = std::fs::read_to_string(paths.config_file()).unwrap_or_default();
+    text = text.replace("embedder = \"provider\"", "embedder = \"local\"");
     text.push_str("\n[daemon]\nidle_timeout_secs = 8765\n");
     std::fs::write(paths.config_file(), text).unwrap();
     while core.config().daemon.idle_timeout_secs != 8765 {
@@ -226,11 +240,25 @@ async fn exercise(trap: &str) {
         &mut gui,
         &mut events,
         2,
-        Request::Attach(Attach::Latest { cwd }),
+        Request::Attach(Attach::Latest { cwd: cwd.clone() }),
     )
     .await;
     assert!(matches!(attached, Reply::Attached(snapshot) if snapshot.meta.id == session));
     assert_eq!(core.providers().ids(), [provider]);
+    let memory = |op| Request::Memory {
+        op,
+        cwd: cwd.clone(),
+    };
+    assert!(matches!(
+        request(&mut gui, &mut events, 16, memory(MemoryOp::Status)).await,
+        Reply::MemoryStatus(s) if s.embedder == MemoryEmbedder::Off && s.active_embedder.is_none()
+    ));
+    if opts.config.sandbox.mode == SandboxMode::Strict {
+        assert!(matches!(
+            request(&mut gui, &mut events, 17, Request::SandboxStatus).await,
+            Reply::SandboxStatus(s) if s.network == NetworkPolicy::Blocked
+        ));
+    }
     // Shared app post-attach actions and the GUI onboarding requests.
     for (id, req) in [
         Request::Subscribe {
@@ -258,6 +286,8 @@ async fn exercise(trap: &str) {
         assert!(!matches!(reply, Reply::Error { .. }), "{reply:?}");
     }
     for req in [
+        memory(MemoryOp::Download { model: None }),
+        memory(MemoryOp::Reindex),
         Request::UpdateCheck,
         Request::NetworkRetest,
         Request::BrowseMarketplace {

@@ -1,7 +1,5 @@
 # Background work
 
-Background tasks, bg, monitor, cron, resource limits.
-
 ## Commands that outlive a step
 - `bash` with `background: true` returns `task_id: <id>` at once. Background
   commands have no timeout.
@@ -10,7 +8,7 @@ Background tasks, bg, monitor, cron, resource limits.
   with the latest output. Its timeout still applies (`timeout_secs`, default
   `exec.default_timeout_secs` = 3600).
 - At most `exec.max_tasks` (default 64) commands run; further ones queue FIFO.
-- Windows: final stdout/stderr keeps 1 MiB per stream per command, with a marker;
+- Windows: rush-p keeps 1 MiB per command per final stream (stdout/stderr), with a marker;
   excess is drained. Intermediate pipes and file redirects are not cut;
   command substitution has a separate 32 MiB cap.
 
@@ -33,8 +31,8 @@ There is no wait action: end the turn, or use `monitor`.
 
 ## `monitor`
 Be told once when a condition becomes true. `monitor watch` with `condition`:
-- `command_succeeds` — command exits 0 (`sh -c` on Unix, `cmd.exe /s /c`
-  or `%COMSPEC%` on Windows, not the embedded shell);
+- `command_succeeds` — exit 0 (`sh -c` on Unix, `%COMSPEC% /s /c` on Windows,
+  normally `cmd.exe`, not rush-p);
 - `process_gone` — no match: Unix uses `pgrep -f` on full command lines;
   Windows uses a case-insensitive substring of the executable name;
 - `file_exists` — `path` exists;
@@ -65,7 +63,7 @@ Machine-wide, on by default (`resources.enabled`).
   `resources.min_free_percent` (default 20) or free spool disk under
   `resources.min_free_disk_mb` (default 512). The error starts
   `low resources:`; wait for running commands to finish or stop one.
-- Below the reserve minus `resources.overshoot_mb` for `resources.grace_secs`
+- Free memory below the reserve minus `resources.overshoot_mb` for `resources.grace_secs`
   (default 10): the largest tree gets SIGTERM, then SIGKILL after
   `resources.term_wait_secs` (Windows: Ctrl-Break, then Job Object termination).
   Reason: `killed by Pled Harness resource guard: …`; reduce memory use and retry.

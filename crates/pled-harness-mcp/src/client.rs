@@ -28,7 +28,7 @@ impl McpClient {
         cfg: &McpServerConfig,
         cwd: Option<&std::path::Path>,
     ) -> Result<Self, McpError> {
-        Self::start_with_sampling(name, cfg, cwd, None, true, 2048).await
+        Self::start_with_sampling(name, cfg, cwd, None, true, 2048, None).await
     }
 
     pub async fn start_with_sampling(
@@ -38,6 +38,7 @@ impl McpClient {
         sampling_handler: Option<Arc<dyn SamplingHandler>>,
         sampling_enabled: bool,
         sampling_max_tokens: u32,
+        sandbox: Option<Arc<pled_harness_sandbox::SandboxLaunch>>,
     ) -> Result<Self, McpError> {
         let is_http = cfg.url.as_ref().is_some_and(|u| !u.trim().is_empty());
 
@@ -61,6 +62,7 @@ impl McpClient {
                     sampling_handler,
                     sampling_enabled,
                     sampling_max_tokens,
+                    sandbox,
                 )
                 .await?,
             ))
@@ -142,6 +144,10 @@ impl McpClient {
 
     pub fn server_info(&self) -> &Value {
         &self.server_info
+    }
+
+    pub(crate) fn is_stdio(&self) -> bool {
+        matches!(self.transport, Transport::Stdio(_))
     }
 
     pub fn is_alive(&self) -> bool {

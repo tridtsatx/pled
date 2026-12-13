@@ -16,6 +16,7 @@ pub enum SettingsTab {
     Context,
     Files,
     Shell,
+    Sandbox,
     Tools,
     Providers,
     Network,
@@ -28,13 +29,14 @@ pub enum SettingsTab {
 
 impl SettingsTab {
     /// Every tab, in display order.
-    pub const ALL: [SettingsTab; 14] = [
+    pub const ALL: [SettingsTab; 15] = [
         Self::Appearance,
         Self::Model,
         Self::Input,
         Self::Context,
         Self::Files,
         Self::Shell,
+        Self::Sandbox,
         Self::Tools,
         Self::Providers,
         Self::Network,
@@ -53,6 +55,7 @@ impl SettingsTab {
             Self::Context => "Context",
             Self::Files => "Files",
             Self::Shell => "Shell",
+            Self::Sandbox => "Sandbox",
             Self::Tools => "Tools",
             Self::Providers => "Providers",
             Self::Network => "Network",
@@ -73,14 +76,15 @@ impl SettingsTab {
             Self::Context => 3,
             Self::Files => 4,
             Self::Shell => 5,
-            Self::Tools => 6,
-            Self::Providers => 7,
-            Self::Network => 8,
-            Self::Remote => 9,
-            Self::Updates => 10,
-            Self::Privacy => 11,
-            Self::Disk => 12,
-            Self::Plugins => 13,
+            Self::Sandbox => 6,
+            Self::Tools => 7,
+            Self::Providers => 8,
+            Self::Network => 9,
+            Self::Remote => 10,
+            Self::Updates => 11,
+            Self::Privacy => 12,
+            Self::Disk => 13,
+            Self::Plugins => 14,
         }
     }
 }
@@ -104,7 +108,7 @@ const fn group(
 
 use SettingsTab::{
     Appearance, Context, Disk, Files, Input, Model, Network, Plugins, Privacy, Providers, Remote,
-    Shell, Tools, Updates,
+    Sandbox, Shell, Tools, Updates,
 };
 
 /// Every registry key, placed. Groups of one tab stay together and the tabs
@@ -137,7 +141,7 @@ pub static LAYOUT: &[SettingsGroup] = &[
     group(Context, "Cost formula", &["context.economy.enabled", "context.economy.time_weight", "context.economy.quota_weight", "context.economy.delegation"]),
     group(Context, "Size caps", &["context.tool_output_cap_chars", "context.injection_cap_chars", "context.injection_budget_chars"]),
     group(Context, "Instructions", &["context.instruction_files", "context.discover_foreign_instructions", "context.instructions_cap_chars"]),
-    group(Context, "Memory", &["memory.enabled", "memory.embeddings", "context.memory_cap_chars"]),
+    group(Context, "Memory", &["memory.enabled", "memory.embedder", "memory.embedding_model", "memory.local_model", "context.memory_cap_chars"]),
     group(Context, "Session", &["session.history_page", "session.plan_reminders", "session.plan_reminders_max"]),
     group(Context, "Analyze", &["ui.analyze_checkpoint_every"]),
 
@@ -149,6 +153,12 @@ pub static LAYOUT: &[SettingsGroup] = &[
     group(Shell, "Memory ceiling", &["ui.tool_memory_percent", "ui.tool_memory_split_sessions"]),
     group(Shell, "Resource guard", &["resources.enabled", "resources.min_free_percent", "resources.overshoot_mb", "resources.grace_secs", "resources.term_wait_secs", "resources.max_process_percent", "resources.nice", "resources.sample_ms_idle_headroom", "resources.sample_ms_pressure"]),
     group(Shell, "Daemon", &["daemon.idle_timeout_secs", "daemon.socket"]),
+
+    group(Sandbox, "Mode", &["sandbox.mode", "sandbox.network"]),
+    group(Sandbox, "Toolchains", &["sandbox.presets.rust", "sandbox.presets.node", "sandbox.presets.python", "sandbox.presets.go", "sandbox.presets.java"]),
+    group(Sandbox, "Credentials", &["sandbox.presets.github_cli", "sandbox.presets.npm_auth", "sandbox.presets.docker", "sandbox.presets.ssh_agent"]),
+    group(Sandbox, "Directories", &["sandbox.allow_read", "sandbox.allow_write", "sandbox.deny_read"]),
+    group(Sandbox, "Allowed hosts", &["sandbox.network_allow"]),
 
     group(Tools, "Built-in tools", &["tools.read.enabled", "tools.write.enabled", "tools.edit.enabled", "tools.multi_edit.enabled", "tools.bash.enabled", "tools.batch.enabled", "tools.ask_question.enabled", "tools.bg.enabled", "tools.cron.enabled", "tools.monitor.enabled", "tools.grep.enabled", "tools.glob.enabled", "tools.ls.enabled", "tools.plan.enabled", "tools.agent.enabled", "tools.webfetch.enabled", "tools.websearch.enabled", "tools.report_status.enabled", "tools.memory_write.enabled", "tools.memory_read.enabled", "tools.skill.enabled", "tools.skill_search.enabled"]),
     group(Tools, "Permissions", &["permissions.default_mode", "permissions.allow_catastrophic"]),

@@ -2,7 +2,7 @@
 //! END of the history instead of being rewritten into the system prompt.
 //!
 //! The provider caches the prompt prefix, so anything that lives before the
-//! history and changes — the permission mode, the plan, the date — rereads the
+//! history and changes — the mode, plan, date or MCP CLI index — rereads the
 //! whole history at full price. Here a change is one short message after the
 //! last one: the history only grows and the cached prefix keeps hitting. Old
 //! updates stay where they are until the next compaction, which folds them away
@@ -14,19 +14,21 @@
 //! date): kept out of the system prompt, it does not break the provider's cache
 //! of the prompt and tool schemas across sessions, projects and days. The mode,
 //! the plan and later dates go to the main agent only: subagents neither own the
-//! mode nor the plan.
+//! mode nor the plan. CLI index replacements reach every agent; without
+//! `bash` they name unavailable servers instead of suggesting commands.
 //!
-//! Each agent retains at most one bounded CLI index beyond the frozen prompt.
-//! Unchanged steps compare revisions without loading or serializing schemas.
+//! Cost when nothing changed: mode, plan and MCP revision compares and one
+//! date format per model step. No timers; [`Announced`] keeps one bounded CLI
+//! index per agent, rebuilt only after the pool changes.
 
 use std::sync::Arc;
 
-use pled_harness_mcp::cli_index::{render_index, render_unavailable};
 use pled_harness_types::{Message, MessageKind, Mode, Plan, PlanStatus};
 
 use crate::agent::Agent;
 use crate::prompt::FrozenPrompt;
 use crate::session::Session;
+use crate::turn::system;
 
 #[cfg(test)]
 #[path = "state_update_tests.rs"]
@@ -48,66 +50,25 @@ pub(crate) struct Announced {
     date: String,
     /// The environment block (`prompt::environment`) is in this generation's history.
     environment: bool,
-    /// None until the first change from the frozen prompt.
-    mcp: Option<McpAvailability>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct McpAvailability {
-    revision: u64,
-    bash: bool,
-    index: Option<String>,
+    mcp_index: String,
+    /// Pool revision and whether the request actually offered `bash`.
+    mcp_index_revision: Option<(u64, bool)>,
 }
 
 impl Announced {
-    /// The state a model holds with no update in sight: it assumes `build`
-    /// (the static prompt says so), knows no plan and has not been told its
-    /// environment, the date included.
-    fn baseline(generation: u64, plan_version: u64) -> Self {
+    /// With no update in sight the model assumes `build`, knows no plan or
+    /// environment, and sees only the frozen prompt's CLI index.
+    fn baseline(generation: u64, plan_version: u64, mcp_index: &str) -> Self {
         Self {
             generation,
             mode: Mode::Build,
             plan_version,
             date: String::new(),
             environment: false,
-            mcp: None,
+            mcp_index: mcp_index.to_string(),
+            mcp_index_revision: None,
         }
     }
-}
-
-/// Until the first update the model knows only the frozen index, and only
-/// when offered bash. An empty replacement retracts earlier CLI hints.
-fn mcp_change(
-    session: &Session,
-    frozen: &FrozenPrompt,
-    announced: &mut Announced,
-    bash: bool,
-) -> Option<McpAvailability> {
-    let revision = session.mcp.cli_revision();
-    let (seen_revision, seen_bash, seen_index) = match &announced.mcp {
-        Some(seen) => (seen.revision, seen.bash, &seen.index),
-        None => (frozen.mcp_revision, true, &frozen.mcp_index),
-    };
-    if revision == seen_revision && bash == seen_bash {
-        return None;
-    }
-    let servers = session.mcp.cli_servers_cached();
-    let index = if bash {
-        render_index(&servers)
-    } else {
-        render_unavailable(&servers)
-    };
-    let current = McpAvailability {
-        revision,
-        bash,
-        index,
-    };
-    if current.index == *seen_index {
-        // A refresh can leave the visible index unchanged.
-        announced.mcp = Some(current);
-        return None;
-    }
-    Some(current)
 }
 
 /// The date as the model reads it in the environment block.
@@ -170,7 +131,7 @@ fn compose(
     environment: &str,
     session: Option<(Mode, &Plan)>,
     date: &str,
-    mcp: Option<&McpAvailability>,
+    mcp_index: Option<&str>,
 ) -> Option<String> {
     let mut sections = Vec::new();
     if !announced.environment {
@@ -189,9 +150,10 @@ fn compose(
     {
         sections.push(plan_section(plan));
     }
-    if let Some(current) = mcp {
-        let index = current.index.as_deref().unwrap_or("none.");
-        sections.push(format!("MCP CLI servers now: {}", index.trim_end()));
+    if let Some(index) = mcp_index
+        && index != announced.mcp_index
+    {
+        sections.push(system::mcp_index_update(index));
     }
     (!sections.is_empty())
         .then(|| format!("<state_update>\n{}\n</state_update>", sections.join("\n")))
@@ -236,9 +198,9 @@ fn carried_environment_date(agent: &Agent) -> Option<String> {
 
 /// Before a request: append a `<state_update>` with the environment when the
 /// history does not carry it yet, and, for the main agent, when the mode, the
-/// plan or the date moved since the model was last told. A store that refuses
-/// the message leaves the baseline alone, so the next step tries again; the
-/// step itself goes on without it.
+/// plan or date moved. A changed CLI index replaces the old one for every agent.
+/// A store that refuses the message leaves the baseline alone, so the next
+/// step tries again; the step itself goes on without it.
 pub(crate) async fn sync(
     session: &Arc<Session>,
     agent: &Arc<Agent>,
@@ -258,12 +220,41 @@ pub(crate) async fn sync(
         .clone();
     let date = today();
     let environment = crate::prompt::environment(&cwd, frozen.cache.git_branch.as_deref(), &date);
-    let owes_environment = agent
-        .announced
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .as_ref()
-        .is_none_or(|announced| announced.generation != generation || !announced.environment);
+    let revision = (session.mcp.cli_index_revision(), bash);
+    let (owes_environment, new_generation, refresh_index) = {
+        let slot = agent.announced.lock().unwrap_or_else(|p| p.into_inner());
+        let new_generation = slot
+            .as_ref()
+            .is_none_or(|announced| announced.generation != generation);
+        (
+            new_generation
+                || slot
+                    .as_ref()
+                    .is_some_and(|announced| !announced.environment),
+            new_generation,
+            new_generation
+                || slot
+                    .as_ref()
+                    .is_some_and(|announced| announced.mcp_index_revision != Some(revision)),
+        )
+    };
+    let carried_index = new_generation
+        .then(|| system::carried_mcp_index(agent))
+        .flatten();
+    let prefix_current = new_generation
+        && carried_index.is_none()
+        && revision.0 == frozen.mcp_revision
+        && (bash || frozen.mcp_index.is_none());
+    let mcp_index =
+        (refresh_index && !prefix_current).then(|| system::current_mcp_index(session, bash));
+    let initial_index = if new_generation && bash {
+        frozen
+            .mcp_index
+            .as_deref()
+            .unwrap_or(system::EMPTY_MCP_INDEX)
+    } else {
+        system::EMPTY_MCP_INDEX
+    };
     // A history copied from another agent (a fork, a detached turn), reloaded on resume
     // or kept through a compaction may carry it already: the model reads it there.
     let carried = if owes_environment {
@@ -271,31 +262,36 @@ pub(crate) async fn sync(
     } else {
         None
     };
-    let (text, mcp) = {
+    let text = {
         let mut slot = agent.announced.lock().unwrap_or_else(|p| p.into_inner());
         let announced = slot.get_or_insert_with(|| {
             // A new agent: the plan a resumed session carries was never shown
             // to this process's model, so it is owed (version 0 = none yet).
-            Announced::baseline(generation, 0)
+            Announced::baseline(generation, 0, initial_index)
         });
         if announced.generation != generation {
             // The history was rewritten: the plan rides in the summary's pinned
             // section as of now; the environment and the mode must be said again.
-            *announced = Announced::baseline(generation, plan.version);
+            *announced = Announced::baseline(generation, plan.version, initial_index);
         }
         if let Some(carried_date) = carried {
             announced.environment = true;
             announced.date = carried_date;
         }
-        let mcp = mcp_change(session, frozen, announced, bash);
+        if let Some(index) = carried_index {
+            announced.mcp_index = index;
+        }
         let text = compose(
             announced,
             &environment,
             main.then_some((mode, &plan)),
             &date,
-            mcp.as_ref(),
+            mcp_index.as_deref(),
         );
-        (text, mcp)
+        if text.is_none() {
+            announced.mcp_index_revision = Some(revision);
+        }
+        text
     };
     let Some(text) = text else {
         return;
@@ -317,8 +313,9 @@ pub(crate) async fn sync(
     {
         announced.environment = true;
         announced.date = date;
-        if let Some(current) = mcp {
-            announced.mcp = Some(current);
+        announced.mcp_index_revision = Some(revision);
+        if let Some(index) = mcp_index {
+            announced.mcp_index = index;
         }
         if main {
             announced.mode = mode;

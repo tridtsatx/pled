@@ -11,7 +11,7 @@ use pled_harness_app::action::Action;
 use pled_harness_config::registry::SettingsTab;
 use pled_harness_config::toml;
 use pled_harness_i18n::t;
-use pled_harness_types::{Request, ToastLevel};
+use pled_harness_types::{MemoryOp, Request, ToastLevel};
 
 use crate::app::{AppModel, AppUpdate};
 use crate::views::provider_proxy::proxy_reset_key;
@@ -55,6 +55,9 @@ impl SettingsPane {
                 app.list_auth(cx);
                 app.list_models(cx);
             }
+            if tab == SettingsTab::Sandbox && app.core.sandbox_status.is_none() {
+                app.dispatch_ui_action(Action::Send(Request::SandboxStatus), cx);
+            }
             if tab == SettingsTab::Network && app.core.network_status.is_none() {
                 app.dispatch_ui_action(Action::Send(Request::NetworkStatus), cx);
             }
@@ -96,6 +99,10 @@ impl SettingsPane {
             _subscriptions: subscriptions,
         };
         pane.sync_theme_page(cx);
+        if tab == SettingsTab::Context {
+            pane.view
+                .update(cx, |view, cx| view.request_memory_status_once(cx));
+        }
         pane
     }
 
@@ -142,10 +149,21 @@ impl SettingsPane {
         if update.themes && self.view.read(cx).active_tab() == SettingsTab::Appearance {
             self.view.update(cx, |view, cx| view.refresh_themes(cx));
         }
-        if update.settings || update.auth || update.models {
+        let project_changed = self.view.read(cx).memory_project() != self.app.read(cx).core.cwd();
+        if update.settings
+            || update.auth
+            || update.models
+            || update.sessions
+            || update.session_reset
+            || project_changed
+        {
             let input = settings_input(&self.app, SettingsTab::Appearance, cx);
-            self.view
-                .update(cx, |view, cx| view.set_input(input, window, cx));
+            self.view.update(cx, |view, cx| {
+                view.set_input(input, window, cx);
+                if view.active_tab() == SettingsTab::Context {
+                    view.request_memory_status_once(cx);
+                }
+            });
         }
         for outcome in &update.auth_save_outcomes {
             self.view.update(cx, |view, cx| {
@@ -266,6 +284,41 @@ impl SettingsPane {
             SettingsAction::NetworkRetest => {
                 self.app.update(cx, |app, cx| {
                     app.dispatch_ui_action(Action::Send(Request::NetworkRetest), cx);
+                });
+            }
+            SettingsAction::MemoryRefresh => {
+                self.app
+                    .update(cx, |app, cx| app.send_memory_op(MemoryOp::Status, cx));
+            }
+            SettingsAction::MemoryDownload => {
+                self.app.update(cx, |app, cx| {
+                    app.send_memory_op(MemoryOp::Download { model: None }, cx);
+                });
+            }
+            SettingsAction::MemoryReindex => {
+                self.app
+                    .update(cx, |app, cx| app.send_memory_op(MemoryOp::Reindex, cx));
+            }
+            SettingsAction::MemoryCancel { job_id } => {
+                let job_id = *job_id;
+                self.app.update(cx, |app, cx| {
+                    app.send_memory_op(MemoryOp::Cancel { job_id }, cx);
+                });
+            }
+            SettingsAction::SandboxRefresh => {
+                self.app.update(cx, |app, cx| {
+                    app.dispatch_ui_action(Action::Send(Request::SandboxStatus), cx);
+                });
+            }
+            SettingsAction::SandboxApprove { sha256 } => {
+                let sha256 = sha256.clone();
+                self.app.update(cx, |app, cx| {
+                    app.dispatch_ui_action(Action::Send(Request::SandboxApprove { sha256 }), cx);
+                });
+            }
+            SettingsAction::SandboxRevoke => {
+                self.app.update(cx, |app, cx| {
+                    app.dispatch_ui_action(Action::Send(Request::SandboxRevoke), cx);
                 });
             }
             SettingsAction::SetProviderProxy { provider, value } => {

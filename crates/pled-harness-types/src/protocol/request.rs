@@ -277,6 +277,7 @@ pub enum Request {
     /// (`Reply::McpCli`). Needs no attach: the command is a fresh connection.
     McpCli {
         session: SessionId,
+        // Boxed: a `Call` carries JSON args and would make every `Request` this large.
         op: Box<crate::mcp_cli::McpCliOp>,
     },
     /// Render an MCP prompt (`Reply::McpPrompt`).
@@ -481,4 +482,23 @@ pub enum Request {
     /// Delete the rotated logs (`*.log.1`), never the live ones (`Reply::DiskUsage`).
     /// Local connections only.
     DiskDeleteOldLogs,
+    /// The attached session's sandbox: mode, a project file waiting for
+    /// approval, warnings, a degraded OS layer (`Reply::SandboxStatus`).
+    SandboxStatus,
+    /// Approve exactly the reviewed project file and resolved grants
+    /// (`SandboxConsentRequest::sha256`). A change to either invalidates it.
+    /// The new state arrives as `Event::SandboxStatus`.
+    SandboxApprove {
+        sha256: String,
+    },
+    /// Withdraw the approval of the attached session's project.
+    SandboxRevoke,
+    /// The semantic memory layer: its state, the explicit local-model download, the index
+    /// rebuild (`Reply::MemoryStatus`; a job's progress and end arrive as
+    /// `Event::MemoryStatus`). `cwd` selects the project scope to count and rebuild. One job
+    /// runs at a time.
+    Memory {
+        op: crate::memory_status::MemoryOp,
+        cwd: PathBuf,
+    },
 }

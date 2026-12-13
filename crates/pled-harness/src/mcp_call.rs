@@ -10,8 +10,11 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use pled_harness_client::{Client, ClientOptions};
 use pled_harness_config::Paths;
+use pled_harness_i18n::t;
 use pled_harness_types::{MCP_CLI_ARGS_MAX_BYTES, McpCliOp, Reply, Request, SessionId};
 use serde_json::Value;
+
+use super::McpAction;
 
 #[cfg(test)]
 #[path = "mcp_call_tests.rs"]
@@ -20,6 +23,14 @@ mod mcp_call_tests;
 /// A slow tool may run as long as its server's own timeout; the wait for the
 /// daemon's answer must outlast it.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+pub(super) fn is_session_action(action: Option<&McpAction>) -> bool {
+    match action {
+        None | Some(McpAction::List) => SessionEnv::from_env().is_some(),
+        Some(McpAction::Describe { .. } | McpAction::Call { .. }) => true,
+        Some(McpAction::Add { .. } | McpAction::Remove { .. }) => false,
+    }
+}
 
 /// Which daemon and session the command runs for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,10 +58,7 @@ impl SessionEnv {
 
     /// For the operations that only make sense inside a session.
     pub fn require() -> anyhow::Result<Self> {
-        Self::from_env().context(
-            "not inside a pled session: PLED_SESSION is not set \
-             (this command runs in the `bash` tool of a session)",
-        )
+        Self::from_env().with_context(|| t!("cli-mcp-session-missing"))
     }
 }
 
@@ -64,12 +72,15 @@ pub fn call_args(json: Option<&str>, stdin: Option<String>) -> anyhow::Result<Va
     if text.trim().is_empty() {
         return Ok(Value::Object(Default::default()));
     }
-    let value: Value = serde_json::from_str(text).context("the arguments are not valid JSON")?;
+    let value: Value = serde_json::from_str(text).with_context(|| t!("cli-mcp-json-invalid"))?;
     if !value.is_object() {
-        bail!("the arguments must be a JSON object");
+        bail!("{}", t!("cli-mcp-json-object"));
     }
     if value.to_string().len() > MCP_CLI_ARGS_MAX_BYTES {
-        bail!("the arguments exceed {MCP_CLI_ARGS_MAX_BYTES} bytes");
+        bail!(
+            "{}",
+            t!("cli-mcp-args-too-large", limit = MCP_CLI_ARGS_MAX_BYTES)
+        );
     }
     Ok(value)
 }
@@ -86,9 +97,12 @@ pub fn read_stdin() -> anyhow::Result<Option<String>> {
         .lock()
         .take(MCP_CLI_ARGS_MAX_BYTES as u64 + 1)
         .read_to_string(&mut text)
-        .context("cannot read the arguments from stdin")?;
+        .with_context(|| t!("cli-mcp-stdin-failed"))?;
     if text.len() > MCP_CLI_ARGS_MAX_BYTES {
-        bail!("the arguments exceed {MCP_CLI_ARGS_MAX_BYTES} bytes");
+        bail!(
+            "{}",
+            t!("cli-mcp-args-too-large", limit = MCP_CLI_ARGS_MAX_BYTES)
+        );
     }
     Ok(Some(text))
 }
@@ -98,26 +112,29 @@ pub fn run(env: &SessionEnv, op: McpCliOp, paths: &Paths) -> anyhow::Result<()> 
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .context("failed to create tokio runtime")?;
+        .with_context(|| t!("cli-runtime-create-failed"))?;
     let request = Request::McpCli {
         session: env.session.clone(),
         op: Box::new(op),
     };
-    let socket = env.socket.clone();
+    let socket = env
+        .socket
+        .clone()
+        .with_context(|| t!("cli-mcp-socket-missing"))?;
     let paths = paths.clone();
     let reply = rt.block_on(async move {
         let mut options = ClientOptions::new(paths, pled_harness_config::APP_VERSION);
-        options.socket = socket;
+        options.socket = Some(socket);
         // The daemon that started this command is running; a missing one is an error.
         options.spawn_daemon = false;
         options.request_timeout = REPLY_TIMEOUT;
         let (client, _events) = Client::connect(options)
             .await
-            .context("cannot reach the pled daemon of this session")?;
+            .with_context(|| t!("cli-mcp-connect-failed"))?;
         client
             .request(request)
             .await
-            .context("daemon request failed")
+            .with_context(|| t!("cli-sessions-request-failed"))
     })?;
     match reply {
         Reply::McpCli(reply) if reply.is_error => bail!("{}", reply.text.trim_end()),
@@ -126,7 +143,10 @@ pub fn run(env: &SessionEnv, op: McpCliOp, paths: &Paths) -> anyhow::Result<()> 
             Ok(())
         }
         Reply::Error { message } => bail!("{message}"),
-        other => bail!("unexpected reply: {other:?}"),
+        other => bail!(
+            "{}",
+            t!("cli-unexpected-reply", reply = format!("{other:?}"))
+        ),
     }
 }
 

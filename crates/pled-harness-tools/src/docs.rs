@@ -70,16 +70,23 @@ const DOCS: &[Doc] = &[
         "providers",
         "routes, built-in and custom providers, login, ZDR, context windows"
     ),
+    file_doc!(
+        "sandbox",
+        "OS isolation, degraded modes, presets, path and network grants"
+    ),
     file_doc!("skills", "pinned skills, `skill_search`, prompt templates"),
     file_doc!(
         "memory",
-        "the memory stores and tools, what enters the prompt"
+        "memory stores, live search, indexing and prompt snapshots"
     ),
     file_doc!(
         "context",
         "what is in your context, how it is bounded and compacted"
     ),
-    file_doc!("mcp", "MCP server config, cli mode, tool naming, import"),
+    file_doc!(
+        "mcp",
+        "server config, `pled mcp`, stdio sandbox, HTTP, import"
+    ),
     file_doc!(
         "background",
         "background tasks, `bg`, `monitor`, `cron`, resource limits"

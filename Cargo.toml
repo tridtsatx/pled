@@ -27,6 +27,7 @@ members = [
     "crates/pled-harness-net",
     "crates/pled-harness-rules",
     "crates/pled-harness-memory",
+    "crates/pled-harness-embed",
     "crates/pled-harness-outline",
     "crates/pled-harness-vcs",
     "crates/pled-harness-app",
@@ -45,6 +46,7 @@ members = [
     "crates/pled-harness-i18n",
     "crates/pled-harness-sys",
     "crates/pled-harness-shell",
+    "crates/pled-harness-sandbox",
     "crates/pled-harness-ipc",
     "crates/pled-harness-installer",
     "crates/pled-harness-calibrate",
@@ -87,6 +89,7 @@ pled-harness-vcs = { path = "crates/pled-harness-vcs", version = "1.2.0" }
 pled-harness-coreutils = { path = "crates/pled-harness-coreutils", version = "1.2.0" }
 pled-harness-rules = { path = "crates/pled-harness-rules", version = "1.2.0" }
 pled-harness-memory = { path = "crates/pled-harness-memory", version = "1.2.0" }
+pled-harness-embed = { path = "crates/pled-harness-embed", version = "1.2.0" }
 pled-harness-outline = { path = "crates/pled-harness-outline", version = "1.2.0" }
 pled-harness-app = { path = "crates/pled-harness-app", version = "1.2.0" }
 pled-harness-gui = { path = "crates/pled-harness-gui", version = "1.2.0" }
@@ -103,6 +106,7 @@ pled-harness-telemetry = { path = "crates/pled-harness-telemetry", version = "1.
 pled-harness-i18n = { path = "crates/pled-harness-i18n", version = "1.2.0" }
 pled-harness-sys = { path = "crates/pled-harness-sys", version = "1.2.0" }
 pled-harness-shell = { path = "crates/pled-harness-shell", version = "1.2.0" }
+pled-harness-sandbox = { path = "crates/pled-harness-sandbox", version = "1.2.0" }
 pled-harness-ipc = { path = "crates/pled-harness-ipc", version = "1.2.0" }
 pled-harness-calibrate = { path = "crates/pled-harness-calibrate", version = "1.2.0" }
 
@@ -138,6 +142,7 @@ ruzstd = "0.9.1"
 tar = { version = "0.4", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "charset", "rustls-tls-native-roots", "system-proxy", "socks"] }
 url = "2"
+psl = "2.1.276"
 # encrypted DNS (DoH/DoT) for pled-harness-net; ring + the system roots, like reqwest here
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "https-ring", "tls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
@@ -151,6 +156,7 @@ htmd = "0.5.5"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
 crossterm = { version = "0.29", features = ["event-stream", "bracketed-paste"] }
 unicode-width = "0.2"
+unicode-normalization = "0.1"
 unicode-segmentation = "1"
 pulldown-cmark = { version = "0.12", default-features = false }
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }

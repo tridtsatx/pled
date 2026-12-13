@@ -1060,6 +1060,10 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::RemoteCancelPairing
         | Request::RemoteRenameDevice { .. }
         | Request::RemoteRevokeDevice { .. }
+        | Request::Memory { .. }
+        | Request::SandboxStatus
+        | Request::SandboxApprove { .. }
+        | Request::SandboxRevoke
         | Request::SetApiKey { .. }
         | Request::Logout { .. }
         | Request::SetAuthAccount { .. }

@@ -1,0 +1,30 @@
+[package]
+name = "pled-harness-embed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Embedders for memory recall: a provider's /embeddings endpoint and a local static model downloaded on demand"
+
+[dependencies]
+pled-harness-memory = { workspace = true }
+pled-harness-provider = { workspace = true }
+pled-harness-types = { workspace = true }
+pled-harness-net = { workspace = true }
+tokio = { workspace = true, features = ["rt", "fs", "io-util", "time", "sync"] }
+reqwest = { workspace = true }
+url = { workspace = true }
+sha2 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+unicode-normalization = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time", "test-util"] }

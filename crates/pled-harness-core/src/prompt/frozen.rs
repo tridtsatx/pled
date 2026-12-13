@@ -25,7 +25,8 @@ pub struct FrozenPrompt {
     pub cache: Arc<TurnPromptCache>,
     /// The `## Skills` list: pinned and most-used skills, within the budget.
     pub skills: pled_harness_skills::SkillListing,
-    /// The `## MCP Servers` body and its baseline for append-only state updates.
+    /// Read before rendering so concurrent discovery invalidates this snapshot.
     pub mcp_revision: u64,
+    /// Frozen `## MCP Servers` body; changes are appended to history.
     pub mcp_index: Option<String>,
 }

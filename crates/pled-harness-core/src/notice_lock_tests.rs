@@ -707,6 +707,7 @@ async fn test_session() -> (
         model_flags: std::sync::RwLock::new(HashMap::new()),
         global_events: crate::transcript::EventSink::new(),
         idle_watch: crate::core::IdleWatch::default(),
+        sandbox: Default::default(),
         ledger: crate::ledger::FileLedger::new(),
         efforts_cache: Default::default(),
     });

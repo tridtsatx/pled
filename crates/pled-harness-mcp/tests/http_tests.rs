@@ -434,7 +434,7 @@ async fn test_http_transport_json_sse_session_and_features() {
     });
 
     let client =
-        McpClient::start_with_sampling("http_server", &cfg, None, Some(handler), true, 2048)
+        McpClient::start_with_sampling("http_server", &cfg, None, Some(handler), true, 2048, None)
             .await
             .expect("start http client");
 
@@ -538,6 +538,17 @@ async fn test_http_pool_status_transitions() {
         }
         other => panic!("expected Ready status, got {other:?}"),
     }
+
+    let original = pool.get_or_start_client("http_pool_srv").await.unwrap();
+    let policy = pled_harness_types::SandboxPolicy::off(std::env::temp_dir(), std::env::temp_dir());
+    pool.set_sandbox(Some(Arc::new(pled_harness_sandbox::SandboxLaunch::new(
+        Arc::new(policy),
+        None,
+    ))))
+    .await;
+    let retained = pool.get_or_start_client("http_pool_srv").await.unwrap();
+    assert!(Arc::ptr_eq(&original, &retained));
+    assert_eq!(pool.list_tools("http_pool_srv").await.unwrap().len(), 2);
 
     // Disable server
     pool.set_enabled("http_pool_srv", false)

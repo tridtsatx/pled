@@ -1,4 +1,4 @@
-//! Tool, resource and prompt requests with one retry for a dead client.
+//! Tool requests without replay, and resource/prompt reads with one dead-client retry.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,16 +17,17 @@ impl McpPool {
         let (client, guard) = self.acquire_client(server).await?;
         let res = f(Arc::clone(&client)).await;
         drop(guard);
-        let is_dead = match &res {
-            Err(McpError::Closed) => true,
-            Err(_) if !client.is_alive() => true,
-            _ => !client.is_alive(),
-        };
+        let is_dead = matches!(res, Err(McpError::Closed)) || !client.is_alive();
 
         if is_dead && res.is_err() {
             {
                 let mut clients = self.clients.lock().await;
-                clients.remove(server);
+                if clients
+                    .get(server)
+                    .is_some_and(|pooled| Arc::ptr_eq(&pooled.client, &client))
+                {
+                    clients.remove(server);
+                }
             }
             let (fresh, guard) = self.acquire_client(server).await?;
             let res = f(fresh).await;
@@ -49,13 +50,9 @@ impl McpPool {
         } else {
             cfg.timeout_secs
         });
-        let tool = tool.to_string();
-        self.with_retry(server, |c| {
-            let tool = tool.clone();
-            let args = args.clone();
-            async move { c.call_tool(&tool, args, timeout).await }
-        })
-        .await
+        // EOF can mean the server executed the call but never sent the reply.
+        let (client, _guard) = self.acquire_client(server).await?;
+        client.call_tool(tool, args, timeout).await
     }
 
     pub async fn read_resource(&self, server: &str, uri: &str) -> Result<String, McpError> {

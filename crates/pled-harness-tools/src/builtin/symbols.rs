@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
+use pled_harness_sandbox::Access;
 use pled_harness_symbols::{FileSymbols, Language, Symbol, SymbolKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -115,6 +116,8 @@ struct Options {
     tail_lines: usize,
     max_files: usize,
     max_symbols: usize,
+    /// What the sandbox hides from a directory scan.
+    filter: crate::sandbox::WalkFilter,
 }
 
 struct FileReport {
@@ -234,7 +237,7 @@ impl Tool for SymbolsTool {
             })
             .transpose()?;
 
-        let opts = Options {
+        let mut opts = Options {
             mode,
             kinds,
             depth: args.depth.unwrap_or(usize::MAX),
@@ -254,9 +257,11 @@ impl Tool for SymbolsTool {
                 .max_symbols
                 .unwrap_or(DEFAULT_MAX_SYMBOLS)
                 .clamp(1, MAX_SYMBOLS_CAP),
+            filter: crate::sandbox::WalkFilter::default(),
         };
 
-        let full_path = ctx.resolve(Path::new(&args.path));
+        let full_path = ctx.check_path(Path::new(&args.path), Access::Read)?;
+        opts.filter = ctx.path_gate().walk_filter(&full_path);
         let cwd = ctx.cwd.clone();
         let cancel = ctx.cancel.clone();
         let glob_pattern = args.glob.clone();
@@ -359,7 +364,7 @@ fn scan_path(
 
         let mut matched: Vec<PathBuf> = entries
             .iter()
-            .filter(|e| e.is_file)
+            .filter(|e| e.is_file && opts.filter.allows(&e.rel))
             .filter(|e| {
                 matcher.as_ref().is_none_or(|m| {
                     m.is_match(&e.rel) || m.is_match(e.rel.file_name().unwrap_or_default())

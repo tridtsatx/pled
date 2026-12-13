@@ -19,6 +19,14 @@ impl SessionHost {
             ));
         }
         spec.owner = self.owner_id();
+        // Every command of the session runs under its current sandbox; the
+        // exec layer wraps it (or refuses it in strict mode without an OS sandbox).
+        if spec.sandbox.is_none() {
+            spec.sandbox = self.session.sandbox.launch();
+        }
+        self.session
+            .sandbox
+            .configure_cli_env(&mut spec, &self.session);
         // Every command the model runs starts here, so this is the one place
         // that decides whether its commits lose their co-author trailers.
         spec.strip_co_authored_by = self.session.config.exec.strip_co_authored_by;

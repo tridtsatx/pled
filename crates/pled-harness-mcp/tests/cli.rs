@@ -321,3 +321,21 @@ async fn a_long_text_is_cut_and_saved_whole() {
         .trim_end_matches(']');
     assert_eq!(std::fs::read_to_string(path).unwrap().len(), 5000);
 }
+
+#[tokio::test]
+async fn a_pool_with_an_off_sandbox_policy_still_starts_its_servers() {
+    // `off` returns the command unchanged: the typed launch parameter reaches the
+    // spawn without altering it. (An enforced policy needs the host's bwrap, so
+    // its wrapping is covered by pled-harness-sandbox's own tests.)
+    let pool = pool_of(vec![("fake", fake(None, None))]);
+    let policy = pled_harness_types::SandboxPolicy::off(
+        std::path::PathBuf::from("/w"),
+        std::path::PathBuf::from("/t"),
+    );
+    pool.set_sandbox(Some(std::sync::Arc::new(
+        pled_harness_sandbox::SandboxLaunch::new(std::sync::Arc::new(policy), None),
+    )))
+    .await;
+    assert_eq!(pool.list_tools("fake").await.expect("list").len(), 3);
+    pool.set_sandbox(None).await;
+}

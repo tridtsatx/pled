@@ -929,6 +929,28 @@ fn a_request_past_a_cap_names_the_field() {
             }),
             "attach cwd",
         ),
+        (
+            Request::SandboxApprove {
+                sha256: "f".repeat(65),
+            },
+            "sandbox sha256",
+        ),
+        (
+            Request::Memory {
+                op: crate::MemoryOp::Status,
+                cwd: PathBuf::from("a".repeat(PATH_MAX_BYTES + 1)),
+            },
+            "memory cwd",
+        ),
+        (
+            Request::Memory {
+                op: crate::MemoryOp::Download {
+                    model: Some("m".repeat(NAME_MAX_CHARS + 1)),
+                },
+                cwd: PathBuf::from("/tmp"),
+            },
+            "memory model",
+        ),
     ];
     for (request, field) in cases {
         let error = request.validate().expect_err(request.name());

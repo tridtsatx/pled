@@ -14,13 +14,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
 use pled_harness_memory::{
-    Kind, MemoryError, MemoryStore, NewEntry, RecallRequest, Scope, WriteOutcome,
+    Embedder, Entry, Kind, MemoryError, MemoryStore, NewEntry, RecallRequest, Scope, WriteOutcome,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::helpers::parse_input;
-use super::memory_render::format_hit;
+use super::memory_render::{render_recall, scrub};
 use crate::{DefinitionCache, Tool, ToolCtx, ToolError, ToolKind, ToolOutput};
 
 pub const WRITE_NAME: &str = "memory_write";
@@ -31,26 +31,11 @@ pub const LIST_NAME: &str = "memory_list";
 
 const DEFAULT_LIST_LIMIT: usize = 50;
 
-/// Directory of Pled Harness's global config/data (`~/.config/pled` by default).
-/// Respects `PLED_HOME`, `PLED_CONFIG`, and `XDG_CONFIG_HOME`.
+mod paths;
+
+/// Global memory lives beside the effective config file, like the prompt and CLI.
 pub fn global_memory_dir() -> PathBuf {
-    if let Some(home) = std::env::var_os("PLED_HOME").filter(|s| !s.is_empty()) {
-        return PathBuf::from(home);
-    }
-    if let Some(cfg) = std::env::var_os("PLED_CONFIG").filter(|s| !s.is_empty()) {
-        let p = PathBuf::from(cfg);
-        if let Some(parent) = p.parent() {
-            return parent.to_path_buf();
-        }
-    }
-    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
-        return PathBuf::from(xdg).join("pled");
-    }
-    // `$HOME` on Unix; on Windows `std` reads the profile (USERPROFILE).
-    if let Some(home) = std::env::home_dir() {
-        return home.join(".config").join("pled");
-    }
-    PathBuf::from(".pled")
+    paths::config_dir(&pled_harness_config::Paths::discover()).to_owned()
 }
 
 /// Legacy flat file of the global scope (imported once, then renamed `.migrated`).
@@ -85,6 +70,8 @@ pub fn store_for_dirs(global_dir: &Path, cwd: &Path) -> Arc<MemoryStore> {
     if map.len() >= STORE_CACHE_CAP {
         map.clear();
     }
+    #[cfg(windows)]
+    paths::migrate_windows(global_dir);
     let store = Arc::new(MemoryStore::for_dirs(global_dir, cwd));
     map.insert(key, store.clone());
     store
@@ -156,6 +143,7 @@ pub(crate) fn run_write(
     store: &MemoryStore,
     args: WriteInput,
     source: Option<String>,
+    embedder: Option<&Arc<dyn Embedder>>,
 ) -> Result<String, ToolError> {
     let scope = Scope::parse(&args.scope).map_err(map_err)?;
     let kind = parse_kind(args.kind.as_deref())?.unwrap_or(Kind::Fact);
@@ -169,7 +157,7 @@ pub(crate) fn run_write(
         created,
         superseded,
         ..
-    } = store.write(scope, entry).map_err(map_err)?;
+    } = store.write_with(scope, entry, embedder).map_err(map_err)?;
     let verb = if created { "stored" } else { "updated" };
     let mut out = format!("{verb} {id} ({})", scope.as_str());
     if superseded {
@@ -236,7 +224,8 @@ impl Tool for MemoryWriteTool {
         }
         let store = store_for(&ctx.cwd);
         let source = Some(ctx.agent_name.clone()).filter(|s| !s.is_empty());
-        let text = blocking(move || run_write(&store, args, source)).await?;
+        let embedder = ctx.host.memory_embedder().await;
+        let text = blocking(move || run_write(&store, args, source, embedder.as_ref())).await?;
         Ok(ToolOutput::text(text.clone())
             .with_title(format!("{WRITE_NAME} ({})", scope.as_str()))
             .with_preview(text))
@@ -254,20 +243,23 @@ pub(crate) struct RecallInput {
     limit: Option<usize>,
 }
 
-pub(crate) fn run_recall(store: &MemoryStore, args: RecallInput) -> Result<String, ToolError> {
+pub(crate) fn run_recall(
+    store: &MemoryStore,
+    args: RecallInput,
+    embedder: Option<&Arc<dyn Embedder>>,
+) -> Result<String, ToolError> {
     let mut req = RecallRequest::new(args.query);
     req.scopes = parse_scopes(args.scope.as_deref())?;
     req.kind = parse_kind(args.kind.as_deref())?;
     if let Some(l) = args.limit {
         req.limit = l;
     }
-    let hits = store.recall(&req).map_err(map_err)?;
+    let hits = store.recall_with(&req, embedder).map_err(map_err)?;
     if hits.is_empty() {
         return Ok("no memories found".to_string());
     }
-    let now = now_ms();
-    let body: Vec<String> = hits.iter().map(|h| format_hit(&h.entry, now)).collect();
-    Ok(format!("{} memories\n{}", hits.len(), body.join("\n")))
+    let entries: Vec<Entry> = hits.into_iter().map(|h| h.entry).collect();
+    Ok(render_recall(&entries, now_ms()))
 }
 
 fn recall_schema() -> Value {
@@ -285,7 +277,8 @@ fn recall_schema() -> Value {
 async fn call_recall(name: &str, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
     let args = parse_input::<RecallInput>(input)?;
     let store = store_for(&ctx.cwd);
-    let content = blocking(move || run_recall(&store, args)).await?;
+    let embedder = ctx.host.memory_embedder().await;
+    let content = blocking(move || run_recall(&store, args, embedder.as_ref())).await?;
     let preview = content.lines().next().unwrap_or_default().to_string();
     Ok(ToolOutput::text(content)
         .with_title(name)
@@ -364,7 +357,7 @@ pub(crate) fn run_forget(store: &MemoryStore, args: ForgetInput) -> Result<Strin
         Ok(e) => Ok(format!(
             "forgot {} \"{}\" ({})",
             e.id,
-            e.title,
+            scrub(&e.title),
             e.scope.as_str()
         )),
         Err(MemoryError::NotFound(_)) => {
@@ -435,7 +428,7 @@ pub(crate) fn run_list(store: &MemoryStore, args: ListInput) -> Result<String, T
                 e.scope.as_str(),
                 e.kind.as_str(),
                 e.id,
-                e.title,
+                scrub(&e.title),
                 format_age(now - e.updated_ms),
                 if e.pinned { ", pinned" } else { "" }
             )

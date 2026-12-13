@@ -4,8 +4,9 @@ use pled_harness_types::state::PermissionDecision;
 use pled_harness_types::{Mode, RiskLevel};
 use serde_json::json;
 
-use super::bash_mcp::call_detail;
+use super::bash_mcp::call_arguments;
 use crate::builtin::bash::BashTool;
+use crate::builtin::mcp::call_permission;
 use crate::host::PermissionDraft;
 use crate::test_support::{StubToolHost, stub_ctx};
 use crate::{PermissionSubject, Tool, ToolError, ToolKind};
@@ -93,6 +94,21 @@ async fn a_call_in_a_chain_or_pipe_is_a_generic_confirm_command() {
 }
 
 #[tokio::test]
+async fn a_compound_call_is_denied_before_the_prompt_in_plan() {
+    let host = denying_host();
+    let mut ctx = stub_ctx(host.clone());
+    ctx.mode = Mode::Plan;
+    let result = BashTool::default()
+        .call(
+            json!({"command":"echo ok && pled mcp call github create_issue"}),
+            &ctx,
+        )
+        .await;
+    assert!(matches!(result, Err(ToolError::Denied(_))));
+    assert!(host.drafts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn list_and_describe_are_safe_reads() {
     for command in ["pled mcp list", "pled mcp describe github create_issue"] {
         let (draft, _) = draft_of(command, Mode::Build).await;
@@ -113,16 +129,15 @@ async fn plan_mode_still_runs_a_read_but_leaves_a_call_to_the_matrix() {
 
 #[test]
 fn the_detail_pretty_prints_valid_json_and_keeps_anything_else_verbatim() {
-    assert_eq!(
-        call_detail("s", "t", None),
-        "Server: s\nTool: t\nArguments: {}"
-    );
-    assert_eq!(
-        call_detail("s", "t", Some("  \n")),
-        "Server: s\nTool: t\nArguments: {}"
-    );
-    assert_eq!(
-        call_detail("s", "t", Some("{oops")),
-        "Server: s\nTool: t\nArguments: {oops"
-    );
+    assert_eq!(call_arguments(None), "{}");
+    assert_eq!(call_arguments(Some("  \n")), "{}");
+    assert_eq!(call_arguments(Some("{oops")), "{oops");
+}
+
+#[test]
+fn russian_permission_preserves_the_native_name_and_arguments() {
+    let messages = pled_harness_i18n::Localizer::load("ru", &Default::default()).0;
+    let (title, detail) = call_permission(&messages, "s__t", "s", "t", "{oops".into()).unwrap();
+    assert_eq!(title, "Вызов MCP: s__t");
+    assert_eq!(detail, "Сервер: s\nИнструмент: t\nАргументы: {oops");
 }

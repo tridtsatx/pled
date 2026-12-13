@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::SystemTime;
 
 use async_trait::async_trait;
@@ -69,11 +69,8 @@ impl Tool for GlobTool {
             return Err(ToolError::invalid("pattern cannot be empty"));
         }
 
-        let root = args
-            .path
-            .as_deref()
-            .map(|p| ctx.resolve(Path::new(p)))
-            .unwrap_or_else(|| ctx.cwd.clone());
+        let root = ctx.check_read_root(args.path.as_deref())?;
+        let filter = ctx.path_gate().walk_filter(&root);
 
         let max_results = args.max_results.unwrap_or(200).max(1);
         let cancel = ctx.cancel.clone();
@@ -103,7 +100,10 @@ impl Tool for GlobTool {
                     BinaryHeap::with_capacity(max_results.min(4096) + 1);
                 let mut total = 0usize;
 
-                for entry in entries.iter().filter(|entry| entry.is_file) {
+                for entry in entries
+                    .iter()
+                    .filter(|entry| entry.is_file && filter.allows(&entry.rel))
+                {
                     if !(glob.is_match(&entry.rel)
                         || glob.is_match(entry.rel.file_name().unwrap_or_default()))
                     {

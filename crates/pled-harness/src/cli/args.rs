@@ -203,6 +203,13 @@ pub enum Command {
         json: bool,
     },
 
+    /// Show the sandbox policy for the current directory without opening a session.
+    #[cfg(windows)]
+    Sandbox {
+        #[command(subcommand)]
+        action: Option<SandboxAction>,
+    },
+
     /// List or delete recorded sessions.
     Sessions {
         /// Session action to perform (defaults to listing sessions).
@@ -215,6 +222,13 @@ pub enum Command {
         /// MCP action to perform (defaults to listing servers).
         #[command(subcommand)]
         action: Option<McpAction>,
+    },
+
+    /// Semantic memory: status, download of the local embedding model, index rebuild.
+    Memory {
+        /// Memory action to perform (defaults to status).
+        #[command(subcommand)]
+        action: Option<super::memory_cmd::MemoryAction>,
     },
 
     /// Manage plugins.
@@ -374,6 +388,20 @@ pub enum Command {
         socket: PathBuf,
     },
 
+    /// Network relay and init wrapper of a sandboxed command (`network = allowlist`).
+    #[command(hide = true, name = "sandbox-bridge")]
+    SandboxBridge {
+        /// The daemon's proxy unix socket.
+        #[arg(long, value_name = "PATH")]
+        socket: PathBuf,
+        /// Loopback port to listen on inside the sandbox.
+        #[arg(long)]
+        port: u16,
+        /// The command to run.
+        #[arg(last = true, required = true, num_args = 1..)]
+        command: Vec<String>,
+    },
+
     /// Run one command in the embedded shell: the `bash` tool's worker on Windows.
     #[command(hide = true, name = "shell-worker")]
     ShellWorker {
@@ -390,6 +418,15 @@ pub enum Command {
         #[command(subcommand)]
         action: super::win_integration::WinIntegrationAction,
     },
+}
+
+#[cfg(windows)]
+#[derive(Subcommand, Debug)]
+pub enum SandboxAction {
+    /// Show the resolved policy and Windows isolation limits (default).
+    Status,
+    /// Explain the same policy, warnings and project access requests.
+    Explain,
 }
 
 #[derive(Subcommand, Debug)]

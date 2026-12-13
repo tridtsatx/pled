@@ -1,70 +1,68 @@
 # MCP servers
 
 ## Config
-`[mcp.servers.<name>]` in `config.toml`:
-- `command`, `args`, `env` — a stdio server.
-- `url`, `headers` — a Streamable HTTP server; a non-empty `url` wins over
-  `command`.
-- `enabled` (default true).
-- `lazy` (default true) — start on the first tool call; until then its tools
-  come from the schema cache (`~/.cache/pled/mcp/<server>.json`). With no cache
-  yet, or `lazy = false`, it starts when the tool list is built.
-- `timeout_secs` (default 60, `0` = 60) — handshake and per-request timeout.
-- `mode` (`auto`, `tools`, `cli`; default `mcp.mode`), `description` (its line
-  in the cli index) — see "Servers in cli mode".
+User config: `[mcp.servers.<name>]` in `config.toml`; a non-empty URL selects
+Streamable HTTP over stdio. Servers default enabled/lazy: cached schemas avoid
+startup; missing cache triggers discovery. Request timeout: 60 s (`0` = 60).
+Idle timeout: 300 s (`mcp.idle_timeout_secs = 0` disables it); next use restarts.
+Sampling defaults on, capped at 2048 tokens (`mcp.sampling_max_tokens`).
+Server definitions and `mcp.*` config changes need a daemon restart.
+Plugins add `<plugin>/<server>` (pled://docs/extending).
+Never read server env/headers: they may hold tokens.
 
-Pool-wide: `mcp.mode` (default `auto`), `mcp.cli_threshold_tokens` (2000),
-`mcp.idle_timeout_secs` (default 300, `0` never) stops an idle server;
-the next call restarts it. `mcp.sampling` (default true) lets a server ask the
-session model for a completion, capped at `mcp.sampling_max_tokens` (2048).
-Added or changed servers and `mcp.*` settings apply after a daemon restart.
+## Sandbox and shared processes
+Shared stdio servers inherit the daemon's cwd, not the session's; under an
+enforced sandbox they use the cache's `mcp-work` instead. Pass absolute paths.
+Policy uses global `[sandbox]` only; project grants cannot widen it.
+Grant project/toolchain access via `sandbox.allow_read` / `sandbox.allow_write`.
+Commands and stdio share OS support/degradation rules
+(pled://docs/sandbox): unavailable runner means unconfined `default`, refused
+`strict`. Allowlisted stdio uses its own proxy.
+A live sandbox-policy change retires running stdio servers and cancels starts
+under the old policy. Their next use starts under the new one; in-flight calls
+can fail. Tool calls are not automatically replayed: a failed reply does not
+prove no side effect occurred. Inspect the result before manually retrying.
+HTTP servers run through the daemon's HTTP client, not the OS sandbox or its
+network allowlist; changing the stdio sandbox leaves HTTP connections alone.
+Permissions and ZDR still apply.
 
-Plugin servers: `<plugin>/<server>` (pled://docs/extending). Shared stdio
-servers inherit the daemon's cwd, not the session's: pass absolute paths.
-HTTP has no local server cwd.
+## Native tools
+`<server>__<tool>` names replace non-`A-Za-z0-9_.:-` characters with `_`;
+an initial digit, dot, colon or dash gets `_` prefixed.
+Resources use `<server>__resource`; prompts run as `/mcp:<server>:<prompt>`.
+Calls use Confirm: Build/Auto ask, Plan denies, Bypass allows; named rules
+allow/deny (pled://docs/permissions). Resource reads do not ask.
+ZDR denies MCP tools. Output is capped; configured secret env/header values
+are redacted. `[tools.<name>] enabled = false` removes a native schema after
+restart (use the full `server__tool` name).
 
-## Tools you get
-- `<server>__<tool>` per server tool. Characters outside `A-Za-z0-9_.:-` become
-  `_` (a plugin server `gh/github` gives `gh_github__<tool>`); a leading digit,
-  dot, colon or dash gets a `_` prefix.
-- `<server>__resource` (`uri`) for a server that has resources.
-- Server prompts are not tools: the user runs them as `/mcp:<server>:<prompt>`.
+## CLI access
+`auto` switches a server to CLI when its schemas exceed
+`mcp.cli_threshold_tokens` (default 2000); explicit server mode overrides
+`mcp.mode`. CLI servers omit native schemas. Without `bash` they are listed
+as unavailable. Discovery and availability changes replace the index in
+`<state_update>` without rewriting the prefix. Use the latest update or
+`pled mcp list`. Compaction and `/clear` refresh the prefix.
 
-A server tool asks permission like a Confirm command: Build and Auto ask, Plan
-denies, Bypass allows; a rule naming the tool (`github__create_issue`) can
-allow or deny it (pled://docs/permissions). Reading a resource does not ask.
-Output is capped like any tool output. Secret-named `env` and `headers` values
-of configured servers are redacted from all output. Zero-data-retention denies
-every MCP tool (`zdr_blocked: …`).
+Run through `bash`, including inside a working sandbox:
+- `pled mcp list` — enabled servers, modes and cached counts (unknown is possible).
+- `pled mcp describe <server>` or `pled mcp describe <server> <tool>` — discover
+  tools/parameters; describe before calling.
+- `pled mcp call <server> <tool> --json '{...}'` — call; JSON can instead come
+  from stdin via a quoted heredoc. Empty input means `{}`.
 
-The user removes one tool from your schema with `[tools.<name>] enabled = false`
-in `config.toml` (the full `server__tool` name; after a restart).
-
-## Servers in cli mode
-CLI mode omits schemas; with `bash`, the prompt can list servers and tool counts.
-`auto` switches above `mcp.cli_threshold_tokens`. For any enabled server:
-- `pled mcp list` — servers and tool counts.
-- `pled mcp describe <server>` lists its tools; `describe <server> <tool>` gives
-  the parameters, types and a call line. Describe before the first call.
-- `pled mcp call <server> <tool> --json '{...}'`; for long arguments the JSON
-  goes through a quoted heredoc (`<<'EOF'`). No arguments means `{}`.
-Run each call as its own command: alone it asks permission as the native
-`server__tool` does (rules, Plan, ZDR above); in a chain, pipe or script it is
-one Confirm shell command. `list` and `describe` ask nothing. Text prints,
-capped like any output (longer text is also saved whole). Images, audio and
-resources are saved to files in a per-session directory and their paths printed:
-`read` them.
-A tool error prints its text and exits 1.
+These session commands contact the existing daemon/pool using the inherited
+session and endpoint, without loading config or starting another daemon.
+Run a call alone for native-tool permission rules; a chain, pipe or script
+is one Confirm shell command. List/describe ask no permission, but describe
+may start a server. CLI access is not limited to CLI-mode servers.
+Long text and binary results are saved to session files; paths print for `read`.
+Tool errors exit 1.
 
 ## Managing
-The user manages servers, not you:
-- `/mcp` — status; enable, disable or restart a server (immediate).
-- `pled mcp list` (outside a session), `pled mcp remove <name>`, and
-  `pled mcp add <name> --cmd "<command line>"` or `--url <url>`, with
-  `--header K=V`, `--env K=V`, `--lazy` / `--no-lazy` — edit `config.toml`.
-- `/import`, or `pled import` with `--from <source>` (claude, codex, opencode,
-  cursor, gemini, vscode, all; default all), `--mcp` or `--skills` only,
-  `--apply` (else dry run), `--force` (overwrite conflicts).
-
-Never read `config.toml` for env or headers: they may hold tokens. Give the
-user the TOML or `pled mcp add` command.
+Only the user manages servers:
+- `/mcp` — status; immediate enable, disable, restart.
+- Outside a session, `pled mcp list` reads config.
+- `pled mcp add <name> --cmd "<command line>"` (or `--url <url>`) and
+  `pled mcp remove <name>` edit config.
+- `/import` or `pled import` — see pled://docs/interface.

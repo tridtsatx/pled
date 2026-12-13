@@ -44,6 +44,19 @@ fn a_socket_path_too_long_for_sun_path_moves_to_the_short_private_dir() {
     assert_eq!(socket, long.socket_path());
 }
 
+#[test]
+fn sandbox_files_live_in_state_and_cache() {
+    let paths = Paths::under(Path::new("/tmp/p"));
+    assert_eq!(
+        paths.sandbox_consent_file(),
+        PathBuf::from("/tmp/p/state/sandbox-consent.toml")
+    );
+    assert_eq!(
+        paths.sandbox_tmp_base(),
+        PathBuf::from("/tmp/p/cache/sandbox-tmp")
+    );
+}
+
 /// The Windows Known Folders layout, checked on every OS: config in Roaming, everything
 /// else (including the runtime dir that holds the pid file) in Local.
 #[test]

@@ -25,6 +25,7 @@ fake-mcp = []
 
 [dependencies]
 pled-harness-types = { workspace = true }
+pled-harness-i18n = { workspace = true }
 pled-harness-sys = { workspace = true }
 pled-harness-config = { workspace = true }
 pled-harness-ipc = { workspace = true }
@@ -37,11 +38,13 @@ pled-harness-image = { workspace = true }
 pled-harness-tools = { workspace = true }
 pled-harness-risk = { workspace = true }
 pled-harness-exec = { workspace = true }
+pled-harness-sandbox = { workspace = true }
 pled-harness-mcp = { workspace = true }
 pled-harness-plugin = { workspace = true }
 pled-harness-store = { workspace = true }
 pled-harness-rules = { workspace = true }
 pled-harness-memory = { workspace = true }
+pled-harness-embed = { workspace = true }
 pled-harness-import = { workspace = true }
 pled-harness-vcs = { workspace = true }
 pled-harness-update = { workspace = true }

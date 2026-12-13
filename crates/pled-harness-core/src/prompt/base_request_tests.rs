@@ -20,12 +20,15 @@ const TIERS: [ModelTier; 4] = [
 /// (~26K chars). Before the lazy tools: 38.5K / 37.4K / 34.9K / 29.1K; now
 /// 19.6K / 16.8K / 12.1K / 7.5K. A regression fuse: growing past it is a decision.
 fn budget(tier: ModelTier) -> usize {
-    match tier {
-        ModelTier::Frontier => 20_000,
-        ModelTier::Standard => 17_300,
-        ModelTier::Flash => 12_500,
-        ModelTier::Nano => 7_800,
-    }
+    // All four Windows tiers also carry the rush-p notes in bash's wire description.
+    let shell_notes = if cfg!(windows) { 650 } else { 0 };
+    shell_notes
+        + match tier {
+            ModelTier::Frontier => 20_000,
+            ModelTier::Standard => 17_300,
+            ModelTier::Flash => 12_500,
+            ModelTier::Nano => 7_800,
+        }
 }
 
 /// One tool as an OpenAI-style request carries it.

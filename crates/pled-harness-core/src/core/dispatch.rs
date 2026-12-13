@@ -192,7 +192,13 @@ impl Core {
                 }
             }
             Request::StatPaths { paths } => Reply::PathStats {
-                stats: crate::path_read::stat_paths(session.meta().cwd, paths, caller).await,
+                stats: crate::path_read::stat_paths(
+                    session.meta().cwd,
+                    paths,
+                    caller,
+                    session.sandbox.policy(),
+                )
+                .await,
             },
             Request::ReadPath {
                 path,
@@ -207,6 +213,7 @@ impl Core {
                     max_bytes,
                     image,
                     caller,
+                    session.sandbox.policy(),
                 )
                 .await
                 {
@@ -423,6 +430,21 @@ impl Core {
                     message: e.to_string(),
                 },
             },
+            Request::SandboxStatus | Request::SandboxApprove { .. } | Request::SandboxRevoke => {
+                // A refresh owns the private directory and proxy until it publishes.
+                let lifecycle = self.session_lock(id);
+                let _guard = lifecycle.lock().await;
+                if session.closed.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Reply::Error {
+                        message: "session is closed".into(),
+                    };
+                }
+                crate::sandbox::handle_request(&session, &req)
+                    .await
+                    .unwrap_or_else(|| Reply::Error {
+                        message: "unhandled request".to_string(),
+                    })
+            }
             Request::DetachTurn => match session.detach_main_turn().await {
                 Ok(agent) => Reply::TurnDetached { agent },
                 Err(e) => Reply::Error {
@@ -482,6 +504,7 @@ impl Core {
             | Request::DiskUsage
             | Request::DiskClearCache
             | Request::DiskDeleteOldLogs
+            | Request::Memory { .. }
             | Request::ListModels
             | Request::RefreshModels => {
                 self.handle_global(&req)

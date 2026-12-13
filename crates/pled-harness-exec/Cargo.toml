@@ -12,6 +12,7 @@ description = "Background task manager: processes, output spool, head/tail buffe
 
 [dependencies]
 pled-harness-types = { workspace = true }
+pled-harness-sandbox = { workspace = true }
 tokio = { workspace = true, features = ["rt", "process", "io-util", "sync", "time", "fs", "macros", "net"] }
 tokio-util = { workspace = true, features = ["rt"] }
 regex = { workspace = true }
@@ -25,6 +26,11 @@ libc = { workspace = true }
 # Windows: Job Objects, process and disk accounting.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Console", "Win32_Security", "Win32_Storage_FileSystem"] }
+
+# The Windows sandbox integration test runs the real embedded shell as its worker.
+[target.'cfg(windows)'.dev-dependencies]
+ctor = { workspace = true }
+pled-harness-shell = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

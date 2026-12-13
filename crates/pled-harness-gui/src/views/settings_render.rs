@@ -13,7 +13,7 @@ use pled_harness_i18n::t;
 use crate::icons::{
     arrow_down_icon, arrow_left_icon, cloud_icon, cpu_icon, file_text_icon, globe_icon,
     keyboard_icon, layers_icon, lock_icon, palette_icon, phone_icon, plug_icon, search_icon,
-    server_icon, terminal_icon, tool_icon,
+    server_icon, shield_icon, terminal_icon, tool_icon,
 };
 use crate::remote::gate;
 use crate::theme::Theme;
@@ -27,6 +27,7 @@ use super::settings_dynamic::{
     render_rules_section,
 };
 use super::settings_logic::SettingsAction;
+use super::settings_memory::render_memory_status;
 use super::settings_network::{render_network_lists, render_network_status};
 use super::settings_picker_view::render_picker_view_section;
 use super::settings_privacy::render_privacy_section;
@@ -34,6 +35,7 @@ use super::settings_profiles_view::render_profiles_section;
 use super::settings_providers::render_providers_section;
 use super::settings_remote::render_remote_section;
 use super::settings_row::render_setting_row;
+use super::settings_sandbox::render_sandbox_status;
 use super::settings_search::RankedSettingsSearch;
 use super::settings_sections::render_mcp_section;
 use super::settings_sections_extra::{render_daemon_section, render_keys_section};
@@ -52,6 +54,12 @@ impl SettingsView {
     ) {
         let previous_tab = self.active_tab;
         self.active_tab = tab;
+        if tab == SettingsTab::Sandbox {
+            self.request_sandbox_status_once(cx);
+        }
+        if tab == SettingsTab::Context {
+            self.request_memory_status_once(cx);
+        }
         self.track_theme_page(previous_tab, cx);
         if tab == SettingsTab::Network {
             self.request_network_status_once(cx);
@@ -469,6 +477,7 @@ fn render_active_tab_content(
             sections.push(render_providers_section(view, theme, cx));
         }
         SettingsTab::Network => sections.push(render_network_status(view, theme, cx)),
+        SettingsTab::Sandbox => sections.push(render_sandbox_status(view, theme, cx)),
         SettingsTab::Input
         | SettingsTab::Remote
         | SettingsTab::Updates
@@ -485,6 +494,8 @@ fn render_active_tab_content(
         if tab == SettingsTab::Tools && group_name == "MCP" {
             sections.push(render_mcp_section(view, theme, cx));
         }
+        let group_status = (tab == SettingsTab::Context && group_name == "Memory")
+            .then(|| render_memory_status(view, theme, cx));
 
         let row_els: Vec<AnyElement> = rows
             .into_iter()
@@ -503,6 +514,7 @@ fn render_active_tab_content(
                         .text_color(theme.fg_dim)
                         .child(settings_catalog::group_name(group_name)),
                 )
+                .children(group_status)
                 .child(div().flex().flex_col().children(row_els))
                 .into_any_element(),
         );
@@ -528,6 +540,7 @@ fn render_active_tab_content(
         | SettingsTab::Model
         | SettingsTab::Context
         | SettingsTab::Files
+        | SettingsTab::Sandbox
         | SettingsTab::Providers
         | SettingsTab::Plugins => {}
     }
@@ -574,6 +587,7 @@ fn tab_icon(tab: SettingsTab, color: gpui::Hsla, size: gpui::Pixels) -> AnyEleme
         SettingsTab::Context => layers_icon(color, size).into_any_element(),
         SettingsTab::Files => file_text_icon(color, size).into_any_element(),
         SettingsTab::Shell => terminal_icon(color, size).into_any_element(),
+        SettingsTab::Sandbox => shield_icon(color, size).into_any_element(),
         SettingsTab::Tools => tool_icon(color, size).into_any_element(),
         SettingsTab::Providers => cloud_icon(color, size).into_any_element(),
         SettingsTab::Network => globe_icon(color, size).into_any_element(),

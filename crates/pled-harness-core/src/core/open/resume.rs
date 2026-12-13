@@ -249,7 +249,9 @@ pub(super) async fn resume_session(
         model_flags: RwLock::new(pled_harness_config::load_prefs(&core.deps.paths).model_flags),
         global_events: core.global_events.clone(),
         idle_watch: crate::core::IdleWatch::attach(core),
+        sandbox: crate::sandbox::SessionSandbox::new(core.sandbox.clone(), &session_id),
     });
+    crate::sandbox::refresh(&session).await;
     session.seed_context_window();
     session.seed_resumed_context().await;
 

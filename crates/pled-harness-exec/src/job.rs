@@ -53,6 +53,9 @@ use crate::manager::ExecError;
 use crate::memcap::{LimitKind, MemoryCeiling};
 use crate::memlimit::{LimitBackend, RaiseTarget, SpawnSetup};
 
+mod launch;
+pub use launch::{Child, StartEndpoint, TaskEndpoint, launch};
+
 /// Exit code of the processes a kill ends.
 const KILLED: u32 = 1;
 /// Members listed per job: the same bound as the Linux tree walk.
@@ -74,8 +77,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug)]
 pub struct Job {
     handle: OwnedHandle,
+    // Drop after the kill-on-close handle, never while descendants still run.
+    _sandbox: Option<pled_harness_sandbox::windows::Lease>,
     /// The task's first process; its pid is also its process group id.
-    root: u32,
+    pub(crate) root: u32,
     /// Set for a task of the manager: the job can be raised and sampled.
     session: Option<SessionId>,
 }
@@ -91,10 +96,7 @@ pub(crate) fn spawn(
     below_normal: bool,
     session: Option<&SessionId>,
 ) -> io::Result<(tokio::process::Child, Arc<Job>)> {
-    // SAFETY: null attributes and a null name: an unnamed job, default security.
-    let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-    let handle = owned_or_null(raw)?;
-    set_limits(&handle, memory_limit)?;
+    let handle = create_job(memory_limit)?;
 
     let priority = if below_normal {
         BELOW_NORMAL_PRIORITY_CLASS
@@ -124,8 +126,26 @@ pub(crate) fn spawn(
         }
     };
 
+    Ok((child, register(handle, root, session, None)))
+}
+
+fn create_job(memory_limit: Option<u64>) -> io::Result<OwnedHandle> {
+    // SAFETY: null attributes and a null name: an unnamed job, default security.
+    let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    let handle = owned_or_null(raw)?;
+    set_limits(&handle, memory_limit)?;
+    Ok(handle)
+}
+
+fn register(
+    handle: OwnedHandle,
+    root: u32,
+    session: Option<&SessionId>,
+    sandbox: Option<pled_harness_sandbox::windows::Lease>,
+) -> Arc<Job> {
     let job = Arc::new(Job {
         handle,
+        _sandbox: sandbox,
         root,
         session: session.cloned(),
     });
@@ -134,7 +154,7 @@ pub(crate) fn spawn(
         jobs.retain(|entry| entry.strong_count() > 0);
         jobs.push(Arc::downgrade(&job));
     }
-    Ok((child, job))
+    job
 }
 
 /// Start `cmd` in a job of its own, with no memory cap and at normal priority, for a caller
@@ -184,19 +204,34 @@ impl Job {
         Err(failure)
     }
 
+    /// Check the kernel-reported pipe peer against this exact job, not its session.
+    pub fn contains_pid(&self, pid: u32) -> bool {
+        open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+            .is_some_and(|process| self.contains(&process))
+    }
+
+    fn contains(&self, process: &OwnedHandle) -> bool {
+        let mut inside = 0;
+        // SAFETY: process and job handles stay live through the query.
+        let ok = unsafe {
+            IsProcessInJob(
+                process.as_raw_handle(),
+                self.handle.as_raw_handle(),
+                &mut inside,
+            )
+        };
+        ok != 0 && inside != 0
+    }
+
     /// The processes in the job now, each opened with `access` plus query
     /// rights and checked to be in the job (a listed pid may be reused before
     /// the open). At most [`MAX_MEMBERS`].
     pub(crate) fn members(&self, access: PROCESS_ACCESS_RIGHTS) -> Vec<(u32, OwnedHandle)> {
-        let job = self.handle.as_raw_handle();
         self.process_ids()
             .into_iter()
             .filter_map(|pid| {
                 let process = open_process(pid, access | PROCESS_QUERY_LIMITED_INFORMATION)?;
-                let mut inside = 0;
-                // SAFETY: valid process and job handles and a writable BOOL.
-                let ok = unsafe { IsProcessInJob(process.as_raw_handle(), job, &mut inside) };
-                (ok != 0 && inside != 0).then_some((pid, process))
+                self.contains(&process).then_some((pid, process))
             })
             .collect()
     }

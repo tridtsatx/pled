@@ -27,6 +27,7 @@ config-invalid-duration = неверная длительность «{ $value }
 config-invalid-model = неверная запись allowed_models «{ $value }»: укажите provider/model или provider/*, не более { $max } символов без пробелов и управляющих символов
 config-invalid-relay = неверный адрес ретранслятора «{ $value }»: укажите wss://host[/path] (ws:// только для локального адреса), не более { $max } символов без пробелов, учётных данных, строки запроса и фрагмента
 config-invalid-instruction = неверное имя файла инструкций «{ $value }»: укажите только имя файла без пути
+config-invalid-sandbox-path = Недопустимый путь { $value }: укажите непустой абсолютный путь, ~/ или $VAR, не более { $max } символов, без управляющих символов и ~user.
 config-skill-list-limit = Максимальное число имён в списке skills: { $limit }.
 config-skill-name-long = Имя skill «{ $value }» длиннее { $max } символов.
 config-exceeds = значение { $value } превышает ограничение { $key }={ $ceiling }

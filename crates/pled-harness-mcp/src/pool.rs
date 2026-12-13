@@ -1,6 +1,7 @@
 //! Server pool with lazy start, schema cache, status tracking, and sampling support.
 
 mod cli;
+mod launch;
 mod rpc;
 mod schema;
 
@@ -10,7 +11,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use pled_harness_sandbox::SandboxLaunch;
 use pled_harness_types::McpServerConfig;
+use tokio::sync::watch;
 
 use crate::cache::ServerSchemaCache;
 use crate::{CacheDir, McpClient, McpError, SamplingHandler, ServerStatus};
@@ -54,8 +57,9 @@ pub struct McpPool {
     idle_timeout_ms: Arc<AtomicU64>,
     /// `[mcp] mode` / `cli_threshold_tokens` (see [`cli`]); two small copies.
     cli_policy: std::sync::RwLock<cli::CliPolicy>,
-    /// Invalidates prompt snapshots on schema, policy or enabled-server changes.
-    cli_revision: AtomicU64,
+    cli_index_revision: AtomicU64,
+    /// Each stdio handshake watches the launch it started with until publication.
+    sandbox: watch::Sender<Option<Arc<SandboxLaunch>>>,
 }
 
 impl McpPool {
@@ -78,8 +82,13 @@ impl McpPool {
             sampling_max_tokens: Arc::new(AtomicU32::new(2048)),
             idle_timeout_ms: Arc::new(AtomicU64::new(300_000)),
             cli_policy: std::sync::RwLock::new(cli::CliPolicy::default()),
-            cli_revision: AtomicU64::new(0),
+            cli_index_revision: AtomicU64::new(0),
+            sandbox: watch::channel(None).0,
         })
+    }
+
+    pub fn cli_index_revision(&self) -> u64 {
+        self.cli_index_revision.load(Ordering::Acquire)
     }
 
     pub fn set_idle_timeout_secs(&self, secs: u64) {
@@ -272,8 +281,10 @@ impl McpPool {
             let Some(cfg) = servers.get_mut(name) else {
                 return Err(McpError::UnknownServer(name.to_string()));
             };
-            cfg.enabled = enabled;
-            self.invalidate_cli_index();
+            if cfg.enabled != enabled {
+                cfg.enabled = enabled;
+                self.cli_index_revision.fetch_add(1, Ordering::Release);
+            }
         }
 
         if !enabled {
@@ -294,11 +305,6 @@ impl McpPool {
     pub async fn restart(&self, server: &str) -> Result<(), McpError> {
         self.reap_idle().await;
         let cfg = self.server_config(server)?;
-        {
-            let mut statuses = self.statuses.write().unwrap_or_else(|p| p.into_inner());
-            statuses.insert(server.to_string(), ServerStatus::Starting);
-        }
-
         let old_client = {
             let mut clients = self.clients.lock().await;
             clients.remove(server).map(|p| Arc::clone(&p.client))
@@ -307,25 +313,7 @@ impl McpPool {
             client.shutdown().await;
         }
 
-        let client = match self.start_client_internal(server, &cfg).await {
-            Ok(c) => c,
-            Err(err) => {
-                let mut statuses = self.statuses.write().unwrap_or_else(|p| p.into_inner());
-                statuses.insert(server.to_string(), ServerStatus::Failed(err.to_string()));
-                return Err(err);
-            }
-        };
-
-        {
-            let mut clients = self.clients.lock().await;
-            let pooled = Arc::new(PooledClient {
-                client: Arc::clone(&client),
-                last_used: std::sync::Mutex::new(std::time::Instant::now()),
-                in_flight: AtomicUsize::new(0),
-            });
-            clients.insert(server.to_string(), pooled);
-        }
-
+        let client = self.get_or_start_client(server).await?;
         let tools = client.list_tools().await.unwrap_or_default();
         let resources = client.list_resources().await.unwrap_or_default();
         let prompts = client.list_prompts().await.unwrap_or_default();
@@ -350,44 +338,6 @@ impl McpPool {
     fn all_server_configs(&self) -> Vec<(String, McpServerConfig)> {
         let guard = self.servers.read().unwrap_or_else(|p| p.into_inner());
         guard.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
-    }
-
-    async fn start_client_internal(
-        &self,
-        server: &str,
-        cfg: &McpServerConfig,
-    ) -> Result<Arc<McpClient>, McpError> {
-        log::info!("starting MCP server '{server}'");
-        let sampling_handler = self
-            .sampling_handler
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        let sampling_enabled = self.sampling_enabled.load(Ordering::Relaxed);
-        let sampling_max_tokens = self.sampling_max_tokens.load(Ordering::Relaxed);
-
-        let client = McpClient::start_with_sampling(
-            server,
-            cfg,
-            self.cwd.as_deref(),
-            sampling_handler,
-            sampling_enabled,
-            sampling_max_tokens,
-        )
-        .await
-        .map_err(|e| {
-            log::warn!("failed to start MCP server '{server}': {e}");
-            match e {
-                McpError::Spawn { server, source } => McpError::Spawn { server, source },
-                other => McpError::Spawn {
-                    server: server.to_string(),
-                    source: std::io::Error::other(other.to_string()),
-                },
-            }
-        })?;
-
-        log::info!("MCP server '{server}' started successfully");
-        Ok(Arc::new(client))
     }
 
     pub async fn get_or_start_client(&self, server: &str) -> Result<Arc<McpClient>, McpError> {
@@ -432,25 +382,37 @@ impl McpPool {
             statuses.insert(server.to_string(), ServerStatus::Starting);
         }
 
-        match self.start_client_internal(server, &cfg).await {
-            Ok(client) => {
-                let pooled = Arc::new(PooledClient {
-                    client,
-                    last_used: std::sync::Mutex::new(std::time::Instant::now()),
-                    in_flight: AtomicUsize::new(0),
-                });
-                self.clients
-                    .lock()
-                    .await
-                    .insert(server.to_string(), Arc::clone(&pooled));
-                Ok(pooled)
-            }
-            Err(err) => {
-                let mut statuses = self.statuses.write().unwrap_or_else(|p| p.into_inner());
-                statuses.insert(server.to_string(), ServerStatus::Failed(err.to_string()));
-                Err(err)
-            }
+        let stdio = cfg.url.as_deref().is_none_or(|url| url.trim().is_empty());
+        let mut policy = self.sandbox.subscribe();
+        let launch = if stdio {
+            policy.borrow_and_update().clone()
+        } else {
+            None
+        };
+        let result = tokio::select! {
+            biased;
+            _ = policy.changed(), if stdio => Err(McpError::Closed),
+            result = self.start_client_internal(server, &cfg, launch) => result,
+        };
+        let client = result.inspect_err(|err| {
+            let mut statuses = self.statuses.write().unwrap_or_else(|p| p.into_inner());
+            statuses.insert(server.to_string(), ServerStatus::Failed(err.to_string()));
+        })?;
+        let mut clients = self.clients.lock().await;
+        // A change can win after initialize returned but before we acquired the lock.
+        if (stdio && policy.has_changed().unwrap_or(true)) || !self.is_enabled(server) {
+            drop(clients);
+            client.shutdown().await;
+            return Err(McpError::Closed);
         }
+        let pooled = Arc::new(PooledClient {
+            client,
+            last_used: std::sync::Mutex::new(std::time::Instant::now()),
+            in_flight: AtomicUsize::new(0),
+        });
+        clients.insert(server.to_string(), Arc::clone(&pooled));
+        self.update_status_ready(server);
+        Ok(pooled)
     }
 
     /// The pooled client for `server` when alive; a dead one is removed. Holds the
@@ -467,17 +429,19 @@ impl McpPool {
     }
 
     fn update_status_ready(&self, server: &str) {
-        let cache = {
+        let (tools, resources, prompts) = {
             let mem = self.schema_cache.lock().unwrap_or_else(|p| p.into_inner());
-            mem.get(server).cloned().unwrap_or_default()
+            mem.get(server)
+                .map(|s| (s.tools.len(), s.resources.len(), s.prompts.len()))
+                .unwrap_or_default()
         };
         let mut statuses = self.statuses.write().unwrap_or_else(|p| p.into_inner());
         statuses.insert(
             server.to_string(),
             ServerStatus::Ready {
-                tools: cache.tools.len(),
-                resources: cache.resources.len(),
-                prompts: cache.prompts.len(),
+                tools,
+                resources,
+                prompts,
             },
         );
     }

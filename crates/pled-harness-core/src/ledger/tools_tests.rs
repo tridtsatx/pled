@@ -115,6 +115,7 @@ fn session() -> (tempfile::TempDir, Arc<Session>) {
         model_flags: RwLock::new(Default::default()),
         global_events: crate::transcript::EventSink::new(),
         idle_watch: crate::core::IdleWatch::default(),
+        sandbox: Default::default(),
     });
     (temp, session)
 }

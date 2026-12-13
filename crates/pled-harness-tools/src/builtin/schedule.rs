@@ -287,6 +287,15 @@ impl Tool for MonitorTool {
         match args.action.as_str() {
             "watch" => {
                 let condition = build_condition(&args)?;
+                // The watcher reads this file on every poll: judge it as a read now.
+                if let MonitorCondition::FileExists { path }
+                | MonitorCondition::FileMatches { path, .. } = &condition
+                {
+                    ctx.check_path(
+                        std::path::Path::new(path),
+                        pled_harness_sandbox::Access::Read,
+                    )?;
+                }
                 let label = args
                     .label
                     .filter(|l| !l.trim().is_empty())

@@ -1,6 +1,10 @@
+#[cfg(windows)]
+use crate::job::Child;
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+#[cfg(not(windows))]
+use tokio::process::Child;
 
 use pled_harness_types::{ProgressSource, TaskId, TaskProgress, TaskStatus, now_ms};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -273,7 +277,7 @@ pub(crate) fn terminal_status(
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_supervisor(
     id: TaskId,
-    mut child: tokio::process::Child,
+    mut child: Child,
     tree: Arc<ProcessTree>,
     mut spool_file: tokio::fs::File,
     timeout: Option<Duration>,

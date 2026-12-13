@@ -5,7 +5,10 @@ Licensed under the GNU Affero General Public License v3.0 or later (LICENSE).
 This product includes code adapted from these projects, under their own licenses:
 
 - jcode, Copyright (c) 2025 Jeremy Huang, MIT License.
-- Codex CLI, Copyright OpenAI, Apache License 2.0.
+- Codex CLI, Copyright OpenAI, Apache License 2.0: the head/tail output buffer, the base
+  Seatbelt profiles and launch scheme of the macOS sandbox, and the restricted token,
+  desktop, ACL, launch and offline environment logic of the unelevated Windows sandbox
+  (crates/pled-harness-sandbox/src/{macos,windows}/).
 - oh-my-pi, Copyright (c) 2025 Mario Zechner, (c) 2025-2026 Can Bölük,
   (c) 2026 Stencil Labs, Inc., MIT License: model catalog metrics and identity matching,
   usage tracking and the Codex reset planner, plan reminders and text shimmer effects.

@@ -130,6 +130,9 @@ showing what will change.
 - Four permission modes: build, auto, plan and bypass. A tool that cannot be classified asks; it
   never assumes.
 - Every edit can be shown as the diff it will make, with a plain-language reason for the request.
+- An OS sandbox for commands, tasks and MCP servers (bubblewrap on Linux, Seatbelt on macOS):
+  writes stay in the project, secrets stay hidden, and the network can be cut to a domain
+  allowlist (`/sandbox`, Settings › Sandbox).
 - Resource limits keep the machine usable: a memory reserve, lower CPU priority for spawned
   commands, and a soft stop for the largest runaway process tree.
 - An automatic, local content scanner cleans skill text and memory shown to the model: it removes
@@ -151,7 +154,8 @@ showing what will change.
 - Instruction files: `AGENTS.md` and `PLED.md` by default; `CLAUDE.md`, `GEMINI.md` and the
   Cursor, Cline, Copilot, Windsurf and Codex rule files can be switched on (`/instructions enable`,
   or `[context] instruction_files` in the config).
-- Global and per-project memory (SQLite with full-text search).
+- Global and per-project memory (SQLite with full-text search), with optional semantic recall
+  through a provider's embeddings or a small local model (`pled memory download`).
 - `pled acp` runs it as an Agent Client Protocol agent for editors that speak it.
 
 **Light on your machine**
@@ -183,6 +187,24 @@ catalog = true   # list models from GET /models
 The model palette shows each model's window, speed and price, and lets you switch model and
 reasoning effort in the middle of a session. Providers can go through an HTTP or SOCKS proxy, and
 a zero-data-retention mode restricts conversation content to routes you marked as ZDR-capable.
+
+## Fusion
+
+In `/model`, choose **Fusion** under Devin, pick the **Lead** and **Sidekick**, and apply the pair.
+The lead plans, decides and reviews; `delegate` hands narrow tasks to one persistent sidekick,
+whose context survives follow-up delegations. Questions return to the lead; after two consecutive
+failed sidekick runs, new delegation pauses until your next message and the lead takes over.
+
+This team mode currently requires Devin, both models on that provider, and zero-data-retention
+mode off. It is rule-based delegation, not automatic per-token model routing, and using two models
+does not guarantee lower cost. Turn Fusion off in the model picker to stop the sidekick and keep
+working on the lead's model.
+
+There is also a separate per-turn pipeline: set **Fusion** in `/config` to
+`provider/model -> provider/model` (planner first, implementer second). Saved as `[ui.fusion]`, it
+uses a read-only planner and passes its plan to the implementer on main-agent turns only. The
+routes must differ; a failed planner falls back to the session's selected model. Clear the setting
+to disable it. The Devin team mode takes precedence, so the two pipelines do not stack.
 
 ## Remote control from a phone
 

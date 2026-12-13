@@ -337,4 +337,8 @@ pub enum Reply {
     ResetCredits(Box<crate::reset_credits::ResetCredits>),
     /// Answer to `Request::RedeemResetCredit`.
     ResetRedeemed(Box<crate::reset_credits::ResetRedeemed>),
+    /// Answer to `Request::SandboxStatus`.
+    SandboxStatus(Box<crate::sandbox_status::SandboxStatus>),
+    /// Answer to `Request::Memory`.
+    MemoryStatus(Box<crate::memory_status::MemoryStatus>),
 }

@@ -1,1 +1,1 @@
-Search saved memories (BM25 full-text, boosted by recency, pinned and past use). Empty query lists pinned + most recent entries. Searches both scopes unless 'scope' is given. Returns id, kind, title and text for up to 'limit' (default 5, max 20).
+Search saved memories by text and, when embeddings are on, meaning. Recency, pins and past use boost matches. Empty query lists pinned + most recent entries. Searches both scopes by default. Returns id, kind, title and text (default 5 hits, max 20).

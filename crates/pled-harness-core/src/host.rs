@@ -52,8 +52,28 @@ impl SessionHost {
     }
 }
 
+fn permission_messages(language: &str) -> pled_harness_i18n::Localizer {
+    use pled_harness_i18n::{Localizer, catalog, locale};
+
+    // The daemon has no frontend localizer. Don't change another session's language.
+    let available: Vec<_> = catalog::embedded_codes()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let code = locale::negotiate(&locale::requested(language), &available);
+    Localizer::load(&code, &Default::default()).0
+}
+
 #[async_trait]
 impl ToolHost for SessionHost {
+    fn permission_messages(&self) -> pled_harness_i18n::Localizer {
+        permission_messages(&self.session.config.ui.language)
+    }
+
+    fn sandbox_policy(&self) -> Option<Arc<pled_harness_sandbox::SandboxPolicy>> {
+        Some(self.session.sandbox.policy())
+    }
+
     fn intercept_plain_commands(&self) -> bool {
         self.session.config.exec.intercept_commands
     }
@@ -66,6 +86,69 @@ impl ToolHost for SessionHost {
 
     async fn request_permission(&self, draft: PermissionDraft) -> PermissionOutcome {
         self.request_permission_inner(draft, false).await
+    }
+
+    /// `[memory] embedder`, resolved against this session's providers (so ZDR and the
+    /// allowed-models list apply). A configuration that cannot be honoured (no model set,
+    /// local model not downloaded, provider gone) is logged and recall stays keyword-only.
+    async fn memory_embedder(&self) -> Option<Arc<dyn pled_harness_memory::Embedder>> {
+        // Both new and resumed sessions retain a weak link to the daemon.
+        let core = self.session.idle_watch.core()?;
+        let config = core.config();
+        let models_dir = pled_harness_embed::local::models_dir(&core.deps.paths.data_dir);
+        let env = pled_harness_embed::ResolveEnv {
+            registry: &self.session.providers,
+            models_dir: &models_dir,
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let session = self.session.clone();
+        let selected = config.clone();
+        let policy = move |route: &ModelRoute| {
+            use pled_harness_provider::ProviderError;
+
+            // A queued request or backfill can outlive a settings change.
+            let core = session
+                .idle_watch
+                .core()
+                .ok_or_else(|| ProviderError::Config("the daemon is shutting down".into()))?;
+            let live = core.config();
+            if live.memory.embedder != selected.memory.embedder
+                || live.memory.embedding_model != selected.memory.embedding_model
+            {
+                return Err(ProviderError::Config("memory embedder changed".into()));
+            }
+            let zdr = session.zdr_active();
+            if zdr && !session.route_zdr_capable(&route.to_string()) {
+                return Err(ProviderError::Config(format!(
+                    "zdr_blocked: {route} is not a ZDR-capable embedding route"
+                )));
+            }
+            // Reload updates the registry before publishing the new config.
+            if live.privacy.zdr_only && !session.providers.zdr_only() {
+                return Err(ProviderError::Config(
+                    "zdr_blocked: awaiting provider privacy reload".into(),
+                ));
+            }
+            Ok(zdr || session.providers.zdr_only())
+        };
+        let observer: Option<Box<dyn pled_harness_embed::EmbeddingObserver>> =
+            if config.memory.embedder == pled_harness_types::MemoryEmbedder::Provider {
+                Some(Box::new(crate::session_usage::SessionEmbeddings {
+                    session: self.session.clone(),
+                    agent: self.owner_agent()?,
+                    runtime: env.runtime.clone(),
+                }))
+            } else {
+                None
+            };
+        match pled_harness_embed::resolve_with_policy(&config.memory, &env, policy, observer).await
+        {
+            Ok(embedder) => embedder,
+            Err(e) => {
+                log::warn!("memory embedder unavailable, using keyword recall: {e}");
+                None
+            }
+        }
     }
 
     async fn ask_question(

@@ -598,3 +598,37 @@ settings-cli-state-other = Another pled is already at { $path }; it is left as i
 settings-cli-button-install = Install
 settings-cli-button-remove = Remove
 settings-cli-removed = Removed.
+
+## Semantic memory
+settings-memory-heading = Semantic recall
+settings-memory-embedder = Embedder: { $embedder }
+settings-memory-local-model = local model  { $details }
+settings-memory-waiting = waiting for the daemon…
+settings-memory-off = off
+settings-memory-provider-no-model = provider · no model chosen
+settings-memory-provider = provider · { $model }
+settings-memory-local = local · { $model }
+settings-memory-keyword-only = Recall is keyword-only
+settings-memory-in-use = Recall uses { $model }
+settings-memory-unavailable = Not in use: { $reason }
+settings-memory-scope-global = global
+settings-memory-scope-project = project
+settings-memory-index = { $scope }: { $entries ->
+    [one] { $entries } entry
+   *[other] { $entries } entries
+    }, { $vectors ->
+    [one] { $vectors } vector
+   *[other] { $vectors } vectors
+    }
+settings-memory-index-stale = { $index }, { $count } stale
+settings-memory-installed = installed
+settings-memory-not-downloaded = not downloaded
+settings-memory-local-details = { $model } · { $size } MB · { $license } · { $state }
+settings-memory-approx-size = ≈{ $size } MB
+settings-memory-download = Download local model
+settings-memory-download-size = Download local model ({ $size })
+settings-memory-reindex = Rebuild index
+settings-memory-reindexing = Rebuilding…
+settings-memory-cancel = Cancel
+settings-memory-progress = { $percent }% · { $file }
+settings-memory-not-set = not set

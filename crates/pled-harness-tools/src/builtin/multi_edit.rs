@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
+use pled_harness_sandbox::Access;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -161,7 +162,7 @@ impl Tool for MultiEditTool {
                 )));
             }
         }
-        let full_path = ctx.resolve(Path::new(&args.path));
+        let full_path = ctx.check_path(Path::new(&args.path), Access::Write)?;
         ask_secret_read(ctx, &args.path, &full_path).await?;
         // Read, ledger check and write all happen under the ledger lock and the
         // path's write lock (always taken in that order).
@@ -282,7 +283,7 @@ async fn call_hashline(files: Vec<FileOps>, ctx: &ToolCtx) -> Result<ToolOutput,
             )));
         }
         reject_nul_in_ops(&file.ops)?;
-        let full_path = ctx.resolve(Path::new(&file.path));
+        let full_path = ctx.check_path(Path::new(&file.path), Access::Write)?;
         if seen.contains(&full_path) {
             return Err(ToolError::invalid(format!(
                 "{} listed twice; put all its ops in one entry",

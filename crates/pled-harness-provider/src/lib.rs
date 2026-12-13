@@ -25,6 +25,7 @@ mod compat_cache;
 pub mod devin;
 pub mod dialect;
 mod effort_fallback;
+mod embeddings;
 pub mod error_body;
 pub mod family;
 mod governor;
@@ -74,6 +75,7 @@ pub use catalog_cache::{
 pub use compat::{
     Compat, MaxTokensField, ReasoningHistory, ReasoningWire, ToolIdRule, builtin_for_base_url,
 };
+pub use embeddings::EmbeddingCall;
 pub use error_body::error_body_message;
 pub use family::model_family;
 pub use mock::MockProvider;
@@ -407,6 +409,19 @@ pub trait Provider: Send + Sync {
     }
     /// Retry transient failures only until the stream commits its first output.
     async fn complete(&self, req: CompletionRequest) -> Result<EventStream, ProviderError>;
+    /// Embeddings of `inputs` from `model`, one vector per input in order (the
+    /// OpenAI-compatible `/embeddings` endpoint). Batched, bounded and retried inside.
+    /// Providers without such an endpoint refuse.
+    async fn embed(
+        &self,
+        _model: &str,
+        _inputs: &[String],
+    ) -> Result<Vec<Vec<f32>>, ProviderError> {
+        Err(ProviderError::Config(format!(
+            "provider '{}' has no embeddings endpoint",
+            self.id()
+        )))
+    }
     /// Live catalog (`GET /models`) merged with configured models.
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError>;
     /// Live catalog fetch, bypassing any provider-internal cache.

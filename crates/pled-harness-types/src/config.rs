@@ -21,6 +21,8 @@ mod provider;
 mod remote;
 mod roles;
 mod runtime;
+pub mod sandbox_config;
+mod sandbox_presets;
 mod telemetry;
 mod tools;
 mod ui;
@@ -41,6 +43,9 @@ pub use provider::*;
 pub use remote::{DEFAULT_REMOTE_RELAY_URL, RemoteConfig};
 pub use roles::{DEFAULT_GUI_THEME, GuiConfig, PrivacyConfig, RoleTier, RolesConfig};
 pub use runtime::*;
+pub use sandbox_config::{
+    SandboxConfig, SandboxMode, SandboxNetwork, SandboxPreset, SandboxPresets,
+};
 pub use telemetry::{DEFAULT_TELEMETRY_URL, TelemetryConfig};
 pub use tools::*;
 pub use ui::*;
@@ -84,6 +89,8 @@ pub struct Config {
     pub telemetry: TelemetryConfig,
     /// `[update]`: release detection and automatic updating.
     pub update: UpdateConfig,
+    /// `[sandbox]`: how far commands and file tools can reach (default `mode = "default"`).
+    pub sandbox: SandboxConfig,
     /// Zero-data-retention routing (`zdr = "always" | "session" | "off"`).
     pub zdr: ZdrMode,
     /// `[privacy]`: the global ZDR-only switch.

@@ -176,8 +176,15 @@ async fn test_pool_restart_on_dead_client() {
     servers.insert("fake".to_string(), fake_cfg);
     let pool = McpPool::new(servers, None, None);
 
-    // crash_once crashes the first time, writing flag_file.
-    // pool.call detects dead client and retries once, which succeeds.
+    // A disconnected call may already have executed and must not be replayed.
+    let res = pool
+        .call(
+            "fake",
+            "crash_once",
+            json!({"flag_file": flag_file.to_str().unwrap()}),
+        )
+        .await;
+    assert!(res.is_err());
     let res = pool
         .call(
             "fake",
@@ -185,8 +192,7 @@ async fn test_pool_restart_on_dead_client() {
             json!({"flag_file": flag_file.to_str().unwrap()}),
         )
         .await
-        .expect("pool must restart dead client and retry call");
-    assert!(!res.is_error);
+        .unwrap();
     assert_eq!(res.content, "recovered after restart");
 
     pool.shutdown().await;

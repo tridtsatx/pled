@@ -24,6 +24,36 @@ pub(crate) enum SideRequest {
     /// A generated session title, including an attempt whose answer was discarded.
     Title(RequestAttribution),
     Explain,
+    /// A remote memory write, recall query or backfill batch.
+    Embedding,
+}
+
+pub(crate) struct SessionEmbeddings {
+    pub session: Arc<Session>,
+    pub agent: Arc<Agent>,
+    pub runtime: tokio::runtime::Handle,
+}
+
+impl pled_harness_embed::EmbeddingObserver for SessionEmbeddings {
+    fn start(&self) -> Option<tokio::sync::watch::Receiver<()>> {
+        self.session.idle_watch.start_embedding(&self.session)
+    }
+
+    fn record(&self, call: pled_harness_provider::EmbeddingCall) {
+        self.runtime.block_on(self.session.record_side_request(
+            &self.agent,
+            &call.route,
+            call.usage,
+            SideRequest::Embedding,
+            Observation::reported(call.duration),
+        ));
+    }
+
+    fn settled(&self) {
+        if !self.session.idle_watch.embedding_busy() {
+            self.session.idle_watch.notify(&self.session);
+        }
+    }
 }
 
 /// Partial events are cumulative snapshots of one request, not token deltas.
@@ -102,6 +132,12 @@ impl Session {
                 0,
                 Some(RequestAttribution::default()),
                 "explain",
+            ),
+            SideRequest::Embedding => (
+                pled_harness_types::IDLE_REQUEST_TURN_PREFIX,
+                0,
+                Some(RequestAttribution::default()),
+                "embedding",
             ),
         };
         let call = self.measure_call(route, usage, work, attribution.is_some(), observation);

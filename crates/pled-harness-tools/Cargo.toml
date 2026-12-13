@@ -27,6 +27,7 @@ fake-mcp = []
 pled-harness-types = { workspace = true }
 pled-harness-sys = { workspace = true }
 pled-harness-config = { workspace = true }
+pled-harness-i18n = { workspace = true }
 pled-harness-image = { workspace = true }
 pled-harness-skills = { workspace = true }
 pled-harness-scan = { workspace = true }
@@ -39,6 +40,7 @@ pled-harness-coreutils = { workspace = true }
 pled-harness-outline = { workspace = true }
 pled-harness-memory = { workspace = true }
 pled-harness-symbols = { workspace = true }
+pled-harness-sandbox = { workspace = true }
 tokio = { workspace = true, features = ["rt", "fs", "io-util", "sync", "time", "macros", "process"] }
 tokio-util = { workspace = true }
 async-trait = { workspace = true }
@@ -64,8 +66,12 @@ futures = { workspace = true }
 # The `bash` tool's report file from the embedded shell (Windows).
 tempfile = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+rusqlite = { workspace = true, features = ["backup"] }
+
 [dev-dependencies]
 pled-harness-tools = { path = ".", features = ["fake-mcp"] }
+rusqlite = { workspace = true, features = ["backup"] }
 image = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 pretty_assertions = { workspace = true }

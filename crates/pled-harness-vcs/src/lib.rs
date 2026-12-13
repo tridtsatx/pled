@@ -13,6 +13,7 @@
 mod dirty;
 pub mod error;
 pub mod git;
+mod harden;
 pub mod lanes;
 mod parse;
 

@@ -15,6 +15,13 @@ readme = "../../README.md"
 name = "pled"
 path = "src/main.rs"
 
+[[bin]]
+# Same test-only stdio fixture as the core and tools integration tests.
+name = "pled-fake-mcp-cli"
+path = "../pled-harness-mcp/tests/support/fake_mcp.rs"
+test = false
+required-features = ["fake-mcp"]
+
 [dependencies]
 pled-harness-types = { workspace = true }
 pled-harness-sys = { workspace = true }
@@ -45,6 +52,10 @@ pled-harness-remote-client = { workspace = true }
 pled-harness-app = { workspace = true }
 pled-harness-i18n = { workspace = true }
 pled-harness-update = { workspace = true }
+pled-harness-net = { workspace = true }
+pled-harness-embed = { workspace = true }
+pled-harness-memory = { workspace = true }
+pled-harness-tools = { workspace = true }
 pled-harness-telemetry = { workspace = true }
 pled-harness-acp = { workspace = true, optional = true }
 # The hidden worker is callable on every OS; only Windows selects it for tasks by default.
@@ -65,6 +76,7 @@ crossterm = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 pled-harness-exec = { workspace = true }
+pled-harness-sandbox = { workspace = true }
 # The registry environment (src/login_env.rs): no login shell on Windows.
 winreg = "0.56"
 windows-sys = { workspace = true, features = ["Win32_System_Console", "Win32_System_Environment", "Win32_Security_Authentication_Identity"] }
@@ -73,6 +85,11 @@ windows-sys = { workspace = true, features = ["Win32_System_Console", "Win32_Sys
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+pled-harness = { path = ".", default-features = false, features = ["fake-mcp"] }
+pled-harness-core = { workspace = true }
+pled-harness-exec = { workspace = true }
+pled-harness-sandbox = { workspace = true }
+pled-harness-skills = { workspace = true }
 pled-harness-relay = { workspace = true, features = ["testing"] }
 pled-harness-mcp = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync"] }
@@ -84,6 +101,7 @@ async-trait = { workspace = true }
 embed-resource = "3"
 
 [features]
+fake-mcp = []
 default = ["acp", "gui"]
 # The GPUI desktop front end. Off for static musl builds: they cannot dlopen the system window
 # libraries, so a bare `pled-harness` there starts the TUI.
