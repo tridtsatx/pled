@@ -210,7 +210,7 @@ async fn close_and_resume_share_one_session_lifecycle_owner() {
     let (core, _mock, _tmp, session_id) = setup_test_session().await;
     let session = core.session(&session_id).unwrap();
     let original_main = session.main_agent().unwrap();
-    let held_turn = original_main.turn_lock.clone().lock_owned().await;
+    let held_turn = original_main.turn_lock.lock().await;
 
     let mut close = std::pin::pin!(core.close_session(&session_id));
     assert!(futures::poll!(&mut close).is_pending());
@@ -312,7 +312,7 @@ async fn interrupt_all_waits_for_the_turn_without_holding_the_submit_lock() {
     let (core, _mock, _tmp, session_id) = setup_test_session().await;
     let session = core.session(&session_id).unwrap();
     let main = session.main_agent().unwrap();
-    let turn = main.turn_lock.clone().try_lock_owned().unwrap();
+    let turn = main.turn_lock.try_lock().unwrap();
 
     let mut interrupt = std::pin::pin!(session.interrupt_all());
     assert!(
@@ -337,7 +337,7 @@ async fn close_waits_for_the_turn_without_holding_the_submit_lock() {
     let (core, _mock, _tmp, session_id) = setup_test_session().await;
     let session = core.session(&session_id).unwrap();
     let main = session.main_agent().unwrap();
-    let turn = main.turn_lock.clone().try_lock_owned().unwrap();
+    let turn = main.turn_lock.try_lock().unwrap();
 
     let mut close = std::pin::pin!(core.close_session(&session_id));
     assert!(
@@ -3707,7 +3707,7 @@ async fn submit_racing_with_post_block_redrive_starts_the_claimed_turn() {
     let mut rx = core.subscribe(&session_id).unwrap();
     mock.push(MockResponse::Text("raced answer".into()));
 
-    let post_block_guard = main.turn_lock.clone().try_lock_owned().unwrap();
+    let post_block_guard = main.turn_lock.try_lock().unwrap();
     let submit_session = session.clone();
     let submit = tokio::spawn(async move {
         submit_session

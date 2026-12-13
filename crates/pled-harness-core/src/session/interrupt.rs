@@ -74,7 +74,7 @@ impl Session {
         }
         self.interrupt();
         let main_turn = match &main {
-            Some(main) => Some(main.turn_lock.clone().lock_owned().await),
+            Some(main) => Some(main.turn_lock.lock().await),
             None => None,
         };
         let _submit_guard = self.submit_lock.lock().await;

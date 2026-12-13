@@ -98,7 +98,7 @@ pub(crate) async fn run_turn(
 ) -> TurnEnd {
     // `start_turn` holds `agent.turn_lock` for the whole call — a bare
     // `run_turn` would race that turn's cleanup, so fail loudly in debug.
-    debug_assert!(agent.turn_lock.try_lock().is_err());
+    debug_assert!(agent.is_running());
 
     log::info!(
         "turn start: session={} agent={} turn={}",

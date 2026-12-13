@@ -377,7 +377,7 @@ async fn compact(
         0 => window / 2,
         configured => configured,
     };
-    let Ok(turn_guard) = agent.turn_lock.clone().try_lock_owned() else {
+    let Ok(turn_guard) = agent.turn_lock.try_lock() else {
         return;
     };
     // A turn may have run (and disarmed this task) between the fire and the lock,
@@ -412,7 +412,7 @@ async fn economize(
 ) {
     let turn_guard = tokio::select! {
         _ = token.cancelled() => return,
-        guard = agent.turn_lock.clone().lock_owned() => guard,
+        guard = agent.turn_lock.lock() => guard,
     };
     if !token.is_cancelled() && quiet(session, agent, seed) {
         crate::economy::evaluate::while_delegating(session, agent, &seed.route, &seed.request)

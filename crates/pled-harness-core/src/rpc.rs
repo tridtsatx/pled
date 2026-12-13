@@ -55,9 +55,9 @@ use pled_harness_tools::{SendOutcome, ToolError};
 use pled_harness_types::{
     AGENT_MESSAGE_CAP_CHARS, AgentId, AgentMessageDirection, AgentStatus, Event, TranscriptKind,
 };
-use tokio::sync::{OwnedMutexGuard, oneshot};
+use tokio::sync::oneshot;
 
-use crate::agent::Agent;
+use crate::agent::{Agent, TurnGuard};
 use crate::inject::Injection;
 use crate::session::Session;
 pub(crate) use ask::ask_parent;
@@ -136,7 +136,7 @@ pub(crate) async fn send(
         // or asks meanwhile. Turn lock before `submit_lock` (in `resume`): the
         // order every turn holds them in.
         tokio::select! {
-            turn = agent.turn_lock.clone().lock_owned() => {
+            turn = agent.turn_lock.lock() => {
                 // From here the resume runs to its end on a task of its own:
                 // the orchestrator being interrupted mid-call must not leave
                 // the message half-persisted or the agent half-resumed — and
@@ -181,7 +181,7 @@ async fn resume(
     session: Arc<Session>,
     from: Arc<Agent>,
     agent: Arc<Agent>,
-    turn: OwnedMutexGuard<()>,
+    turn: TurnGuard,
     text: String,
     item: TranscriptKind,
     consent: Consent,

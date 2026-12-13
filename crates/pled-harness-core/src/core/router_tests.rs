@@ -156,7 +156,7 @@ async fn router_survives_lag_and_routes_a_later_ended() {
     let session = core.session(&sid).unwrap();
     let main = session.main_agent().unwrap();
     // A held turn lock makes the wake a no-op, so injections stay queued to inspect.
-    let _turn = main.turn_lock.clone().try_lock_owned().unwrap();
+    let _turn = main.turn_lock.try_lock().unwrap();
 
     let first = finished_task(&core, &sid, tmp.path()).await;
     let (tx, rx) = broadcast::channel::<TaskEvent>(4);
@@ -186,7 +186,7 @@ async fn lost_ended_is_injected_exactly_once_even_if_ended_arrives_later() {
     stop_core_router(&core).await;
     let session = core.session(&sid).unwrap();
     let main = session.main_agent().unwrap();
-    let _turn = main.turn_lock.clone().try_lock_owned().unwrap();
+    let _turn = main.turn_lock.try_lock().unwrap();
 
     let info = finished_task(&core, &sid, tmp.path()).await;
     let (tx, rx) = broadcast::channel::<TaskEvent>(4);
@@ -206,7 +206,7 @@ async fn a_duplicate_ended_is_routed_once_and_not_tombstoned() {
     stop_core_router(&core).await;
     let session = core.session(&sid).unwrap();
     let main = session.main_agent().unwrap();
-    let _turn = main.turn_lock.clone().try_lock_owned().unwrap();
+    let _turn = main.turn_lock.try_lock().unwrap();
 
     let info = finished_task(&core, &sid, tmp.path()).await;
     let (tx, rx) = broadcast::channel::<TaskEvent>(16);

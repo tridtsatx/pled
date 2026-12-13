@@ -1,10 +1,41 @@
 //! Turn admission, cancellation fences and step budgets.
 
+use std::sync::Arc;
+
 use pled_harness_types::{TurnId, TurnStop, Usage};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
 use super::{AdmissionFinish, Agent, CancelledAdmissions, TurnAdmission};
 
 const MAX_CANCELLED_ADMISSIONS: usize = 1024;
+
+/// A FIFO mutex whose state can be read without briefly claiming a turn.
+/// Otherwise two idle probes can see each other as work that never signals completion.
+pub struct TurnLock(Arc<Semaphore>);
+
+#[must_use]
+pub struct TurnGuard {
+    _permit: OwnedSemaphorePermit,
+}
+
+impl TurnLock {
+    pub(super) fn new() -> Self {
+        Self(Arc::new(Semaphore::new(1)))
+    }
+
+    pub fn try_lock(&self) -> Result<TurnGuard, TryAcquireError> {
+        Ok(TurnGuard {
+            _permit: self.0.clone().try_acquire_owned()?,
+        })
+    }
+
+    pub async fn lock(&self) -> TurnGuard {
+        let Ok(permit) = self.0.clone().acquire_owned().await else {
+            unreachable!("the turn semaphore is private and never closed");
+        };
+        TurnGuard { _permit: permit }
+    }
+}
 
 impl CancelledAdmissions {
     fn insert(&mut self, message_id: &str) {
@@ -237,7 +268,12 @@ impl Agent {
     /// behind it — it takes the steer path instead and is drained by the
     /// turn's end-of-turn injection check.
     pub fn is_running(&self) -> bool {
-        self.turn_lock.try_lock().is_err()
+        let running = self.turn_lock.0.available_permits() == 0;
+        #[cfg(test)]
+        if let Some(after_probe) = super::AFTER_TURN_PROBE.take() {
+            after_probe();
+        }
+        running
     }
 
     pub fn request_stop(&self) {

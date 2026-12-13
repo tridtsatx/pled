@@ -294,6 +294,62 @@ async fn a_lease_keeps_an_idle_session_until_it_is_released() {
 }
 
 #[tokio::test]
+async fn an_idle_probe_cannot_pin_a_detached_session() {
+    use futures::FutureExt;
+
+    let h = Harness::new().await;
+    let (id, lease) = h.open_attached().await;
+    let main = h.core.session(&id).unwrap().main_agent().unwrap();
+    h.core.release_lease(&lease);
+
+    // Pause the daemon's is_idle probe inside is_running and run the competing
+    // eviction before the probe returns. No turn will end to wake it again.
+    let core = h.core.clone();
+    let detached = id.clone();
+    crate::agent::AFTER_TURN_PROBE.set(Some(Box::new(move || {
+        assert_eq!(core.evict_if_idle(&detached).now_or_never(), Some(true));
+    })));
+    assert!(!main.is_running());
+    assert!(h.core.session(&id).is_none());
+}
+
+async fn expect_unload(
+    core: &Core,
+    id: &SessionId,
+    mut events: tokio::sync::broadcast::Receiver<(u64, pled_harness_types::Event)>,
+) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while events.recv().await.is_ok() {}
+    })
+    .await
+    .expect("the last job must unload the detached session");
+    assert!(core.session(id).is_none());
+}
+
+#[tokio::test]
+async fn a_task_ending_without_a_turn_rearms_eviction() {
+    let h = Harness::new().await;
+    let (id, lease) = h.open_attached().await;
+    let events = h.core.subscribe(&id).unwrap();
+    // On the current-thread runtime the supervisor cannot publish Ended until
+    // we yield. Drive the one eviction attempt before letting it run.
+    h.core
+        .deps
+        .tasks
+        .spawn(TaskSpec::new(
+            id.clone(),
+            AgentId::main(),
+            "true",
+            h.tmp.path(),
+        ))
+        .await
+        .unwrap();
+    assert!(h.core.leases.release(&lease));
+    assert!(!h.core.evict_if_idle(&id).await);
+    expect_unload(&h.core, &id, events).await;
+}
+
+#[tokio::test]
 async fn a_request_lease_pins_a_detached_session() {
     let h = Harness::new().await;
     let session_id = h.open().await;
