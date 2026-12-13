@@ -1044,7 +1044,7 @@ async fn test_set_api_key_devin_handles_401_region_block_and_multi_account() {
 
 struct PortHoldingDriver {
     port: u16,
-    bound_tx: Mutex<Option<tokio::sync::mpsc::UnboundedSender<u32>>>,
+    bound_tx: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Result<u32, String>>>>,
     attempt: std::sync::atomic::AtomicU32,
 }
 
@@ -1059,13 +1059,14 @@ impl AuthDriver for PortHoldingDriver {
             .attempt
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
             + 1;
-        let listener =
+        let bound =
             pled_harness_auth::bind_callback_with(pled_harness_auth::PortPolicy::Exact(self.port))
-                .map_err(|e| e.to_string())?;
-        on_progress(Progress::Waiting);
+                .map_err(|e| e.to_string());
         if let Some(tx) = self.bound_tx.lock().unwrap().as_ref() {
-            let _ = tx.send(attempt);
+            let _ = tx.send(bound.as_ref().map(|_| attempt).map_err(Clone::clone));
         }
+        let listener = bound?;
+        on_progress(Progress::Waiting);
         let _params = listener
             .wait(Duration::from_secs(30), "never-sent-state")
             .await
@@ -1078,11 +1079,20 @@ impl AuthDriver for PortHoldingDriver {
     }
 }
 
+/// A free port below every default ephemeral range (Linux 32768+, macOS and Windows 49152+).
+/// The test releases the port and binds it again; a port from `bind(0)` can be handed to a
+/// parallel test's ephemeral socket in between, which made the re-bind fail under load.
+fn free_port_outside_ephemeral_range() -> u16 {
+    let start = 20_000 + (std::process::id() % 10_000) as u16;
+    (start..32_000)
+        .chain(20_000..start)
+        .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+        .expect("a free port in 20000..32000")
+}
+
 #[tokio::test]
 async fn test_single_flight_login_aborts_previous_and_releases_port() {
-    let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("pick free port");
-    let port = probe.local_addr().unwrap().port();
-    drop(probe);
+    let port = free_port_outside_ephemeral_range();
 
     let (bound_tx, mut bound_rx) = tokio::sync::mpsc::unbounded_channel();
     let temp_dir = tempfile::tempdir().unwrap();
@@ -1099,7 +1109,7 @@ async fn test_single_flight_login_aborts_previous_and_releases_port() {
         .await
         .expect("first login binds")
         .expect("attempt 1");
-    assert_eq!(first, 1);
+    assert_eq!(first, Ok(1));
 
     // Port is occupied while waiting.
     assert!(
@@ -1113,7 +1123,7 @@ async fn test_single_flight_login_aborts_previous_and_releases_port() {
         .await
         .expect("second login binds same exact port")
         .expect("attempt 2");
-    assert_eq!(second, 2);
+    assert_eq!(second, Ok(2));
 
     // 3. CancelLogin aborts the waiting login and releases the port before returning.
     let mut global_rx = core.subscribe_global();
