@@ -11,10 +11,9 @@ use std::sync::atomic::Ordering;
 use std::task::Poll;
 
 use pled_harness_types::{AgentId, Event, Plan, TaskInfo};
-use tokio::sync::OwnedMutexGuard;
 
 use crate::CoreError;
-use crate::agent::Agent;
+use crate::agent::{Agent, TurnGuard};
 use crate::session::Session;
 
 /// How many times the lock set is re-taken when an agent appeared or was
@@ -96,10 +95,10 @@ async fn clear_under_locks(session: &Arc<Session>) -> Result<(), CoreError> {
 pub(crate) async fn lock_turns_interrupting(
     session: &Session,
     agents: &[Arc<Agent>],
-) -> Vec<OwnedMutexGuard<()>> {
+) -> Vec<TurnGuard> {
     let mut guards = Vec::with_capacity(agents.len());
     for agent in agents {
-        let acquire = agent.turn_lock.clone().lock_owned();
+        let acquire = agent.turn_lock.lock();
         tokio::pin!(acquire);
         let guard = match futures::poll!(&mut acquire) {
             Poll::Ready(guard) => guard,

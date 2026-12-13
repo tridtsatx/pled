@@ -50,6 +50,8 @@ impl pled_harness_embed::EmbeddingObserver for SessionEmbeddings {
 
     fn settled(&self) {
         if !self.session.idle_watch.embedding_busy() {
+            // A plain embedding thread leaves the runtime when block_on returns.
+            let _entered = self.runtime.enter();
             self.session.idle_watch.notify(&self.session);
         }
     }

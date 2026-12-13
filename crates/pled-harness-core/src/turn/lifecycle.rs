@@ -9,10 +9,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use pled_harness_types::{AgentStatus, Event, Role, TurnId, TurnStop};
-use tokio::sync::OwnedMutexGuard;
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::Agent;
+use crate::agent::{Agent, TurnGuard};
 use crate::session::Session;
 #[cfg(test)]
 use admission::terminal_stop;
@@ -205,8 +204,8 @@ pub(crate) async fn start_turn_or_steer(
     Ok(())
 }
 
-fn try_claim_turn(agent: &Agent) -> Option<OwnedMutexGuard<()>> {
-    agent.turn_lock.clone().try_lock_owned().ok()
+fn try_claim_turn(agent: &Agent) -> Option<TurnGuard> {
+    agent.turn_lock.try_lock().ok()
 }
 
 /// Shared exit for a turn that never reached `run_turn` (and for idle compaction,
@@ -215,7 +214,7 @@ fn try_claim_turn(agent: &Agent) -> Option<OwnedMutexGuard<()>> {
 pub(crate) async fn unwind_unclaimed_turn(
     session: Arc<Session>,
     agent: Arc<Agent>,
-    turn_guard: OwnedMutexGuard<()>,
+    turn_guard: TurnGuard,
 ) {
     *agent.cancel.lock().unwrap_or_else(|p| p.into_inner()) = None;
     let owes_work = |agent: &Agent| {
@@ -240,11 +239,11 @@ pub(crate) async fn unwind_unclaimed_turn(
 pub(crate) fn start_claimed_turn(
     session: Arc<Session>,
     agent: Arc<Agent>,
-    turn_guard: OwnedMutexGuard<()>,
+    turn_guard: TurnGuard,
     generation: u64,
     admission: Option<String>,
 ) {
-    debug_assert!(agent.turn_lock.try_lock().is_err());
+    debug_assert!(agent.is_running());
     // Activity: the idle keep-warm / compaction deadline is moot from here on.
     agent.idle.disarm();
     // This turn reads `agent send` messages until its post-block seals.
