@@ -24,6 +24,7 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 unicode-normalization = { workspace = true }
+pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 tempfile = { workspace = true }

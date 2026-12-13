@@ -8,6 +8,9 @@
 //! [`resolve`] turns the configuration into the embedder to use (or `None` = off), and
 //! [`local::release`] is called there when the local model is no longer wanted.
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 pub mod local;
 mod provider;
 

@@ -174,6 +174,9 @@
 //! to a denied file are not detected; the macOS case-insensitive comparison
 //! does not fold Unicode normalization (NFC/NFD).
 
+// Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
+use pled_harness_workspace_hack as _;
+
 mod check;
 mod consent;
 mod defaults;
