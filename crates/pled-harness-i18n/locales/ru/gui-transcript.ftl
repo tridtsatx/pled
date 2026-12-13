@@ -266,7 +266,5 @@ transcript-slash-clear = Очистить историю диалога
 transcript-slash-login = Войти в аккаунт провайдера моделей
 transcript-slash-mcp = Настроить MCP-серверы
 transcript-slash-plugins = Управлять плагинами
-transcript-slash-copy = Скопировать последний ответ или блок кода
 transcript-slash-init = Написать AGENTS.md для этого репозитория
-transcript-slash-analyze = Посмотреть, на что уходят tokens контекста
 transcript-slash-quit = Закрыть клиент

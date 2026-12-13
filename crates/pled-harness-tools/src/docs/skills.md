@@ -23,7 +23,7 @@ The list is a snapshot per agent, refreshed after compaction or `/clear`, not af
 - Shake never stubs a `skill` result, but a later summary can fold it. Use `skill`, not `read`, for `SKILL.md`.
 
 ## The user's side
-- TUI `/<skill> [task]` asks you to load and follow it.
+- GUI `/<skill> [task]` asks you to load and follow it.
 - `/name` precedence: built-in, plugin/MCP prompt, template, skill. Built-in names shadow skills.
 - `pled import --skills` (or `/import`) imports other agents' skills; dry run without `--apply`.
 

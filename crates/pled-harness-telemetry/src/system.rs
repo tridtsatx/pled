@@ -32,7 +32,7 @@ pub fn collect() -> System {
 }
 
 /// The display server the process can reach, as its environment says. The daemon
-/// inherits the environment of the GUI or TUI that spawned it.
+/// inherits the environment of the GUI or shell that spawned it.
 pub fn display(wayland: bool, x11: bool) -> &'static str {
     if cfg!(target_os = "macos") {
         "macos"

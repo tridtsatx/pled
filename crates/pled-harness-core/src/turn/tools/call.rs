@@ -528,10 +528,6 @@ pub(super) async fn run_single_tool(
         }
     }
 
-    // Taken before the transcript item below moves the name out of `call`: the
-    // result message knows the call id and not the tool, and the per-tool
-    // ranking on `/analyze` is worthless without it.
-    let tool_name = call.name.clone();
     // Persist the durable inspection record BEFORE the terminal event below:
     // the model message takes the capped copy (`content` came from
     // `split_result_for_consumers`), while the record keeps the uncapped hook
@@ -549,7 +545,7 @@ pub(super) async fn run_single_tool(
         &session,
         &agent.id(),
         &call.call_id,
-        &tool_name,
+        &call.name,
         &call.input,
         Some(hook_text.as_str()),
         is_error,
@@ -638,12 +634,6 @@ pub(super) async fn run_single_tool(
     if !is_error {
         result.meta.full_reads = reads.confirm(&ctx);
     }
-    // Charged to the tool that produced it, on the model-facing copy: the
-    // ranking on `/analyze` is about what the model had to read back, and the
-    // hook payload is a different text.
-    session
-        .accounting
-        .record_tool_call(&tool_name, u64::from(result.estimate_tokens()));
     ToolOutcome {
         result,
         interrupted: cancel.is_cancelled(),

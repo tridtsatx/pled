@@ -294,7 +294,6 @@ async fn fx(cast: Cast) -> Fx {
             temp.path().join("spool"),
             pled_harness_types::ExecConfig::default(),
         ),
-        accounting: Arc::new(crate::analyze::SessionAccounting::new()),
         git_mark: Default::default(),
         fusion_team: Default::default(),
         store,

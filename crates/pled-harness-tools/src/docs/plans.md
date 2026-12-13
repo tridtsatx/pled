@@ -47,6 +47,4 @@ the user switches mode to let you carry it out.
 
 ## No undo
 pled has no checkpoints, undo or rollback of edits. To revert, edit the
-files back (or use git if the user agrees). The `checkpoint` name, where it
-appears (only with `--analyze-mode`), is a context-quality probe, not a save
-point.
+files back (or use git if the user agrees).

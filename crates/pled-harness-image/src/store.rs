@@ -1,10 +1,10 @@
 //! Content-addressed image store: `<root>/<sha256>.<ext>`.
 //!
-//! Image bytes are stored once on disk; messages, transcript items and the TUI refer to
-//! them by hash and load lazily.
+//! Image bytes are stored once on disk; messages and transcript items refer to them by
+//! hash and load lazily.
 //!
 //! * Owner: the daemon fills it (`put` while handling a user message) and runs
-//!   [`ImageStore::evict`] once at start; the TUI and the provider transports only read.
+//!   [`ImageStore::evict`] once at start; the GUI and the provider transports only read.
 //!   Both processes share the directory (`Paths::images_dir`).
 //! * Cap: [`MAX_STORE_BYTES`] and [`MAX_STORE_FILES`]; the least recently used files
 //!   (by mtime, bumped on every `put`/`load`) go first. No timer: eviction runs at
@@ -203,7 +203,7 @@ static GLOBAL: OnceLock<ImageStore> = OnceLock::new();
 /// Source of unique temp-file suffixes for `ImageStore::put`.
 static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Set the process-wide store root (daemon and TUI call this once at start). Returns
+/// Set the process-wide store root at startup. Returns
 /// `false` when a root was already set; the first one wins.
 pub fn init(root: impl Into<PathBuf>) -> bool {
     GLOBAL.set(ImageStore::new(root)).is_ok()

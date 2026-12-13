@@ -75,15 +75,7 @@ pub enum Request {
     SetZdr {
         enabled: bool,
     },
-    /// Hold the injections the orchestrator would otherwise receive, then let
-    /// them out one at a time. Session-wide like `SetZdr`, with the held
-    /// backlog kept per agent underneath it; `Event::NoticeLockChanged` carries
-    /// the badge numbers back on the flip and on every count that moves.
-    SetNoticeLock {
-        enabled: bool,
-    },
-    /// Update user flags for one model route (`provider/model` key); the session
-    /// keeps them in memory, the TUI persists them to `prefs.toml`.
+    /// Update user flags for one model route (`provider/model` key) in this session.
     SetModelFlag {
         model: String,
         flags: ModelFlags,
@@ -166,11 +158,6 @@ pub enum Request {
     /// writer, and the provider governors. Read-only and on demand — nothing
     /// polls these, so an idle daemon pays for them not at all.
     RuntimeStats,
-    /// Where this session's tokens went: by category, per tool, with latency
-    /// quantiles and the context-quality scorecard. Session-scoped and read-only.
-    /// The records behind it are fed on the turn path, so a client that never
-    /// looks at them pays for the page it does not read.
-    Analyze,
     /// One page of stored sessions, most recently updated first
     /// (`Reply::Sessions`). `cwd` keeps the sessions created in that
     /// directory; `before` is the `next` of the page before this one.
@@ -411,20 +398,6 @@ pub enum Request {
     /// Daemon counters for benchmarks and diagnostics (`Reply::DebugStats`). Computed on
     /// request only.
     DebugStats,
-    /// One page of `git log` for the session's cwd (`Reply::GitLog`).
-    /// `after` is the hash of the last commit the client already holds.
-    GitLog {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        after: Option<String>,
-    },
-    /// `git show --stat` of one commit for the detail pane (`Reply::GitShow`).
-    GitShow {
-        hash: String,
-    },
-    /// Patch of one commit for the diff panel (`Reply::GitDiff`).
-    GitDiff {
-        hash: String,
-    },
     /// The network autotune's state (`Reply::NetworkStatus`).
     NetworkStatus,
     /// Measure the resolvers again now (`Reply::NetworkStatus` with `measuring`;

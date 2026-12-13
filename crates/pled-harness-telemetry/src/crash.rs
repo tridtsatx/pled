@@ -1,7 +1,7 @@
 //! Panics: a panic hook records where Pled Harness panicked (never what it said) in a small
 //! capped file; the next report carries them.
 //!
-//! The hook runs in whatever process panicked (the TUI, the GUI, the daemon, a `pled`
+//! The hook runs in whatever process panicked (the GUI, the daemon, a `pled`
 //! subcommand), none of which share memory, so it reads `[telemetry] enabled` from the
 //! config file itself and writes to the state directory. It does nothing while telemetry
 //! is off.

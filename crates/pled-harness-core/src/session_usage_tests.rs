@@ -83,7 +83,6 @@ async fn an_unattributed_remainder_is_not_one_request_on_the_current_model() {
         assert_eq!((totals.cost_usd, totals.unpriced_requests), (None, 1));
     }
     assert_eq!(requests, 0);
-    assert_eq!(session.accounting.report().requests_seen(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

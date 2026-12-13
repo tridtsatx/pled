@@ -168,7 +168,6 @@ async fn test_session(
             temp.path().join("spool"),
             pled_harness_types::ExecConfig::default(),
         ),
-        accounting: std::sync::Arc::new(crate::analyze::SessionAccounting::new()),
         git_mark: Default::default(),
         fusion_team: Default::default(),
         store,
@@ -806,26 +805,25 @@ async fn an_injection_landing_in_the_teardown_window_is_not_stranded() {
         .forget();
 
     // The turn is now deciding, lock still held, `should_redrive` already false.
-    session.inject_and_wake(
-        &agent,
-        Injection::SystemNotice("landed during teardown".into()),
-    );
+    session.inject_and_wake(&agent, Injection::SystemNotice("first notice".into()));
+    session.inject_and_wake(&agent, Injection::SystemNotice("second notice".into()));
 
     gate.release.add_permits(1);
     wait_for_turn_end(&mut events, &AgentId::main(), &turn).await;
 
     let next = wait_for_turn_start(&mut events, &AgentId::main()).await;
-    // Delivery, not merely a second turn: the notice has to reach the model.
-    // The provider only parks its first call, so this turn runs straight
-    // through and its request is the record of what the agent was told.
+    // Both notices must reach the model in order, in one extra request.
     wait_for_turn_end(&mut events, &AgentId::main(), &next).await;
-    assert!(
-        provider.requests().iter().any(|request| request
-            .messages
-            .iter()
-            .any(|message| message.text().contains("landed during teardown"))),
-        "the second turn started but the stranded injection was not delivered to it"
-    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let delivered = user_texts(&requests[1]).join("\n");
+    let first = delivered
+        .find("first notice")
+        .expect("missing first notice");
+    let second = delivered
+        .find("second notice")
+        .expect("missing second notice");
+    assert!(first < second, "{delivered}");
 }
 
 #[test]

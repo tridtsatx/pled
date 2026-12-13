@@ -104,7 +104,7 @@ fn an_overlong_name_is_echoed_bounded() {
 #[test]
 fn settings_sections_resolve_and_unknown_ones_list_the_sections() {
     let ui = resolve("pled://docs/settings/ui").expect("ui");
-    assert!(ui.contains("`ui.mouse`"), "{ui}");
+    assert!(ui.contains("`ui.auto_copy`"), "{ui}");
     assert_eq!(resolve("pled://docs/settings/ui.md").expect("ui.md"), ui);
     let message = invalid_message("pled://docs/settings/nope");
     assert!(message.contains("sections: "), "{message}");

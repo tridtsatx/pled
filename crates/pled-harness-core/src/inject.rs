@@ -65,30 +65,6 @@ pub enum Injection {
     },
 }
 
-impl Injection {
-    /// What the notice lock may park. Everything that reports work *back* to
-    /// the orchestrator is holdable; what the user or the orchestrator is
-    /// waiting on is not.
-    ///
-    /// The rule is stated as an exclusion on purpose: a new variant is
-    /// holdable by default, and the ones that must never wait in a backlog are
-    /// the ones that hang a turn — a held steer is a turn the user believes is
-    /// running and is not, a held question is a subagent blocked for nothing,
-    /// and a held `SendLanded` is a message the orchestrator sends again. A
-    /// held plan reminder is a turn that was meant to go on and stalls.
-    pub fn is_holdable(&self) -> bool {
-        !matches!(
-            self,
-            Injection::UserSteer { .. }
-                | Injection::StatusRequest
-                | Injection::ParentMessage { .. }
-                | Injection::AgentQuestion { .. }
-                | Injection::SendLanded { .. }
-                | Injection::PlanReminder { .. }
-        )
-    }
-}
-
 #[derive(Default)]
 pub struct InjectionQueue {
     queue: Mutex<VecDeque<Injection>>,
@@ -139,6 +115,12 @@ impl InjectionQueue {
             .lock()
             .map(|q| q.iter().cloned().collect())
             .unwrap_or_default()
+    }
+
+    pub(crate) fn clear(&self) {
+        if let Ok(mut queue) = self.queue.lock() {
+            queue.clear();
+        }
     }
 
     pub fn drain(&self) -> Vec<Injection> {
@@ -533,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn exchange_injections_are_tagged_whole_and_never_held() {
+    fn exchange_injections_are_tagged_whole() {
         let question = Injection::AgentQuestion {
             agent: AgentId::new("agt_1"),
             name: "tests".into(),
@@ -550,9 +532,6 @@ mod tests {
                 previous_report: Some("R".repeat(300)),
             },
         };
-        assert!(!question.is_holdable());
-        assert!(!message.is_holdable());
-        assert!(!landed.is_holdable());
 
         // Capped at the door, so the report cap does not cut them again.
         let text = render_injections(&[message, question, landed], 100).text();

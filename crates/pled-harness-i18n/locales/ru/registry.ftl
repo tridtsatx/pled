@@ -1,4 +1,4 @@
-## Тексты реестра настроек: названия вкладок, групп и записей на экранах настроек GUI и TUI.
+## Тексты реестра настроек: названия вкладок, групп и записей на экране настроек.
 ## Английский первоисточник записи — её `label` / `description` в
 ## crates/pled-harness-config/src/registry.rs; файл повторяет его (тест следит, чтобы они совпадали),
 ## чтобы его можно было перевести. Записи, которых здесь нет, показываются текстом реестра.
@@ -22,9 +22,7 @@ registry-tab-disk = Диск
 registry-tab-plugins = Плагины
 
 registry-group-language = Язык
-registry-group-theme = Тема
 registry-group-transcript = Лента
-registry-group-images = Изображения
 registry-group-motion = Анимация
 registry-group-notifications = Уведомления
 registry-group-defaults = По умолчанию
@@ -36,7 +34,6 @@ registry-group-standard-profile = Профиль Standard
 registry-group-flash-profile = Профиль Flash
 registry-group-nano-profile = Профиль Nano
 registry-group-keys = Клавиши
-registry-group-editor = Редактор
 registry-group-mouse = Мышь
 registry-group-compaction = Сжатие
 registry-group-idle-cache = Кэш при простое
@@ -45,7 +42,6 @@ registry-group-size-caps = Лимиты размера
 registry-group-instructions = Инструкции
 registry-group-memory = Память
 registry-group-session = Сессия
-registry-group-analyze = Анализ
 registry-group-reading = Чтение
 registry-group-folders = Папки
 registry-group-execution = Выполнение
@@ -77,109 +73,26 @@ registry-group-skills = Skills
 registry-apply-immediate = сразу
 registry-apply-next-turn = со следующего запроса
 registry-apply-restart = после перезапуска
-registry-apply-restart-client = после перезапуска клиента
 
 # ui-language
 registry-ui-language-label = Язык
 registry-ui-language-desc = Язык интерфейса: auto (как в системе), en, ru или <код> файла ~/.config/pled/locales/<код>.ftl
 
-# theme-name
-registry-theme-name-label = Тема
-registry-theme-name-desc = Название текущей цветовой темы (выбрать или создать: /theme)
-
-# theme-overrides
-registry-theme-overrides-label = Свои цвета темы
-registry-theme-overrides-desc = Заменять цвета отдельных ролей в теме (настраиваются через /theme)
-
-# ui-color
-registry-ui-color-label = Режим цвета
-registry-ui-color-desc = Какие цвета поддерживает терминал: auto, truecolor или ansi
-
-# ui-ascii-only
-registry-ui-ascii-only-label = Только ASCII
-registry-ui-ascii-only-desc = Рисовать рамки и значки обычными ASCII-символами
-
-# font-family
-registry-font-family-label = Шрифт
-registry-font-family-desc = Шрифт, запрашиваемый у терминала; применяется после перезапуска клиента
-
-# font-size
-registry-font-size-label = Размер шрифта
-registry-font-size-desc = Размер шрифта терминала в пунктах; применится после перезапуска клиента
-
-# font-weight
-registry-font-weight-label = Начертание шрифта
-registry-font-weight-desc = Начертание шрифта терминала: normal или bold
-
 # ui-show-thinking
 registry-ui-show-thinking-label = Показывать рассуждения
-registry-ui-show-thinking-desc = GUI: рассуждения раскрываются по мере поступления (выкл: остаются свёрнутыми, раскрываются по нажатию). TUI: текст рассуждений сворачивается до 6 строк (ctrl+o раскрывает); если выкл, видна только обновляемая строка «Thinking»
-
-# ui-agent-view
-registry-ui-agent-view-label = Где открывать субагента
-registry-ui-agent-view-desc = Где открывается чат выбранного субагента: вместо основного чата или рядом с ним
+registry-ui-show-thinking-desc = Раскрывать рассуждения по мере поступления. Если выключено, их можно раскрыть нажатием.
 
 # ui-transcript-cells
 registry-ui-transcript-cells-label = Число блоков ленты в памяти
 registry-ui-transcript-cells-desc = Сколько блоков ленты держать в памяти, прежде чем выгружать старые
 
-# ui-images
-registry-ui-images-label = Изображения в ленте
-registry-ui-images-desc = Как рисовать изображения в чате. auto при запуске проверяет терминал: графика kitty → sixel → полублоки.
-
-# ui-image-max-width
-registry-ui-image-max-width-label = Макс. ширина
-registry-ui-image-max-width-desc = Максимальная ширина изображения в ленте, в колонках терминала
-
-# ui-image-max-height
-registry-ui-image-max-height-label = Макс. высота
-registry-ui-image-max-height-desc = Максимальная высота изображения в ленте, в строках терминала
-
-# ui-images-live
-registry-ui-images-live-label = Число изображений без упрощения
-registry-ui-images-live-desc = Сколько последних изображений показывать графикой терминала; более старые рисуются полублоками
-
-# ui-image-thumbnails
-registry-ui-image-thumbnails-label = Миниатюры при вставке
-registry-ui-image-thumbnails-desc = Показывать миниатюры вставленных изображений над полем ввода
-
-# ui-image-show-path
-registry-ui-image-show-path-label = Путь к файлу в сообщении
-registry-ui-image-show-path-desc = Оставлять @путь вставленного изображения в тексте сообщения рядом с его значком
-
-# ui-image-halfblocks
-registry-ui-image-halfblocks-label = Полублоки как запасной вариант
-registry-ui-image-halfblocks-desc = Рисовать полублоки там, где графика терминала недоступна; если выкл, место остаётся пустым
-
-# ui-animation
-registry-ui-animation-label = Режим анимации
-registry-ui-animation-desc = Готовый режим частоты анимации: smooth, balanced или eco
-
-# ui-shimmer
-registry-ui-shimmer-label = Бегущий блик
-registry-ui-shimmer-desc = Световая полоса, пробегающая по тексту по мере его появления: classic, kitt или off
-
-# ui-ups
-registry-ui-ups-label = Обновлений в секунду
-registry-ui-ups-desc = Частота перерисовки: auto, dynamic или число от 1 до 240
-
 # ui-easter-eggs
 registry-ui-easter-eggs-label = Пасхалки
 registry-ui-easter-eggs-desc = Редкие маленькие сюрпризы в окне; если выкл, всё строго
 
-# ui-notify
-registry-ui-notify-label = Уведомления
-registry-ui-notify-desc =
-    Сообщать о выполненном запросе, запросе разрешения или вопросе, пока терминал не в фокусе
-    auto выбирает OSC 777, OSC 9 или OSC 99 (kitty) по терминалу; любой режим, кроме off, ещё и подаёт звуковой сигнал. В tmux нужен allow-passthrough.
-
 # ui-notify-after-secs
 registry-ui-notify-after-secs-label = Уведомлять через, сек
 registry-ui-notify-after-secs-desc = Уведомлять о выполненном запросе, только если его выполнение заняло не меньше этого времени
-
-# ui-terminal-title
-registry-ui-terminal-title-label = Заголовок окна
-registry-ui-terminal-title-desc = Показывать в заголовке терминала сессию и её состояние (работает, ждёт ввода, простаивает)
 
 ## Модель
 
@@ -233,10 +146,6 @@ registry-permissions-explain-model-desc = Модель, которая пояс�
 
 ## Ввод
 
-# keys
-registry-keys-label = Горячие клавиши
-registry-keys-desc = Клавиши для действий (настраиваются через /keys)
-
 # keys-double-shift
 registry-keys-double-shift-label = Меню по двойному Shift
 registry-keys-double-shift-desc = Двойное нажатие Shift открывает главное меню
@@ -244,14 +153,6 @@ registry-keys-double-shift-desc = Двойное нажатие Shift откры
 # keys-double-shift-ms
 registry-keys-double-shift-ms-label = Интервал двойного Shift
 registry-keys-double-shift-ms-desc = Максимум миллисекунд между двумя нажатиями Shift
-
-# ui-vim
-registry-ui-vim-label = Клавиши Vim
-registry-ui-vim-desc = Модальное редактирование в стиле Vim в поле ввода
-
-# ui-mouse
-registry-ui-mouse-label = Мышь
-registry-ui-mouse-desc = Отслеживание мыши и прокрутка в терминале; применяется к уже открытому терминалу
 
 # ui-auto-copy
 registry-ui-auto-copy-label = Автокопирование
@@ -360,10 +261,6 @@ registry-session-plan-reminders-desc = Напоминать агенту про�
 # session-plan-reminders-max
 registry-session-plan-reminders-max-label = Макс. напоминаний о плане
 registry-session-plan-reminders-max-desc = Сколько раз максимум напоминать о плане на одно сообщение пользователя
-
-# ui-analyze-checkpoint-every
-registry-ui-analyze-checkpoint-every-label = Интервал проверок для анализа
-registry-ui-analyze-checkpoint-every-desc = Сколько действий между проверками качества контекста; работает с --analyze-mode (0 — выключено)
 
 ## Файлы
 
@@ -587,10 +484,6 @@ registry-web-default-num-results-desc = Сколько результатов п
 registry-web-request-timeout-secs-label = Тайм-аут веб-запросов
 registry-web-request-timeout-secs-desc = Тайм-аут запросов веб-инструментов в секундах
 
-# mcp-servers
-registry-mcp-servers-label = MCP-серверы
-registry-mcp-servers-desc = Настроенные MCP-серверы (управление через /mcp или /import)
-
 # mcp-sampling
 registry-mcp-sampling-label = MCP sampling
 registry-mcp-sampling-desc = Включить поддержку sampling в MCP-клиенте
@@ -667,7 +560,7 @@ registry-provider-codex-salvage-horizon-hours-desc = Использовать с
 
 # zdr
 registry-zdr-label = Режим ZDR
-registry-zdr-desc = Маршрутизация только через zero-data-retention: always, session (переключение по Alt+Z) или off
+registry-zdr-desc = Маршрутизация только через zero-data-retention: always, session или off
 
 # privacy-zdr-only
 registry-privacy-zdr-only-label = Только ZDR
@@ -963,7 +856,7 @@ registry-profiles-nano-default-effort-desc =
 registry-profiles-nano-counter-line-label = Nano: строка счётчика контекста
 registry-profiles-nano-counter-line-desc = Добавлять к результатам инструментов строку со счётчиком контекста
 
-# Labels of the enum values of the profile rows, shared by the GUI and the TUI.
+# Подписи значений в строках профилей.
 # registry-value-<registry key, tier dropped>-<value>
 registry-value-profiles-default-effort-low = низкий
 registry-value-profiles-default-effort-medium = средний

@@ -18,7 +18,7 @@ shell-image-warn-total-too-large = { $label } пропущено: изображ
 shell-image-warn-empty = { $label } пропущено: у изображения нет ни данных, ни пути
 shell-toast-needs-terminal-title = нужен терминал
 # { $command } — команда shell.
-shell-toast-needs-terminal-body = `{ $command }` — интерактивная команда, запустите её в TUI или в отдельном терминале
+shell-toast-needs-terminal-body = `{ $command }` — интерактивная команда, запустите её в отдельном терминале
 shell-toast-no-model-title = Модель не выбрана
 shell-toast-no-model-body = Подключите провайдера (Настройки → Провайдеры) и выберите модель, чтобы начать сессию.
 shell-toast-command-cancelled = команда остановлена
@@ -376,7 +376,7 @@ shell-config-reset-failed = не удалось сбросить { $key }: { $er
 shell-diff-remote-note = worktree находится на { $host }: в удалённом окне diff файлов не показывается
 
 ## Ошибки запуска GUI.
-shell-gui-display-libraries = GUI не запускается: { $error }; установите недостающие библиотеки или запустите `pled tui`, чтобы работать в терминале
+shell-gui-display-libraries = GUI не запускается: { $error }; установите недостающие библиотеки
 
 ## ссылки pled:// (pled open-url, открытие ссылки системой)
 remote-url-not-pled = это не ссылка pled://

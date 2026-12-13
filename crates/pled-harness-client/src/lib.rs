@@ -1,4 +1,4 @@
-//! Daemon connection for frontends (TUI, `pled run`, `pled sessions`).
+//! Daemon connection for frontends (desktop GUI, `pled run`, `pled sessions`).
 //!
 //! - [`Client::connect`]: connect to the socket; when it is missing/refused and
 //!   `spawn_daemon` is set, run `<exe> serve --detach` and poll the socket (10 ms,

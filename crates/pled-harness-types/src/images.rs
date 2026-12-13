@@ -2,8 +2,8 @@
 //!
 //! Image bytes never live in a [`crate::Message`]: the daemon stores them once,
 //! content-addressed by `hash`, and messages and transcript items carry only the
-//! small [`ImageRef`] metadata. Whoever needs pixels (a provider transport, the TUI
-//! renderer) loads them lazily by hash.
+//! small [`ImageRef`] metadata. Whoever needs pixels (a provider transport or the GUI)
+//! loads them lazily by hash.
 
 use serde::{Deserialize, Serialize};
 

@@ -31,12 +31,8 @@ pub enum ValidationError {
     FloatOutOfRange { value: f64, min: f64, max: f64 },
     #[error("{}", t!("config-invalid-option", value = .value, options = .options.join(", ")))]
     InvalidOption { value: String, options: Vec<String> },
-    #[error("{}", t!("config-invalid-ups", value = .value, range = format!("{UPS_RANGE:?}")))]
-    InvalidUps { value: String },
     #[error("{}", t!("config-invalid-fusion", value = .value))]
     InvalidFusion { value: String },
-    #[error("{}", t!("config-not-editable", key = .key, command = .command))]
-    NotDirectlyEditable { key: String, command: String },
     #[error("{}", t!("config-invalid-duration", value = .value))]
     InvalidDuration { value: String },
     #[error("{}", t!("config-invalid-model", value = .value, max = pled_harness_types::config::allowlist::MAX_PATTERN_CHARS))]
@@ -73,10 +69,6 @@ pub struct ConfigRepair {
     pub reason: ValidationError,
     pub chosen: toml::Value,
 }
-
-/// The numbers `ui.ups` accepts. Validation and repair both read it, so a
-/// clamped frame rate is the same one an edit would have accepted.
-const UPS_RANGE: std::ops::RangeInclusive<i64> = 1..=240;
 
 /// `ui.fusion` as the config file holds it: `[ui.fusion]` with `planner` and
 /// `implementer`, the shape `FusionConfig` deserializes from.
@@ -124,29 +116,16 @@ pub fn validate_candidate(
     }
     match entry.kind {
         SettingKind::Bool => validate_bool(candidate),
-        SettingKind::Integer { min, max } => {
-            if trimmed.is_empty() && entry.dotted_key == "font.size" {
-                Ok(toml::Value::String(String::new()))
-            } else {
-                match trimmed.parse::<i64>() {
-                    Ok(val) => {
-                        if val < min || val > max {
-                            Err(ValidationError::IntegerOutOfRange {
-                                value: val,
-                                min,
-                                max,
-                            })
-                        } else {
-                            Ok(toml::Value::Integer(val))
-                        }
-                    }
-                    Err(source) => Err(ValidationError::InvalidInteger {
-                        value: candidate.to_string(),
-                        source,
-                    }),
-                }
+        SettingKind::Integer { min, max } => match trimmed.parse::<i64>() {
+            Ok(value) if value < min || value > max => {
+                Err(ValidationError::IntegerOutOfRange { value, min, max })
             }
-        }
+            Ok(value) => Ok(toml::Value::Integer(value)),
+            Err(source) => Err(ValidationError::InvalidInteger {
+                value: candidate.to_string(),
+                source,
+            }),
+        },
         SettingKind::Float { min, max } => match trimmed.parse::<f64>() {
             Ok(val) => {
                 if val.is_nan() || val < min || val > max {
@@ -175,23 +154,7 @@ pub fn validate_candidate(
             }
         }
         SettingKind::String => {
-            if entry.dotted_key == "ui.ups" {
-                if trimmed == "auto" || trimmed == "dynamic" {
-                    Ok(toml::Value::String(trimmed.to_string()))
-                } else if let Ok(n) = trimmed.parse::<i64>() {
-                    if UPS_RANGE.contains(&n) {
-                        Ok(toml::Value::Integer(n))
-                    } else {
-                        Err(ValidationError::InvalidUps {
-                            value: candidate.to_string(),
-                        })
-                    }
-                } else {
-                    Err(ValidationError::InvalidUps {
-                        value: candidate.to_string(),
-                    })
-                }
-            } else if entry.dotted_key == "ui.fusion" {
+            if entry.dotted_key == "ui.fusion" {
                 // Empty is "no fusion" (the registry default, applied as
                 // `None`); anything else must be a whole pair, written as the
                 // table `FusionConfig` loads from.
@@ -240,10 +203,6 @@ pub fn validate_candidate(
                 Ok(toml::Value::String(trimmed.to_string()))
             }
         }
-        SettingKind::Action { command } => Err(ValidationError::NotDirectlyEditable {
-            key: entry.dotted_key.to_string(),
-            command: command.to_string(),
-        }),
     }
 }
 
@@ -307,9 +266,6 @@ pub fn cross_field_violation(config: &Config) -> Option<ConfigValidationError> {
 
 pub fn validate_config(config: &Config) -> Result<(), ConfigValidationError> {
     for entry in SETTINGS {
-        if matches!(entry.kind, SettingKind::Action { .. }) {
-            continue;
-        }
         let value = read_value(config, entry.dotted_key).ok_or_else(|| ConfigValidationError {
             key: entry.dotted_key,
             reason: ValidationError::UnknownKey {
@@ -326,9 +282,8 @@ pub fn validate_config(config: &Config) -> Result<(), ConfigValidationError> {
 }
 
 /// The nearest in-range value for a setting [`validate_candidate`] rejected: a
-/// number is pulled to the bound it crossed, a value that is not a number at
-/// all (an `ups` written as a word) falls back to the registry default.
-/// `None` for `Action` rows, which hold no value.
+/// number is pulled to the bound it crossed, other invalid values fall back
+/// to the registry default.
 fn repaired_value(entry: &'static SettingEntry, current: &str) -> Option<toml::Value> {
     let trimmed = current.trim();
     match entry.kind {
@@ -348,18 +303,8 @@ fn repaired_value(entry: &'static SettingEntry, current: &str) -> Option<toml::V
                 .unwrap_or(entry.default_value)
                 .to_string(),
         )),
-        SettingKind::String => {
-            if entry.dotted_key == "ui.ups" {
-                return Some(match trimmed.parse::<i64>() {
-                    Ok(value) => {
-                        toml::Value::Integer(value.clamp(*UPS_RANGE.start(), *UPS_RANGE.end()))
-                    }
-                    Err(_) => validate_candidate(entry, entry.default_value).ok()?,
-                });
-            }
-            validate_candidate(entry, entry.default_value).ok()
-        }
-        SettingKind::Bool | SettingKind::Action { .. } => None,
+        SettingKind::String => validate_candidate(entry, entry.default_value).ok(),
+        SettingKind::Bool => None,
     }
 }
 
@@ -372,9 +317,6 @@ fn repaired_value(entry: &'static SettingEntry, current: &str) -> Option<toml::V
 pub fn repair_config(config: &mut Config) -> Vec<ConfigRepair> {
     let mut repairs = Vec::new();
     for entry in SETTINGS {
-        if matches!(entry.kind, SettingKind::Action { .. }) {
-            continue;
-        }
         let Some(current) = read_value(config, entry.dotted_key) else {
             continue;
         };

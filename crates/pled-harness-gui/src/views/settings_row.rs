@@ -23,8 +23,8 @@ use crate::widgets::{
 use super::settings::SettingsView;
 use super::settings_dynamic::{SettingsFocusTarget, decorate_focus_target};
 use super::settings_logic::{
-    ResetSlot, SelectOptionItem, SettingControlKind, SettingsAction, classify_control,
-    format_display_value, is_setting_modified, reset_slot, resolve_setting_lock,
+    ResetSlot, SelectOptionItem, SettingControlKind, classify_control, format_display_value,
+    is_setting_modified, reset_slot, resolve_setting_lock,
 };
 use super::settings_search::RankedSettingHit;
 
@@ -67,7 +67,7 @@ pub(super) fn render_setting_row(
 
     let apply_badge = match entry.apply {
         ApplyMode::Immediate => None,
-        ApplyMode::NextTurn | ApplyMode::Restart | ApplyMode::RestartClient => {
+        ApplyMode::NextTurn | ApplyMode::Restart => {
             Some(settings_catalog::apply_label(entry.apply))
         }
     };
@@ -307,8 +307,7 @@ fn render_control(
                 | pled_harness_config::registry::SettingKind::Float { .. } => px(108.0),
                 pled_harness_config::registry::SettingKind::String
                 | pled_harness_config::registry::SettingKind::Bool
-                | pled_harness_config::registry::SettingKind::Enum { .. }
-                | pled_harness_config::registry::SettingKind::Action { .. } => px(210.0),
+                | pled_harness_config::registry::SettingKind::Enum { .. } => px(210.0),
             };
             div()
                 .flex()
@@ -326,31 +325,6 @@ fn render_control(
                             })),
                     )
                 })
-                .into_any_element()
-        }
-        SettingControlKind::Action { command } => {
-            let summary = (!raw.is_empty()).then(|| {
-                div()
-                    .text_size(theme.font_sizes.fs_12)
-                    .text_color(theme.fg_dim)
-                    .child(raw.to_owned())
-            });
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(theme.spacing.s8)
-                .children(summary)
-                .child(
-                    Button::new(
-                        (ElementId::from("settings-action"), key),
-                        t!("settings-row-open", command = command),
-                    )
-                    .small()
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        this.emit_action(SettingsAction::Command(command), cx);
-                    })),
-                )
                 .into_any_element()
         }
         SettingControlKind::Locked { reason } => {

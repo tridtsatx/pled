@@ -139,7 +139,7 @@ pub fn prepare(raw: &[u8]) -> Result<Prepared, PrepareError> {
         DynamicImage::from_decoder(decoder).map_err(|e| PrepareError::Decode(e.to_string()))?;
     img.apply_orientation(orientation);
 
-    // Already prepared (by the TUI) or small and clean: keep the bytes as they are,
+    // Already prepared or small and clean: keep the bytes as they are,
     // so a second pass never recompresses a JPEG.
     if matches!(orientation, image::metadata::Orientation::NoTransforms)
         && w.max(h) <= MAX_LONG_SIDE

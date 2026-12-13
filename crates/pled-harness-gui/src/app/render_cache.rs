@@ -53,7 +53,6 @@ pub enum CacheInvalidation {
 pub struct GuiTranscriptRender {
     cleared: bool,
     invalidated: Vec<u64>,
-    pub show_thinking: bool,
 }
 
 impl GuiTranscriptRender {
@@ -94,10 +93,6 @@ impl TranscriptRender for GuiTranscriptRender {
         }
         self.invalidated.push(cell_id);
     }
-
-    fn thinking(&self) -> bool {
-        self.show_thinking
-    }
 }
 
 /// Pre-parsed diff payload stored inside `pled_harness_app::state::PanelDiff<GuiRenderedDiff>`.
@@ -113,7 +108,7 @@ pub struct GuiRenderedDiff {
 /// Owner: `AppModel`.
 /// Cap: [`MAX_TOOL_DETAILS_CACHE`] entries (FIFO eviction) and [`MAX_TOOL_DETAILS_IN_FLIGHT`]
 /// in-flight dedup keys.
-/// Invalidation: cleared on session switch (`on_leave_active_slot`), context clear, and reset.
+/// Invalidation: cleared on session switch (`on_leave_session`), context clear, and reset.
 #[derive(Clone, Debug, Default)]
 pub struct ToolDetailsCache {
     entries: HashMap<CallId, ToolCallDetails>,

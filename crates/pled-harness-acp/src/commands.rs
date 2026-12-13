@@ -27,7 +27,6 @@ impl Command {
         }
     }
 
-    /// The TUI's `/help` texts, so both clients describe a command alike.
     fn description(self) -> &'static str {
         match self {
             Self::Compact => "compact the context now",
@@ -62,7 +61,7 @@ pub(crate) fn available_commands_update() -> SessionUpdate {
 }
 
 /// The command `prompt` invokes: a single text block `/name`, anything after
-/// the name ignored as in the TUI. A prompt with other blocks (an image, a
+/// the name ignored. A prompt with other blocks (an image, a
 /// mention) is a message for the model.
 pub(crate) fn parse(prompt: &[ContentBlock]) -> Option<Command> {
     let [ContentBlock::Text(text)] = prompt else {

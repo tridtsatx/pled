@@ -2,7 +2,6 @@
 //!
 //! ```text
 //! pled [PROMPT] [-s ID] [--model M] [--effort E] [--mode M] [-C DIR] [--socket P]
-//! pled tui [PROMPT] [-s ID] [--model M] [--effort E] [--mode M] [-C DIR] [--socket P] [--remote [NAME]]
 //! pled --remote [NAME] [-s ID] [PROMPT]
 //! pled serve [--detach] [--socket P]
 //! pled run PROMPT [--json] [--model M] [--effort E] [--mode M] [-C DIR]
@@ -15,13 +14,9 @@
 //! ```
 //!
 //! - default: load config + prefs, build `GuiOptions` and run the GPUI desktop GUI on the
-//!   main thread (falling back to the TUI when `WAYLAND_DISPLAY`/`DISPLAY` are unset).
-//! - `tui`: load config + prefs, build `TuiOptions` with `Attach::New{cwd,..}` or `Resume`,
-//!   run the TUI on a `current_thread` runtime, and print the resume banner on normal exit.
-//! - `--remote [NAME]` (also `tui --remote`): drive a paired host through the relay instead
-//!   of the local daemon. The desktop GUI opens when this build has one and a display is
-//!   reachable (unless `tui` asked for the terminal); otherwise the TUI runs against the
-//!   host, pairing with its code first when this computer holds no identity.
+//!   main thread. A headless start reports the available CLI commands and exits nonzero.
+//! - `--remote [NAME]`: open the desktop app on a paired host through the relay instead
+//!   of the local daemon. A new host opens the pairing dialog.
 //! - `serve`: `--detach` re-executes itself detached (via `pled_harness_client::spawn_daemon`)
 //!   and exits; otherwise builds the core and runs the daemon on a multi-thread runtime
 //!   with 2 workers; logs to `paths.daemon_log()` (level from `PLED_LOG`).

@@ -23,7 +23,7 @@ pled-harness-i18n = { workspace = true }
 pled-harness-image = { workspace = true }
 pled-harness-net = { workspace = true }
 pled-harness-remote-client = { workspace = true }
-pled-harness-render = { workspace = true, default-features = false }
+pled-harness-render = { workspace = true }
 pled-harness-setup = { workspace = true }
 pled-harness-types = { workspace = true }
 pled-harness-vcs = { workspace = true }

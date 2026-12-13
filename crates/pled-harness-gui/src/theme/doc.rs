@@ -124,8 +124,7 @@ fn parse_document<'a>(file: &str, source: &'a str) -> Result<ImDocument<&'a str>
     })
 }
 
-/// The terminal client's palette files carry `name`/`light` at the top level; they share the themes
-/// directory with GUI themes but are not ours to parse.
+/// Legacy palette files in the themes directory have top-level `name`/`light`, not GUI metadata.
 fn looks_like_terminal_palette(root: &toml_edit::Table) -> bool {
     !root.contains_key("meta")
         && (root.get("light").is_some_and(Item::is_value)

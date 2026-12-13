@@ -13,7 +13,6 @@ fn state(dir: &Path) -> ClientState {
         Config::default(),
         "test".into(),
         pled_harness_config::Paths::under(dir),
-        false,
     )
 }
 

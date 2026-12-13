@@ -1,7 +1,6 @@
 //! GUI adapter over `pled_harness_app::app` orchestration.
 //!
-//! Mirrors `pled-harness-tui/src/app/hooks.rs` without terminal specifics, supplying [`GuiEventHooks`]
-//! and [`GuiAppHooks`] so `ClientState` event folding, attach lifecycle, prompt barriers,
+//! Supplies [`GuiAppHooks`] so `ClientState` event folding, attach lifecycle, prompt barriers,
 //! history/panel paging, and seq-gap resync reuse `pled-harness-app` directly.
 
 use std::sync::Arc;
@@ -95,7 +94,7 @@ pub type GuiBg = CoreBgResponse<GuiBgResponse>;
 /// Side effects captured during a single hook-wrapped `pled-harness-app` reducer call.
 #[derive(Clone, Debug, Default)]
 pub struct HookEffects {
-    pub left_active_slot: bool,
+    pub left_session: bool,
     pub context_cleared: bool,
     pub onboarding_started: bool,
     pub sessions_changed: bool,
@@ -105,6 +104,7 @@ pub struct HookEffects {
     pub finished_agents: Vec<AgentId>,
     pub alerts: Vec<(AlertKind, String)>,
     pub login_progress: Vec<(String, LoginStage)>,
+    pub prompt_insertions: Vec<String>,
 }
 
 /// UI context snapshot passed into `pled-harness-app` event & orchestration hooks.
@@ -112,8 +112,6 @@ pub struct HookEffects {
 pub struct GuiHookContext {
     pub focused_panel_target: Option<PanelTarget>,
     pub highlighted_agent: Option<AgentId>,
-    pub files_menu_open: bool,
-    pub overlay_open: bool,
 }
 
 /// Frontend hooks implementation for the desktop GUI.
@@ -138,14 +136,6 @@ impl EventHooks for GuiAppHooks {
 
     fn highlighted_agent(&self, _rail: &RailState) -> Option<AgentId> {
         self.ctx.highlighted_agent.clone()
-    }
-
-    fn files_menu_open(&self) -> bool {
-        self.ctx.files_menu_open
-    }
-
-    fn overlay_open(&self) -> bool {
-        self.ctx.overlay_open
     }
 
     fn on_agent_finished(&mut self, agent: &AgentId) {
@@ -174,8 +164,12 @@ impl EventHooks for GuiAppHooks {
 impl OrchestrationHooks for GuiAppHooks {
     type FrontendBg = GuiBgResponse;
 
-    fn on_leave_active_slot(&mut self) {
-        self.effects.left_active_slot = true;
+    fn on_leave_session(&mut self) {
+        self.effects.left_session = true;
+    }
+
+    fn on_prompt_inserted(&mut self, text: String) {
+        self.effects.prompt_insertions.push(text);
     }
 
     fn reopen_model_picker_hint(&self) -> Option<String> {
@@ -190,7 +184,7 @@ impl OrchestrationHooks for GuiAppHooks {
         ]
     }
 
-    fn on_history_prepended(&mut self, shift: usize, _agent_replaces_dialog: bool) {
+    fn on_history_prepended(&mut self, shift: usize) {
         if shift > 0 {
             self.effects.history_prepended = true;
         }

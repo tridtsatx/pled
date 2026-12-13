@@ -68,7 +68,6 @@ async fn build(store: pled_harness_store::Store) -> (tempfile::TempDir, Arc<Sess
             temp.path().join("spool"),
             pled_harness_types::ExecConfig::default(),
         ),
-        accounting: Arc::new(crate::analyze::SessionAccounting::new()),
         git_mark: Default::default(),
         fusion_team: Default::default(),
         store,

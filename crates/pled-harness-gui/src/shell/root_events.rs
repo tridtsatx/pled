@@ -386,7 +386,7 @@ impl Shell {
             },
             UiCommand::OpenSettings => self.open_settings(SettingsTab::Appearance, window, cx),
             UiCommand::OpenRemote => self.open_settings(SettingsTab::Remote, window, cx),
-            UiCommand::OpenEditor | UiCommand::OpenAnalyze => {}
+            UiCommand::Quit => cx.quit(),
             UiCommand::SessionLeft => {
                 self.rail_detail = None;
                 cx.notify();

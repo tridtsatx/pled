@@ -243,12 +243,6 @@ pub(crate) async fn run(
             cache_key: Some(crate::turn::thread_cache_key(&session.id, &agent.id())),
             wait_observer: Default::default(),
         };
-        let attribution = crate::analyze::RequestAttribution::from_request(
-            &request.system_static,
-            &request.system_dynamic,
-            &request.tools,
-            &request.messages,
-        );
         let started = std::time::Instant::now();
         let stream = tokio::select! {
             biased;
@@ -265,7 +259,7 @@ pub(crate) async fn run(
             Err((_, partial)) => *partial,
         };
         if let Some(delta) = delta {
-            session.fold_planner_usage(agent, &served, delta, attribution, started.elapsed());
+            session.fold_planner_usage(agent, &served, delta, started.elapsed());
             usage += delta;
         }
         let step = match result {

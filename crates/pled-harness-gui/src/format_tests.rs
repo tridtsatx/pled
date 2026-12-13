@@ -127,8 +127,7 @@ fn formats_composer_model_and_effort_labels() {
 }
 
 #[test]
-fn slash_descriptions_are_capitalized_without_em_dashes_and_hide_tui_menu() {
-    assert!(gui_slash_command_meta("menu").is_some_and(|m| m.hidden));
+fn slash_descriptions_are_capitalized_without_em_dashes() {
     assert_eq!(
         format_slash_description("model", "model palette", "", false),
         "Switch the model for this session"

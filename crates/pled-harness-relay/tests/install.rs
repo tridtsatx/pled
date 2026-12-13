@@ -922,9 +922,10 @@ async fn build_on_a_static_libc_system_drops_the_gui() {
         cargo_log.trim(),
         "build --release -p pled-harness --locked --no-default-features --features acp,mimalloc"
     );
-    // The static build has no window: its launcher entry opens a terminal.
-    let entry = fs::read_to_string(home.path().join("data/applications/pled.desktop")).unwrap();
-    assert!(entry.lines().any(|l| l == "Terminal=true"), "{entry}");
+    // A headless build cannot open a desktop window or handle pairing links.
+    let apps = home.path().join("data/applications");
+    assert!(!apps.join("pled.desktop").exists());
+    assert!(!apps.join("pled-url-handler.desktop").exists());
 }
 
 /// A PATH prefix that makes `uname -s` say Git Bash, plus a `powershell.exe` that records its argv

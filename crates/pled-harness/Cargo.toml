@@ -8,7 +8,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Pled Harness: a coding agent with a terminal UI and a desktop app over one background daemon"
+description = "Pled Harness: a coding agent with a desktop app and headless CLI over one background daemon"
 readme = "../../README.md"
 
 [[bin]]
@@ -25,7 +25,6 @@ pled-harness-client = { workspace = true }
 pled-harness-daemon = { workspace = true }
 pled-harness-store = { workspace = true }
 pled-harness-gui = { workspace = true, optional = true }
-pled-harness-tui = { workspace = true }
 pled-harness-plugin = { workspace = true }
 pled-harness-import = { workspace = true }
 pled-harness-outline = { workspace = true }
@@ -60,8 +59,6 @@ mimalloc = { version = "0.1", optional = true, default-features = false }
 shlex = { workspace = true }
 # the login-shell probe's scratch output (src/login_env.rs)
 tempfile = { workspace = true }
-# passphrase prompt without echo for `pled-harness setup`
-crossterm = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 pled-harness-exec = { workspace = true }
@@ -87,7 +84,7 @@ embed-resource = "3"
 [features]
 default = ["acp", "gui"]
 # The GPUI desktop front end. Off for static musl builds: they cannot dlopen the system window
-# libraries, so a bare `pled-harness` there starts the TUI.
+# libraries, so those builds are headless.
 gui = ["dep:pled-harness-gui"]
 acp = ["dep:pled-harness-acp"]
 # Outlines and symbols for C++, C#, Kotlin, Ruby, PHP and Swift (plus Scala for symbols) too:

@@ -54,8 +54,6 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
                 self.last_turn_started = Some((self.terminal_turn.clone(), started));
             }
         }
-        let turn_active = self.turn_active;
-        self.rail.update_idle(turn_active, now);
     }
 
     pub(crate) fn take_turn_started_for(&mut self, turn: &TurnId) -> Option<Instant> {

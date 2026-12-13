@@ -11,7 +11,7 @@ use pled_harness_app::file_index::FileIndex;
 
 use super::wheel::WheelStep;
 
-use crate::format::{format_slash_description, gui_slash_command_meta};
+use crate::format::format_slash_description;
 
 /// Key context assigned to the [`super::Composer`] input container.
 pub const COMPOSER_KEY_CONTEXT: &str = "Composer";
@@ -107,9 +107,6 @@ impl ComposerCommand {
     pub fn from_app_commands() -> Vec<Self> {
         all_commands()
             .iter()
-            .filter(|cmd| {
-                !gui_slash_command_meta(cmd.name.as_ref()).is_some_and(|meta| meta.hidden)
-            })
             .map(|cmd| Self::from_slash_command(cmd, is_skill(&cmd.name)))
             .collect()
     }

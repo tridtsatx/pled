@@ -2,7 +2,7 @@ use super::*;
 
 /// One line of a chatty tool's output — the unit a 10 MB `cargo build` log
 /// arrives in.
-const LOG_LINE: &str = "   Compiling pled-tui v0.1.0 (/home/me/crates/pled-harness-tui)\n";
+const LOG_LINE: &str = "   Compiling pled-gui v0.1.0 (/home/me/crates/pled-harness-gui)\n";
 
 #[test]
 fn a_ten_megabyte_tool_keeps_one_capped_window_of_the_newest_output() {
@@ -24,7 +24,7 @@ fn a_ten_megabyte_tool_keeps_one_capped_window_of_the_newest_output() {
         &view.text[..40]
     );
     assert!(
-        view.text.ends_with("pled-harness-tui)\n"),
+        view.text.ends_with("pled-harness-gui)\n"),
         "{:?}",
         &view.text[view.text.len() - 40..]
     );

@@ -809,16 +809,6 @@ async fn adapter_ledger_and_report_agree_on_a_turn_and_two_summary_attempts() {
         assert_eq!(totals.unpriced_requests, 0, "{name}");
         assert_eq!(totals.turns, 1, "{name}: summaries are not turns");
     }
-    let analysis = session.accounting.report();
-    assert_eq!(analysis.requests_seen(), 3);
-    assert_eq!(
-        (analysis.reported_input, analysis.reported_output),
-        (3000, 126)
-    );
-    assert_eq!(
-        (analysis.cache_read, analysis.categories.reply),
-        (1200, 126)
-    );
 
     // No tariff for the route: the request is unpriced, and the total stays a sum of
     // the priced ones instead of growing by a zero.

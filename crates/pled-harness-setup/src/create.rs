@@ -10,7 +10,7 @@ use pled_harness_types::Config;
 
 use crate::bundle::{
     Bundle, Defaults, ModelsPolicy, ProviderExtra, ProviderKey, SCHEMA_VERSION, UiPrefs,
-    shareable_provider,
+    is_builtin_theme, shareable_provider,
 };
 use crate::{SetupError, crypto};
 
@@ -177,11 +177,10 @@ pub fn current_defaults(paths: &Paths, config: &Config) -> Defaults {
 /// The shareable UI settings of `config`; a user-defined theme is left out because
 /// its file would not exist on the other machine.
 pub fn current_ui(config: &Config) -> UiPrefs {
+    let theme = config.gui.theme_name();
     UiPrefs {
-        theme: pled_harness_render::find_builtin(&config.theme.name)
-            .map(|_| config.theme.name.clone()),
+        theme: is_builtin_theme(theme).then(|| theme.to_owned()),
         show_thinking: Some(config.ui.show_thinking),
-        vim: Some(config.ui.vim),
     }
 }
 

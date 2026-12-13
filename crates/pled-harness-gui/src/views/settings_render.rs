@@ -445,7 +445,6 @@ fn render_active_tab_content(
     let remote_host = view.input.remote_host.clone();
     let tab_rows_list: Vec<Row> = tab_rows(tab)
         .into_iter()
-        .filter(|row| row.entry.is_for_gui())
         // Profile rows live in the profile editor under the cards.
         .filter(|row| !row.entry.dotted_key.starts_with("profiles."))
         .filter(|row| gate::setting_shown(row.entry.dotted_key, remote_host.is_some()))

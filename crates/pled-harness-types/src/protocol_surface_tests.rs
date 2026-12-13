@@ -5,7 +5,6 @@
 //! by hand.
 
 use super::*;
-use crate::analyze::{CheckpointOutcome, TokenCategory};
 use crate::config::{DnsMode, DnsProtocol};
 use crate::context_breakdown::ContextKind;
 use crate::fusion::FusionRefusal;
@@ -22,7 +21,6 @@ use crate::state::{
 use crate::stream::{ProviderWait, StopReason};
 use crate::transcript::{AgentMessageDirection, AgentReply, ToolStatus, TranscriptKind};
 use crate::update::{UpdatePhase, UpdateSource};
-use crate::vcs::{GitStatus, RefBadge};
 
 /// How an enum names its variant on the wire.
 enum Tag {
@@ -102,10 +100,6 @@ fn surface() -> String {
         MessageKind => External,
         StopReason => External,
         ProviderWait => Internal("kind"),
-        TokenCategory => External,
-        CheckpointOutcome => External,
-        RefBadge => External,
-        GitStatus => External,
         DnsMode => External,
         DnsProtocol => External,
         ContextKind => External,

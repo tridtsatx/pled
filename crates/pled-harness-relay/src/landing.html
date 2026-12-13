@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark light">
 <meta name="referrer" content="no-referrer">
 <title>Pled Harness - Pled your case, not your wallet</title>
-<meta name="description" content="Pled Harness is a coding agent for the terminal and the desktop, written in Rust. Remote control relays only end-to-end encrypted frames.">
+<meta name="description" content="Pled Harness is a desktop and headless coding agent written in Rust. Remote control relays only end-to-end encrypted frames.">
 <!--icon-->
 <style>
 <!--css--></style>
@@ -24,14 +24,14 @@
 
 <div class="hero">
 <h1>Pled your case, not your wallet.</h1>
-<p>Pled Harness is a coding agent for the terminal and the desktop, written in Rust: one binary, no runtime. A terminal UI and a desktop app talk to one background daemon, so a session outlives the window it was started in.</p>
+<p>Pled Harness is a coding agent written in Rust: one binary, no runtime. The desktop app and headless CLI talk to one background daemon, so a session outlives the window it was started in.</p>
 <p class="dim">Pled comes in two editions: Harness, the agent on its own (this page; its command is <code>pled</code>), and IDE, an editor with the agent built in. Open source, AGPL-3.0. Use it freely at work and to build commercial software; forks must stay open. Remote control through the hosted relay is free: no account, no payment.</p>
 </div>
 
 <section id="what" aria-labelledby="what-h">
 <h2 id="what-h">What it is</h2>
 <div class="grid">
-<div class="card"><h3>A daemon owns the sessions</h3><p>Close the terminal and the work keeps running. Reattach from the TUI or the GUI and the transcript is still there.</p></div>
+<div class="card"><h3>A daemon owns the sessions</h3><p>Close the window and the work keeps running. Reopen the session in the desktop app and the transcript is still there.</p></div>
 <div class="card"><h3>Your providers, your keys</h3><p>OpenAI, OpenRouter, Kimi, Z.AI, Gemini, local Ollama or LM Studio, or any OpenAI-compatible endpoint. Keys stay in your config directory.</p></div>
 <div class="card"><h3>Agents that cooperate</h3><p>Subagents, plans, background tasks, edits anchored to line hashes so two agents cannot silently overwrite each other.</p></div>
 <div class="card"><h3>Cheap by default</h3><p>Memory and CPU are treated as product features. Every cache states its cap and its owner, and nothing ticks while a session is idle.</p></div>
@@ -86,7 +86,7 @@
 <table>
 <tbody>
 <tr><th scope="row">Period</th><td>When the period it covers started and ended.</td></tr>
-<tr><th scope="row">The build</th><td>Version, short commit and variant (<code>v2</code>, <code>v3</code>, <code>v4</code>, <code>musl</code>, <code>macos</code> or <code>dev</code>). Frontend types used: desktop app, terminal UI, editor (ACP), one-shot run, remote. No window or device ids.</td></tr>
+<tr><th scope="row">The build</th><td>Version, short commit and variant (<code>v2</code>, <code>v3</code>, <code>v4</code>, <code>musl</code>, <code>macos</code> or <code>dev</code>). Frontend types used: desktop app, editor (ACP), one-shot run, remote. No window or device ids.</td></tr>
 <tr><th scope="row">Your system</th><td>Operating system and kernel release, distribution id, C library and version when known, display type, CPU level and a fixed short list of CPU features, number of cores, and RAM rounded to whole GiB.</td></tr>
 <tr><th scope="row">Models</th><td>Turn and failure counts by provider and model on built-in endpoints. Custom providers, overridden endpoints and local deployments are grouped under <code>custom</code> for both names.</td></tr>
 <tr><th scope="row">Tools</th><td>For each built-in tool: how many calls, and how many failed. MCP and plugin tools are counted as <code>mcp</code> and <code>plugin</code>, never by name.</td></tr>

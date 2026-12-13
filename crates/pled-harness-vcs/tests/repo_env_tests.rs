@@ -34,6 +34,9 @@ async fn an_inherited_repo_redirect_does_not_reach_the_query() {
         std::env::set_var("GIT_INDEX_FILE", elsewhere.path().join("index"));
     }
     assert_eq!(pled_harness_vcs::is_dirty(dir).await, Ok(true));
-    let page = pled_harness_vcs::log(dir, None, 10).await.unwrap();
-    assert_eq!(page.commits.len(), 1);
+    let diff = pled_harness_vcs::file_diff(dir, "a.txt").await;
+    assert_eq!(diff.status, Some(pled_harness_vcs::FileStatus::Modified));
+    let patch = diff.patch.unwrap();
+    assert!(patch.contains("-a"), "patch: {patch}");
+    assert!(patch.contains("+b"), "patch: {patch}");
 }

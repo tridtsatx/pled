@@ -39,7 +39,7 @@ fn a_pairing_link_is_the_remote_flow_with_its_code() {
     let args = remote_args(&code, &paths).unwrap();
     assert_eq!(args.pair_code.as_deref(), Some(code.as_str()));
     assert_eq!(args.name.as_deref(), Some("default"));
-    assert!(args.session.is_none() && !args.force_tui);
+    assert!(args.session.is_none());
 }
 
 #[test]

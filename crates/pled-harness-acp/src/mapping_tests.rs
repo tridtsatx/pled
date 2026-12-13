@@ -998,9 +998,7 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::SetFusion { .. }
         | Request::SetEffort { .. }
         | Request::SetMode { .. }
-        | Request::Analyze
         | Request::SetZdr { .. }
-        | Request::SetNoticeLock { .. }
         | Request::SetModelFlag { .. }
         | Request::StopAgent { .. }
         | Request::SteerAgent { .. }
@@ -1065,9 +1063,6 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::SetAuthAccount { .. }
         | Request::Subscribe { .. }
         | Request::DebugStats
-        | Request::GitLog { .. }
-        | Request::GitShow { .. }
-        | Request::GitDiff { .. }
         | Request::UpdateStatus
         | Request::UpdateCheck
         | Request::UpdateInstall

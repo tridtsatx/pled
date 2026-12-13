@@ -74,7 +74,6 @@ pub struct History {
     pub(crate) withdrawn: BTreeSet<u64>,
     /// Compaction and context cuts can replace stored originals with in-memory stubs.
     pub(crate) rewritten: bool,
-    pub(crate) attribution: crate::analyze::attribution::HistoryPrefix,
 }
 
 impl History {
@@ -125,7 +124,6 @@ impl History {
             self.messages.push(reservation.message.clone());
             return;
         }
-        self.attribution = Default::default();
         let index = match self.message_seqs.binary_search(&seq) {
             Ok(index) => {
                 let previous_tokens = self.messages[index].estimate_tokens();
@@ -190,7 +188,6 @@ impl History {
             Ok(_) => return,
             Err(index) => index,
         };
-        self.attribution = Default::default();
         self.message_seqs.insert(index, seq);
         self.messages.insert(index, message.clone());
         self.estimated_tokens = self
@@ -225,7 +222,6 @@ impl History {
             return;
         }
 
-        self.attribution = Default::default();
         let old_seqs = std::mem::take(&mut self.message_seqs);
         let old_messages = std::mem::take(&mut self.messages);
         let total = old_seqs.len().saturating_add(rows.len());
@@ -286,7 +282,6 @@ impl History {
         self.wire_len = 0;
         self.withdrawn.clear();
         self.rewritten = false;
-        self.attribution = Default::default();
     }
 
     pub fn rows(&self) -> Vec<(u64, Arc<Message>)> {

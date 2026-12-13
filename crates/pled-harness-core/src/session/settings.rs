@@ -234,7 +234,7 @@ impl Session {
     }
 
     /// Session ZDR toggle; persists through `meta` (touch upserts the row and
-    /// emits `SessionUpdated`, which the TUI snapshot carries).
+    /// emits `SessionUpdated`, which the client snapshot carries).
     ///
     /// Enabling requires the current route to be flagged `zdr_capable` —
     /// otherwise the submit guard would just reject the next prompt anyway,

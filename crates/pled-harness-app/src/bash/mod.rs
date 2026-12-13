@@ -1,7 +1,7 @@
 //! Client-side bash mode execution (`!` prompt prefix).
 //!
 //! # Architecture Decision
-//! The command is executed by the CLIENT, locally — its output goes to the TUI only
+//! The command is executed by the CLIENT, locally — its output goes to the GUI only
 //! and never into the model's context. This is a deliberate decision, not an oversight.
 //! The model never sees bash commands or their outputs, preserving context budget
 //! and maintaining strict separation between client operations and model turns.
@@ -15,10 +15,9 @@ mod mod_tests;
 use std::path::Path;
 use tokio::io::AsyncReadExt;
 
-pub use complete::{BASH_HISTORY_CAP, Candidate, complete, record_history};
+pub use complete::{BASH_HISTORY_CAP, record_history};
 
-/// Known interactive or full-screen terminal programs that require full terminal takeover
-/// via `terminal::run_suspended`.
+/// Programs that require a terminal and cannot run in the GUI's capture mode.
 pub const INTERACTIVE_PROGRAMS: &[&str] = &[
     "vim", "vi", "nvim", "nano", "emacs", "kak", "top", "htop", "btop", "less", "more", "man",
     "tig", "lazygit", "tmux", "screen", "gdb", "lldb", "ssh", "fzf",
@@ -37,7 +36,7 @@ pub fn command_text(text: &str) -> &str {
     text.strip_prefix('!').unwrap_or(text).trim()
 }
 
-/// Decides whether a command should take over the terminal interactively.
+/// Identifies interactive requests so the GUI can decline them before capture.
 ///
 /// Rule:
 /// 1. If the user prefixed the command with an extra `!` (e.g. `!!my_command`), it requests
@@ -81,38 +80,28 @@ pub fn truncate_output(bytes: &[u8], cap_bytes: usize) -> (String, bool) {
 }
 
 /// Get the user's shell: `$SHELL`, falling back to `/bin/sh`.
-pub fn user_shell() -> String {
+#[cfg(not(windows))]
+fn user_shell() -> String {
     std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string())
 }
 
 /// `cmd` as a process, and the name of the shell it runs in for error messages. Windows has
 /// no POSIX shell: the command runs in the embedded one, as a `bash` tool task does.
-fn shell_std_command(cmd: &str) -> (std::process::Command, String) {
+fn shell_command(cmd: &str) -> (tokio::process::Command, String) {
     #[cfg(windows)]
     {
         (
-            pled_harness_exec::shell::task_std_command(cmd),
+            pled_harness_exec::shell::task_std_command(cmd).into(),
             "the embedded shell".to_string(),
         )
     }
     #[cfg(not(windows))]
     {
         let shell = user_shell();
-        let mut command = std::process::Command::new(&shell);
+        let mut command = tokio::process::Command::new(&shell);
         command.arg("-c").arg(cmd);
         (command, shell)
     }
-}
-
-fn shell_command(cmd: &str) -> (tokio::process::Command, String) {
-    let (command, shell) = shell_std_command(cmd);
-    (command.into(), shell)
-}
-
-/// `cmd` as a blocking process for a client that hands its terminal over (the TUI's `!!cmd`
-/// and full-screen programs): the same shell as [`run_captured`], with the caller's stdio.
-pub fn interactive_command(cmd: &str) -> (std::process::Command, String) {
-    shell_std_command(cmd)
 }
 
 async fn read_capped_tail<R>(mut reader: R, cap: usize) -> (Vec<u8>, bool)

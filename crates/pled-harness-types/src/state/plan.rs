@@ -59,7 +59,7 @@ impl Plan {
             .find(|item| item.status == PlanStatus::Active)
     }
 
-    /// Overall percent per the TUI spec: done = 100, pending = 0, active = its value
+    /// Overall percent: done = 100, pending = 0, active = its value
     /// or 50 when not reported; average over counted items.
     pub fn percent(&self) -> u8 {
         let total = self.total();

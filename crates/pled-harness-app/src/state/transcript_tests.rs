@@ -1,6 +1,6 @@
 use super::*;
 use pled_harness_types::{AgentId, ExplainLevel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[test]
 fn test_transcript_reset_and_prepend() {
@@ -47,9 +47,8 @@ fn test_transcript_reset_and_prepend() {
 }
 
 #[test]
-fn test_streaming_and_reveal() {
+fn streamed_text_is_available_without_a_timer() {
     let mut t = Transcript::<()>::new(10);
-    let now = Instant::now();
 
     let live_item = TranscriptItem {
         seq: 10,
@@ -60,27 +59,17 @@ fn test_streaming_and_reveal() {
             complete: false,
         },
     };
-    t.upsert(live_item, now);
+    t.upsert(live_item);
     assert_eq!(t.live_cell, Some(10));
-    // Revealed text should start empty
     match &t.cells[0].kind {
         CellKind::Item(TranscriptKind::Assistant { text, complete }) => {
-            assert_eq!(text, "");
+            assert_eq!(text, "Hello");
             assert!(!complete);
         }
         _ => panic!("unexpected cell kind"),
     }
 
-    t.push_delta(10, " there", false, now);
-    assert!(t.has_backlog());
-
-    // Advance time to reveal
-    let later = now + Duration::from_millis(100);
-    let revealed = t.tick_stream(later);
-    assert!(revealed);
-
-    // Finalize
-    t.flush_stream();
+    t.push_delta(10, " there", false);
     match &t.cells[0].kind {
         CellKind::Item(TranscriptKind::Assistant { text, .. }) => {
             assert_eq!(text, "Hello there");
@@ -92,39 +81,29 @@ fn test_streaming_and_reveal() {
 #[test]
 fn test_enforce_cap_retains_live_cell() {
     let mut t = Transcript::<()>::new(2);
-    let now = Instant::now();
 
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 1,
-            kind: TranscriptKind::User { text: "1".into() },
-        },
-        now,
-    );
-    t.upsert(
-        TranscriptItem {
-            seq: 2,
-            agent: AgentId::main(),
-            ts_ms: 2,
-            kind: TranscriptKind::User { text: "2".into() },
-        },
-        now,
-    );
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1,
+        kind: TranscriptKind::User { text: "1".into() },
+    });
+    t.upsert(TranscriptItem {
+        seq: 2,
+        agent: AgentId::main(),
+        ts_ms: 2,
+        kind: TranscriptKind::User { text: "2".into() },
+    });
     // Add third item which is live
-    t.upsert(
-        TranscriptItem {
-            seq: 3,
-            agent: AgentId::main(),
-            ts_ms: 3,
-            kind: TranscriptKind::Assistant {
-                text: "3".into(),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 3,
+        agent: AgentId::main(),
+        ts_ms: 3,
+        kind: TranscriptKind::Assistant {
+            text: "3".into(),
+            complete: false,
         },
-        now,
-    );
+    });
 
     assert_eq!(t.cells.len(), 2);
     assert_eq!(t.cells[0].id, 2);
@@ -135,30 +114,23 @@ fn test_enforce_cap_retains_live_cell() {
 #[test]
 fn cap_does_not_evict_the_new_tail_to_make_room_for_a_pinned_live_cell() {
     let mut t = Transcript::<()>::new(1);
-    let now = Instant::now();
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 1,
-            kind: TranscriptKind::Assistant {
-                text: String::new(),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
-    t.upsert(
-        TranscriptItem {
-            seq: 2,
-            agent: AgentId::main(),
-            ts_ms: 2,
-            kind: TranscriptKind::User {
-                text: "tail".into(),
-            },
+    });
+    t.upsert(TranscriptItem {
+        seq: 2,
+        agent: AgentId::main(),
+        ts_ms: 2,
+        kind: TranscriptKind::User {
+            text: "tail".into(),
         },
-        now,
-    );
+    });
 
     assert_eq!(
         t.cells.iter().map(|cell| cell.id).collect::<Vec<_>>(),
@@ -170,32 +142,25 @@ fn cap_does_not_evict_the_new_tail_to_make_room_for_a_pinned_live_cell() {
 #[test]
 fn prepend_over_cap_advances_history_and_keeps_the_live_tail() {
     let mut t = Transcript::<()>::new(3);
-    let now = Instant::now();
     for seq in 10..=11 {
-        t.upsert(
-            TranscriptItem {
-                seq,
-                agent: AgentId::main(),
-                ts_ms: seq,
-                kind: TranscriptKind::User {
-                    text: seq.to_string(),
-                },
-            },
-            now,
-        );
-    }
-    t.upsert(
-        TranscriptItem {
-            seq: 12,
+        t.upsert(TranscriptItem {
+            seq,
             agent: AgentId::main(),
-            ts_ms: 12,
-            kind: TranscriptKind::Assistant {
-                text: String::new(),
-                complete: false,
+            ts_ms: seq,
+            kind: TranscriptKind::User {
+                text: seq.to_string(),
             },
+        });
+    }
+    t.upsert(TranscriptItem {
+        seq: 12,
+        agent: AgentId::main(),
+        ts_ms: 12,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
+    });
 
     let shift = t.prepend(
         (7..=9)
@@ -211,7 +176,7 @@ fn prepend_over_cap_advances_history_and_keeps_the_live_tail() {
         false,
     );
 
-    assert_eq!(shift, 0);
+    assert_eq!(shift, 3);
     assert_eq!(
         t.cells.iter().map(|cell| cell.id).collect::<Vec<_>>(),
         vec![7, 8, 9, 12]
@@ -223,33 +188,26 @@ fn prepend_over_cap_advances_history_and_keeps_the_live_tail() {
 #[test]
 fn a_late_update_cannot_resurrect_an_evicted_cell() {
     let mut t = Transcript::<()>::new(2);
-    let now = Instant::now();
     for seq in 1..=3 {
-        t.upsert(
-            TranscriptItem {
-                seq,
-                agent: AgentId::main(),
-                ts_ms: seq,
-                kind: TranscriptKind::User {
-                    text: seq.to_string(),
-                },
+        t.upsert(TranscriptItem {
+            seq,
+            agent: AgentId::main(),
+            ts_ms: seq,
+            kind: TranscriptKind::User {
+                text: seq.to_string(),
             },
-            now,
-        );
+        });
     }
 
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 4,
-            kind: TranscriptKind::Notice {
-                level: pled_harness_types::ToastLevel::Info,
-                text: "late".into(),
-            },
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 4,
+        kind: TranscriptKind::Notice {
+            level: pled_harness_types::ToastLevel::Info,
+            text: "late".into(),
         },
-        now,
-    );
+    });
 
     assert_eq!(
         t.cells.iter().map(|cell| cell.id).collect::<Vec<_>>(),
@@ -260,19 +218,15 @@ fn a_late_update_cannot_resurrect_an_evicted_cell() {
 #[test]
 fn a_late_update_cannot_resurrect_a_tail_evicted_by_pagination() {
     let mut t = Transcript::<()>::new(3);
-    let now = Instant::now();
     for seq in 10..=12 {
-        t.upsert(
-            TranscriptItem {
-                seq,
-                agent: AgentId::main(),
-                ts_ms: seq,
-                kind: TranscriptKind::User {
-                    text: seq.to_string(),
-                },
+        t.upsert(TranscriptItem {
+            seq,
+            agent: AgentId::main(),
+            ts_ms: seq,
+            kind: TranscriptKind::User {
+                text: seq.to_string(),
             },
-            now,
-        );
+        });
     }
     t.prepend(
         (7..=9)
@@ -287,18 +241,15 @@ fn a_late_update_cannot_resurrect_a_tail_evicted_by_pagination() {
             .collect(),
         false,
     );
-    t.upsert(
-        TranscriptItem {
-            seq: 11,
-            agent: AgentId::main(),
-            ts_ms: 11,
-            kind: TranscriptKind::Notice {
-                level: pled_harness_types::ToastLevel::Info,
-                text: "late".into(),
-            },
+    t.upsert(TranscriptItem {
+        seq: 11,
+        agent: AgentId::main(),
+        ts_ms: 11,
+        kind: TranscriptKind::Notice {
+            level: pled_harness_types::ToastLevel::Info,
+            text: "late".into(),
         },
-        now,
-    );
+    });
 
     assert_eq!(
         t.cells.iter().map(|cell| cell.id).collect::<Vec<_>>(),
@@ -370,76 +321,6 @@ fn test_turn_ended_stats_attached() {
 }
 
 #[test]
-fn test_header_is_not_a_cell_and_survives_a_seq_zero_item() {
-    let mut t = Transcript::<()>::new(2);
-    t.set_header(HeaderInfo {
-        version: "0.1.0".into(),
-        day: 0,
-        mascot: MascotKind::Pacman,
-        truecolor: true,
-        place: Default::default(),
-    });
-    assert!(t.cells.is_empty(), "header must not occupy a cell");
-
-    let now = Instant::now();
-    for i in 0..=3 {
-        t.upsert(
-            TranscriptItem {
-                seq: i,
-                agent: AgentId::main(),
-                ts_ms: i,
-                kind: TranscriptKind::User {
-                    text: format!("{i}"),
-                },
-            },
-            now,
-        );
-    }
-
-    // Item seq 0 no longer collides with the header, and the cap counts items only.
-    assert_eq!(t.cells.len(), 2);
-    assert_eq!(t.cells[0].id, 2);
-    assert_eq!(t.cells[1].id, 3);
-    assert_eq!(
-        t.header,
-        Some(HeaderInfo {
-            version: "0.1.0".into(),
-            day: 0,
-            mascot: MascotKind::Pacman,
-            truecolor: true,
-            place: Default::default(),
-        })
-    );
-}
-
-#[test]
-fn test_set_header_is_idempotent() {
-    let mut t = Transcript::<()>::new(4);
-    let info = HeaderInfo {
-        version: "0.1.0".into(),
-        day: 0,
-        mascot: MascotKind::Pacman,
-        truecolor: true,
-        place: Default::default(),
-    };
-    t.set_header(info.clone());
-    let v = t.header_version;
-    t.set_header(info);
-    assert_eq!(
-        t.header_version, v,
-        "identical header must not bump version"
-    );
-    t.set_header(HeaderInfo {
-        version: "0.2.0".into(),
-        day: 0,
-        mascot: MascotKind::Pacman,
-        truecolor: true,
-        place: Default::default(),
-    });
-    assert_ne!(t.header_version, v);
-}
-
-#[test]
 fn test_turn_ended_zero_tokens_no_stats() {
     use crate::state::ClientState;
     use pled_harness_types::stream::Usage;
@@ -506,177 +387,33 @@ fn test_reset_keeps_the_daemon_page_whole() {
 }
 
 #[test]
-fn reset_clears_render_and_expansion_metadata() {
-    let mut t = Transcript::<()>::new(8);
-    t.cells.push_back(tool_cell(1, "a\nb"));
-    t.toggle_expanded(1);
-    t.cell_lines = vec![(1, 0, 2)];
-    t.record_render(20, 5);
-    t.scroll_by(10);
-    t.first_visible_line = 7;
-
-    t.reset(Vec::new(), false);
-
-    assert!(t.expanded.is_empty());
-    assert!(t.cell_lines.is_empty());
-    assert!(t.cell_line_index.is_empty());
-    assert!(t.cells.is_empty());
-    assert_eq!(t.bytes(), 0);
-    assert_eq!(t.scroll_from_bottom, 0);
-    assert_eq!(t.first_visible_line, 0);
-    assert_eq!(t.rendered_lines, None);
-    assert_eq!(t.viewport_height, None);
-}
-
-#[test]
-fn test_scroll_fewer_lines_than_viewport_does_not_move() {
-    let mut t = Transcript::<()>::new(100);
-    t.record_render(10, 25);
-    assert_eq!(t.scroll_from_bottom, 0);
-
-    t.scroll_by(5);
-    assert_eq!(t.scroll_from_bottom, 0);
-
-    t.scroll_by(100);
-    assert_eq!(t.scroll_from_bottom, 0);
-
-    t.scroll_to_top();
-    assert_eq!(t.scroll_from_bottom, 0);
-}
-
-#[test]
-fn test_scroll_up_stops_exactly_at_first_line_and_repeated_presses_do_not_move() {
-    let mut t = Transcript::<()>::new(100);
-    // 50 total lines, 20 viewport -> max scroll is 30
-    t.record_render(50, 20);
-    assert_eq!(t.scroll_from_bottom, 0);
-
-    t.scroll_by(10);
-    assert_eq!(t.scroll_from_bottom, 10);
-
-    t.scroll_by(15);
-    assert_eq!(t.scroll_from_bottom, 25);
-
-    // Reaches exact ceiling (30)
-    t.scroll_by(10);
-    assert_eq!(t.scroll_from_bottom, 30);
-
-    // Repeated presses do not move further
-    t.scroll_by(5);
-    assert_eq!(t.scroll_from_bottom, 30);
-
-    t.scroll_by(1000);
-    assert_eq!(t.scroll_from_bottom, 30);
-
-    t.scroll_to_top();
-    assert_eq!(t.scroll_from_bottom, 30);
-}
-
-#[test]
-fn test_is_at_top_true_only_when_oldest_line_is_on_screen() {
-    let mut t = Transcript::<()>::new(100);
-
-    // Before first draw, rendered total is unknown: is_at_top must be false
-    assert!(!t.is_at_top());
-
-    // 50 total lines, 20 viewport -> max scroll is 30
-    t.record_render(50, 20);
-    assert!(!t.is_at_top());
-
-    t.scroll_by(15);
-    assert!(!t.is_at_top());
-
-    t.scroll_by(14);
-    // At scroll 29, line 1 is visible at top, but oldest line (line 0) is not yet
-    assert_eq!(t.scroll_from_bottom, 29);
-    assert!(!t.is_at_top());
-
-    // At scroll 30, line 0 is on screen
-    t.scroll_by(1);
-    assert_eq!(t.scroll_from_bottom, 30);
-    assert!(t.is_at_top());
-
-    // With fewer lines than viewport, all lines fit on screen so oldest line is on screen
-    let mut t_small = Transcript::<()>::new(100);
-    t_small.record_render(10, 25);
-    assert!(t_small.is_at_top());
-
-    // With 0 lines rendered, is_at_top is false
-    let mut t_empty = Transcript::<()>::new(100);
-    t_empty.record_render(0, 25);
-    assert!(!t_empty.is_at_top());
-}
-
-#[test]
-fn test_scroll_down_always_returns_to_bottom() {
-    let mut t = Transcript::<()>::new(100);
-    t.record_render(50, 20);
-    t.scroll_to_top();
-    assert_eq!(t.scroll_from_bottom, 30);
-
-    t.scroll_by(-10);
-    assert_eq!(t.scroll_from_bottom, 20);
-
-    t.scroll_by(-15);
-    assert_eq!(t.scroll_from_bottom, 5);
-
-    // Negative scroll past 0 clamps to 0
-    t.scroll_by(-10);
-    assert_eq!(t.scroll_from_bottom, 0);
-
-    // Repeated downward scrolls remain at 0
-    t.scroll_by(-5);
-    assert_eq!(t.scroll_from_bottom, 0);
-
-    // scroll_to_bottom returns to 0
-    t.scroll_by(20);
-    assert_eq!(t.scroll_from_bottom, 20);
-    t.scroll_to_bottom();
-    assert_eq!(t.scroll_from_bottom, 0);
-}
-
-/// Reasoning and the answer are separate cells fed by one paced stream. When the
-/// live cell moved, the previous cell's undrained tail used to be replayed into
-/// the new cell, which left the first grapheme of the answer stranded in the
-/// reasoning cell above it.
-#[test]
 fn switching_the_live_cell_does_not_move_text_between_cells() {
     use pled_harness_types::{AgentId, TranscriptItem, TranscriptKind};
 
     let mut t = Transcript::<()>::new(64);
-    let now = Instant::now();
     let agent = AgentId::main();
 
-    // Reasoning starts and buffers some text that has not been revealed yet.
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: agent.clone(),
-            ts_ms: 0,
-            kind: TranscriptKind::Reasoning {
-                text: String::new(),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: agent.clone(),
+        ts_ms: 0,
+        kind: TranscriptKind::Reasoning {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
-    t.push_delta(1, "weighing the options", true, now);
+    });
+    t.push_delta(1, "weighing the options", true);
 
-    // The answer begins before that backlog drained.
-    t.upsert(
-        TranscriptItem {
-            seq: 2,
-            agent: agent.clone(),
-            ts_ms: 1,
-            kind: TranscriptKind::Assistant {
-                text: String::new(),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 2,
+        agent: agent.clone(),
+        ts_ms: 1,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
-    t.push_delta(2, "No game running, safe to build.", false, now);
-    t.flush_stream();
+    });
+    t.push_delta(2, "No game running, safe to build.", false);
 
     let reasoning = t
         .cells
@@ -710,22 +447,17 @@ fn a_delta_for_an_unknown_cell_is_ignored_and_leaves_the_live_cell_alone() {
     use pled_harness_types::{AgentId, TranscriptItem, TranscriptKind};
 
     let mut t = Transcript::<()>::new(64);
-    let now = Instant::now();
-    t.upsert(
-        TranscriptItem {
-            seq: 7,
-            agent: AgentId::main(),
-            ts_ms: 0,
-            kind: TranscriptKind::Assistant {
-                text: String::new(),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 7,
+        agent: AgentId::main(),
+        ts_ms: 0,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
-    t.push_delta(7, "hello", false, now);
-    t.push_delta(999, "stray", false, now);
-    t.flush_stream();
+    });
+    t.push_delta(7, "hello", false);
+    t.push_delta(999, "stray", false);
 
     assert_eq!(t.cells.len(), 1);
     match &t.cells[0].kind {
@@ -753,38 +485,27 @@ fn tool_item(seq: u64, agent: &AgentId) -> TranscriptItem {
     }
 }
 
-/// A tool item arriving while the paced reveal still holds buffered text used
-/// to be appended below the unrevealed backlog, which split the answer around
-/// the tool. A terminal cell now flushes the backlog first, so the on-screen
-/// order matches the wire order.
 #[test]
 fn a_tool_cell_lands_after_the_answer_text_it_follows_on_the_wire() {
     let mut t = Transcript::<()>::new(64);
-    let now = Instant::now();
     let agent = AgentId::main();
 
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: agent.clone(),
-            ts_ms: 0,
-            kind: TranscriptKind::Assistant {
-                text: String::new(),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: agent.clone(),
+        ts_ms: 0,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
-    // Buffered into the paced stream but not yet revealed into the cell.
-    t.push_delta(1, "part one", false, now);
-    assert!(t.has_backlog());
+    });
+    t.push_delta(1, "part one", false);
 
-    t.upsert(tool_item(2, &agent), now);
+    t.upsert(tool_item(2, &agent));
 
     assert_eq!(t.cells.len(), 2);
     assert_eq!(t.cells[0].id, 1);
     assert_eq!(t.cells[1].id, 2);
-    // The backlog was flushed into the answer cell, not dropped.
     match &t.cells[0].kind {
         CellKind::Item(TranscriptKind::Assistant { text, .. }) => {
             assert_eq!(text, "part one");
@@ -798,26 +519,21 @@ fn a_tool_cell_lands_after_the_answer_text_it_follows_on_the_wire() {
 #[test]
 fn deltas_after_a_tool_cell_still_reach_the_answer_above_it() {
     let mut t = Transcript::<()>::new(64);
-    let now = Instant::now();
     let agent = AgentId::main();
 
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: agent.clone(),
-            ts_ms: 0,
-            kind: TranscriptKind::Assistant {
-                text: String::new(),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: agent.clone(),
+        ts_ms: 0,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
-    t.push_delta(1, "part one", false, now);
-    t.upsert(tool_item(2, &agent), now);
+    });
+    t.push_delta(1, "part one", false);
+    t.upsert(tool_item(2, &agent));
 
-    t.push_delta(1, " and part two", false, now);
-    t.flush_stream();
+    t.push_delta(1, " and part two", false);
 
     assert_eq!(t.cells.len(), 2);
     assert_eq!(t.cells[0].id, 1);
@@ -830,41 +546,31 @@ fn deltas_after_a_tool_cell_still_reach_the_answer_above_it() {
     }
 }
 
-/// A completed answer waiting behind a drained-looking backlog (`pending_final`)
-/// is flushed by a terminal cell too, not just raw stream text.
 #[test]
-fn a_terminal_cell_flushes_a_pending_final() {
+fn completed_text_replaces_deltas_and_ignores_late_chunks() {
     let mut t = Transcript::<()>::new(64);
-    let now = Instant::now();
     let agent = AgentId::main();
 
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: agent.clone(),
-            ts_ms: 0,
-            kind: TranscriptKind::Assistant {
-                text: String::new(),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: agent.clone(),
+        ts_ms: 0,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
-    t.push_delta(1, "part one", false, now);
-    // The finished item waits for the backlog instead of cutting in.
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: agent.clone(),
-            ts_ms: 1,
-            kind: TranscriptKind::Assistant {
-                text: "part one".into(),
-                complete: true,
-            },
+    });
+    t.push_delta(1, "part one", false);
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: agent.clone(),
+        ts_ms: 1,
+        kind: TranscriptKind::Assistant {
+            text: "part one".into(),
+            complete: true,
         },
-        now,
-    );
-    assert!(t.has_pending_final());
+    });
+    t.push_delta(1, "late", false);
 
     t.push_cell(tool_cell(2, "done"));
 
@@ -883,36 +589,26 @@ fn a_terminal_cell_flushes_a_pending_final() {
     }
 }
 
-/// Updating a cell that already exists replaces it in place: it cannot jump
-/// the queue, so it must not flush the backlog either.
 #[test]
-fn updating_an_existing_cell_does_not_flush_or_reorder() {
+fn updating_an_existing_cell_does_not_reorder_or_lose_text() {
     let mut t = Transcript::<()>::new(64);
-    let now = Instant::now();
     let agent = AgentId::main();
 
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: agent.clone(),
-            ts_ms: 0,
-            kind: TranscriptKind::Assistant {
-                text: String::new(),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: agent.clone(),
+        ts_ms: 0,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
-    t.push_delta(1, "part one", false, now);
-    t.upsert(tool_item(2, &agent), now);
+    });
+    t.push_delta(1, "part one", false);
+    t.upsert(tool_item(2, &agent));
     assert_eq!(t.cells.len(), 2);
 
-    // More text streams in after the tool landed — backlog again.
-    t.push_delta(1, " more", false, now);
-    assert!(t.has_backlog());
+    t.push_delta(1, " more", false);
 
-    // An `ItemUpdated` for the existing tool cell replaces it in place and
-    // leaves the pending backlog alone.
     let mut updated = tool_item(2, &agent);
     updated.kind = TranscriptKind::ToolCall {
         call_id: pled_harness_types::CallId::new("call_2"),
@@ -925,18 +621,14 @@ fn updating_an_existing_cell_does_not_flush_or_reorder() {
         duration_ms: Some(10),
         task: None,
     };
-    t.upsert(updated, now);
+    t.upsert(updated);
 
     assert_eq!(t.cells.len(), 2);
     assert_eq!(t.cells[0].id, 1);
     assert_eq!(t.cells[1].id, 2);
-    assert!(
-        t.has_backlog(),
-        "an in-place update must not drain the stream"
-    );
     match &t.cells[0].kind {
         CellKind::Item(TranscriptKind::Assistant { text, .. }) => {
-            assert_eq!(text, "part one");
+            assert_eq!(text, "part one more");
         }
         other => panic!("unexpected cell {other:?}"),
     }
@@ -972,93 +664,6 @@ fn tool_cell(id: u64, preview: &str) -> Cell {
     }
 }
 
-#[test]
-fn clicking_a_cell_toggles_its_expansion_and_an_unknown_cell_is_ignored() {
-    let mut t = Transcript::<()>::new(8);
-    t.cells.push_back(tool_cell(1, "line one\nline two"));
-
-    assert!(!t.is_expanded(1));
-    assert!(t.toggle_expanded(1));
-    assert!(t.is_expanded(1));
-    assert!(t.toggle_expanded(1));
-    assert!(!t.is_expanded(1));
-
-    // A cell that is not there cannot be expanded.
-    assert!(!t.toggle_expanded(99));
-    assert!(!t.is_expanded(99));
-}
-
-#[test]
-fn ctrl_o_expands_the_newest_tool_cell_and_collapses_it_back() {
-    let mut t = Transcript::<()>::new(8);
-    let long: String = (1..=12)
-        .map(|i| format!("row {i}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    t.cells.push_back(tool_cell(1, "short"));
-    t.cells.push_back(tool_cell(2, &long));
-    t.cells.push_back(tool_cell(3, "tiny"));
-
-    // The newest tool cell is always the target — expansion also reveals the
-    // call's full argument, so a short preview is still worth expanding.
-    assert!(t.toggle_last_expandable());
-    assert!(t.is_expanded(3));
-    assert!(!t.is_expanded(1));
-    assert!(!t.is_expanded(2));
-
-    // Second press toggles the same cell back.
-    assert!(t.toggle_last_expandable());
-    assert!(!t.is_expanded(3));
-}
-
-/// B24: a `!cmd` result folds like a bash call, so `ctrl+o` must reach it.
-#[test]
-fn ctrl_o_expands_a_bang_command_result() {
-    let mut t = Transcript::<()>::new(8);
-    t.cells.push_back(tool_cell(1, "older tool call"));
-    t.cells.push_back(Cell {
-        id: 2,
-        kind: CellKind::Item(pled_harness_types::TranscriptKind::BashCommand {
-            command: "seq 40".into(),
-            output: "1\n2".into(),
-            exit_code: Some(0),
-            truncated: false,
-        }),
-        version: 0,
-        ts_ms: 2,
-        stats: None,
-        perm_explain: None,
-    });
-    assert!(t.toggle_last_expandable());
-    assert!(t.is_expanded(2));
-    assert!(!t.is_expanded(1));
-}
-
-/// The orchestrator <-> subagent exchange folds to its first line, so
-/// `ctrl+o` must reach it like a tool call.
-#[test]
-fn ctrl_o_expands_an_agent_exchange_cell() {
-    let mut t = Transcript::<()>::new(8);
-    t.cells.push_back(tool_cell(1, "older tool call"));
-    t.cells.push_back(Cell {
-        id: 2,
-        kind: CellKind::Item(pled_harness_types::TranscriptKind::AgentMessage {
-            subagent: pled_harness_types::AgentId::new("agt_1"),
-            subagent_name: "tests".into(),
-            direction: pled_harness_types::AgentMessageDirection::Question,
-            text: "which db?\nwith details".into(),
-            reply: None,
-        }),
-        version: 0,
-        ts_ms: 2,
-        stats: None,
-        perm_explain: None,
-    });
-    assert!(t.toggle_last_expandable());
-    assert!(t.is_expanded(2));
-    assert!(!t.is_expanded(1));
-}
-
 fn reasoning_item(seq: u64, ts_ms: u64) -> TranscriptItem {
     TranscriptItem {
         seq,
@@ -1087,9 +692,8 @@ fn answer_item(seq: u64, ts_ms: u64) -> TranscriptItem {
 /// next item started — however the items arrived.
 #[test]
 fn a_reasoning_block_is_sealed_with_its_span_when_the_next_item_starts() {
-    let now = Instant::now();
     let mut t = Transcript::<()>::new(16);
-    t.upsert(reasoning_item(1, 10_000), now);
+    t.upsert(reasoning_item(1, 10_000));
     assert_eq!(t.cells[0].stats, None, "still the newest: span unknown");
     // A client notice in between is no end of the thought.
     t.push_cell(Cell {
@@ -1105,14 +709,14 @@ fn a_reasoning_block_is_sealed_with_its_span_when_the_next_item_starts() {
     });
     assert_eq!(t.cells[0].stats, None);
     // The next daemon item walks back past the notice and ends the block.
-    t.upsert(answer_item(2, 13_000), now);
+    t.upsert(answer_item(2, 13_000));
     assert_eq!(t.cells[0].stats.unwrap().render(), "3s");
     assert_eq!(t.cells[1].stats, None, "the notice is no reasoning");
 
     let mut t = Transcript::<()>::new(16);
-    t.upsert(reasoning_item(1, 10_000), now);
+    t.upsert(reasoning_item(1, 10_000));
     let version = t.cells[0].version;
-    t.upsert(answer_item(2, 24_400), now);
+    t.upsert(answer_item(2, 24_400));
     assert_eq!(t.cells[0].stats.unwrap().render(), "14s");
     assert_ne!(t.cells[0].version, version, "the cached block re-renders");
 
@@ -1132,7 +736,6 @@ fn a_reasoning_block_is_sealed_with_its_span_when_the_next_item_starts() {
 /// every write of answer or reasoning text adjusts it, a user message zeroes it.
 #[test]
 fn the_turn_token_estimate_is_a_running_total() {
-    let now = Instant::now();
     let item = |seq: u64, kind: TranscriptKind| TranscriptItem {
         seq,
         agent: AgentId::main(),
@@ -1144,62 +747,49 @@ fn the_turn_token_estimate_is_a_running_total() {
         complete: true,
     };
     let mut t = Transcript::<()>::new(16);
-    t.upsert(
-        item(
-            1,
-            TranscriptKind::Assistant {
-                text: "x".repeat(4_000),
-                complete: true,
-            },
-        ),
-        now,
-    );
+    t.upsert(item(
+        1,
+        TranscriptKind::Assistant {
+            text: "x".repeat(4_000),
+            complete: true,
+        },
+    ));
     assert_eq!(t.turn_output_tokens(), 1_000);
-    t.upsert(item(2, TranscriptKind::User { text: "go".into() }), now);
+    t.upsert(item(2, TranscriptKind::User { text: "go".into() }));
     assert_eq!(t.turn_output_tokens(), 0);
-    t.upsert(item(3, reasoning("r".repeat(400))), now);
-    t.upsert(
-        item(
-            4,
-            TranscriptKind::Notice {
-                level: pled_harness_types::ToastLevel::Info,
-                text: "n".repeat(4_000),
-            },
-        ),
-        now,
-    );
-    t.upsert(
-        item(
-            5,
-            TranscriptKind::Assistant {
-                text: "a".repeat(41),
-                complete: true,
-            },
-        ),
-        now,
-    );
+    t.upsert(item(3, reasoning("r".repeat(400))));
+    t.upsert(item(
+        4,
+        TranscriptKind::Notice {
+            level: pled_harness_types::ToastLevel::Info,
+            text: "n".repeat(4_000),
+        },
+    ));
+    t.upsert(item(
+        5,
+        TranscriptKind::Assistant {
+            text: "a".repeat(41),
+            complete: true,
+        },
+    ));
     assert_eq!(
         t.turn_output_tokens(),
         111,
         "441 bytes, notices not counted"
     );
     // An update replaces the cell's text, it does not add to it.
-    t.upsert(item(3, reasoning("r".repeat(800))), now);
+    t.upsert(item(3, reasoning("r".repeat(800))));
     assert_eq!(t.turn_output_tokens(), 211);
 
-    // The paced reveal counts as it shows.
-    t.upsert(
-        item(
-            6,
-            TranscriptKind::Reasoning {
-                text: String::new(),
-                complete: false,
-            },
-        ),
-        now,
-    );
-    t.push_delta(6, &"d".repeat(400), true, now);
-    t.flush_stream();
+    // Deltas count immediately.
+    t.upsert(item(
+        6,
+        TranscriptKind::Reasoning {
+            text: String::new(),
+            complete: false,
+        },
+    ));
+    t.push_delta(6, &"d".repeat(400), true);
     assert_eq!(t.turn_output_tokens(), 311);
 
     // A snapshot rebuilds it from the cells it carries.
@@ -1211,95 +801,6 @@ fn the_turn_token_estimate_is_a_running_total() {
         false,
     );
     assert_eq!(t.turn_output_tokens(), 2);
-}
-
-/// ctrl+o folds a reasoning block like a tool call — only while it is drawn.
-#[test]
-fn ctrl_o_reaches_a_reasoning_block_only_when_thinking_is_shown() {
-    #[derive(Default)]
-    struct ThinkingRender {
-        thinking: bool,
-    }
-    impl TranscriptRender for ThinkingRender {
-        fn thinking(&self) -> bool {
-            self.thinking
-        }
-    }
-
-    let now = Instant::now();
-    let mut t = Transcript::<ThinkingRender>::new(16);
-    t.cells.push_back(tool_cell(1, "older tool call"));
-    t.upsert(reasoning_item(2, 5), now);
-    t.upsert(answer_item(3, 6), now);
-
-    t.render.thinking = false;
-    assert!(t.toggle_last_expandable());
-    assert!(t.is_expanded(1), "hidden reasoning is no target");
-    assert!(t.toggle_last_expandable());
-
-    t.render.thinking = true;
-    assert!(t.toggle_last_expandable());
-    assert!(t.is_expanded(2));
-    assert!(!t.is_expanded(1));
-    assert!(t.toggle_last_expandable());
-    assert!(!t.is_expanded(2));
-}
-
-#[test]
-fn ctrl_o_expands_short_and_denied_cells_too() {
-    // A single-line output still expands — the expanded cell also spells out
-    // the call's full argument.
-    let mut t = Transcript::<()>::new(8);
-    t.cells.push_back(tool_cell(1, "only one line"));
-    assert!(t.toggle_last_expandable());
-    assert!(t.is_expanded(1));
-
-    // A denied call expands too: its one-line "Denied" preview used to make
-    // the cell look unexpandable, but the refused command is exactly what the
-    // reader wants to see.
-    let mut denied_cell = tool_cell(1, "Denied");
-    if let CellKind::Item(TranscriptKind::ToolCall { ref mut status, .. }) = denied_cell.kind {
-        *status = pled_harness_types::ToolStatus::Denied;
-    }
-    let mut t = Transcript::<()>::new(8);
-    t.cells.push_back(denied_cell);
-    assert!(t.toggle_last_expandable());
-    assert!(t.is_expanded(1));
-
-    // With no tool cell at all there is nothing to toggle.
-    let mut t = Transcript::<()>::new(8);
-    assert!(!t.toggle_last_expandable());
-}
-
-#[test]
-fn an_evicted_cell_takes_its_expansion_with_it() {
-    let mut t = Transcript::<()>::new(2);
-    t.cells.push_back(tool_cell(1, "a"));
-    t.cells.push_back(tool_cell(2, "b"));
-    t.toggle_expanded(1);
-    assert!(t.is_expanded(1));
-
-    t.cells.push_back(tool_cell(3, "c"));
-    t.set_max_cells(2);
-
-    assert_eq!(t.cells.len(), 2);
-    assert!(
-        !t.is_expanded(1),
-        "an evicted cell must not leave its id behind"
-    );
-}
-
-#[test]
-fn a_content_line_maps_back_to_the_cell_drawn_there() {
-    let mut t = Transcript::<()>::new(8);
-    t.cell_lines = vec![(10, 0, 3), (11, 3, 9), (12, 9, 10)];
-
-    assert_eq!(t.cell_at_line(0), Some(10));
-    assert_eq!(t.cell_at_line(2), Some(10));
-    assert_eq!(t.cell_at_line(3), Some(11));
-    assert_eq!(t.cell_at_line(8), Some(11));
-    assert_eq!(t.cell_at_line(9), Some(12));
-    assert_eq!(t.cell_at_line(10), None);
 }
 
 fn perm_request(id: &str, title: &str) -> PermissionRequest {
@@ -1325,15 +826,12 @@ fn a_permission_request_lands_once_no_matter_how_often_it_arrives() {
     let mut t = Transcript::<()>::new(16);
     t.upsert_permission(perm_request("perm_1", "Bash: rm -rf /tmp/x"), 1, 10);
     // The ItemAdded echo — a different seq, the same request id.
-    t.upsert(
-        TranscriptItem {
-            seq: 42,
-            agent: AgentId::main(),
-            ts_ms: 2,
-            kind: TranscriptKind::Permission(perm_request("perm_1", "Bash: rm -rf /tmp/x")),
-        },
-        Instant::now(),
-    );
+    t.upsert(TranscriptItem {
+        seq: 42,
+        agent: AgentId::main(),
+        ts_ms: 2,
+        kind: TranscriptKind::Permission(perm_request("perm_1", "Bash: rm -rf /tmp/x")),
+    });
     // …and the snapshot's pending_permissions repeat.
     t.upsert_permission(perm_request("perm_1", "Bash: rm -rf /tmp/x"), 3, 99);
 
@@ -1410,7 +908,7 @@ fn notice(ts_ms: u64, text: &str) -> Cell {
 #[test]
 fn two_client_rows_in_the_same_millisecond_are_two_rows() {
     let mut t = Transcript::<()>::new(16);
-    t.upsert(user_item(1, "hello"), Instant::now());
+    t.upsert(user_item(1, "hello"));
     t.push_cell(notice(1_700_000_000_000, "first"));
     t.push_cell(notice(1_700_000_000_000, "second"));
 
@@ -1424,7 +922,7 @@ fn two_client_rows_in_the_same_millisecond_are_two_rows() {
 #[test]
 fn a_client_row_never_lands_on_a_transcript_item() {
     let mut t = Transcript::<()>::new(16);
-    t.upsert(user_item(7, "kept"), Instant::now());
+    t.upsert(user_item(7, "kept"));
     // The event counter hands the client the same number the item counter uses.
     t.push_cell(notice(7, "event 7"));
 
@@ -1439,9 +937,8 @@ fn a_client_row_never_lands_on_a_transcript_item() {
 #[test]
 fn a_client_row_never_moves_the_eviction_floor_over_a_real_seq() {
     let mut t = Transcript::<()>::new(3);
-    let now = Instant::now();
     for seq in 10..=12 {
-        t.upsert(user_item(seq, &seq.to_string()), now);
+        t.upsert(user_item(seq, &seq.to_string()));
     }
     // A notice whose id is a wall clock: eviction must not read it as a seq.
     t.push_cell(notice(1_700_000_000_000, "paged"));
@@ -1452,8 +949,8 @@ fn a_client_row_never_moves_the_eviction_floor_over_a_real_seq() {
         false,
     );
 
-    t.upsert(user_item(13, "late"), now);
-    t.upsert(notice_item(14, "late notice"), now);
+    t.upsert(user_item(13, "late"));
+    t.upsert(notice_item(14, "late notice"));
 
     let ids: Vec<u64> = t.cells.iter().map(|cell| cell.id).collect();
     assert!(
@@ -1477,7 +974,7 @@ fn notice_item(seq: u64, text: &str) -> TranscriptItem {
 #[test]
 fn a_history_cursor_never_points_at_a_client_row() {
     let mut t = Transcript::<()>::new(16);
-    t.upsert(user_item(4, "oldest daemon row"), Instant::now());
+    t.upsert(user_item(4, "oldest daemon row"));
     t.push_cell(notice(1_700_000_000_000, "notice"));
     assert_eq!(
         t.oldest_seq(),
@@ -1489,41 +986,34 @@ fn a_history_cursor_never_points_at_a_client_row() {
 #[test]
 fn the_byte_cap_drops_the_oldest_rows_but_keeps_the_stream_and_the_prompt() {
     let mut t = Transcript::<()>::new(64);
-    let now = Instant::now();
     t.set_max_bytes(4_000);
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 1,
-            kind: TranscriptKind::Assistant {
-                text: "x".repeat(1_000),
-                complete: false,
-            },
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1,
+        kind: TranscriptKind::Assistant {
+            text: "x".repeat(1_000),
+            complete: false,
         },
-        now,
-    );
+    });
     t.upsert_permission(perm_request("perm_1", "Bash: ls"), 2, 1_700_000_000_000);
     for seq in 2..8 {
-        t.upsert(
-            TranscriptItem {
-                seq,
-                agent: AgentId::main(),
-                ts_ms: seq,
-                kind: TranscriptKind::ToolCall {
-                    call_id: pled_harness_types::CallId::new(format!("call_{seq}")),
-                    name: "bash".into(),
-                    title: "bash".into(),
-                    intent: None,
-                    status: pled_harness_types::ToolStatus::Ok,
-                    preview: "y".repeat(1_000),
-                    diff: None,
-                    duration_ms: None,
-                    task: None,
-                },
+        t.upsert(TranscriptItem {
+            seq,
+            agent: AgentId::main(),
+            ts_ms: seq,
+            kind: TranscriptKind::ToolCall {
+                call_id: pled_harness_types::CallId::new(format!("call_{seq}")),
+                name: "bash".into(),
+                title: "bash".into(),
+                intent: None,
+                status: pled_harness_types::ToolStatus::Ok,
+                preview: "y".repeat(1_000),
+                diff: None,
+                duration_ms: None,
+                task: None,
             },
-            now,
-        );
+        });
     }
 
     assert!(t.bytes() > 4_000 || t.cells.len() < 8, "the cap must bite");
@@ -1544,17 +1034,16 @@ fn the_byte_cap_drops_the_oldest_rows_but_keeps_the_stream_and_the_prompt() {
 #[test]
 fn an_update_after_an_eviction_replaces_the_row_instead_of_copying_it() {
     let mut t = Transcript::<()>::new(2);
-    let now = Instant::now();
-    t.upsert(user_item(1, "one"), now);
-    t.upsert(user_item(2, "two"), now);
-    t.upsert(user_item(3, "three"), now);
+    t.upsert(user_item(1, "one"));
+    t.upsert(user_item(2, "two"));
+    t.upsert(user_item(3, "three"));
     assert_eq!(
         t.cells.iter().map(|cell| cell.id).collect::<Vec<_>>(),
         vec![2, 3]
     );
 
-    t.upsert(user_item(2, "two again"), now);
-    t.upsert(user_item(3, "three again"), now);
+    t.upsert(user_item(2, "two again"));
+    t.upsert(user_item(3, "three again"));
     assert_eq!(
         t.cells.iter().map(|cell| cell.id).collect::<Vec<_>>(),
         vec![2, 3],
@@ -1606,12 +1095,11 @@ fn finished_tool_item(seq: u64, preview: &str) -> TranscriptItem {
 #[test]
 fn a_tool_output_chunk_after_the_call_finished_is_dropped() {
     let mut t = Transcript::<()>::new(8);
-    let now = Instant::now();
-    t.upsert(tool_item(1, &AgentId::main()), now);
+    t.upsert(tool_item(1, &AgentId::main()));
     t.push_tool_output(1, "Compiling\n");
     assert_eq!(t.tool_streams.get(1).map(|s| s.text), Some("Compiling\n"));
 
-    t.upsert(finished_tool_item(1, "Compiled"), now);
+    t.upsert(finished_tool_item(1, "Compiled"));
     assert_eq!(t.tool_streams.get(1), None);
 
     t.push_tool_output(1, "late chunk\n");
@@ -1628,10 +1116,9 @@ fn a_tool_output_chunk_after_the_call_finished_is_dropped() {
 #[test]
 fn evicting_a_running_tool_cell_frees_its_live_body() {
     let mut t = Transcript::<()>::new(1);
-    let now = Instant::now();
-    t.upsert(tool_item(1, &AgentId::main()), now);
+    t.upsert(tool_item(1, &AgentId::main()));
     t.push_tool_output(1, "one\n");
-    t.upsert(tool_item(2, &AgentId::main()), now);
+    t.upsert(tool_item(2, &AgentId::main()));
     t.push_tool_output(2, "two\n");
 
     assert_eq!(
@@ -1821,29 +1308,24 @@ fn stopped_turn_leaves_stopped_mark_with_or_without_assistant_cell() {
 /// providers that deliver reasoning in one burst at the end must not read 0s.
 #[test]
 fn a_turn_opening_thought_counts_from_the_user_message() {
-    let now = Instant::now();
     let mut t = Transcript::<()>::new(16);
-    t.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 1_000,
-            kind: TranscriptKind::User {
-                text: "think".into(),
-            },
+    t.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1_000,
+        kind: TranscriptKind::User {
+            text: "think".into(),
         },
-        now,
-    );
-    t.upsert(reasoning_item(2, 9_000), now);
-    t.upsert(answer_item(3, 9_100), now);
+    });
+    t.upsert(reasoning_item(2, 9_000));
+    t.upsert(answer_item(3, 9_100));
     assert_eq!(t.cells[1].stats.unwrap().render(), "8s");
 }
 
 #[test]
 fn a_sub_second_thought_reads_under_one_second() {
-    let now = Instant::now();
     let mut t = Transcript::<()>::new(16);
-    t.upsert(reasoning_item(1, 10_000), now);
-    t.upsert(answer_item(2, 10_400), now);
+    t.upsert(reasoning_item(1, 10_000));
+    t.upsert(answer_item(2, 10_400));
     assert_eq!(t.cells[0].stats.unwrap().render(), "<1s");
 }

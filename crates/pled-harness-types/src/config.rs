@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-pub use serde_json;
 
 use crate::model::ModelRoute;
 use crate::pricing::Pricing;
@@ -25,7 +24,6 @@ mod telemetry;
 mod tools;
 mod ui;
 mod update;
-mod ups;
 
 pub use compat::*;
 pub use context::*;
@@ -39,13 +37,14 @@ pub use profiles::{
 };
 pub use provider::*;
 pub use remote::{DEFAULT_REMOTE_RELAY_URL, RemoteConfig};
-pub use roles::{DEFAULT_GUI_THEME, GuiConfig, PrivacyConfig, RoleTier, RolesConfig};
+pub use roles::{
+    DEFAULT_GUI_THEME, GuiConfig, LIGHT_GUI_THEME, PrivacyConfig, RoleTier, RolesConfig,
+};
 pub use runtime::*;
 pub use telemetry::{DEFAULT_TELEMETRY_URL, TelemetryConfig};
 pub use tools::*;
 pub use ui::*;
 pub use update::{DEFAULT_UPDATE_BASE_URL, UpdateConfig};
-pub use ups::Ups;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -67,9 +66,7 @@ pub struct Config {
     pub session: SessionConfig,
     pub plugins: PluginsConfig,
     pub skills: SkillsConfig,
-    pub theme: ThemeConfig,
     pub gui: GuiConfig,
-    pub font: FontConfig,
     pub keys: KeysConfig,
     pub web: WebConfig,
     pub read: ReadConfig,
@@ -165,8 +162,7 @@ fn has_default_model(pcfg: &ProviderConfig) -> bool {
 }
 
 /// Zero-data-retention mode (spec §3). `always` hard-locks the session to
-/// ZDR-capable models; `session` lets the user toggle it (Alt+Z); `off`
-/// disables the feature.
+/// ZDR-capable models; `session` lets each session choose; `off` disables it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ZdrMode {

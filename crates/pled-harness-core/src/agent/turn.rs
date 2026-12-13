@@ -1,9 +1,8 @@
-//! Turn admission, cancellation fences, step budgets and injection delivery.
+//! Turn admission, cancellation fences and step budgets.
 
 use pled_harness_types::{TurnId, TurnStop, Usage};
 
 use super::{AdmissionFinish, Agent, CancelledAdmissions, TurnAdmission};
-use crate::notice_lock::{DueOrigin, Taken};
 
 const MAX_CANCELLED_ADMISSIONS: usize = 1024;
 
@@ -48,68 +47,6 @@ impl Agent {
     /// An explicit re-drive (resume, `continue`) starts a fresh step budget.
     pub(crate) fn reset_steps(&self) {
         self.steps.store(0, std::sync::atomic::Ordering::Relaxed);
-    }
-    /// Everything queued or parked for a turn that is not coming. A stopped or
-    /// closed agent must not release notices into whatever runs next, and the
-    /// backlog it cannot drain must not keep the count the badge shows.
-    pub(crate) fn discard_injections(&self) -> usize {
-        let queued = self.injections.drain().len();
-        self.notice_lock.discard_held();
-        queued
-    }
-
-    /// Release the injections whose turn has come, and nothing earlier.
-    ///
-    /// The parked backlog drains first — a held item that arrived earlier must
-    /// be delivered earlier — and at most one of them per
-    /// [`DRAIN_INTERVAL_MS`](crate::notice_lock::DRAIN_INTERVAL_MS). Live
-    /// traffic is never paced: a steer typed while the lock is on is the user
-    /// waiting, not a backlog, and it drains at full speed behind the parked
-    /// item.
-    ///
-    /// `None` means nothing was due. Everything returned must come back through
-    /// [`Self::restore_due`] if the caller does not deliver it, or the release
-    /// is spent on an item that never reached the model.
-    pub fn take_due(&self, now: std::time::Instant) -> Option<Taken> {
-        let mut items = Vec::new();
-        let mut prev_due = None;
-        if let Some(release) = self.notice_lock.take_held_due(now) {
-            prev_due = release.prev_due;
-            items.push(crate::notice_lock::TakenItem::held(release.entry));
-        }
-        for injection in self.injections.drain() {
-            items.push(crate::notice_lock::TakenItem::queued(injection));
-        }
-        if items.is_empty() {
-            return None;
-        }
-        Some(Taken::new(items, prev_due))
-    }
-
-    /// Put a [`Self::take_due`] batch back where it came from, deadline
-    /// included. The exact inverse: a caller that declines a batch must leave
-    /// the agent as if it had never looked.
-    pub fn restore_due(&self, taken: Taken) {
-        let mut queued = Vec::new();
-        let mut parked = Vec::new();
-        // Reversed, so each `push_front` below rebuilds the original order.
-        for item in taken.items.into_iter().rev() {
-            match item.origin {
-                DueOrigin::Held => parked.push(item),
-                DueOrigin::Queue => queued.push(item.injection),
-            }
-        }
-        for item in parked {
-            if let Some(entry) = item.entry {
-                self.notice_lock.restore_held_due(entry, taken.prev_due);
-            }
-        }
-        self.injections.restore(queued);
-    }
-
-    /// How long until the next paced release, `None` when none is scheduled.
-    pub fn next_release_in(&self, now: std::time::Instant) -> Option<std::time::Duration> {
-        self.notice_lock.next_release_in(now)
     }
 
     pub(crate) fn begin_admission_turn(&self, message_id: String, turn: TurnId) -> bool {

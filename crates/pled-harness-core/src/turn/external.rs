@@ -128,12 +128,7 @@ pub(crate) async fn run_external_turn(
         let active = ActiveTurn::new(Arc::clone(&session), Arc::clone(&agent), &cancel);
         mcp.bridge().set_active(Arc::clone(&active));
 
-        let mut billing = ExternalUsage::new(
-            &session,
-            &agent,
-            &active_route,
-            Some((&system_static, &system_dynamic, &tools_def)),
-        );
+        let mut billing = ExternalUsage::new(&session, &agent, &active_route, true);
         let send_res = tokio::select! {
             biased;
             _ = cancel.cancelled() => {
@@ -404,10 +399,7 @@ async fn handle_stream_event(
 ) -> Result<(), CoreError> {
     match event {
         StreamEvent::MessageStart { model } => billing.start(model, now).await,
-        StreamEvent::TextDelta { text } => {
-            billing.text(now);
-            active.on_text_delta(&text, now);
-        }
+        StreamEvent::TextDelta { text } => active.on_text_delta(&text, now),
         StreamEvent::ReasoningDelta { text } => active.on_reasoning_delta(&text, now),
         StreamEvent::ReasoningSignature { signature, kind: _ } => {
             active.on_reasoning_signature(signature)

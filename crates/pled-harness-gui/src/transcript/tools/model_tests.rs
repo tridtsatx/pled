@@ -75,7 +75,7 @@ fn with_details_hydrates_command_cwd_output_and_patches() {
         task: None,
     };
 
-    let arguments = pled_harness_types::config::serde_json::from_str(
+    let arguments = serde_json::from_str(
         r#"{"path": "crates/pled-harness-gui/src/lib.rs", "cwd": "/work/codeapp"}"#,
     )
     .expect("valid json");

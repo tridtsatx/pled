@@ -2,10 +2,9 @@
 //! estimate the transcript's byte cap counts.
 
 use std::mem::size_of;
-use std::path::Path;
 
 use pled_harness_i18n::t;
-use pled_harness_types::{ExplainLevel, Question, SessionMeta, TranscriptKind};
+use pled_harness_types::{ExplainLevel, Question, TranscriptKind};
 
 /// One transcript row group. `id` is the item seq from the daemon for daemon
 /// rows, and a client-allocated id above `CLIENT_ID_TAG` for rows the client
@@ -53,90 +52,8 @@ pub fn explain_level_name(level: ExplainLevel) -> String {
     }
 }
 
-/// Which mascot the session shows. Picked once per run so the banner is stable
-/// within a session and deterministic in tests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MascotKind {
-    Pacman,
-    Blinky,
-    Inky,
-    Clyde,
-    Pinky,
-}
-
-impl MascotKind {
-    pub const ALL: [MascotKind; 5] = [
-        MascotKind::Pacman,
-        MascotKind::Blinky,
-        MascotKind::Inky,
-        MascotKind::Clyde,
-        MascotKind::Pinky,
-    ];
-
-    pub fn random() -> Self {
-        Self::ALL[rand::random_range(0..Self::ALL.len())]
-    }
-}
-
-/// Where the session runs, for the header row: the project directory as the
-/// reader would type it (`~/…`), its branch, and the session's short id.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HeaderPlace {
-    pub cwd: String,
-    pub branch: Option<String>,
-    pub session: String,
-}
-
-impl HeaderPlace {
-    pub fn of(meta: &SessionMeta) -> Self {
-        Self {
-            cwd: display_cwd(&meta.cwd),
-            branch: meta.git_branch.clone(),
-            session: short_session_id(meta.id.as_str()),
-        }
-    }
-}
-
-/// `$HOME/x` → `~/x`; anything else as it is.
-fn display_cwd(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    match home
-        .as_deref()
-        .and_then(|home| path.strip_prefix(home).ok())
-    {
-        Some(rel) if rel.as_os_str().is_empty() => "~".to_string(),
-        Some(rel) => format!("~/{}", rel.display()),
-        None => path.display().to_string(),
-    }
-}
-
-/// `pled-1a2b3c4d-3f2a` → `3f2a`: the id's last segment is enough to tell
-/// sessions apart at a glance; an id without segments stays whole.
-fn short_session_id(id: &str) -> String {
-    id.rsplit('-').next().unwrap_or(id).to_string()
-}
-
-/// Days since the Unix epoch for `now_ms`.
-pub fn day_index(now_ms: u64) -> u64 {
-    now_ms / 86_400_000
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct HeaderInfo {
-    pub version: String,
-    /// Days since the Unix epoch; picks the phrase of the day (stable for the whole day).
-    pub day: u64,
-    pub mascot: MascotKind,
-    /// Whether the terminal takes RGB, so the mascot can use the arcade palette
-    /// instead of folding it down to the nearest ANSI colour.
-    pub truecolor: bool,
-    /// Project, branch and session for the header row.
-    pub place: HeaderPlace,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum CellKind {
-    /// Wraps the daemon item; `Assistant`/`Reasoning` text is the *revealed* text.
     Item(TranscriptKind),
     /// Divider between turns (drawn as a blank line).
     Gap,
@@ -144,9 +61,7 @@ pub enum CellKind {
     /// reports the task, the client decides whether it was long enough to be
     /// worth a line and renders it like a tool call rather than as prose.
     BackgroundResult(BackgroundResult),
-    /// A client-side warning drawn as a block (`ui::warn_notice`): a
-    /// `title · detail` head line, then one gutter line per further line. Only
-    /// the daemon-build notice (spec §1) uses it; other warnings stay `Notice`s.
+    /// A multi-line daemon-build notice.
     WarnBlock(String),
 }
 

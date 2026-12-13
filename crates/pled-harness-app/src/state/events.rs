@@ -23,7 +23,7 @@ pub(crate) fn apply_event<T: TranscriptRender, D>(
     seq: u64,
     event: Event,
     now: Instant,
-) -> bool {
+) {
     apply_event_with(state, seq, event, now, &mut ())
 }
 
@@ -34,8 +34,7 @@ pub fn apply_event_with<T: TranscriptRender, D>(
     event: Event,
     now: Instant,
     hooks: &mut impl EventHooks,
-) -> bool {
-    let mut visible = true;
+) {
     match event {
         Event::SessionUpdated(meta) => {
             // Only what this session changed moves the global defaults; a
@@ -54,14 +53,6 @@ pub fn apply_event_with<T: TranscriptRender, D>(
                 }
                 state.pending_prefs.merge(delta);
             }
-            let header = crate::state::transcript::HeaderInfo {
-                version: state.app_version.clone(),
-                day: crate::state::transcript::day_index(pled_harness_types::time::now_ms()),
-                mascot: state.mascot,
-                truecolor: state.truecolor,
-                place: crate::state::transcript::HeaderPlace::of(&meta),
-            };
-            state.transcript.set_header(header);
             state.meta = Some(meta);
         }
         Event::TurnStarted { agent, turn } => {
@@ -73,7 +64,6 @@ pub fn apply_event_with<T: TranscriptRender, D>(
                         .throughput
                         .bind(state.session.meta.as_ref().map(|m| &m.id));
                     state.throughput.turn_started();
-                    state.rail.update_idle(true, now);
                 }
             } else {
                 state.rail.begin_agent_turn(&agent, &turn);
@@ -114,7 +104,6 @@ pub fn apply_event_with<T: TranscriptRender, D>(
                     {
                         hooks.on_alert(AlertKind::TurnEnded, &body);
                     }
-                    state.transcript.flush_stream();
                     // Any tool of the turn (a shell command too) may have
                     // written files.
                     state.file_index.turn_ended();
@@ -134,36 +123,33 @@ pub fn apply_event_with<T: TranscriptRender, D>(
                     state.turn_started_at = None;
                 } else {
                     let focused = hooks.focused_panel_target();
-                    if let Some(transcript) = transcript_for_agent(state, &agent, focused) {
-                        transcript.flush_stream();
-                        if let Some(ref u) = usage
-                            && u.output_tokens > 0
-                        {
-                            let last_ts = transcript
-                                .cells
-                                .iter()
-                                .rev()
-                                .find_map(|c| {
-                                    if matches!(
-                                        c.kind,
-                                        CellKind::Item(TranscriptKind::Assistant { .. })
-                                    ) {
-                                        Some(c.ts_ms)
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .unwrap_or(0);
-                            let duration_ms =
-                                pled_harness_types::time::now_ms().saturating_sub(last_ts);
-                            attach_turn_stats(transcript, CellStats::completed(duration_ms, None));
-                        }
+                    if let Some(u) = &usage
+                        && u.output_tokens > 0
+                        && let Some(transcript) = transcript_for_agent(state, &agent, focused)
+                    {
+                        let last_ts = transcript
+                            .cells
+                            .iter()
+                            .rev()
+                            .find_map(|c| {
+                                if matches!(
+                                    c.kind,
+                                    CellKind::Item(TranscriptKind::Assistant { .. })
+                                ) {
+                                    Some(c.ts_ms)
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
+                        let duration_ms =
+                            pled_harness_types::time::now_ms().saturating_sub(last_ts);
+                        attach_turn_stats(transcript, CellStats::completed(duration_ms, None));
                     }
                 }
             }
         }
         Event::ItemAdded(item) => {
-            let is_tool_call = matches!(item.kind, TranscriptKind::ToolCall { .. });
             if let TranscriptKind::ToolCall { name, title, .. } = &item.kind {
                 let input = crate::state::files::title_input(name, title);
                 state.files.observe_tool_item(name, &input, item.ts_ms);
@@ -171,11 +157,7 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             let agent = item.agent.clone();
             let focused = hooks.focused_panel_target();
             if let Some(transcript) = transcript_for_agent(state, &agent, focused) {
-                transcript.upsert(item, now);
-            } else {
-                // Tool calls feed the files list (the Files level and the hub's
-                // totals, both menus); everything else is off screen.
-                visible = is_tool_call && hooks.files_menu_open();
+                transcript.upsert(item);
             }
         }
         Event::ToolOutput {
@@ -191,13 +173,9 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             let focused = hooks.focused_panel_target();
             if let Some(transcript) = transcript_for_agent(state, &agent, focused) {
                 transcript.push_tool_output(item_seq, &text);
-                state.dirty = true;
-            } else {
-                visible = false;
             }
         }
         Event::ItemUpdated(item) => {
-            let is_diff = matches!(item.kind, TranscriptKind::ToolCall { diff: Some(_), .. });
             // The finished call's `DiffStat` lands here — fold it into the
             // row `ItemAdded` created (§5.5's `+A −R` column).
             if let TranscriptKind::ToolCall {
@@ -216,10 +194,7 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             let agent = item.agent.clone();
             let focused = hooks.focused_panel_target();
             if let Some(transcript) = transcript_for_agent(state, &agent, focused) {
-                transcript.upsert(item, now);
-            } else {
-                // A diff stat moves the files list; anything else is off screen.
-                visible = is_diff && hooks.files_menu_open();
+                transcript.upsert(item);
             }
         }
         Event::TextDelta {
@@ -230,9 +205,7 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             note_main_delta(state, &agent, &text, now);
             let focused = hooks.focused_panel_target();
             if let Some(transcript) = transcript_for_agent(state, &agent, focused) {
-                transcript.push_delta(item_seq, &text, false, now);
-            } else {
-                visible = false;
+                transcript.push_delta(item_seq, &text, false);
             }
         }
         Event::ReasoningDelta {
@@ -243,9 +216,7 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             note_main_delta(state, &agent, &text, now);
             let focused = hooks.focused_panel_target();
             if let Some(transcript) = transcript_for_agent(state, &agent, focused) {
-                transcript.push_delta(item_seq, &text, true, now);
-            } else {
-                visible = false;
+                transcript.push_delta(item_seq, &text, true);
             }
         }
         Event::PermissionRequested(req) => {
@@ -340,7 +311,6 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             state.rail.upsert_agent(info);
         }
         Event::AgentUpdated(info) => {
-            visible = agent_update_visible(state, &info, hooks);
             // Following a subagent stops when that subagent stops. No toast here:
             // `observe_background_completion` already puts the finished agent in
             // the transcript, and saying it twice was noise.
@@ -374,7 +344,6 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             if state.questions.push(question) {
                 hooks.on_questions_active(true);
             }
-            state.dirty = true;
         }
         Event::QuestionResolved { question, answer } => {
             // Answered here or on another client — either way it leaves the
@@ -384,22 +353,17 @@ pub fn apply_event_with<T: TranscriptRender, D>(
                 hooks.on_questions_active(false);
             }
             let _ = answer;
-            state.dirty = true;
         }
         Event::CronUpdated(job) => {
             state.rail.upsert_cron_job(job);
-            state.dirty = true;
         }
         Event::CronRemoved(id) => {
             state.rail.remove_cron_job(&id);
-            state.dirty = true;
         }
         Event::MonitorUpdated(info) => {
             state.rail.upsert_monitor(info);
-            state.dirty = true;
         }
         Event::UsageUpdated(usage) => {
-            visible = state.rail.usage != usage;
             state.rail.usage = usage;
         }
         Event::Toast {
@@ -438,7 +402,6 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             } else {
                 state.auth_providers.push(info);
             }
-            state.dirty = true;
         }
         Event::ModelsUpdated { models } => {
             // The daemon pushed a fresh catalog (a force-refresh or a
@@ -446,24 +409,13 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             state.models = models;
             state.lists.on_reply(crate::cache::ListKind::Models, true);
             crate::cache::write_after_reply(state, crate::cache::ListKind::Models);
-            state.dirty = true;
         }
-        Event::SessionStatus { session, status } => {
-            state.apply_session_status(session, status);
-        }
-        Event::NoticeLockChanged {
-            session,
-            locked,
-            held,
-            dropped,
-        } => {
-            state.notice_lock.apply(session, locked, held, dropped);
-        }
+        // The GUI tracks status badges for other sessions separately.
+        Event::SessionStatus { .. } => {}
         Event::ContextCleared => apply_context_cleared(state, now, hooks),
         // Only the main agent's wait has a place on screen (the activity line).
         Event::ProviderWait { agent, wait } => {
-            visible = agent.is_main();
-            if visible {
+            if agent.is_main() {
                 state.provider_wait =
                     wait.map(|w| PendingWait::received(w, pled_harness_types::time::now_ms()));
             }
@@ -479,7 +431,6 @@ pub fn apply_event_with<T: TranscriptRender, D>(
                     .bind(state.session.meta.as_ref().map(|m| &m.id));
                 state.throughput.request_finished(output_tokens, stream_ms);
             }
-            visible = false;
         }
         Event::TransportRateLimit { provider, windows } => {
             state.rate_limit_clock.note_received(&provider, now);
@@ -489,57 +440,14 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             {
                 state.transport_rate_limits.insert(provider, windows);
             }
-            visible = false;
         }
-        Event::TransportEvicted { .. } => {
-            visible = false;
-        }
+        Event::TransportEvicted { .. } => {}
         Event::NetworkStatus(status) => state.network_status = Some(status),
-        Event::UpdateStatus(status) => state.apply_update_status(status),
-        Event::RemoteStatus(status) => {
-            state.apply_remote_status(status);
-            visible = false;
-        }
-        // The daemon dropped events for this client; the stream-continuity
-        // logic that asks for a snapshot owns it, nothing to fold here.
-        Event::Resync { .. } => visible = false,
+        Event::UpdateStatus(status) => state.update_status = Some(status),
+        Event::RemoteStatus(status) => state.apply_remote_status(status),
+        // Stream-continuity logic owns snapshot requests.
+        Event::Resync { .. } => {}
     }
-    let turn_active = state.turn_active;
-    let idle_changed = state.rail.update_idle(turn_active, now);
-    visible || idle_changed
-}
-
-/// Whether an `AgentUpdated` changes anything on screen. An identical row does
-/// not. A changed one does when it is the main agent, when its status moves
-/// (the live counts, the pulse and the slot status read it), when the panel or
-/// the exchange view follows it, while an overlay that may list it is open (the
-/// rail overlay, the Background level) — and otherwise only when its row was
-/// on the rail last frame: a row scrolled off or folded into `and N more`
-/// draws nothing new.
-fn agent_update_visible<T: TranscriptRender, D>(
-    state: &ClientState<T, D>,
-    info: &pled_harness_types::AgentInfo,
-    hooks: &impl EventHooks,
-) -> bool {
-    let Some(old) = state.rail.agent(&info.id) else {
-        return true;
-    };
-    if old == info {
-        return false;
-    }
-    if info.id.is_main() || old.status != info.status {
-        return true;
-    }
-    if hooks.overlay_open() {
-        return true;
-    }
-    if matches!(
-        state.panel_agent_target_with(hooks.focused_panel_target()),
-        Some(PanelTarget::Agent(id)) if id == info.id
-    ) {
-        return true;
-    }
-    state.rail.agent_row_drawn(&info.id)
 }
 
 /// The daemon reset the conversation (`/clear`, from this client or another):
@@ -574,22 +482,11 @@ fn apply_context_cleared<T: TranscriptRender, D>(
     // The agent transcript goes whatever the panel shows: it may still hold a
     // subagent's stream from before the panel moved to a task or a diff.
     // A finished task's panel went with the task; a running one's stays.
-    let target_gone = match &state.panel.target {
-        Some(PanelTarget::Agent(_)) => true,
-        Some(
-            PanelTarget::Task(_)
-            | PanelTarget::McpServer(_)
-            | PanelTarget::FileDiff { .. }
-            | PanelTarget::CommitDiff { .. },
-        )
-        | None => false,
-    } || finished_task_panel;
-    if target_gone {
+    if matches!(state.panel.target, Some(PanelTarget::Agent(_))) || finished_task_panel {
         state.panel.target = None;
     }
     state.panel.drop_agent_transcript();
     hooks.on_context_cleared();
-    state.dirty = true;
 }
 
 /// Where an agent's items, deltas and tool output land: the main agent's go to
@@ -608,13 +505,7 @@ fn transcript_for_agent<'a, T: TranscriptRender, D>(
         Some(PanelTarget::Agent(id)) if id == *agent => {
             Some(state.session.panel.agent_transcript_for(agent))
         }
-        Some(
-            PanelTarget::Agent(_)
-            | PanelTarget::Task(_)
-            | PanelTarget::McpServer(_)
-            | PanelTarget::FileDiff { .. }
-            | PanelTarget::CommitDiff { .. },
-        )
+        Some(PanelTarget::Agent(_) | PanelTarget::Task(_) | PanelTarget::FileDiff { .. })
         | None => None,
     }
 }

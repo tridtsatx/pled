@@ -75,7 +75,7 @@ fn panel_load_reply_is_current(context: &SessionContext, target: &PanelTarget, t
     })
 }
 
-/// The `Subscribe` matching what the TUI draws live: the main agent, plus the agent the
+/// The `Subscribe` matching what the GUI draws live: the main agent, plus the agent the
 /// panel shows. Other agents' deltas and items are dropped by the daemon and their rail
 /// rows arrive coalesced; their tool calls still come through for the files list.
 pub fn interest_request(panel: Option<&PanelTarget>) -> Request {
@@ -115,9 +115,7 @@ pub fn load_panel<T: TranscriptRender, D, F: Send + 'static>(
             task: id.clone(),
             tail_lines: 300,
         }),
-        PanelTarget::McpServer(_)
-        | PanelTarget::FileDiff { .. }
-        | PanelTarget::CommitDiff { .. } => None,
+        PanelTarget::FileDiff { .. } => None,
     };
     let Some(request) = request else {
         return;
@@ -196,9 +194,6 @@ pub(super) fn fold_load_agents_reply<T: TranscriptRender, D>(
     let error = match result {
         Ok(Reply::Agents { agents, next }) => {
             state.rail.merge_agent_page(agents, next);
-            let turn_active = state.turn_active;
-            state.rail.update_idle(turn_active, Instant::now());
-            state.dirty = true;
             return if state.rail.needs_live_agents() {
                 vec![Action::LoadAgents]
             } else {
@@ -283,7 +278,6 @@ pub fn fold_load_panel_reply<T: TranscriptRender, D>(
         }) => {
             if shown {
                 state.panel.agent_transcript.reset(items, has_more);
-                state.dirty = true;
             }
         }
         Ok(Reply::TaskOutput {
@@ -292,7 +286,6 @@ pub fn fold_load_panel_reply<T: TranscriptRender, D>(
             if shown {
                 state.panel.task_lines = lines;
                 state.panel.task_total_lines = total_lines;
-                state.dirty = true;
             }
         }
         Ok(Reply::Error { message }) => {
@@ -345,9 +338,7 @@ pub fn fold_load_history_reply<T: TranscriptRender, D>(
                 items.len()
             );
             let shift = state.transcript.prepend(items, has_more);
-            let replaces = state.agent_replaces_dialog_with(hooks.focused_panel_target());
-            hooks.on_history_prepended(shift, replaces);
-            state.dirty = true;
+            hooks.on_history_prepended(shift);
         }
         _ => {
             log::warn!("history page request failed or returned non-history reply");

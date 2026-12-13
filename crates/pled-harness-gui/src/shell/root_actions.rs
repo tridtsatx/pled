@@ -719,7 +719,6 @@ impl Shell {
         }
         self.overlay = Some(overlay);
         self.overlay_sub = sub;
-        self.app.update(cx, |app, _| app.overlay_open = true);
         cx.notify();
     }
 
@@ -728,12 +727,9 @@ impl Shell {
         self.overlay = None;
         self.overlay_sub = None;
         self.reset_confirm_armed = false;
-        self.app.update(cx, |app, cx| {
-            app.overlay_open = false;
-            if was_peek {
-                app.close_agent_peek(cx);
-            }
-        });
+        if was_peek {
+            self.app.update(cx, |app, cx| app.close_agent_peek(cx));
+        }
         if let Some(saved_focus) = self.focus_stack.pop_close() {
             match saved_focus {
                 Some(handle) => window.focus(&handle, cx),

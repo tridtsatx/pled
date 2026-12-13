@@ -184,21 +184,18 @@ async fn a_clear_resets_the_session_state_and_announces_it() {
     assert_eq!(snapshot.meta.name.as_deref(), Some("clear test"));
     let mut announced = false;
     let mut meter_reset = false;
-    let mut badge_settled = false;
     while let Ok((_, event)) = events.try_recv() {
         announced |= event == Event::ContextCleared;
         meter_reset |= matches!(
             &event,
             Event::UsageUpdated(usage) if usage.context_tokens == 0 && usage.turns == turns_before
         ) && announced;
-        badge_settled |= matches!(event, Event::NoticeLockChanged { held: 0, .. }) && announced;
     }
     assert!(announced, "attached clients reset on ContextCleared");
     assert!(
         meter_reset,
         "every client folds UsageUpdated, so the meter rides it too"
     );
-    assert!(badge_settled, "the notice badge learns its backlog is gone");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -20,8 +20,7 @@ mod lexer_tests;
 /// Lines longer than this are never tokenized (minified blobs stay cheap).
 pub const MAX_LINE_CHARS: usize = 2000;
 
-/// The seven highlight kinds — each maps to an existing `Theme` colour via
-/// [`crate::syntax::token_style`].
+/// The seven semantic highlight kinds, mapped to colours by the frontend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TokenKind {
     Keyword,

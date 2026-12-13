@@ -7,7 +7,7 @@ use pled_harness_types::{DiffStat, ImageRef, TaskId};
 pub struct ToolOutput {
     /// Result before the turn's final model-facing cap.
     pub content: String,
-    /// Transcript row title, e.g. `Edit src/tui/sidebar.rs`. Empty = use the default
+    /// Transcript row title, e.g. `Edit src/sidebar.rs`. Empty = use the default
     /// `<Name> <first arg>` title built by the core.
     pub title: String,
     /// Short output tail for the transcript row (bounded, a few lines).

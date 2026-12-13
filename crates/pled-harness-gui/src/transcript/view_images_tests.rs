@@ -126,7 +126,11 @@ fn remote_files_deliver_the_hosts_pixels_and_cancel_a_closed_read(cx: &mut TestA
     // An unanswered read must not hold the session gate across a switch.
     rt.block_on(attach(&client, &mut peer, "second"));
     open(cx);
-    let mut png = pled_harness_image::graphic::rgba_to_png(1, 1, vec![1, 2, 3, 255]).expect("png");
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("png");
+    let mut png = png.into_inner();
     png.resize(1024 * 1024, 0);
     let page = PathPage {
         asked: "same.png".into(),

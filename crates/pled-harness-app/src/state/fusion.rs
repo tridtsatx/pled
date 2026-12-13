@@ -1,6 +1,6 @@
 //! Devin Fusion on the client side: the default pair, the two halves a user may
 //! pick, the `SetFusion` batch, and the composer chip text. Pure functions over
-//! the model list so the GUI and the TUI share one answer.
+//! the model list used by the desktop picker.
 
 use pled_harness_types::{
     FusionChoice, FusionPick, ModelInfo, ModelKind, ModelRoute, ModelTier, Request, SIDEKICK_NAME,

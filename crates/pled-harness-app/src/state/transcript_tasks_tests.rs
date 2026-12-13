@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::time::Instant;
 
 use pled_harness_types::{
     AgentId, CallId, SessionId, TaskId, TaskInfo, TaskStatus, ToolStatus, TranscriptItem,
@@ -52,9 +51,8 @@ fn backgrounded_call(seq: u64, task: &str) -> TranscriptItem {
 #[test]
 fn a_finished_task_bumps_only_the_cells_that_name_it() {
     let mut t = Transcript::<()>::new(10);
-    let now = Instant::now();
-    t.upsert(backgrounded_call(1, "tsk_a"), now);
-    t.upsert(backgrounded_call(2, "tsk_b"), now);
+    t.upsert(backgrounded_call(1, "tsk_a"));
+    t.upsert(backgrounded_call(2, "tsk_b"));
     let before: Vec<u32> = t.cells.iter().map(|c| c.version).collect();
 
     let running = task("tsk_a", TaskStatus::Running, None);
@@ -98,73 +96,4 @@ fn a_snapshot_replaces_the_outcomes_with_the_finished_backgrounded_ones() {
         t.task_outcome(&TaskId::new("tsk_new")).map(|o| o.label()),
         Some("exit 2".to_owned())
     );
-}
-
-/// A transcript of one backgrounded call per task, each drawn on two lines
-/// (`a` on 0..2, `b` on 2..4, ...), as the draw pass lays them out.
-fn laid_out(tasks: &[&str]) -> Transcript<()> {
-    let mut t = Transcript::<()>::new(10);
-    let now = Instant::now();
-    for (n, task) in tasks.iter().enumerate() {
-        t.upsert(backgrounded_call(n as u64 + 1, task), now);
-        t.cell_lines.push((n as u64 + 1, n * 2, n * 2 + 2));
-        t.cell_line_index.insert(n as u64 + 1, n);
-    }
-    t
-}
-
-#[test]
-fn only_finished_tasks_with_a_card_on_screen_ask_for_their_output() {
-    let mut t = laid_out(&["tsk_a", "tsk_b", "tsk_c"]);
-    t.apply_task_update(&task("tsk_a", TaskStatus::Completed, Some(0)));
-    t.apply_task_update(&task("tsk_b", TaskStatus::Completed, Some(0)));
-    t.apply_task_update(&task("tsk_c", TaskStatus::Running, None));
-
-    // Lines 2..4 show the second card only.
-    t.want_task_tails(2..4);
-    assert_eq!(t.task_tails.take_requests(), vec![TaskId::new("tsk_b")]);
-
-    // The first card scrolls in; the second is already being read.
-    t.want_task_tails(0..4);
-    assert_eq!(t.task_tails.take_requests(), vec![TaskId::new("tsk_a")]);
-}
-
-#[test]
-fn a_landed_tail_redraws_the_cards_that_name_the_task() {
-    let mut t = laid_out(&["tsk_a", "tsk_b"]);
-    t.apply_task_update(&task("tsk_a", TaskStatus::Completed, Some(0)));
-    t.want_task_tails(0..4);
-    let before: Vec<u32> = t.cells.iter().map(|c| c.version).collect();
-
-    let tail = TaskOutputTail {
-        text: "hello".into(),
-        cut: false,
-    };
-    t.apply_task_tail(&TaskId::new("tsk_a"), Some(tail.clone()));
-    let after: Vec<u32> = t.cells.iter().map(|c| c.version).collect();
-    assert_ne!(before[0], after[0]);
-    assert_eq!(before[1], after[1]);
-    assert_eq!(t.task_tails.get(&TaskId::new("tsk_a")), Some(&tail));
-}
-
-#[test]
-fn a_failed_read_still_redraws_and_is_not_asked_again() {
-    let mut t = laid_out(&["tsk_a"]);
-    t.apply_task_update(&task("tsk_a", TaskStatus::Completed, Some(0)));
-    t.want_task_tails(0..2);
-    t.task_tails.take_requests();
-    t.apply_task_tail(&TaskId::new("tsk_a"), None);
-    t.want_task_tails(0..2);
-    assert!(t.task_tails.take_requests().is_empty());
-}
-
-#[test]
-fn a_reset_forgets_the_tails() {
-    let mut t = laid_out(&["tsk_a"]);
-    t.apply_task_update(&task("tsk_a", TaskStatus::Completed, Some(0)));
-    t.want_task_tails(0..2);
-    t.apply_task_tail(&TaskId::new("tsk_a"), Some(TaskOutputTail::default()));
-    assert_eq!(t.task_tails.len(), 1);
-    t.reset(Vec::new(), false);
-    assert!(t.task_tails.is_empty());
 }

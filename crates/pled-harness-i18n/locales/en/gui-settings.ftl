@@ -2,6 +2,7 @@
 ## The names of registry entries, tabs and groups are in registry.ftl.
 
 settings-title = Settings
+settings-unset = unset
 settings-search-placeholder = Search settings
 settings-search-clear = Clear
 settings-search-results = Results for “{ $query }”
@@ -10,7 +11,6 @@ settings-search-clear-all = Clear search
 settings-remote-note = This window drives { $host }. These settings are this computer's; models, tools, providers, updates and the rest of { $host }'s settings live in the config.toml on { $host }.
 
 settings-row-default = default { $value }
-settings-row-open = Open { $command }
 
 ## Appearance
 settings-appearance-theme-heading = Theme
@@ -123,7 +123,7 @@ settings-privacy-field-errors = Error kinds with counts; never error messages
 settings-privacy-field-crashes = Crash locations in Pled Harness's own source (file and line); never the panic message
 settings-privacy-field-system = System: OS, kernel release, distro, libc, display server, CPU level and features, cores, RAM
 settings-privacy-field-version = Pled Harness version, commit and build variant
-settings-privacy-field-frontends = Frontend types used (TUI, GUI, embedded panel, CLI or remote client); only with usage stats enabled
+settings-privacy-field-frontends = Frontend types used (GUI, embedded panel, CLI or remote client); only with usage stats enabled
 settings-privacy-id-heading = Your id
 settings-privacy-label-id = Your id
 settings-privacy-label-page = Your page
@@ -407,7 +407,7 @@ settings-first-run-telemetry-field-errors = Error kinds with counts; never error
 settings-first-run-telemetry-field-crashes = Crash locations in Pled Harness's own source (file and line); never the panic message
 settings-first-run-telemetry-field-system = System: OS, kernel release, distro, libc, display server, CPU level and features, cores, RAM
 settings-first-run-telemetry-field-version = Pled Harness version, commit and build variant
-settings-first-run-telemetry-field-frontends = Frontend types used (TUI, GUI, embedded panel, CLI or remote client); only with usage stats enabled
+settings-first-run-telemetry-field-frontends = Frontend types used (GUI, embedded panel, CLI or remote client); only with usage stats enabled
 settings-first-run-telemetry-open-page = Open your personal report page
 settings-first-run-heartbeat-switch-label = Count this install as active
 settings-first-run-heartbeat-blurb = At most once an hour while you use Pled Harness it tells pled.sh "an install is active": one random token that changes every UTC day. No OS, app version or frontend type is sent. It feeds the "active today" count on pled.sh. Separate from the stats above; Settings › Privacy turns it off.

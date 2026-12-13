@@ -167,7 +167,6 @@ pub(super) fn test_session_with_plugins(
             temp.path().join("spool"),
             pled_harness_types::ExecConfig::default(),
         ),
-        accounting: std::sync::Arc::new(crate::analyze::SessionAccounting::new()),
         git_mark: Default::default(),
         fusion_team: Default::default(),
         store: pled_harness_store::Store::open_in_memory().unwrap(),

@@ -18,7 +18,7 @@ shell-image-warn-total-too-large = Skipped { $label }: exceeds { $mib } MiB tota
 shell-image-warn-empty = Skipped { $label }: image has no bytes or path
 shell-toast-needs-terminal-title = needs a terminal
 # { $command } is a shell command.
-shell-toast-needs-terminal-body = `{ $command }` is interactive; run it in the TUI or an external terminal
+shell-toast-needs-terminal-body = `{ $command }` is interactive; run it in an external terminal
 shell-toast-no-model-title = No model selected
 shell-toast-no-model-body = Connect a provider in Settings → Providers, then pick a model to start a session.
 shell-toast-command-cancelled = cancelled running command
@@ -349,7 +349,7 @@ shell-config-reset-failed = failed to reset { $key }: { $error }
 shell-diff-remote-note = the worktree is on { $host }: file diffs are not shown in a remote window
 
 ## Desktop GUI startup errors.
-shell-gui-display-libraries = the desktop GUI cannot start: { $error }; install it, or run `pled tui` for the terminal UI
+shell-gui-display-libraries = the desktop GUI cannot start: { $error }; install the missing libraries
 
 ## pled:// links (pled open-url, the OS opening a link)
 remote-url-not-pled = this is not a pled:// link

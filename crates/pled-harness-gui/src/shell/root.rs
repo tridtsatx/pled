@@ -377,6 +377,13 @@ impl Shell {
         if update.turn_completed {
             self.on_turn_completed(cx);
         }
+        for text in &update.prompt_insertions {
+            self.composer
+                .update(cx, |composer, cx| composer.insert_text(text, cx));
+        }
+        if !update.prompt_insertions.is_empty() {
+            self.focus_composer(window, cx);
+        }
         if update.file_index || update.session_reset {
             self.sync_composer_files(cx);
         }

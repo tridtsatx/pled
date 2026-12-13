@@ -418,7 +418,6 @@ impl ChatModel {
             | Event::Resync { .. }
             | Event::ModelsUpdated { .. }
             | Event::SessionStatus { .. }
-            | Event::NoticeLockChanged { .. }
             | Event::ProviderWait { .. }
             | Event::TransportRateLimit { .. }
             | Event::RequestThroughput { .. }

@@ -11,14 +11,14 @@ Your branch is ahead of 'origin/dev' by 2 commits.
 
 Changes to be committed:
   (use \"git restore --staged <file>...\" to unstage)
-\t\x1b[32mmodified:   crates/pled-harness-render/src/palettes.rs\x1b[0m
-\t\x1b[32mnew file:   crates/pled-harness-tui/src/model_picker.rs\x1b[0m
+\t\x1b[32mmodified:   crates/pled-harness-gui/src/theme.rs\x1b[0m
+\t\x1b[32mnew file:   crates/pled-harness-gui/src/model_picker.rs\x1b[0m
 
 Changes not staged for commit:
-\t\x1b[31mmodified:   crates/pled-harness-tui/src/composer.rs\x1b[0m
+\t\x1b[31mmodified:   crates/pled-harness-gui/src/composer.rs\x1b[0m
 
 Untracked files:
-\t\x1b[31mcrates/pled-harness-tui/src/model_picker_tests.rs\x1b[0m
+\t\x1b[31mcrates/pled-harness-gui/src/model_picker_tests.rs\x1b[0m
 ";
 
     let view = parse_git_status(&strip_ansi(raw)).expect("parses git status");
@@ -52,21 +52,21 @@ A  crates/pled-harness-gui/src/transcript/tools/mod.rs
 #[test]
 fn parses_git_log_oneline_and_default_formats() {
     let oneline = "\
-\x1b[33m8e41c2a\x1b[0m (\x1b[36mHEAD -> dev\x1b[0m, \x1b[31morigin/dev\x1b[0m) feat(tui): graphite palette
+\x1b[33m8e41c2a\x1b[0m (\x1b[36mHEAD -> dev\x1b[0m, \x1b[31morigin/dev\x1b[0m) feat(gui): graphite palette
 \x1b[33m979a998\x1b[0m chore: sync workspace
 ";
     let view_one = parse_git_log(&strip_ansi(oneline)).expect("parses oneline");
     assert_eq!(view_one.commits.len(), 2);
     assert_eq!(view_one.commits[0].hash, "8e41c2a");
     assert_eq!(view_one.commits[0].refs, vec!["HEAD -> dev", "origin/dev"]);
-    assert_eq!(view_one.commits[0].subject, "feat(tui): graphite palette");
+    assert_eq!(view_one.commits[0].subject, "feat(gui): graphite palette");
 
     let default_log = "\
 commit 8e41c2a9b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6 (HEAD -> dev)
 Author: Ada Lovelace <ada@example.com>
 Date:   Mon Dec 7 12:44:00 2026 +0000
 
-    feat(tui): graphite palette and model picker
+    feat(gui): graphite palette and model picker
 
 commit 979a998000000000000000000000000000000000
 Author: Grace Hopper <grace@example.com>";
@@ -81,7 +81,7 @@ Author: Grace Hopper <grace@example.com>";
     );
     assert_eq!(
         view_def.commits[0].subject,
-        "feat(tui): graphite palette and model picker"
+        "feat(gui): graphite palette and model picker"
     );
     assert_eq!(view_def.commits[1].hash, "979a998");
     assert_eq!(view_def.commits[1].author.as_deref(), Some("Grace Hopper"));

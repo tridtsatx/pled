@@ -28,25 +28,6 @@ pub enum Action {
     RunBashCaptured {
         command: String,
     },
-    /// Run interactive full-screen bash command suspended (terminal frontends).
-    RunBashInteractive {
-        command: String,
-    },
-    /// Page of git history: `after` is the last held commit hash, `None` asks
-    /// for the first page. Marks `state.git` as loading before the request
-    /// flies, which a bare `Send` cannot do.
-    GitLog {
-        after: Option<String>,
-    },
-    /// `git show --stat` of one commit for the submenu's detail pane.
-    GitShow {
-        hash: String,
-    },
-    /// Patch of one commit for the submenu's diff panel.
-    GitDiff {
-        hash: String,
-    },
-    Quit,
 }
 
 /// Turn a [`PromptBatch`] into a single `Send` when it carries one request, or

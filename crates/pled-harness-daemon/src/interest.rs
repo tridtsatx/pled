@@ -1,7 +1,7 @@
 //! Per-connection event interest (`Request::Subscribe`).
 //!
-//! A TUI draws the main agent and at most one panel target, yet used to receive every
-//! delta of every subagent. [`Interest`] says which agents' high-volume events
+//! Clients need not receive every delta of every subagent. [`Interest`] says
+//! which agents' high-volume events
 //! (`TextDelta`, `ReasoningDelta`, `ToolOutput`, `ItemAdded`, `ItemUpdated`,
 //! `AgentUpdated`) a connection wants; [`Router`] drops or coalesces the rest inside the
 //! session forwarder (`connection::spawn_session_forwarder`).

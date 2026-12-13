@@ -1,5 +1,5 @@
 //! Unit tests for GUI render caches, history window bounds, session status mapping,
-//! and stream flushing.
+//! and immediate transcript updates.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -51,7 +51,7 @@ fn user_item(seq: u64, text: &str) -> TranscriptItem {
 fn transcript_eviction_invokes_gui_render_invalidation_and_bounds_window() {
     let mut transcript = Transcript::<GuiTranscriptRender>::new(4);
     for seq in 1..=7 {
-        transcript.upsert(user_item(seq, &format!("msg {seq}")), Instant::now());
+        transcript.upsert(user_item(seq, &format!("msg {seq}")));
     }
 
     assert_eq!(transcript.cells.len(), 4);
@@ -114,27 +114,19 @@ fn gui_transcript_render_overflow_promotes_to_cleared() {
 }
 
 #[test]
-fn streaming_deltas_flush_immediately_without_timers() {
-    let now = Instant::now();
+fn streaming_deltas_apply_immediately_without_timers() {
     let mut transcript = Transcript::<GuiTranscriptRender>::new(32);
-    transcript.upsert(
-        TranscriptItem {
-            seq: 1,
-            agent: AgentId::main(),
-            ts_ms: 1000,
-            kind: TranscriptKind::Assistant {
-                text: String::new(),
-                complete: false,
-            },
+    transcript.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1000,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
         },
-        now,
-    );
-    transcript.push_delta(1, "Hello, ", false, now);
-    transcript.push_delta(1, "world!", false, now);
-    assert!(transcript.has_backlog());
-
-    transcript.flush_stream();
-    assert!(!transcript.has_backlog());
+    });
+    transcript.push_delta(1, "Hello, ", false);
+    transcript.push_delta(1, "world!", false);
     match &transcript.cells[0].kind {
         CellKind::Item(TranscriptKind::Assistant { text, complete }) => {
             assert_eq!(text, "Hello, world!");
@@ -374,8 +366,8 @@ fn app_model_from_options_preserves_client_exe_attach_overrides_and_prompt() {
         session: SessionId::new("ses-42"),
     };
     let mut config = Config::default();
-    config.theme.name = "custom-theme".to_owned();
-    let theme_name = config.theme.name.as_ptr();
+    config.gui.theme = Some("custom-theme".to_owned());
+    let theme_name = config.gui.theme.as_ref().unwrap().as_ptr();
     config.ui.show_thinking = true;
     let model = AppModel::from_options(
         GuiOptions {
@@ -402,27 +394,14 @@ fn app_model_from_options_preserves_client_exe_attach_overrides_and_prompt() {
     assert_eq!(model.pending_attach, attach);
     assert_eq!(model.core.app_version, "1.2.3+abc");
     assert_eq!(
-        model.core.config.theme.name.as_ptr(),
+        model.core.config.gui.theme.as_ref().unwrap().as_ptr(),
         theme_name,
         "the client should take ownership of the launch config rather than deep-clone it"
     );
-    assert!(model.core.session.transcript.render.show_thinking);
-    assert!(
-        model
-            .core
-            .session
-            .panel
-            .agent_transcript
-            .render
-            .show_thinking
-    );
+    assert!(model.core.config.ui.show_thinking);
     assert_eq!(model.core.cwd, PathBuf::from("/workspace"));
     assert_eq!(model.core.initial_prompt.as_deref(), Some("inspect tests"));
     assert_eq!(model.core.pending_requests.len(), 1);
-    assert!(
-        model.core.open_new_on_missing_session,
-        "a vanished session opens a new one instead of an error card"
-    );
     drop(model);
     rt.shutdown();
 }
@@ -470,7 +449,7 @@ fn entered_bridge_runtime_drives_pled_app_cache_write_and_spawns_from_foreign_th
         let mut paths = Paths::under(scratch.path());
         paths.cache_dir = cache_dir_worker.clone();
         let mut state: ClientState<GuiTranscriptRender, GuiRenderedDiff> =
-            ClientState::with_paths(Config::default(), "1.1.0".to_owned(), paths, true);
+            ClientState::with_paths(Config::default(), "1.1.0".to_owned(), paths);
         state.cache = DiskCache::new(cache_dir_worker.clone());
 
         // Exact path that panicked without an entered runtime (`cache/mod.rs:486`).

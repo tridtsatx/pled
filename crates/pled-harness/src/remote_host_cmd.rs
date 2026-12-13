@@ -138,10 +138,7 @@ async fn pair(host: &mut Host, paths: &Paths) -> anyhow::Result<()> {
     let mut interrupt =
         pled_harness_sys::ShutdownSignals::install(&[pled_harness_sys::ShutdownReason::Interrupt])
             .context("failed to listen for Ctrl-C")?;
-    let columns = crossterm::terminal::size()
-        .ok()
-        .filter(|_| std::io::IsTerminal::is_terminal(&std::io::stdout()))
-        .map(|(columns, _)| usize::from(columns));
+    let columns = super::console::columns();
     print!("{}", offer_text(&offer, columns, unix_now()));
 
     let known: Vec<String> = status.devices.iter().map(|d| d.id.clone()).collect();

@@ -73,7 +73,6 @@ impl AppModel {
 
     /// Applies the configured theme once the app exists (the window starts on a builtin).
     pub fn start_theme(&mut self, cx: &mut Context<Self>) {
-        self.migrate_gui_theme();
         if let Some(percent) = super::gui_prefs::load_ui_zoom(&self.core.paths) {
             Theme::set_zoom(percent, cx);
         }
@@ -81,31 +80,6 @@ impl AppModel {
         let mut update = AppUpdate::default();
         self.apply_theme_name(&name, &mut update, cx);
         self.emit_update(update, cx);
-    }
-
-    /// Older configs kept the GUI's theme in `theme.name`, shared with the terminal UI,
-    /// which cannot show a GUI theme file. A name only the GUI knows moves to `gui.theme`
-    /// and `theme.name` goes back to the terminal default.
-    fn migrate_gui_theme(&mut self) {
-        let Some(name) =
-            pled_harness_config::theme::gui_theme_to_migrate(&self.core.paths, &self.core.config)
-        else {
-            return;
-        };
-        self.core.config.gui.theme = Some(name.clone());
-        self.core.config.theme.name = pled_harness_types::ThemeConfig::default().name;
-        let paths = self.core.paths.clone();
-        self.rt_handle.spawn_blocking(move || {
-            let moved = pled_harness_config::update_config_value(
-                &paths,
-                "gui.theme",
-                pled_harness_config::toml::Value::String(name),
-            )
-            .and_then(|()| pled_harness_config::remove_config_value(&paths, "theme.name"));
-            if let Err(error) = moved {
-                log::warn!("moving the GUI theme to gui.theme failed: {error}");
-            }
-        });
     }
 
     /// Resolves and installs theme `name` (a builtin or a file). A broken file keeps the theme

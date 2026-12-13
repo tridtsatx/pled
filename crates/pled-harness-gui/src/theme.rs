@@ -37,9 +37,9 @@ pub use zed::{ImportedTheme, import_zed, slug};
 pub use zoom::{ZOOM_DEFAULT, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clamp_zoom, step_zoom};
 
 /// Canonical dark built-in theme id (what `gui.theme` stores).
-pub const DARK_THEME_ID: &str = "graphite";
+pub const DARK_THEME_ID: &str = pled_harness_types::DEFAULT_GUI_THEME;
 /// Canonical light built-in theme id.
-pub const LIGHT_THEME_ID: &str = "pled-light";
+pub const LIGHT_THEME_ID: &str = pled_harness_types::LIGHT_GUI_THEME;
 /// Embedded UI font family.
 pub const DEFAULT_UI_FONT: &str = crate::fonts::UI;
 /// Embedded monospace font family.

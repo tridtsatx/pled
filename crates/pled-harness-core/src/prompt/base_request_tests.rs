@@ -38,12 +38,9 @@ fn wire_chars(def: &ToolDefinition) -> usize {
     .len()
 }
 
-/// The daemon's builtins and skill tools (`wiring.rs`), with optional checkpoints enabled.
+/// The daemon's builtins and skill tools (`wiring.rs`).
 fn daemon_tools() -> pled_harness_tools::ToolRegistry {
     let mut all = pled_harness_tools::builtin::builtin_tools(&WebConfig::default());
-    all.register(Arc::new(
-        pled_harness_tools::builtin::checkpoint::CheckpointTool::default(),
-    ));
     all.register(Arc::new(
         pled_harness_tools::builtin::skill::SkillTool::default(),
     ));

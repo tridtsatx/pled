@@ -34,8 +34,8 @@ pub const MAX_PUMP_BATCH: usize = 64;
 /// Bridge → GPUI queue bound: two pump batches. When the GUI stops draining
 /// (a long paint, a stalled foreground thread) the bridge parks on the full
 /// queue and stops reading the client's [`EventReceiver`]. That queue is the
-/// one built to absorb a slow consumer, and the TUI reads it directly: it
-/// merges consecutive text/reasoning deltas of an item, keeps only the latest
+/// one built to absorb a slow consumer: it merges consecutive text/reasoning
+/// deltas of an item, keeps only the latest
 /// global status, and sheds only deltas (with a resync from the daemon's seq).
 /// A final state or a permission request is never shed silently: if those
 /// alone overflow its cap, the stream ends with `Disconnected`.

@@ -231,8 +231,7 @@ const SUBJECT_FILES: usize = 8;
 /// `3 files (a, b, c)`: the subject of a multi-file permission and cell title.
 /// Past [`SUBJECT_FILES`] the first few, a count of the rest and a digest of
 /// the whole list: a session grant is keyed on the title, so it must name the
-/// exact set — two different 50-file edits never share one. The TUI files
-/// panel reads the complete form back (`pled_harness_tui::state::files`).
+/// exact set — two different 50-file edits never share one.
 pub(crate) fn files_subject(names: &[&str]) -> String {
     if names.len() <= SUBJECT_FILES {
         return format!("{} files ({})", names.len(), names.join(", "));

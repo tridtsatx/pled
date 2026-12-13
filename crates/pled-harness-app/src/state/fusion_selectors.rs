@@ -1,6 +1,5 @@
 //! The Fusion row's Lead and Sidekick selectors as pure state: which models each
-//! half can take, what is picked, which half has the keyboard. Shared by the GUI
-//! picker and the TUI palette, which draw it their own way.
+//! half can take, what is picked, which half has the keyboard.
 
 use pled_harness_i18n::t;
 use pled_harness_types::{FusionChoice, FusionPick, ModelInfo, ModelRoute};

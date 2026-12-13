@@ -48,7 +48,6 @@ pub enum SettingsEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsAction {
     Close,
-    Command(&'static str),
     SignInProvider(String),
     SaveApiKey {
         provider: String,
@@ -296,7 +295,6 @@ pub enum SettingControlKind {
     Segmented { options: Vec<SelectOptionItem> },
     Select { options: Vec<SelectOptionItem> },
     Text,
-    Action { command: &'static str },
     Locked { reason: SharedString },
 }
 
@@ -313,9 +311,7 @@ pub enum ResetSlot {
 /// Reset affordance for a row: value fields always reserve the slot, switches never get one.
 pub fn reset_slot(control: &SettingControlKind, modified: bool) -> ResetSlot {
     match control {
-        SettingControlKind::Bool
-        | SettingControlKind::Action { .. }
-        | SettingControlKind::Locked { .. } => ResetSlot::Absent,
+        SettingControlKind::Bool | SettingControlKind::Locked { .. } => ResetSlot::Absent,
         SettingControlKind::Segmented { .. }
         | SettingControlKind::Select { .. }
         | SettingControlKind::Text => {
@@ -415,13 +411,12 @@ pub fn classify_control(
             }
         }
         SettingKind::Integer { .. } | SettingKind::Float { .. } => SettingControlKind::Text,
-        SettingKind::Action { command } => SettingControlKind::Action { command },
     }
 }
 
 /// Returns whether a setting differs from its registry default and can be reset.
 pub fn is_setting_modified(config: &Config, entry: &SettingEntry) -> bool {
-    !matches!(entry.kind, SettingKind::Action { .. }) && registry::is_modified(config, entry)
+    registry::is_modified(config, entry)
 }
 
 /// Result of validating and normalizing an edited setting text field.
@@ -458,8 +453,7 @@ pub fn format_display_value(entry: &SettingEntry, raw: &str) -> String {
         SettingKind::Enum { .. }
         | SettingKind::Integer { .. }
         | SettingKind::Float { .. }
-        | SettingKind::String
-        | SettingKind::Action { .. } => {
+        | SettingKind::String => {
             if raw.is_empty() {
                 pled_harness_i18n::t!("common-default")
             } else {

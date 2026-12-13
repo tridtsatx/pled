@@ -153,10 +153,10 @@ fn secret_detector_flags_credentials() {
 #[test]
 fn secret_detector_keeps_ordinary_lines() {
     for text in [
-        "fix the failing test in crates/pled-harness-tui/src/state/input.rs",
-        "cargo test -p pled-harness-tui history",
+        "fix the failing test in crates/pled-harness-app/src/state/input.rs",
+        "cargo test -p pled-harness-app history",
         "git show 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
-        "rm -rf target/debug/incremental/pled_harness_tui-1a2b3c4d5e6f7a8b9c0d",
+        "du -sh target/debug/incremental/pled_harness_app-1a2b3c4d5e6f7a8b9c0d",
         "uuid 123e4567-e89b-12d3-a456-426614174000",
         "the token is wrong here",
         "why does the password prompt hang?",

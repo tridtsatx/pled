@@ -1,65 +1,14 @@
-//! Touched files tracking for the files overlay and the `Files` menu level
-//! (spec §11, §5.5).
+//! Files touched in the current conversation.
 
-use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::collections::HashSet;
 
 use pled_harness_types::{CallId, DiffStat};
-
-pub use pled_harness_vcs::FileStatus;
 
 #[cfg(test)]
 #[path = "files_tests.rs"]
 mod files_tests;
 
 pub const MAX_FILES: usize = 500;
-
-/// Bytes of a text file the deferred preview probe reads — enough for the
-/// detail card's head; the file is not slurped whole (§8.1, §6.4).
-pub const PREVIEW_BYTES: usize = 64 * 1024;
-/// Lines of the head kept after lexing — the card shows what fits.
-pub const PREVIEW_LINES: usize = 100;
-
-/// Key identifying a cached preview by the *raw* path (as the files row lists
-/// it — possibly relative to the session cwd). The background job resolves
-/// the raw path against the cwd; draw keys on the raw string so it never has
-/// to stat anything (§8.1).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PreviewKey {
-    pub raw: String,
-}
-
-/// One syntax-lexed line of a text preview.
-#[derive(Clone, Debug)]
-pub struct PreviewLine {
-    pub text: String,
-    /// `syntax::Token`s tiling `text` — empty for unknown languages (the line
-    /// still renders, unhighlighted).
-    pub toks: Vec<pled_harness_render::syntax::Token>,
-}
-
-/// The head of a text file, lexed on the blocking thread — the detail card
-/// only paints tokens, never reads or lexes in draw (§8.1, §7.2).
-#[derive(Clone, Debug)]
-pub struct TextPreview {
-    pub lines: Vec<PreviewLine>,
-    /// The file continues past what the probe read.
-    pub truncated: bool,
-}
-
-/// Cache entry for at most one rendered preview.
-/// Owner: `FilesState`.
-/// Cap: exactly 1 entry.
-/// Invalidation rule: dropped when the Files menu level closes or the
-/// highlighted entry changes.
-#[derive(Clone, Debug)]
-pub struct CachedPreview {
-    pub key: PreviewKey,
-    /// The cwd-resolved path the preview was produced from.
-    pub resolved: PathBuf,
-    /// `None` when the file is binary, an image, unreadable, or absent.
-    pub text: Option<TextPreview>,
-}
 
 /// Bitflags for operations performed on a file: Read, Write, Edit, Search.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -126,31 +75,6 @@ pub struct FileRow {
 #[derive(Clone, Debug, Default)]
 pub struct FilesState {
     pub rows: Vec<FileRow>,
-    /// At most one cached preview (image or lexed text).
-    pub cached_preview: Option<CachedPreview>,
-    /// What the preview needs — the draw path records it, the event loop turns
-    /// it into `preview_in_flight` and a blocking-thread job. Rendering inside
-    /// draw was the §8.1 violation: file IO, decode/encode and lexing are all
-    /// synchronous work.
-    pub preview_want: Option<PreviewKey>,
-    /// The key of the preview job currently running on a blocking thread.
-    pub preview_in_flight: Option<PreviewKey>,
-    /// `git status` scan results keyed by the exact row path spelling (the
-    /// scan maps git's root-relative output back to the input) — the
-    /// `new`/`deleted`/`renamed` row labels (§5.5).
-    pub statuses: BTreeMap<String, FileStatus>,
-    /// The `rows_version` the last dispatched status scan ran against —
-    /// `None` = never scanned (or invalidated on menu close). Cleared by the
-    /// event loop when no files view is on screen, so reopening rescans.
-    pub statused_at: Option<u64>,
-    /// A status scan is on a background task.
-    pub statuses_in_flight: bool,
-    /// Bumped on every row or diff-stat mutation — the staleness signal for
-    /// `statused_at`.
-    pub rows_version: u64,
-    /// The path `enter` armed a worktree-diff probe for — the event loop turns
-    /// it into `diff_in_flight` and `BgResponse::FileDiffReady`.
-    pub diff_want: Option<String>,
     /// The path a `file_diff` job is currently producing.
     pub diff_in_flight: Option<String>,
 }
@@ -160,22 +84,8 @@ impl FilesState {
         Self::default()
     }
 
-    /// Clear cached preview and outstanding wants (e.g. on menu close).
-    pub fn clear_preview(&mut self) {
-        self.cached_preview = None;
-        self.preview_want = None;
-        self.preview_in_flight = None;
-    }
-
-    /// `/clear`: the rows were folded from the conversation's tool calls, which
-    /// are gone. The version bump marks any running or finished status scan
-    /// stale; the preview and diff wants named rows that no longer exist.
     pub fn forget_rows(&mut self) {
         self.rows.clear();
-        self.statuses.clear();
-        self.diff_want = None;
-        self.clear_preview();
-        self.rows_version = self.rows_version.wrapping_add(1);
     }
 
     pub fn len(&self) -> usize {
@@ -184,28 +94,6 @@ impl FilesState {
 
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
-    }
-
-    /// `(files, added, removed)` — the root menu's `Files` row summary.
-    pub fn totals(&self) -> (usize, u32, u32) {
-        let added = self.rows.iter().map(|r| r.added).sum();
-        let removed = self.rows.iter().map(|r| r.removed).sum();
-        (self.rows.len(), added, removed)
-    }
-
-    /// The worktree status the deferred `git status` scan reported for this
-    /// row — `statuses` is keyed by the exact row spelling (the scan resolves
-    /// root-relative output back to it), so this is a plain lookup (§5.5).
-    pub fn status_of(&self, path: &str) -> Option<FileStatus> {
-        self.statuses.get(path).copied()
-    }
-
-    /// The scan result lands whole: replace the map, record which
-    /// `rows_version` it described.
-    pub fn apply_statuses(&mut self, statuses: BTreeMap<String, FileStatus>, at_version: u64) {
-        self.statuses = statuses;
-        self.statused_at = Some(at_version);
-        self.statuses_in_flight = false;
     }
 
     /// Fold one finished call's `DiffStat` into its rows — `ItemUpdated`
@@ -256,7 +144,6 @@ impl FilesState {
                 }
                 row.has_diff = true;
             }
-            self.rows_version = self.rows_version.wrapping_add(1);
         }
     }
 
@@ -305,7 +192,6 @@ impl FilesState {
                 });
                 self.enforce_cap();
             }
-            self.rows_version = self.rows_version.wrapping_add(1);
         }
     }
 

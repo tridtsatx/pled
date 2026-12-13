@@ -6,19 +6,13 @@
 //! in flight the pickers show `loading…`; an entry past its TTL with no fresh
 //! answer yet shows `offline copy`.
 //!
-//! Layout: `~/.cache/pled/<key>.v<schema>.json`. `key` is fixed per list
-//! except git, which is per-project (`git-<fingerprint>`) so switching
-//! directories never shows one repo's history under another's. `schema`
+//! Layout: `~/.cache/pled/<key>.v<schema>.json`. `key` is fixed per list. `schema`
 //! bumps when a payload's shape changes — old files read as misses and are
 //! swept by the mtime cap.
 
 pub mod disk;
 mod pane;
 
-use std::borrow::Cow;
-use std::path::Path;
-
-use pled_harness_types::vcs::GitStatus;
 use pled_harness_types::{
     MarketplacePluginInfo, McpServerInfo, ModelInfo, PluginInfo, SessionMeta,
 };
@@ -50,20 +44,17 @@ pub enum ListKind {
     /// Written whenever plugins or MCP servers land; read at startup so `/x`
     /// works before the daemon answers.
     Commands,
-    /// `GitLog` — last ≤200 commits of the session's project.
-    GitLog,
 }
 
 impl ListKind {
     /// All kinds, for tests and sweeps.
-    pub const ALL: [ListKind; 7] = [
+    pub const ALL: [ListKind; 6] = [
         Self::Models,
         Self::Plugins,
         Self::Marketplace,
         Self::McpServers,
         Self::Sessions,
         Self::Commands,
-        Self::GitLog,
     ];
 
     /// The `N` of `<key>.v<N>.json`. Bump when the payload shape changes.
@@ -71,18 +62,15 @@ impl ListKind {
         1
     }
 
-    /// The `key` of `<key>.v<N>.json`. Git history is project data, so its
-    /// key carries a fingerprint of the session cwd — a per-project file is
-    /// how §8.2's "project switch invalidates" is implemented here.
-    pub fn stem(self, cwd: &Path) -> Cow<'static, str> {
+    /// The `key` of `<key>.v<N>.json`.
+    pub fn stem(self) -> &'static str {
         match self {
-            Self::Models => "models".into(),
-            Self::Plugins => "plugins".into(),
-            Self::Marketplace => "marketplace".into(),
-            Self::McpServers => "mcp".into(),
-            Self::Sessions => "sessions".into(),
-            Self::Commands => "commands".into(),
-            Self::GitLog => format!("git-{}", cwd_fingerprint(cwd)).into(),
+            Self::Models => "models",
+            Self::Plugins => "plugins",
+            Self::Marketplace => "marketplace",
+            Self::McpServers => "mcp",
+            Self::Sessions => "sessions",
+            Self::Commands => "commands",
         }
     }
 
@@ -101,18 +89,6 @@ impl ListKind {
     }
 }
 
-/// Stable short fingerprint of a project path for the git cache key. FNV-1a —
-/// deterministic across runs and toolchain versions (unlike `DefaultHasher`).
-fn cwd_fingerprint(cwd: &Path) -> u64 {
-    let bytes = cwd.to_string_lossy();
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in bytes.as_bytes() {
-        hash ^= u64::from(*b);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
-}
-
 /// How fresh a cached entry is for its kind (§8.2 TTL):
 /// models → `provider.catalog_ttl_secs` (24 h default), marketplace → 1 h,
 /// everything else → session-scoped: written before this client run started
@@ -128,11 +104,9 @@ pub fn is_stale(
     match kind {
         ListKind::Models => age_ms > catalog_ttl_secs.saturating_mul(1000),
         ListKind::Marketplace => age_ms > 3_600_000,
-        ListKind::Plugins
-        | ListKind::McpServers
-        | ListKind::Sessions
-        | ListKind::Commands
-        | ListKind::GitLog => written_at_ms < session_start_ms,
+        ListKind::Plugins | ListKind::McpServers | ListKind::Sessions | ListKind::Commands => {
+            written_at_ms < session_start_ms
+        }
     }
 }
 
@@ -177,7 +151,6 @@ pub struct Lists {
     pub marketplace: ListHealth,
     pub mcp: ListHealth,
     pub sessions: ListHealth,
-    pub git: ListHealth,
 }
 
 impl Lists {
@@ -188,7 +161,6 @@ impl Lists {
             ListKind::Marketplace => &self.marketplace,
             ListKind::McpServers => &self.mcp,
             ListKind::Sessions => &self.sessions,
-            ListKind::GitLog => &self.git,
             // The command registry has no list surface of its own.
             ListKind::Commands => &self.plugins,
         }
@@ -201,7 +173,6 @@ impl Lists {
             ListKind::Marketplace => &mut self.marketplace,
             ListKind::McpServers => &mut self.mcp,
             ListKind::Sessions => &mut self.sessions,
-            ListKind::GitLog => &mut self.git,
         }
     }
 
@@ -254,8 +225,6 @@ impl Lists {
 /// the load can run inside `spawn_blocking` before the first frame.
 #[derive(Clone, Debug)]
 pub struct LoadCtx {
-    /// Session cwd — keys the per-project git file.
-    pub cwd: std::path::PathBuf,
     /// `mcp_sig` of the current config — a mismatched MCP entry is a miss.
     pub mcp_sig: String,
     /// `config.plugins.marketplace` — a listing for another source is a miss.
@@ -283,17 +252,6 @@ pub struct MarketplacePayload {
     pub plugins: Vec<MarketplacePluginInfo>,
 }
 
-/// Git payload: the first page as the submenu shows it.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct GitPayload {
-    pub status: GitStatus,
-    pub commits: Vec<pled_harness_types::vcs::CommitRow>,
-    pub has_more: bool,
-}
-
-/// How many commits the git file keeps (§8.2: "≈ latest 200").
-pub const GIT_CACHE_COMMITS: usize = 200;
-
 /// Everything read from disk at startup — `None` per entry on miss.
 #[derive(Clone, Debug, Default)]
 pub struct CacheSnapshot {
@@ -303,7 +261,6 @@ pub struct CacheSnapshot {
     pub mcp_servers: Option<Entry<Vec<McpServerInfo>>>,
     pub sessions: Option<Entry<Vec<SessionMeta>>>,
     pub commands: Option<Entry<Vec<crate::commands::SlashCommand>>>,
-    pub git: Option<Entry<GitPayload>>,
 }
 
 /// What the startup read did — snapshot plus the cap sweep's report.
@@ -355,7 +312,6 @@ pub fn startup_load(cache: &DiskCache, ctx: &LoadCtx) -> StartupLoad {
         mcp_servers,
         sessions: cache.read("sessions", s(ListKind::Sessions)),
         commands: cache.read("commands", s(ListKind::Commands)),
-        git: cache.read(&ListKind::GitLog.stem(&ctx.cwd), s(ListKind::GitLog)),
     };
 
     StartupLoad {
@@ -375,7 +331,6 @@ pub fn apply_snapshot<T: TranscriptRender, D>(
 ) {
     let catalog_ttl = state.config.provider.catalog_ttl_secs;
     let now = pled_harness_types::time::now_ms();
-    let mut applied = false;
     let mark = |state: &mut ClientState<T, D>, kind: ListKind, written_at_ms: u64| {
         let stale = is_stale(kind, written_at_ms, now, session_start_ms, catalog_ttl);
         state.lists.apply_cached(kind, stale);
@@ -383,45 +338,28 @@ pub fn apply_snapshot<T: TranscriptRender, D>(
 
     if let Some(e) = snap.commands {
         crate::commands::restore_dynamic_commands(e.data);
-        applied = true;
     }
     if let Some(e) = snap.plugins {
         crate::commands::register_plugins(&e.data);
         state.plugins = e.data;
         mark(state, ListKind::Plugins, e.written_at_ms);
-        applied = true;
     }
     if let Some(e) = snap.mcp_servers {
         crate::commands::register_mcp_servers(&e.data);
         state.mcp_servers = e.data;
         mark(state, ListKind::McpServers, e.written_at_ms);
-        applied = true;
     }
     if let Some(e) = snap.marketplace {
         state.marketplace = e.data;
         mark(state, ListKind::Marketplace, e.written_at_ms);
-        applied = true;
     }
     if let Some(e) = snap.sessions {
         state.sessions = e.data;
         mark(state, ListKind::Sessions, e.written_at_ms);
-        applied = true;
     }
     if let Some(e) = snap.models {
         state.models = e.data;
         mark(state, ListKind::Models, e.written_at_ms);
-        applied = true;
-    }
-    if let Some(e) = snap.git {
-        state
-            .git
-            .apply_cached(e.data.commits, e.data.has_more, e.data.status);
-        mark(state, ListKind::GitLog, e.written_at_ms);
-        applied = true;
-    }
-
-    if applied {
-        state.dirty = true;
     }
 }
 
@@ -429,9 +367,6 @@ pub fn apply_snapshot<T: TranscriptRender, D>(
 /// reply folded into state, so command registration is already reflected in
 /// `commands` — which is why plugins/MCP replies also rewrite `Commands`.
 /// All writes go to `spawn_blocking`; failures are logged inside `DiskCache`.
-///
-/// `GitLog` callers pass this only for first-page replies — a page append
-/// would silently truncate the file to 200 mid-history rows.
 pub fn write_after_reply<T: TranscriptRender, D>(state: &ClientState<T, D>, kind: ListKind) {
     match kind {
         ListKind::Models => spawn_write(state, kind, state.models.clone()),
@@ -472,22 +407,6 @@ pub fn write_after_reply<T: TranscriptRender, D>(state: &ClientState<T, D>, kind
         ListKind::Commands => {
             // Never written directly — plugins/MCP replies carry it along.
         }
-        ListKind::GitLog => {
-            if let Some(status) = state.git.status {
-                let payload = GitPayload {
-                    status,
-                    commits: state
-                        .git
-                        .commits
-                        .iter()
-                        .take(GIT_CACHE_COMMITS)
-                        .cloned()
-                        .collect(),
-                    has_more: state.git.has_more,
-                };
-                spawn_write(state, kind, payload);
-            }
-        }
     }
 }
 
@@ -497,9 +416,9 @@ where
     P: serde::Serialize + Send + 'static,
 {
     let cache = state.cache.clone();
-    let stem = kind.stem(&state.cwd()).into_owned();
+    let stem = kind.stem();
     let schema = kind.schema();
     tokio::task::spawn_blocking(move || {
-        cache.write(&stem, schema, &payload);
+        cache.write(stem, schema, &payload);
     });
 }

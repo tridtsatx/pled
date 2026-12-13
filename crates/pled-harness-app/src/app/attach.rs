@@ -92,7 +92,7 @@ pub fn dispatch_pending_attach_retry<T: TranscriptRender, D, F: Send + 'static>(
     );
 }
 
-/// `Action::SwitchSession`: leave the active slot and attach the target.
+/// `Action::SwitchSession`: leave the current session and attach the target.
 pub fn switch_session<T: TranscriptRender, D, F: Send + 'static>(
     attach: Attach,
     state: &mut ClientState<T, D>,
@@ -106,8 +106,8 @@ pub fn switch_session<T: TranscriptRender, D, F: Send + 'static>(
         return;
     }
     if state.meta.is_some() {
-        state.leave_active_slot();
-        hooks.on_leave_active_slot();
+        state.leave_session();
+        hooks.on_leave_session();
     }
     if state
         .pending_attach
@@ -121,7 +121,7 @@ pub fn switch_session<T: TranscriptRender, D, F: Send + 'static>(
     }
     let attach_client_context = client.event_context();
     // Both expects below are unreachable: `pending_attach` is `Some` here.
-    // `leave_active_slot` (the only call above that clears it) ran first, then
+    // `leave_session` (the only call above that clears it) ran first, then
     // the block above either kept the pending attach for this same target or
     // `begin_attach` set a new one, and nothing between there and here takes it.
     let token = state
@@ -211,11 +211,14 @@ pub fn fold_attach_finished<T: TranscriptRender, D>(
                 Vec::new()
             } else {
                 log::error!("session attach retry limit reached: {err}");
-                state.drop_pending_attach();
-                if context.generation == 0 && context.slot == 0 {
-                    state.attach_error = Some(pled_harness_client::ClientError::Timeout(err));
-                    state.quit = true;
-                }
+                state.fail_pending_attach();
+                state.push_notice_with_level(
+                    ToastLevel::Error,
+                    t!(
+                        "app-attach-failed",
+                        reason = pled_harness_client::ClientError::Timeout(err).to_string()
+                    ),
+                );
                 Vec::new()
             }
         }
@@ -260,10 +263,6 @@ pub fn fold_attach_finished<T: TranscriptRender, D>(
                 ToastLevel::Error,
                 t!("app-attach-failed", reason = &reason),
             );
-            if context.generation == 0 && context.slot == 0 {
-                state.attach_error = Some(err);
-                state.quit = true;
-            }
             Vec::new()
         }
     }
@@ -273,10 +272,7 @@ fn attach_error_is_transient(error: &pled_harness_client::ClientError) -> bool {
     matches!(error, pled_harness_client::ClientError::Disconnected)
 }
 
-/// Fold an attach/snapshot reply into state: record the slot, apply the
-/// snapshot, flush requests queued while no session existed, and re-fetch
-/// the git list on a project switch (§8.2). Shared by `Reply::Attached`/
-/// `Reply::Snapshot` in [`handle_reply`] and `BgResponse::AttachFinished`.
+/// Apply a current attach snapshot and flush requests queued while no session existed.
 fn apply_attach_snapshot<T: TranscriptRender, D>(
     state: &mut ClientState<T, D>,
     snapshot: pled_harness_types::SessionSnapshot,
@@ -316,16 +312,8 @@ fn apply_snapshot_and_actions<T: TranscriptRender, D>(
     snapshot: pled_harness_types::SessionSnapshot,
     hooks: &mut impl EventHooks,
 ) -> Vec<Action> {
-    let project_changed = state
-        .meta
-        .as_ref()
-        .is_some_and(|meta| meta.cwd != snapshot.meta.cwd);
     let applied = state.apply_snapshot_with(snapshot, Instant::now(), hooks);
-    let mut actions = snapshot_actions_after_apply(state, false, true, applied, hooks);
-    if project_changed {
-        actions.push(Action::GitLog { after: None });
-    }
-    actions
+    snapshot_actions_after_apply(state, false, true, applied, hooks)
 }
 
 /// Startup overrides ride the pending-request queue, which the first attach
@@ -373,7 +361,6 @@ fn post_attach_actions<T: TranscriptRender, D>(
         }),
         Action::Send(Request::ListModels),
         Action::Send(Request::UpdateStatus),
-        Action::GitLog { after: None },
     ]);
     // No `BrowseMarketplace` here: the catalogue is a network fetch (a GitHub raw file by
     // default), so it waits for the view that shows it (the plugins menu refreshes it when
