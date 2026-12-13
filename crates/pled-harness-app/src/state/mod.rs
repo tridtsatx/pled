@@ -1,22 +1,18 @@
-//! Frontend-agnostic client state: session transcript, rail, files, git, input,
-//! prompt/attach/resync barriers, slots, toasts, and daemon event folding.
+//! Client state: session transcript, rail, files, prompt queue,
+//! prompt/attach/resync barriers, toasts, and daemon event folding.
 
 pub mod activity;
 pub mod events;
 pub mod files;
-pub mod git;
 pub mod history_store;
 pub mod input;
-pub mod pasted_text;
 pub mod questions;
 pub mod rail;
 pub mod rate_limit_clock;
 pub mod reset_credits;
 pub mod session;
 pub mod session_list;
-pub mod slots;
 pub mod stats;
-pub mod task_output;
 pub mod throughput;
 pub mod transcript;
 pub mod wait;
@@ -57,25 +53,21 @@ pub use fusion::{
     route_display_name, set_fusion_action,
 };
 pub use fusion_selectors::{FusionHalf, FusionSelectors};
-pub use git::{GitDiffInfo, GitState};
 pub use input::InputState;
 pub use instructions::{INSTRUCTION_HINTS_CAP, found_notice, instructions_status, large_notice};
 pub use new_session::inherited_attach;
 pub use notices::{
-    AlertKind, BACKGROUND_NOTICE_MIN_MS, TOAST_EXIT_MS, TOAST_MAX, TOAST_TTL_SECS, Toast,
+    AlertKind, BACKGROUND_NOTICE_MIN_MS, TOAST_MAX, TOAST_TTL_SECS, Toast,
     background_worth_reporting, turn_alert,
 };
 pub use onboarding::{ConfigCheck, config_check_notice, config_notice, is_no_model};
 pub use pickers::{PrefsDelta, PrefsOutbox, RECENT_CAP, nearest_supported_effort, zdr_active};
-pub use questions::{PendingQuestions, QuestionFocus};
+pub use questions::PendingQuestions;
 pub use rail::RailState;
-pub use remote::PairWait;
 pub use session::{
-    ChordCode, ChordKey, ChordModifiers, PanelDiff, PanelState, PanelTarget, PendingAttach,
-    PromptBatch, SessionContext, SessionState, UiContext, UserMessageInFlight,
+    PanelDiff, PanelState, PanelTarget, PendingAttach, PromptBatch, SessionContext, SessionState,
+    UiContext, UserMessageInFlight,
 };
-pub use slots::{NUM_SLOTS, SessionSlot};
-pub use ticks::{OVERLAY_GROW_MS, PULSE_FRAMES, WELCOME_ANIM_MS};
 pub use transcript::{
     BackgroundKind, BackgroundOutcome, BackgroundResult, Cell, CellKind, PermExplain, Transcript,
     TranscriptRender,
@@ -84,18 +76,6 @@ pub use transcript::{
 /// Maximum loop-transport providers tracked in [`ClientState::transport_rate_limits`].
 /// Owner: [`ClientState`]; freed on drop.
 pub const MAX_TRANSPORT_RATE_LIMIT_PROVIDERS: usize = 16;
-
-/// AGENTS ⇄ SESSION switch debounce (spec §5).
-pub const IDLE_DEBOUNCE_MS: u64 = 2000;
-
-/// A selection copy prepared for the frontend event loop to write to the
-/// clipboard off the frame.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingCopy {
-    pub text: String,
-    /// Auto-copied selections report how to turn the feature off.
-    pub auto: bool,
-}
 
 /// Connection state shown in the footer / as a notice.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,16 +105,6 @@ pub trait EventHooks {
         None
     }
 
-    /// Whether a menu showing touched files (e.g. Files submenu or hub) is open.
-    fn files_menu_open(&self) -> bool {
-        false
-    }
-
-    /// Whether any overlay that might list subagents is open.
-    fn overlay_open(&self) -> bool {
-        false
-    }
-
     /// A subagent transitioned to a non-live status (e.g. stop following it).
     fn on_agent_finished(&mut self, _agent: &AgentId) {}
 
@@ -153,7 +123,7 @@ pub trait EventHooks {
 
 impl EventHooks for () {}
 
-/// UI-agnostic client state shared across frontends (ratatui TUI, GPUI GUI).
+/// Client state shared by GUI views.
 ///
 /// `T` is the frontend-owned transcript rendering/cache state (defaults to `()`),
 /// and `D` is the frontend-owned rendered-diff cache (defaults to `()`).
@@ -228,61 +198,24 @@ pub struct ClientState<T: TranscriptRender = (), D = ()> {
     /// The open pairing offer (`Reply::RemotePairing`): shown by the Remote page as a QR
     /// code; dropped when the status says no offer is open any more.
     pub remote_pairing: Option<Box<pled_harness_types::RemotePairing>>,
-    /// `/remote` was typed: the next pairing offer also goes into the transcript.
-    pub remote_announce: bool,
-    /// `/remote` waits for remote control and the relay link before it opens an offer.
-    pub remote_pair: remote::PairWait,
     /// `/telemetry` was typed: the next telemetry status also goes into the transcript.
     pub telemetry_announce: bool,
-    /// Say a new release in the transcript (a terminal frontend; the GUI has a chip).
-    pub update_notices: bool,
-    /// What the last such notice said, so the same release is announced once.
-    pub update_noticed: Option<String>,
     pub sessions: Vec<SessionMeta>,
-    /// Scope, paging, armed delete and FTS hits of `sessions`.
-    pub session_list: session_list::SessionList,
     pub plugins: Vec<PluginInfo>,
-    /// Set by any mutation; cleared after a frame is drawn.
-    pub dirty: bool,
-    /// Set by the animation tick; cleared after a frame is drawn. Paced by
-    /// the animation clock (`ui.animation`), not the content clock (`ui.ups`).
-    pub dirty_anim: bool,
-    pub quit: bool,
-    /// Mascot shown in the header banner; random per run, fixed for the session.
-    pub mascot: transcript::MascotKind,
-    /// Whether the frontend takes RGB; decided once at startup and reused by
-    /// the theme and the mascot.
-    pub truecolor: bool,
-    /// The last notice-lock state the daemon reported for this session. A view,
-    /// not a switch: the lock itself is the daemon's, and this exists so the
-    /// footer can say how much is parked.
-    pub notice_lock: crate::lock::LockView,
     /// The project file index the search and the `@` popup match against
     /// (`file_index`): one per process, walked for the cwd on demand.
     pub file_index: crate::file_index::FileIndexState,
-    /// Session slot table (1..=9).
-    pub slots: [Option<SessionSlot>; NUM_SLOTS],
-    /// Currently active slot index (0..8).
-    pub active_slot: usize,
     /// Working directory for the session.
     pub cwd: PathBuf,
     /// The `-p`/`--prompt` argv text, carried until the startup attach lands
     /// — `BgResponse::AttachFinished` sends it then.
     pub initial_prompt: Option<String>,
-    /// Why the startup attach failed — `run` returns it once the loop exits
-    /// (the error also sets `quit`, so a failed attach still exits fast).
-    pub attach_error: Option<pled_harness_client::ClientError>,
     /// The daemon-build notice of the last `Connected` (spec §1), held until the
     /// snapshot that follows has reset the transcript, then pushed into it.
     pub daemon_notice: Option<String>,
     pub pending_attach: Option<PendingAttach>,
     pub attach_in_flight: bool,
-    /// A `Resume` of a session the daemon no longer has opens a new session
-    /// instead of failing (the GUI sets it; the TUI keeps failing fast on a
-    /// mistyped `-s`).
-    pub open_new_on_missing_session: bool,
-    /// The new-session attach a reconnect-time `AttachFailed` queued under
-    /// [`Self::open_new_on_missing_session`]; the frontend takes and sends it.
+    /// A reconnect could not resume a missing session; the GUI sends this new attach.
     pub attach_fallback: Option<pled_harness_types::Attach>,
     /// First run without a model (`state::onboarding`): the attach the daemon
     /// refused for want of one, retried with the model the picker chooses.
@@ -298,13 +231,7 @@ pub struct ClientState<T: TranscriptRender = (), D = ()> {
     /// An attach landed: the config files are checked off the loop
     /// (`dispatch_deferred`), and the result comes back as a notice.
     pub config_check_want: bool,
-    /// Whether this client was started with `--analyze-mode`. Per process, so
-    /// it outlives session switches.
-    pub analyze_mode: bool,
-    /// Prompts queued behind a running turn of a session the user switched
-    /// away from, keyed by that session; handed back when it is attached
-    /// again. Capped at `NUM_SLOTS` sessions (each queue at
-    /// `PROMPT_QUEUE_CAP`); the oldest stash is dropped with a toast.
+    /// Queued prompts restored when returning to a session; bounded in `input`.
     pub(crate) stashed_queues: VecDeque<(pled_harness_types::SessionId, VecDeque<String>)>,
     /// Default changes (`prefs.toml`) waiting for the event loop to write
     /// them on a blocking thread; coalesced, so it is at most one record.
@@ -330,14 +257,13 @@ impl<T: TranscriptRender, D> DerefMut for ClientState<T, D> {
 impl<T: TranscriptRender, D> ClientState<T, D> {
     pub fn new(config: Config, app_version: String) -> Self {
         let paths = pled_harness_config::Paths::discover();
-        Self::with_paths(config, app_version, paths, true)
+        Self::with_paths(config, app_version, paths)
     }
 
     pub fn with_paths(
         config: Config,
         app_version: String,
         paths: pled_harness_config::Paths,
-        truecolor: bool,
     ) -> Self {
         let cells = config.ui.transcript_cells;
         let prefs = pled_harness_config::load_prefs(&paths);
@@ -374,42 +300,26 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             telemetry_status: None,
             disk_usage: None,
             remote_pairing: None,
-            remote_announce: false,
-            remote_pair: remote::PairWait::Idle,
             telemetry_announce: false,
-            update_notices: false,
-            update_noticed: None,
             sessions: Vec::new(),
-            session_list: Default::default(),
             plugins: Vec::new(),
             mcp_servers: Vec::new(),
             marketplace: Vec::new(),
             lists: crate::cache::Lists::default(),
             cache: crate::cache::DiskCache::default(),
             session_start_ms: now_ms(),
-            dirty: true,
-            dirty_anim: false,
-            quit: false,
-            mascot: transcript::MascotKind::random(),
-            truecolor,
-            notice_lock: crate::lock::LockView::default(),
             file_index: crate::file_index::FileIndexState::default(),
-            slots: Default::default(),
-            active_slot: 0,
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             initial_prompt: None,
-            attach_error: None,
             daemon_notice: None,
             pending_attach: None,
             attach_in_flight: false,
-            open_new_on_missing_session: false,
             attach_fallback: None,
             onboarding: None,
             config_notice_shown: Ok(Default::default()),
             instructions: Default::default(),
             instruction_hints,
             config_check_want: false,
-            analyze_mode: false,
             stashed_queues: VecDeque::new(),
             pending_prefs: PrefsDelta::default(),
             prefs_outbox: PrefsOutbox::default(),
@@ -493,16 +403,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         }
     }
 
-    /// Whether a subagent takes over the conversation column instead of
-    /// splitting it. Task output always splits: it is read against the chat.
-    pub fn agent_replaces_dialog_with(&self, focused: Option<PanelTarget>) -> bool {
-        self.config.ui.agent_view == pled_harness_types::config::AgentView::Replace
-            && matches!(
-                self.panel_agent_target_with(focused),
-                Some(PanelTarget::Agent(_))
-            )
-    }
-
     pub fn take_retry_batch(&mut self) -> Option<PromptBatch> {
         if self.meta.is_none()
             || !matches!(self.connection, Connection::Connected)
@@ -531,9 +431,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         {
             return None;
         }
-        let sequence = self.session.take_pending_sequence()?;
-        self.dirty = true;
-        Some(sequence)
+        self.session.take_pending_sequence()
     }
 
     pub fn drain_prompt_queue(&mut self) -> Option<pled_harness_types::Request> {
@@ -551,7 +449,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             return None;
         }
         if let Some(text) = self.initial_prompt.take() {
-            self.dirty = true;
             return Some(pled_harness_types::Request::UserMessage {
                 text,
                 images: Vec::new(),
@@ -560,7 +457,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             });
         }
         let text = self.input.prompt_queue.pop_front()?;
-        self.dirty = true;
         Some(pled_harness_types::Request::UserMessage {
             text,
             images: Vec::new(),
@@ -576,26 +472,15 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             .unwrap_or_else(|| self.cwd.clone())
     }
 
-    pub fn can_load_history(&self) -> bool {
-        self.transcript.has_more_history && !self.transcript.loading_history
-    }
-
-    /// A pending permission cell still sitting in the transcript — the same
-    /// predicate the footer prompt and the anim tick use. A counter the
-    /// transcript keeps, not a scan: this runs on every loop pass.
-    pub fn has_pending_permission(&self) -> bool {
-        self.transcript.pending_permissions() > 0
-    }
-
     /// Drop a cache file (§8.2 invalidation points: plugin install/remove,
     /// MCP config change). Best-effort on a blocking thread — the next list
     /// reply rewrites the file anyway.
     pub fn invalidate_cache(&self, kind: crate::cache::ListKind) {
         let cache = self.cache.clone();
-        let stem = kind.stem(&self.cwd()).into_owned();
+        let stem = kind.stem();
         let schema = kind.schema();
         let invalidate = move || {
-            cache.invalidate(&stem, schema);
+            cache.invalidate(stem, schema);
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn_blocking(invalidate);

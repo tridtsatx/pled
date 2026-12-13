@@ -5,7 +5,7 @@
 //!
 //! assert_eq!(t!("lang-name"), "English");
 //! // Placeables and plurals: `{ $count -> [one] ... *[other] ... }` in the `.ftl` file.
-//! assert_eq!(t!("tui-footer-agents-done", count = 3), "3 agents done");
+//! assert_eq!(t!("app-sessions-bulk-delete-ok", done = 3), "deleted 3 sessions");
 //! ```
 //!
 //! English and Russian are embedded; `<config dir>/locales/<lang>.ftl` adds a language or

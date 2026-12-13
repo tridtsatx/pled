@@ -75,7 +75,7 @@ async fn headless_or_bypass_lists_only_usable_routes_and_denies_once() {
     for (mode, frontend) in [
         (Mode::Build, ClientFrontend::Run),
         (Mode::Bypass, ClientFrontend::Run),
-        (Mode::Bypass, ClientFrontend::Tui),
+        (Mode::Bypass, ClientFrontend::Gui),
     ] {
         let (tmp, core, mock, id) = setup(mode).await;
         let session = core.session(&id).unwrap();

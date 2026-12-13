@@ -4,7 +4,7 @@
 
 use pled_harness_types::{Config, validate_relay_url};
 
-use super::{ApplyMode, Clients, SettingEntry, SettingKind, ValidationError};
+use super::{ApplyMode, SettingEntry, SettingKind, ValidationError};
 
 /// Every remote row, in registry order.
 pub(super) const ENTRIES: [SettingEntry; 2] = [
@@ -16,7 +16,6 @@ pub(super) const ENTRIES: [SettingEntry; 2] = [
         default_value: "false",
         kind: SettingKind::Bool,
         apply: ApplyMode::Immediate,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "remote.relay_url",
@@ -26,7 +25,6 @@ pub(super) const ENTRIES: [SettingEntry; 2] = [
         default_value: pled_harness_types::DEFAULT_REMOTE_RELAY_URL,
         kind: SettingKind::String,
         apply: ApplyMode::Immediate,
-        clients: Clients::Both,
     },
 ];
 

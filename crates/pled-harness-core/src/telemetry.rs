@@ -125,7 +125,6 @@ fn builtin_names() -> &'static HashSet<String> {
         .iter()
         .map(|tool| tool.name().to_string())
         .collect();
-        names.insert(pled_harness_tools::builtin::checkpoint::NAME.to_string());
         names.insert(pled_harness_tools::builtin::skill::NAME.to_string());
         names
     })

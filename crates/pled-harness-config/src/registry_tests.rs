@@ -68,9 +68,8 @@ fn test_drift_guard_fully_populated_config() {
     cfg.context.compaction_model = Some("test/compact".to_string());
     cfg.session.title_model = Some("test/title".to_string());
     cfg.permissions.explain_model = Some("test/explain".to_string());
-    cfg.font.family = Some("JetBrains Mono".to_string());
-    cfg.font.size = Some(14);
-    cfg.font.weight = Some("bold".to_string());
+    cfg.keys.double_shift = Some(false);
+    cfg.keys.double_shift_ms = Some(275);
 
     let toml_val = toml::Value::try_from(&cfg).expect("populated Config should serialize to toml");
 
@@ -90,14 +89,16 @@ fn test_drift_guard_fully_populated_config() {
 #[test]
 fn test_value_read_back_for_each_kind() {
     let mut cfg = Config::default();
-    cfg.ui.mouse = true;
+    cfg.ui.show_thinking = true;
     cfg.exec.yield_after_secs = 25;
     cfg.context.compaction_threshold = Some(0.75);
-    cfg.ui.color = "truecolor".to_string();
     cfg.provider.effort = Some(Effort::High);
 
     // Bool
-    assert_eq!(read_value(&cfg, "ui.mouse"), Some("true".to_string()));
+    assert_eq!(
+        read_value(&cfg, "ui.show_thinking"),
+        Some("true".to_string())
+    );
     // Integer
     assert_eq!(
         read_value(&cfg, "exec.yield_after_secs"),
@@ -109,22 +110,15 @@ fn test_value_read_back_for_each_kind() {
         Some("0.75".to_string())
     );
     // Enum
-    assert_eq!(read_value(&cfg, "ui.color"), Some("truecolor".to_string()));
     assert_eq!(
         read_value(&cfg, "provider.effort"),
         Some("high".to_string())
-    );
-    // Action
-    assert!(
-        read_value(&cfg, "keys")
-            .unwrap()
-            .contains("custom bindings (/keys)")
     );
 }
 
 #[test]
 fn test_validation_accepts_good_values() {
-    let bool_entry = find_entry("ui.mouse").unwrap();
+    let bool_entry = find_entry("ui.auto_copy").unwrap();
     assert_eq!(
         validate_candidate(bool_entry, "true").unwrap(),
         toml::Value::Boolean(true)
@@ -146,16 +140,16 @@ fn test_validation_accepts_good_values() {
         toml::Value::Float(0.80)
     );
 
-    let enum_entry = find_entry("ui.color").unwrap();
+    let enum_entry = find_entry("ui.folder_picker").unwrap();
     assert_eq!(
-        validate_candidate(enum_entry, "ansi").unwrap(),
-        toml::Value::String("ansi".to_string())
+        validate_candidate(enum_entry, "system").unwrap(),
+        toml::Value::String("system".to_string())
     );
 
-    let string_entry = find_entry("theme.name").unwrap();
+    let string_entry = find_entry("ui.language").unwrap();
     assert_eq!(
-        validate_candidate(string_entry, "my-custom-theme").unwrap(),
-        toml::Value::String("my-custom-theme".to_string())
+        validate_candidate(string_entry, "ru").unwrap(),
+        toml::Value::String("ru".to_string())
     );
 }
 
@@ -199,7 +193,7 @@ fn test_validation_rejects_out_of_range() {
 
 #[test]
 fn test_validation_rejects_wrong_type() {
-    let bool_entry = find_entry("ui.mouse").unwrap();
+    let bool_entry = find_entry("ui.auto_copy").unwrap();
     let err_bool = validate_candidate(bool_entry, "yes").unwrap_err();
     assert!(matches!(err_bool, ValidationError::InvalidBool { .. }));
     assert!(err_bool.to_string().contains("invalid boolean"));
@@ -217,83 +211,16 @@ fn test_validation_rejects_wrong_type() {
 
 #[test]
 fn test_validation_rejects_non_member_of_enum() {
-    let enum_entry = find_entry("ui.color").unwrap();
-    let err_enum = validate_candidate(enum_entry, "neon").unwrap_err();
+    let enum_entry = find_entry("ui.folder_picker").unwrap();
+    let err_enum = validate_candidate(enum_entry, "invalid").unwrap_err();
     assert_eq!(
         err_enum,
         ValidationError::InvalidOption {
-            value: "neon".to_string(),
-            options: vec![
-                "auto".to_string(),
-                "truecolor".to_string(),
-                "ansi".to_string()
-            ],
+            value: "invalid".to_string(),
+            options: vec!["builtin".to_string(), "system".to_string()],
         }
     );
     assert!(err_enum.to_string().contains("expected one of"));
-}
-
-#[test]
-fn test_validation_ups() {
-    let ups_entry = find_entry("ui.ups").unwrap();
-    assert_eq!(
-        validate_candidate(ups_entry, "auto").unwrap(),
-        toml::Value::String("auto".to_string())
-    );
-    assert_eq!(
-        validate_candidate(ups_entry, "dynamic").unwrap(),
-        toml::Value::String("dynamic".to_string())
-    );
-    assert_eq!(
-        validate_candidate(ups_entry, "60").unwrap(),
-        toml::Value::Integer(60)
-    );
-
-    let err_low = validate_candidate(ups_entry, "0").unwrap_err();
-    assert!(matches!(err_low, ValidationError::InvalidUps { .. }));
-
-    let err_high = validate_candidate(ups_entry, "300").unwrap_err();
-    assert!(matches!(err_high, ValidationError::InvalidUps { .. }));
-}
-
-#[test]
-fn test_ui_animation_round_trip() {
-    let mut cfg = Config::default();
-    assert_eq!(read_value(&cfg, "ui.animation"), Some("smooth".to_string()));
-
-    let entry = find_entry("ui.animation").unwrap();
-    assert_eq!(entry.default_value, "smooth");
-    // An enum, not free text: the three presets are the whole range, so the
-    // settings menu offers them instead of asking the reader to type one.
-    assert_eq!(
-        entry.kind,
-        SettingKind::Enum {
-            options: &["smooth", "balanced", "eco"]
-        }
-    );
-    assert_eq!(entry.apply, ApplyMode::Immediate);
-
-    let parsed = validate_candidate(entry, "eco").unwrap();
-    assert_eq!(parsed, toml::Value::String("eco".to_string()));
-    assert!(validate_candidate(entry, "turbo").is_err());
-
-    apply_to_config(&mut cfg, "ui.animation", &parsed);
-    assert_eq!(cfg.ui.animation, pled_harness_types::AnimationMode::Eco);
-    assert_eq!(read_value(&cfg, "ui.animation"), Some("eco".to_string()));
-
-    apply_to_config(
-        &mut cfg,
-        "ui.animation",
-        &toml::Value::String("balanced".to_string()),
-    );
-    assert_eq!(
-        cfg.ui.animation,
-        pled_harness_types::AnimationMode::Balanced
-    );
-
-    reset_in_config(&mut cfg, "ui.animation");
-    assert_eq!(cfg.ui.animation, pled_harness_types::AnimationMode::Smooth);
-    assert_eq!(read_value(&cfg, "ui.animation"), Some("smooth".to_string()));
 }
 
 #[test]
@@ -315,20 +242,6 @@ fn the_heartbeat_is_its_own_switch_that_is_on_by_default() {
     assert!(is_modified(&cfg, entry));
     reset_in_config(&mut cfg, "telemetry.heartbeat");
     assert!(cfg.telemetry.heartbeat);
-}
-
-#[test]
-fn test_action_setting_not_directly_editable() {
-    let keys_entry = find_entry("keys").unwrap();
-    let err = validate_candidate(keys_entry, "ctrl+c").unwrap_err();
-    assert_eq!(
-        err,
-        ValidationError::NotDirectlyEditable {
-            key: "keys".to_string(),
-            command: "/keys".to_string(),
-        }
-    );
-    assert!(err.to_string().contains("use /keys"));
 }
 
 #[test]
@@ -465,15 +378,11 @@ fn cross_field_rules_flag_and_repair() {
 #[test]
 fn repair_config_clamps_out_of_range_values_instead_of_failing() {
     let mut cfg = Config::default();
-    // Values an older Pled Harness accepted: a wider provider ceiling than the
-    // runtime has, a `max_retries` above the registry range, an `ups` past the
-    // frame clock's range, a colour that is no longer a colour, and an `ups`
-    // that is not a number at all.
+    // Values an older Pled Harness accepted, plus a valid sibling.
     cfg.limits.max_provider_concurrency = 4_096;
     cfg.provider.max_retries = 101;
-    cfg.ui.ups = pled_harness_types::Ups::Fixed(900);
-    cfg.ui.color = "sepia".to_string();
-    cfg.ui.animation = pled_harness_types::config::AnimationMode::Eco;
+    cfg.ui.transcript_cells = 1;
+    cfg.ui.notify_after_secs = 75;
     cfg.mcp.sampling_max_tokens = 5_000_000;
     cfg.context.default_context_window = 2_000;
 
@@ -484,30 +393,15 @@ fn repair_config_clamps_out_of_range_values_instead_of_failing() {
         "{keys:?}"
     );
     assert!(keys.contains(&"provider.max_retries"), "{keys:?}");
-    assert!(keys.contains(&"ui.ups"), "{keys:?}");
-    assert!(keys.contains(&"ui.color"), "{keys:?}");
+    assert!(keys.contains(&"ui.transcript_cells"), "{keys:?}");
     assert!(keys.contains(&"mcp.sampling_max_tokens"), "{keys:?}");
 
     assert_eq!(cfg.limits.max_provider_concurrency, 1_024);
     assert_eq!(cfg.provider.max_retries, 100);
-    assert_eq!(cfg.ui.ups, pled_harness_types::Ups::Fixed(240));
-    assert_eq!(cfg.ui.color, "auto");
+    assert_eq!(cfg.ui.transcript_cells, 10);
     assert_eq!(cfg.mcp.sampling_max_tokens, 2_000);
-    // A value inside its own range is left alone.
-    assert_eq!(
-        cfg.ui.animation,
-        pled_harness_types::config::AnimationMode::Eco
-    );
+    assert_eq!(cfg.ui.notify_after_secs, 75);
     assert!(validate_config(&cfg).is_ok());
-
-    // A `ui.ups` that is not a number at all falls back to the default.
-    let mut cfg = Config::default();
-    cfg.ui.ups = pled_harness_types::Ups::Dynamic;
-    cfg.ui.color = "sepia".to_string();
-    let repairs = repair_config(&mut cfg);
-    assert!(repairs.iter().any(|r| r.key == "ui.color"));
-    assert_eq!(cfg.ui.ups, pled_harness_types::Ups::Dynamic);
-    assert_eq!(cfg.ui.color, "auto");
 }
 
 #[test]
@@ -791,7 +685,6 @@ fn test_live_restart_classification_present_for_every_entry() {
             ApplyMode::Immediate => assert_eq!(entry.apply.as_str(), "immediate"),
             ApplyMode::NextTurn => assert_eq!(entry.apply.as_str(), "next turn"),
             ApplyMode::Restart => assert_eq!(entry.apply.as_str(), "restart"),
-            ApplyMode::RestartClient => assert_eq!(entry.apply.as_str(), "restart client"),
         }
     }
 }
@@ -807,7 +700,6 @@ fn test_live_restart_classification_spot_checks() {
         find_entry("daemon.idle_timeout_secs").unwrap().apply,
         ApplyMode::Restart
     );
-    assert_eq!(find_entry("mcp.servers").unwrap().apply, ApplyMode::Restart);
     assert_eq!(
         find_entry("plugins.enabled").unwrap().apply,
         ApplyMode::Restart
@@ -838,22 +730,16 @@ fn test_live_restart_classification_spot_checks() {
         find_entry("mcp.idle_timeout_secs").unwrap().apply,
         ApplyMode::Restart
     );
-    assert_eq!(
-        find_entry("font.family").unwrap().apply,
-        ApplyMode::RestartClient
-    );
-    assert_eq!(
-        find_entry("font.size").unwrap().apply,
-        ApplyMode::RestartClient
-    );
 
     // Immediate: read on render / keypress / atomic update live
-    assert_eq!(find_entry("ui.vim").unwrap().apply, ApplyMode::Immediate);
     assert_eq!(
-        find_entry("theme.name").unwrap().apply,
+        find_entry("ui.auto_copy").unwrap().apply,
         ApplyMode::Immediate
     );
-    assert_eq!(find_entry("ui.mouse").unwrap().apply, ApplyMode::Immediate);
+    assert_eq!(
+        find_entry("keys.double_shift").unwrap().apply,
+        ApplyMode::Immediate
+    );
 
     // NextTurn: read during turn execution / prompt building / agent spawning
     assert_eq!(
@@ -918,17 +804,31 @@ fn test_capacity_settings_apply_and_read_back() {
     assert_eq!(cfg.context.injection_budget_chars, 24_000);
 }
 
-/// The retired `ui.powerline` and `ui.hints.*` keys are gone from the
-/// registry, and a config that still sets them keeps loading.
 #[test]
 fn retired_ui_keys_are_unregistered_and_still_load() {
-    for key in ["ui.powerline", "ui.hints.model", "ui.hints.effort"] {
+    for key in [
+        "ui.powerline",
+        "ui.hints.model",
+        "ui.hints.effort",
+        "ui.mouse",
+        "ui.color",
+        "ui.ups",
+        "ui.images",
+        "ui.notify",
+        "ui.agent_view",
+        "ui.vim",
+        "font.size",
+        "theme.name",
+        "theme.overrides",
+        "keys",
+    ] {
         assert!(find_entry(key).is_none(), "{key} still registered");
         assert_eq!(read_value(&Config::default(), key), None, "{key}");
     }
-    let old = "[ui]\npowerline = true\nmouse = false\n[ui.hints]\nmodel = true\neffort = false\n";
+    let old =
+        "[ui]\npowerline = true\nauto_copy = false\n[ui.hints]\nmodel = true\neffort = false\n";
     let parsed: Config = toml::from_str(old).expect("an old config loads");
-    assert!(!parsed.ui.mouse, "the keys beside them still apply");
+    assert!(!parsed.ui.auto_copy, "the keys beside them still apply");
 }
 
 #[test]
@@ -1083,98 +983,16 @@ fn idle_cache_settings_round_trip_and_validate() {
     assert_eq!(cfg.context.idle.warm_for, "30m");
 }
 
-/// Spec §6: the Images group's keys, their defaults and their round trip.
 #[test]
-fn image_settings_round_trip_with_spec_defaults() {
-    let expected = [
-        ("ui.images", "auto"),
-        ("ui.image_max_width", "100"),
-        ("ui.image_max_height", "20"),
-        ("ui.images_live", "8"),
-        ("ui.image_thumbnails", "true"),
-        ("ui.image_show_path", "false"),
-        ("ui.image_halfblocks", "true"),
-    ];
-    let cfg = Config::default();
-    for (key, default) in expected {
-        let entry = find_entry(key).expect("registered");
-        assert_eq!(entry.default_value, default, "{key}");
-        assert_eq!(entry.apply, ApplyMode::Immediate, "{key}");
-        assert_eq!(read_value(&cfg, key).as_deref(), Some(default), "{key}");
-        assert!(!is_modified(&cfg, entry), "{key}");
-    }
-
-    let images = find_entry("ui.images").expect("registered");
-    for value in ["auto", "kitty", "sixel", "iterm2", "halfblocks", "off"] {
-        assert!(validate_candidate(images, value).is_ok(), "{value}");
-    }
-    assert!(validate_candidate(images, "png").is_err());
-    let width = find_entry("ui.image_max_width").expect("registered");
-    assert!(validate_candidate(width, "0").is_err());
-
+fn notification_threshold_round_trips() {
+    let entry = find_entry("ui.notify_after_secs").expect("registered");
     let mut cfg = Config::default();
-    apply_to_config(&mut cfg, "ui.images", &toml::Value::String("sixel".into()));
-    apply_to_config(&mut cfg, "ui.image_max_width", &toml::Value::Integer(60));
-    apply_to_config(&mut cfg, "ui.image_max_height", &toml::Value::Integer(12));
-    apply_to_config(&mut cfg, "ui.images_live", &toml::Value::Integer(2));
-    apply_to_config(
-        &mut cfg,
-        "ui.image_thumbnails",
-        &toml::Value::Boolean(false),
-    );
-    apply_to_config(&mut cfg, "ui.image_show_path", &toml::Value::Boolean(true));
-    apply_to_config(
-        &mut cfg,
-        "ui.image_halfblocks",
-        &toml::Value::Boolean(false),
-    );
-    assert_eq!(
-        (
-            cfg.ui.images.as_str(),
-            cfg.ui.image_max_width,
-            cfg.ui.image_max_height,
-            cfg.ui.images_live,
-        ),
-        ("sixel", 60, 12, 2)
-    );
-    assert!(!cfg.ui.image_thumbnails && cfg.ui.image_show_path && !cfg.ui.image_halfblocks);
-    for (key, _) in expected {
-        reset_in_config(&mut cfg, key);
-    }
-    assert_eq!(cfg.ui, Config::default().ui);
-}
-
-/// Appearance › Notifications: defaults, validation and round trip.
-#[test]
-fn notification_settings_round_trip_with_their_defaults() {
-    let expected = [
-        ("ui.notify", "auto"),
-        ("ui.notify_after_secs", "10"),
-        ("ui.terminal_title", "true"),
-    ];
-    let cfg = Config::default();
-    for (key, default) in expected {
-        let entry = find_entry(key).expect("registered");
-        assert_eq!(entry.default_value, default, "{key}");
-        assert_eq!(read_value(&cfg, key).as_deref(), Some(default), "{key}");
-        assert!(!is_modified(&cfg, entry), "{key}");
-    }
-    let notify = find_entry("ui.notify").expect("registered");
-    for value in ["auto", "osc777", "osc9", "bell", "off"] {
-        assert!(validate_candidate(notify, value).is_ok(), "{value}");
-    }
-    assert!(validate_candidate(notify, "loud").is_err());
-
-    let mut cfg = Config::default();
-    apply_to_config(&mut cfg, "ui.notify", &toml::Value::String("osc9".into()));
-    apply_to_config(&mut cfg, "ui.notify_after_secs", &toml::Value::Integer(0));
-    apply_to_config(&mut cfg, "ui.terminal_title", &toml::Value::Boolean(false));
-    assert_eq!(cfg.ui.notify, pled_harness_types::config::NotifyMode::Osc9);
+    let value = validate_candidate(entry, "0").unwrap();
+    apply_to_config(&mut cfg, entry.dotted_key, &value);
     assert_eq!(cfg.ui.notify_after_secs, 0);
-    assert!(!cfg.ui.terminal_title);
-    for (key, _) in expected {
-        reset_in_config(&mut cfg, key);
-    }
+    assert_eq!(read_value(&cfg, entry.dotted_key).as_deref(), Some("0"));
+    assert!(is_modified(&cfg, entry));
+    reset_in_config(&mut cfg, entry.dotted_key);
     assert_eq!(cfg.ui, Config::default().ui);
 }
 
@@ -1243,7 +1061,6 @@ fn transport_settings_round_trip_with_defaults() {
 fn folder_picker_defaults_to_builtin_and_round_trips() {
     let entry = find_entry("ui.folder_picker").expect("registered");
     assert_eq!(entry.default_value, "builtin");
-    assert!(entry.is_for_gui() && !entry.is_for_tui());
     let mut config = Config::default();
     assert_eq!(
         read_value(&config, "ui.folder_picker").as_deref(),

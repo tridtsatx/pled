@@ -14,15 +14,11 @@ use super::OrchestrationHooks;
 use super::attach::apply_scoped_snapshot;
 use super::bg_response::BgResponse;
 use super::dispatch::{defer_unbound_request, queue_pending_request};
-use super::prompt::{prompt_gate_open, queue_user_message_request, resolve_request};
+use super::prompt::{prompt_gate_open, queue_user_message_request};
 use crate::action::Action;
 use crate::state::session_list::bulk_summary;
 use crate::state::transcript::TranscriptRender;
 use crate::state::{ClientState, RequestBarrier, SessionContext};
-
-#[cfg(test)]
-#[path = "reply_tests.rs"]
-mod reply_tests;
 
 pub enum ReplyScope {
     Global {
@@ -42,7 +38,7 @@ pub enum ReplyScope {
 /// the reply comes back as a `BgResponse` scoped to the state it was sent
 /// from.
 pub fn send_request<T: TranscriptRender, D, F: Send + 'static>(
-    req: Request,
+    mut req: Request,
     state: &mut ClientState<T, D>,
     client: &Arc<Client>,
     bg_tx: &mpsc::UnboundedSender<BgResponse<F>>,
@@ -53,7 +49,7 @@ pub fn send_request<T: TranscriptRender, D, F: Send + 'static>(
     let is_resync = matches!(&req, Request::GetSnapshot);
     let session_bound = request_needs_session(&req);
     if is_user_message && (state.initial_prompt.is_some() || !prompt_gate_open(state)) {
-        queue_user_message_request(state, req);
+        queue_user_message_request(state, req, hooks);
         return;
     }
     if session_bound && (state.meta.is_none() || (state.awaiting_snapshot && !is_resync)) {
@@ -65,7 +61,6 @@ pub fn send_request<T: TranscriptRender, D, F: Send + 'static>(
         defer_unbound_request(state, req, hooks);
         return;
     }
-    let mut req = resolve_request(req, hooks);
     let kind = crate::cache::ListKind::for_request(&req);
     if let Some(kind) = kind {
         state.lists.mark_sent(kind);
@@ -79,10 +74,6 @@ pub fn send_request<T: TranscriptRender, D, F: Send + 'static>(
             state.invalidate_cache(crate::cache::ListKind::McpServers);
             state.invalidate_cache(crate::cache::ListKind::Commands);
         }
-        // A git request that waited in the pending queue arrives here
-        // instead of through `Action::GitLog`, so it takes the same
-        // loading flags — a page must not be applied as a first page.
-        Request::GitLog { after } => state.git.begin_log(after.as_deref()),
         _ => {}
     }
     let session_context = state.session_context();
@@ -109,10 +100,6 @@ pub fn send_request<T: TranscriptRender, D, F: Send + 'static>(
     if let Some(ticket) = ticket.as_ref() {
         req = ticket.request.clone();
     }
-    let search = match &req {
-        Request::SearchSessions { query, cwd, .. } => Some((query.clone(), cwd.clone())),
-        _ => None,
-    };
     let cl = Arc::clone(client);
     let tx = bg_tx.clone();
     tokio::spawn(async move {
@@ -120,10 +107,6 @@ pub fn send_request<T: TranscriptRender, D, F: Send + 'static>(
             cl.request_session_for(client_context.clone(), req).await
         } else {
             cl.request(req).await
-        };
-        let res = match search {
-            Some((query, cwd)) => search_answer(res, query, cwd),
-            None => res,
         };
         if let Some(ticket) = ticket {
             let _ = tx.send(BgResponse::UserMessageDone {
@@ -159,28 +142,6 @@ pub fn send_request<T: TranscriptRender, D, F: Send + 'static>(
             });
         }
     });
-}
-
-/// A message search's answer as a `SessionSearch` whatever happened to it:
-/// the daemon refusing the request or the transport failing comes back as
-/// `failed`, which frees the client's one search slot like any answer does
-/// (`state::session_list`). Everything else passes through.
-pub fn search_answer(
-    res: Result<Reply, pled_harness_client::ClientError>,
-    query: String,
-    cwd: Option<std::path::PathBuf>,
-) -> Result<Reply, pled_harness_client::ClientError> {
-    let failed = match res {
-        Ok(Reply::Error { message }) => message,
-        Err(error) => error.to_string(),
-        other => return other,
-    };
-    Ok(Reply::SessionSearch {
-        query,
-        cwd,
-        hits: Vec::new(),
-        failed: Some(failed),
-    })
 }
 
 /// Whether the daemon needs an attached session to answer this request:
@@ -244,10 +205,8 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::DiskClearCache
         | Request::DiskDeleteOldLogs
         | Request::DebugStats => false,
-        // Session-scoped: the report is this session's, so it waits for an
-        // attach rather than flying early and reading an empty ledger.
-        Request::Analyze | Request::ContextBreakdown => true,
-        Request::UserMessage { .. }
+        Request::ContextBreakdown
+        | Request::UserMessage { .. }
         | Request::Subscribe { .. }
         | Request::Interrupt
         | Request::InterruptAll
@@ -259,7 +218,6 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::SetEffort { .. }
         | Request::SetMode { .. }
         | Request::SetZdr { .. }
-        | Request::SetNoticeLock { .. }
         | Request::SetModelFlag { .. }
         | Request::StopAgent { .. }
         | Request::SteerAgent { .. }
@@ -285,10 +243,7 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::SetCronEnabled { .. }
         | Request::RunCronJobNow { .. }
         | Request::ListMonitors
-        | Request::StopMonitor { .. }
-        | Request::GitLog { .. }
-        | Request::GitShow { .. }
-        | Request::GitDiff { .. } => true,
+        | Request::StopMonitor { .. } => true,
     }
 }
 
@@ -394,20 +349,9 @@ pub fn handle_reply<T: TranscriptRender, D>(
             state.push_notice_with_level(ToastLevel::Error, message);
             vec![]
         }
-        Ok(Reply::Analyze { report }) => {
-            // Drawn from this copy, so scrolling never re-asks and a client that
-            // reconnects mid-read keeps what it was reading.
-            // `/analyze` already opened the page; a reply that lands after the
-            // user closed it, or moved to something else, must not take the
-            // screen back.
-            state.analyze_report = Some(*report);
-            state.dirty = true;
-            vec![]
-        }
         Ok(Reply::ContextBreakdown { breakdown }) => {
             // The context view reads this copy; the view asks again after each step.
             state.context_breakdown = Some(*breakdown);
-            state.dirty = true;
             vec![]
         }
         Ok(Reply::ContextPruned { items, tokens }) => {
@@ -420,62 +364,51 @@ pub fn handle_reply<T: TranscriptRender, D>(
             vec![Action::Send(Request::ContextBreakdown)]
         }
         Ok(Reply::SessionArchived { meta }) => {
-            state.session_list.remove(&mut state.sessions, &meta.id);
+            state.sessions.retain(|row| row.id != meta.id);
             state.push_notice_with_level(ToastLevel::Success, t!("app-session-archived"));
-            state.dirty = true;
             crate::cache::write_after_reply(state, ListKind::Sessions);
             hooks.on_sessions_changed();
             vec![]
         }
-        Ok(Reply::SessionPinned { meta }) => {
-            state.session_list.replace(&mut state.sessions, &meta);
-            state.dirty = true;
+        Ok(Reply::SessionPinned { meta }) | Ok(Reply::SessionRenamed { meta }) => {
+            if let Some(row) = state.sessions.iter_mut().find(|row| row.id == meta.id) {
+                *row = meta;
+            }
             crate::cache::write_after_reply(state, ListKind::Sessions);
             hooks.on_sessions_changed();
             vec![]
         }
         Ok(Reply::SessionsBulk { op, done, failed }) => {
-            for id in &done {
-                state.session_list.remove(&mut state.sessions, id);
-            }
+            state.sessions.retain(|row| !done.contains(&row.id));
             let (level, text) = bulk_summary(op, done.len(), &failed);
             state.push_notice_with_level(level, text);
-            state.dirty = true;
             crate::cache::write_after_reply(state, ListKind::Sessions);
             hooks.on_sessions_changed();
             vec![]
         }
         Ok(Reply::Models { models }) => {
             state.models = models;
-            state.dirty = true;
             crate::cache::write_after_reply(state, ListKind::Models);
             vec![]
         }
         Ok(Reply::AuthStatus { providers }) => {
             state.auth_providers = providers;
-            state.dirty = true;
             vec![]
         }
         Ok(Reply::NetworkStatus(status)) => {
             state.network_status = Some(status);
-            state.dirty = true;
             vec![]
         }
         Ok(Reply::RemoteStatus(status)) => {
             state.apply_remote_status(status);
-            state
-                .drive_remote_pairing()
-                .into_iter()
-                .map(Action::Send)
-                .collect()
+            vec![]
         }
         Ok(Reply::UpdateStatus(status)) => {
-            state.apply_update_status(status);
+            state.update_status = Some(status);
             vec![]
         }
         Ok(Reply::DiskUsage(usage)) => {
             state.disk_usage = Some(usage);
-            state.dirty = true;
             vec![]
         }
         Ok(Reply::TelemetryStatus(status)) => {
@@ -484,7 +417,6 @@ pub fn handle_reply<T: TranscriptRender, D>(
                 state.push_notice(crate::commands::telemetry::status_text(&status, now));
             }
             state.telemetry_status = Some(status);
-            state.dirty = true;
             vec![]
         }
         Ok(Reply::ResetCredits(list)) => {
@@ -493,7 +425,6 @@ pub fn handle_reply<T: TranscriptRender, D>(
                 state.push_notice_with_level(level, text);
             }
             state.reset.note(*list, std::time::Instant::now());
-            state.dirty = true;
             vec![]
         }
         Ok(Reply::ResetRedeemed(done)) => {
@@ -502,7 +433,6 @@ pub fn handle_reply<T: TranscriptRender, D>(
             if let Some(list) = done.credits {
                 state.reset.note(list, std::time::Instant::now());
             }
-            state.dirty = true;
             vec![]
         }
         Ok(Reply::RemotePairing(offer)) => {
@@ -511,49 +441,19 @@ pub fn handle_reply<T: TranscriptRender, D>(
         }
         Ok(Reply::Sessions {
             sessions,
-            cwd,
-            before,
-            next,
+            cwd: None,
+            before: None,
+            ..
         }) => {
-            // A first page of every project is the shared list (attach
-            // refresh, cache, the Shift Shift source); any page may also be
-            // the Sessions level's own, which `apply_page` decides.
-            let shared = cwd.is_none() && before.is_none();
-            if shared {
-                state.sessions = sessions.clone();
-            }
-            state.session_list.apply_page(sessions, cwd, before, next);
-            state.dirty = true;
-            if shared {
-                crate::cache::write_after_reply(state, ListKind::Sessions);
-            }
+            state.sessions = sessions;
+            crate::cache::write_after_reply(state, ListKind::Sessions);
             vec![]
         }
         Ok(Reply::SessionDeleted { session }) => {
-            state.session_list.remove(&mut state.sessions, &session);
+            state.sessions.retain(|row| row.id != session);
             state.push_notice_with_level(ToastLevel::Success, format!("deleted session {session}"));
-            state.dirty = true;
             crate::cache::write_after_reply(state, ListKind::Sessions);
             hooks.on_sessions_changed();
-            vec![]
-        }
-        Ok(Reply::SessionRenamed { meta }) => {
-            state.session_list.replace(&mut state.sessions, &meta);
-            state.dirty = true;
-            crate::cache::write_after_reply(state, ListKind::Sessions);
-            hooks.on_sessions_changed();
-            vec![]
-        }
-        Ok(Reply::SessionSearch {
-            query,
-            cwd,
-            hits,
-            failed,
-        }) => {
-            if state.session_list.search.apply(query, cwd, hits, failed) {
-                state.dirty = true;
-                hooks.on_sessions_changed();
-            }
             vec![]
         }
         Ok(Reply::McpServers { servers }) => {
@@ -561,13 +461,11 @@ pub fn handle_reply<T: TranscriptRender, D>(
             // A server removal must drop its prompt commands — rebuild, not
             // merge (§8.2 wholesale replacement).
             crate::commands::rebuild_dynamic_commands(&state.plugins, &state.mcp_servers);
-            state.dirty = true;
             crate::cache::write_after_reply(state, ListKind::McpServers);
             vec![]
         }
         Ok(Reply::McpPrompt { text }) => {
-            state.input.insert_str(&text);
-            state.dirty = true;
+            hooks.on_prompt_inserted(text);
             vec![]
         }
         // The reply's `stale` flag belonged to the legacy overlay; the menu
@@ -576,35 +474,7 @@ pub fn handle_reply<T: TranscriptRender, D>(
             plugins: listing, ..
         }) => {
             state.marketplace = listing;
-            state.dirty = true;
             crate::cache::write_after_reply(state, ListKind::Marketplace);
-            vec![]
-        }
-        Ok(Reply::GitLog {
-            commits,
-            has_more,
-            status,
-        }) => {
-            let first_page = !state.git.loading_more;
-            state.git.apply_log(commits, has_more, status);
-            state.dirty = true;
-            if first_page {
-                crate::cache::write_after_reply(state, ListKind::GitLog);
-            }
-            vec![]
-        }
-        Ok(Reply::GitShow { hash, stat }) => {
-            state.git.apply_show(hash, stat);
-            state.dirty = true;
-            vec![]
-        }
-        Ok(Reply::GitDiff {
-            hash,
-            patch,
-            truncated,
-        }) => {
-            state.git.apply_diff(hash, patch, truncated);
-            state.dirty = true;
             vec![]
         }
         Ok(Reply::Skills { skills, warnings }) => {
@@ -619,20 +489,17 @@ pub fn handle_reply<T: TranscriptRender, D>(
                     format!("Some skills did not load: {first}{more}"),
                 );
             }
-            state.dirty = true;
             vec![]
         }
         Ok(Reply::Plugins { plugins }) => {
             crate::commands::rebuild_dynamic_commands(&plugins, &state.mcp_servers);
             state.plugins = plugins;
-            state.dirty = true;
             crate::cache::write_after_reply(state, ListKind::Plugins);
             vec![]
         }
         Ok(Reply::PluginCommand(outcome)) => match outcome {
             PluginCommandOutcome::InsertText { text } => {
-                state.input.insert_str(&text);
-                state.dirty = true;
+                hooks.on_prompt_inserted(text);
                 vec![]
             }
             PluginCommandOutcome::SendPrompt { text } => {

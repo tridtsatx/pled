@@ -14,10 +14,6 @@ pub use attach::{AttachRequest, AttachRequestKind};
 pub use bg_response::{BgResponse, dedup_actions, handle_bg_response};
 pub use reply::ReplyScope;
 
-use std::path::Path;
-
-use pled_harness_types::ImageSource;
-
 use crate::action::Action;
 use crate::state::EventHooks;
 
@@ -31,19 +27,11 @@ pub trait OrchestrationHooks: EventHooks {
     /// `BgResponse::Frontend`.
     type FrontendBg;
 
-    /// Called immediately after `ClientState::leave_active_slot()` during a
-    /// session switch so the frontend can reset its per-session UI state.
-    fn on_leave_active_slot(&mut self) {}
+    /// Reset the GUI's per-session state on a session switch.
+    fn on_leave_session(&mut self) {}
 
-    /// Resolve frontend-managed prompt tokens (such as `[Image N]` clipboard
-    /// attachments) before a `Request::UserMessage` is sent to the daemon.
-    fn resolve_user_message(
-        &mut self,
-        text: String,
-        images: Vec<ImageSource>,
-    ) -> (String, Vec<ImageSource>) {
-        (text, images)
-    }
+    /// Insert returned command text or a prompt that could not be queued.
+    fn on_prompt_inserted(&mut self, _text: String) {}
 
     /// Optional frontend keybinding hint shown in the onboarding notice for
     /// reopening the model picker (e.g. `"ctrl+m"`).
@@ -58,7 +46,7 @@ pub trait OrchestrationHooks: EventHooks {
     }
 
     /// Older transcript history was prepended, shifting cell indices by `shift`.
-    fn on_history_prepended(&mut self, _shift: usize, _agent_replaces_dialog: bool) {}
+    fn on_history_prepended(&mut self, _shift: usize) {}
 
     /// Session list changed (delete/rename/search) so frontend search indices can refresh.
     fn on_sessions_changed(&mut self) {}
@@ -66,22 +54,8 @@ pub trait OrchestrationHooks: EventHooks {
     /// Project file index walk completed so frontend search indices can refresh.
     fn on_file_index_ready(&mut self) {}
 
-    /// Deferred clipboard copy completed.
-    fn on_copy_done(&mut self, _auto: bool, _chars: usize) {}
-
     /// Frontend-specific background response (`BgResponse::Frontend`).
     fn on_frontend_bg(&mut self, _bg: Self::FrontendBg) {}
-
-    /// Run an interactive shell command (`!vim`, `!!cmd`). Returns
-    /// `Some((exit_code, optional_error_output))` to record in the transcript,
-    /// or `None` when the frontend does not support interactive takeover.
-    fn run_bash_interactive(
-        &mut self,
-        _command: &str,
-        _cwd: &Path,
-    ) -> Option<(Option<i32>, Option<String>)> {
-        None
-    }
 }
 
 impl OrchestrationHooks for () {

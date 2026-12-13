@@ -19,7 +19,6 @@ pub mod ask_question;
 pub mod bash;
 pub mod batch;
 pub mod bg;
-pub mod checkpoint;
 pub mod context;
 pub mod delegate;
 pub mod edit;

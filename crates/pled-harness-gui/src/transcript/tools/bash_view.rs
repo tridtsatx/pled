@@ -1,5 +1,5 @@
 //! The shell command of a Bash tool card, ready to draw: the shared tokenizer
-//! (`pled_harness_render::bash`, the same one the TUI colours) supplies the roles, the card maps them
+//! (`pled_harness_render::bash`) supplies the roles, the card maps them
 //! to theme colours. A leading `cd <dir> &&` reads dim and `NAME=value` assignments read as
 //! variables, so the program itself stands out; all of it works on a command that is still
 //! streaming in.

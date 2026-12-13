@@ -87,7 +87,6 @@ pub fn system_static(variant: PromptVariant) -> &'static str {
 /// write, which few changes need.
 const LAZY_ALWAYS: &[&str] = &[
     "bg",
-    "checkpoint",
     "cron",
     "ls",
     "memory_forget",

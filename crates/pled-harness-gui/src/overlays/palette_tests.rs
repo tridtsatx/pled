@@ -14,7 +14,7 @@ fn sample_items() -> Vec<PaletteItem> {
             .description("Switch session model"),
         PaletteItem::new("skill:release", "/release", PaletteCategory::Skill)
             .description("Prepare and verify release"),
-        PaletteItem::new("skill:mockup", "/tui-mockups", PaletteCategory::Skill)
+        PaletteItem::new("skill:mockup", "/mockups", PaletteCategory::Skill)
             .description("Build mockup layout"),
     ]
 }
@@ -108,9 +108,8 @@ fn step_and_cycle_helpers_wrap_cleanly() {
 }
 
 #[test]
-fn slash_palette_uses_gui_descriptions_and_hides_tui_menu() {
+fn slash_palette_uses_gui_descriptions() {
     let items = slash_command_palette_items();
-    assert!(!items.iter().any(|i| i.id.as_ref() == "/menu"));
     assert!(items.iter().all(|i| !i.description.as_ref().contains('—')));
     let model = items
         .iter()

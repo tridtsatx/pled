@@ -17,7 +17,6 @@ use crate::path_read::{PathPage, PathStat};
 use crate::schedule::{CronJob, MonitorInfo};
 use crate::state::{AgentInfo, SessionMeta};
 use crate::transcript::TranscriptItem;
-use crate::vcs::{CommitRow, GitStatus};
 
 /// Work a daemon exit would destroy, summed over its sessions (`Reply::Busy`):
 /// running turns (main or subagent), running tasks, live monitors. Cron jobs are
@@ -143,8 +142,7 @@ pub enum Reply {
     },
     /// An attach that would open a new session while nothing names a model
     /// (no `--model`, no `[provider].default`, no provider `default_model`).
-    /// A TUI onboards on it (the model picker in sign-in mode) instead of
-    /// failing.
+    /// Clients can offer sign-in and model selection instead of failing.
     NoModel,
     /// `Shutdown{force:false}` / `ShutdownIfIdle` on a daemon with running work:
     /// the first exits once it is done, the second did nothing.
@@ -205,7 +203,7 @@ pub enum Reply {
         done: Vec<SessionId>,
         failed: Vec<BulkSessionFailure>,
     },
-    /// The reading behind the context view. Boxed like `Analyze`: up to
+    /// The reading behind the context view. Boxed: up to
     /// [`crate::context_breakdown::MAX_CONTEXT_ITEMS`] items must not widen every other reply.
     ContextBreakdown {
         breakdown: Box<crate::context_breakdown::ContextBreakdown>,
@@ -240,12 +238,6 @@ pub enum Reply {
     /// every other `Reply` variant carry that size on every reply.
     RuntimeStats {
         stats: Box<RuntimeStatsReply>,
-    },
-    /// The reading behind `/analyze`. Boxed for the same reason as
-    /// `RuntimeStats`: it carries up to `REQUEST_RECORD_CAP` per-request rows
-    /// and inlining that would make every other reply carry the size.
-    Analyze {
-        report: Box<crate::analyze::AnalyzeReport>,
     },
     McpServers {
         servers: Vec<McpServerInfo>,
@@ -287,25 +279,6 @@ pub enum Reply {
     },
     /// Answer to `DebugStats`: a JSON object, see `pled_harness_core::Core::debug_stats`.
     DebugStats(serde_json::Value),
-    /// Answer to `Request::GitLog`. `status` reports a non-repo cwd or a
-    /// missing git binary; both are normal outcomes, not errors.
-    GitLog {
-        commits: Vec<CommitRow>,
-        has_more: bool,
-        status: GitStatus,
-    },
-    /// Answer to `Request::GitShow`: the `git show --stat` block.
-    GitShow {
-        hash: String,
-        stat: String,
-    },
-    /// Answer to `Request::GitDiff`: the commit's patch, size-capped.
-    GitDiff {
-        hash: String,
-        patch: String,
-        /// The patch exceeded the daemon's capture cap and was cut.
-        truncated: bool,
-    },
     /// Answer to `Request::GetToolCall`: durable args/result/images/patches.
     ToolCallDetails {
         details: ToolCallDetails,

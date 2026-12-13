@@ -170,13 +170,13 @@ fn create_text_reads_the_store_and_parses_back() {
 #[test]
 fn current_settings_skip_a_user_theme() {
     let mut config = Config::default();
-    config.theme.name = "my-own-theme".into();
-    config.ui.vim = true;
+    config.gui.theme = Some("my-own-theme".into());
+    config.ui.show_thinking = true;
     let ui = current_ui(&config);
     assert_eq!(ui.theme, None);
-    assert_eq!(ui.vim, Some(true));
-    config.theme.name = "graphite".into();
-    assert_eq!(current_ui(&config).theme.as_deref(), Some("graphite"));
+    assert_eq!(ui.show_thinking, Some(true));
+    config.gui.theme = Some("pled-light".into());
+    assert_eq!(current_ui(&config).theme.as_deref(), Some("pled-light"));
 
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::under(dir.path());

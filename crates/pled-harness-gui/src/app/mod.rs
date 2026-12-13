@@ -122,6 +122,7 @@ pub struct AppUpdate {
     pub pick_folder: bool,
     pub eviction_notice: Option<EvictionNotice>,
     pub ui_commands: Vec<UiCommand>,
+    pub prompt_insertions: Vec<String>,
     pub auth_save_outcomes: Vec<crate::views::AuthSaveOutcome>,
 }
 
@@ -146,6 +147,7 @@ impl AppUpdate {
             && !self.pick_folder
             && self.eviction_notice.is_none()
             && self.ui_commands.is_empty()
+            && self.prompt_insertions.is_empty()
             && self.auth_save_outcomes.is_empty()
     }
 
@@ -171,6 +173,7 @@ impl AppUpdate {
             self.eviction_notice = other.eviction_notice;
         }
         self.ui_commands.extend(other.ui_commands);
+        self.prompt_insertions.extend(other.prompt_insertions);
         self.auth_save_outcomes.extend(other.auth_save_outcomes);
     }
 
@@ -195,6 +198,7 @@ impl AppUpdate {
             pick_folder: false,
             eviction_notice: None,
             ui_commands: Vec::new(),
+            prompt_insertions: Vec::new(),
             auth_save_outcomes: Vec::new(),
         }
     }
@@ -231,8 +235,6 @@ pub struct AppModel {
     pub session_statuses: SessionStatusMap,
     pub peek_cache: PeekTranscriptCache,
     pub daemon_info: DaemonInfo,
-    pub overlay_open: bool,
-    pub files_view_open: bool,
     pub eviction_state: EvictionNoticeState,
     /// The model picker's Simple / Advanced view (`gui_prefs.json`).
     pub picker_view: crate::overlays::models::ModelPickerView,
@@ -272,15 +274,12 @@ impl AppModel {
 
         let eviction_dismissed = eviction::load_eviction_notice_dismissed(&paths);
         let mut core: GuiClientState =
-            ClientState::with_paths(opts.config, opts.app_version, paths.clone(), true);
+            ClientState::with_paths(opts.config, opts.app_version, paths.clone());
         let project_root = opts.cwd.clone();
         core.cwd = opts.cwd;
         core.cache = pled_harness_app::cache::DiskCache::new(paths.cache_dir.clone());
         core.connection = Connection::Connecting;
-        core.session.transcript.render.show_thinking = core.config.ui.show_thinking;
-        core.session.panel.agent_transcript.render.show_thinking = core.config.ui.show_thinking;
         core.initial_prompt = opts.initial_prompt;
-        core.open_new_on_missing_session = true;
         pled_harness_app::app::attach::queue_attach_overrides(&mut core, opts.attach_overrides);
 
         let daemon_info = DaemonInfo {
@@ -303,8 +302,6 @@ impl AppModel {
             session_statuses: SessionStatusMap::default(),
             peek_cache: PeekTranscriptCache::default(),
             daemon_info,
-            overlay_open: false,
-            files_view_open: false,
             eviction_state: EvictionNoticeState::new(eviction_dismissed),
             picker_view: gui_prefs::load_model_picker_view(&paths),
             onboarding_skipped: gui_prefs::load_onboarding_skipped(&paths),
@@ -356,7 +353,6 @@ impl AppModel {
                 let bg_rx = this.bg_rx_pending.take();
                 let cache = this.core.cache.clone();
                 let load_ctx = pled_harness_app::cache::LoadCtx {
-                    cwd: this.core.cwd.clone(),
                     mcp_sig: pled_harness_app::cache::mcp_sig(&this.core.config),
                     marketplace_source: this.core.config.plugins.marketplace.clone(),
                 };
@@ -467,8 +463,6 @@ impl AppModel {
         GuiHookContext {
             focused_panel_target: self.core.session.panel.target.clone(),
             highlighted_agent: self.peek_cache.agent().cloned(),
-            files_menu_open: self.files_view_open,
-            overlay_open: self.overlay_open,
         }
     }
 
@@ -515,16 +509,6 @@ impl AppModel {
                     self.maybe_dispatch_resync(now, &mut update);
                 }
             }
-        }
-
-        // Flush `StreamBuffer` immediately so streaming deltas appear with zero idle timers.
-        if self.core.session.transcript.has_backlog() {
-            self.core.session.transcript.flush_stream();
-            update.transcript = true;
-        }
-        if self.core.session.panel.agent_transcript.has_backlog() {
-            self.core.session.panel.agent_transcript.flush_stream();
-            update.panel = true;
         }
 
         self.core.tick_phase(now);

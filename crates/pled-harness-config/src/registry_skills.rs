@@ -8,7 +8,7 @@
 use pled_harness_types::Config;
 use pled_harness_types::config::allowlist::parse_csv;
 
-use super::{ApplyMode, Clients, SettingEntry, SettingKind, ValidationError};
+use super::{ApplyMode, SettingEntry, SettingKind, ValidationError};
 
 pub(super) const PINNED_KEY: &str = "skills.pinned";
 pub(super) const DISABLED_KEY: &str = "skills.disabled";
@@ -25,7 +25,6 @@ pub(super) const PINNED: SettingEntry = SettingEntry {
     default_value: "",
     kind: SettingKind::String,
     apply: ApplyMode::Restart,
-    clients: Clients::Both,
 };
 
 pub(super) const DISABLED: SettingEntry = SettingEntry {
@@ -36,7 +35,6 @@ pub(super) const DISABLED: SettingEntry = SettingEntry {
     default_value: "",
     kind: SettingKind::String,
     apply: ApplyMode::Restart,
-    clients: Clients::Both,
 };
 
 fn field<'a>(config: &'a mut Config, key: &str) -> Option<&'a mut Vec<String>> {

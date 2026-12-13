@@ -1,5 +1,5 @@
 //! Shell-mode (`!cmd`) glue for [`Composer`]: command history (Up/Down on the first/last
-//! line, persisted in the `history.jsonl` the TUI shares) and Tab path completion relative to
+//! line, persisted in `history.jsonl`) and Tab path completion relative to
 //! the session directory. Decisions live in `shell_history` / `shell_complete`; this file
 //! only moves text in and out of the input and keeps all disk IO off the UI thread.
 
@@ -144,7 +144,7 @@ impl Composer {
         true
     }
 
-    /// Up/Down in a prompt draft, like the TUI: Up on an empty draft recalls the newest
+    /// Up/Down in a prompt draft: Up on an empty draft recalls the newest
     /// sent prompt and walks back; Down walks forward and ends on the draft that was there.
     /// A draft the user typed is never replaced (Up only starts on an empty one, and an
     /// edited recall stops being browsed). Returns `true` when it swapped the text.
@@ -213,13 +213,12 @@ impl Composer {
             let found = cx
                 .background_spawn(async move { complete_filesystem(&query, &cwd) })
                 .await;
-            let replacements: Vec<String> = found.into_iter().map(|c| c.replacement).collect();
             let _ = this.update(cx, |this, cx| {
                 // The user kept typing while the directory was read: the answer is stale.
                 if this.input.text() != snapshot || this.input.cursor_offset() != caret {
                     return;
                 }
-                if let Some(plan) = first_tab(&token, replacements) {
+                if let Some(plan) = first_tab(&token, found) {
                     this.insert_shell_completion(start, caret, &plan.text, plan.cycle, cx);
                 }
             });

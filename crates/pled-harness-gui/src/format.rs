@@ -233,137 +233,98 @@ pub fn main_agent_activity_label(
 pub struct GuiSlashMeta {
     pub description: &'static str,
     pub keys: &'static [&'static str],
-    pub hidden: bool,
 }
 
-/// Returns GUI-specific description, shortcut keys, and visibility for a slash command name.
+/// Returns GUI-specific description and shortcut keys for a slash command name.
 pub fn gui_slash_command_meta(name: &str) -> Option<GuiSlashMeta> {
     let meta = match name {
         "model" => GuiSlashMeta {
             description: key!("transcript-slash-model"),
             keys: &["Alt", "M"],
-            hidden: false,
         },
         "effort" => GuiSlashMeta {
             description: key!("transcript-slash-effort"),
             keys: &["Alt", "E"],
-            hidden: false,
         },
         "mode" => GuiSlashMeta {
             description: key!("transcript-slash-mode"),
             keys: &["Shift", "Tab"],
-            hidden: false,
         },
         "theme" => GuiSlashMeta {
             description: key!("transcript-slash-theme"),
             keys: &[],
-            hidden: false,
         },
         "compact" => GuiSlashMeta {
             description: key!("transcript-slash-compact"),
             keys: &[],
-            hidden: false,
         },
         "prune" => GuiSlashMeta {
             description: key!("transcript-slash-prune"),
             keys: &[],
-            hidden: false,
         },
         "undo" => GuiSlashMeta {
             description: key!("transcript-slash-undo"),
             keys: &["Ctrl", "Alt", "Z"],
-            hidden: false,
         },
         "review" => GuiSlashMeta {
             description: key!("transcript-slash-review"),
             keys: &["Ctrl", "Alt", "R"],
-            hidden: false,
         },
         "context" => GuiSlashMeta {
             description: key!("transcript-slash-context"),
             keys: &["Ctrl", "Alt", "C"],
-            hidden: false,
         },
         "sessions" => GuiSlashMeta {
             description: key!("transcript-slash-sessions"),
             keys: &["Ctrl", "P"],
-            hidden: false,
         },
         "new" => GuiSlashMeta {
             description: key!("transcript-slash-new"),
             keys: &["Ctrl", "N"],
-            hidden: false,
         },
         "export" => GuiSlashMeta {
             description: key!("transcript-slash-export"),
             keys: &[],
-            hidden: false,
         },
         "import" => GuiSlashMeta {
             description: key!("transcript-slash-import"),
             keys: &[],
-            hidden: false,
         },
         "settings" | "config" => GuiSlashMeta {
             description: key!("transcript-slash-settings"),
             keys: &["Ctrl", ","],
-            hidden: false,
         },
         "help" | "keys" => GuiSlashMeta {
             description: key!("transcript-slash-help"),
             keys: &["Ctrl", "/"],
-            hidden: false,
         },
         "remote" => GuiSlashMeta {
             description: key!("transcript-slash-remote"),
             keys: &[],
-            hidden: false,
         },
         "clear" => GuiSlashMeta {
             description: key!("transcript-slash-clear"),
             keys: &[],
-            hidden: false,
         },
         "login" => GuiSlashMeta {
             description: key!("transcript-slash-login"),
             keys: &[],
-            hidden: false,
         },
         "mcp" => GuiSlashMeta {
             description: key!("transcript-slash-mcp"),
             keys: &[],
-            hidden: false,
         },
         "plugins" => GuiSlashMeta {
             description: key!("transcript-slash-plugins"),
             keys: &[],
-            hidden: false,
-        },
-        "copy" => GuiSlashMeta {
-            description: key!("transcript-slash-copy"),
-            keys: &[],
-            hidden: false,
         },
         "init" => GuiSlashMeta {
             description: key!("transcript-slash-init"),
             keys: &[],
-            hidden: false,
-        },
-        "analyze" => GuiSlashMeta {
-            description: key!("transcript-slash-analyze"),
-            keys: &[],
-            hidden: false,
         },
         "quit" => GuiSlashMeta {
             description: key!("transcript-slash-quit"),
             keys: &[],
-            hidden: false,
-        },
-        // TUI-only hub/editor commands have no desktop counterpart.
-        "menu" | "editor" => GuiSlashMeta {
-            description: "",
-            keys: &[],
-            hidden: true,
         },
         _ => return None,
     };
@@ -378,11 +339,7 @@ pub fn format_slash_description(
     is_skill: bool,
 ) -> String {
     if let Some(meta) = gui_slash_command_meta(name) {
-        return if meta.description.is_empty() {
-            String::new()
-        } else {
-            tr(meta.description)
-        };
+        return tr(meta.description);
     }
     let cleaned = clean_latin_punctuation(fallback_help);
     let body = if is_skill {

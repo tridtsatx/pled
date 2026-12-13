@@ -95,7 +95,6 @@ fn test_session(config: Config) -> (tempfile::TempDir, Arc<Session>, Arc<Agent>)
             temp.path().join("spool"),
             pled_harness_types::ExecConfig::default(),
         ),
-        accounting: std::sync::Arc::new(crate::analyze::SessionAccounting::new()),
         git_mark: Default::default(),
         fusion_team: Default::default(),
         store: pled_harness_store::Store::open_in_memory().unwrap(),

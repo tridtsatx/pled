@@ -87,7 +87,8 @@ pub struct App {
     pub commit: String,
     /// Release build: `v2`, `v3`, `v4`, `musl` or `macos`; anything else is `dev`.
     pub variant: String,
-    /// Frontends used in the period: `gui`, `tui`, `acp`, `run`, `remote`.
+    /// Frontends used in the period: `gui`, `acp`, `run`, `remote`.
+    /// Strings remain open-ended so older reports stay readable.
     #[serde(default)]
     pub frontends: Vec<String>,
 }
@@ -106,7 +107,7 @@ pub struct System {
     pub libc: String,
     #[serde(default)]
     pub libc_version: Option<String>,
-    /// `wayland`, `x11`, `macos` or `none` (no display: TUI/daemon only).
+    /// `wayland`, `x11`, `macos`, `windows` or `none` (a headless process).
     pub display: String,
     /// `x86-64-v4`, `x86-64-v3`, `x86-64-v2`, `x86-64`, `arm64`, ...
     pub cpu_level: String,

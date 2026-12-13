@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "UI-agnostic client state for pled-harness frontends: event reducers, transcript model, prompts, commands, caches"
+description = "Client state for Pled Harness: event reducers, transcript model, prompts, commands, caches"
 
 [dependencies]
 pled-harness-types = { workspace = true }
@@ -15,15 +15,10 @@ pled-harness-config = { workspace = true }
 pled-harness-client = { workspace = true }
 pled-harness-i18n = { workspace = true }
 qrcode = { workspace = true }
-# Non-ratatui parts only: Glyphs, StreamBuffer, syntax::Token,
-# markdown_ir::split_stable_tail (spec §5).
-pled-harness-render = { workspace = true, default-features = false }
 pled-harness-vcs = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "process", "io-util"] }
 ignore = { workspace = true }
 nucleo-matcher = { workspace = true }
-unicode-segmentation = { workspace = true }
-unicode-width = { workspace = true }
 chrono = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }

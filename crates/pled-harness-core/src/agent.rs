@@ -70,19 +70,9 @@ pub struct Agent {
     /// per-step updates (see `live_usage`); the turn's end adds only the rest.
     live_counted: Mutex<pled_harness_store::queries::UsageEntry>,
     pub injections: InjectionQueue,
-    /// The notice lock: the switch, and the backlog it parks instead of
-    /// delivering. It sits next to `injections` because both drain sites
-    /// (`request_turn` and `drain_injections`) read from one and put back into
-    /// the other, and a take they later undo must not have spent a release.
-    pub notice_lock: crate::notice_lock::NoticeLock,
     /// The subagent's side of `agent send` / `ask_parent` (see `rpc`).
     pub(crate) mailbox: crate::rpc::Mailbox,
-    /// it is still holding. Driven entirely by the turn loop — ask at the top of
-    /// a turn, settle at the bottom — so it costs nothing while idle.
-    pub checkpoints: Mutex<crate::analyze::Checkpoints>,
-    /// Bumped whenever this agent's history is compacted. A checkpoint issued
-    /// under one generation and answered under another lost its context, and
-    /// that is a fact about the session rather than about the model.
+    /// Bumped on compaction or clear to invalidate observations of the old history.
     compaction_generation: std::sync::atomic::AtomicU64,
     /// The provider's size of this agent's last request (see `observed`).
     observed_context: Mutex<Option<observed::Observation>>,
@@ -192,9 +182,7 @@ impl Agent {
             stream_usage: Mutex::new(Usage::default()),
             live_counted: Mutex::default(),
             injections: InjectionQueue::default(),
-            notice_lock: crate::notice_lock::NoticeLock::new(),
             mailbox: crate::rpc::Mailbox::default(),
-            checkpoints: Mutex::new(crate::analyze::Checkpoints::default()),
             compaction_generation: std::sync::atomic::AtomicU64::new(0),
             observed_context: Mutex::new(None),
             tools: RwLock::new(tools),
@@ -262,9 +250,7 @@ impl Agent {
             stream_usage: Mutex::new(Usage::default()),
             live_counted: Mutex::default(),
             injections: InjectionQueue::default(),
-            notice_lock: crate::notice_lock::NoticeLock::new(),
             mailbox: crate::rpc::Mailbox::default(),
-            checkpoints: Mutex::new(crate::analyze::Checkpoints::default()),
             compaction_generation: std::sync::atomic::AtomicU64::new(0),
             observed_context: Mutex::new(None),
             tools: RwLock::new(tools),
@@ -294,15 +280,13 @@ impl Agent {
             pending_external_route: Mutex::new(None),
         }
     }
-    /// The compaction generation a checkpoint would be issued under right now.
+    /// Generation of the current history.
     pub fn compaction_generation(&self) -> u64 {
         self.compaction_generation
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// This agent's history was compacted. A checkpoint that was open when it
-    /// happened lost the context it lived in, and the next settle records that
-    /// rather than scoring the model for it.
+    /// This agent's history was compacted or cleared.
     pub fn note_compacted(&self) {
         self.compaction_generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);

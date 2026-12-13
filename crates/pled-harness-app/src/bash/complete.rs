@@ -1,10 +1,4 @@
-//! Bash mode completion (spec prompt-input feature 1).
-//!
-//! Two sources only:
-//! 1. Bounded bash history (`BASH_HISTORY_CAP` = 500 entries, FIFO eviction via `pop_front()`,
-//!    owned by `InputState` and freed when `AppState` drops at client termination).
-//! 2. Filesystem paths relative to the session cwd, with directories suffixed by `/`.
-//!    Does NOT scan `$PATH`.
+//! Bounded bash history and filesystem candidates for the GUI composer.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -15,7 +9,6 @@ mod complete_tests;
 
 /// Maximum entries kept in bash history buffer.
 /// FIFO eviction: when history reaches 500, oldest entries are dropped.
-/// Freed when `AppState` is dropped on client exit.
 pub const BASH_HISTORY_CAP: usize = 500;
 
 /// Maximum completion candidates returned to avoid unbounded memory/UI layout.
@@ -35,65 +28,8 @@ pub fn record_history(history: &mut VecDeque<String>, cmd: &str) {
     }
 }
 
-/// A completion candidate.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Candidate {
-    pub display: String,
-    pub replacement: String,
-}
-
-/// Complete from history and filesystem.
-pub fn complete(
-    input_after_bang: &str,
-    cursor: usize,
-    history: &VecDeque<String>,
-    cwd: &Path,
-) -> Vec<Candidate> {
-    let mut results = Vec::new();
-    let trimmed = input_after_bang.trim_start();
-    let cursor_byte = input_after_bang
-        .char_indices()
-        .nth(cursor)
-        .map_or(input_after_bang.len(), |(offset, _)| offset);
-    let prefix = &input_after_bang[..cursor_byte];
-
-    // Source 1: Previously executed bash commands matching prefix
-    if !trimmed.is_empty() {
-        for hist_cmd in history.iter().rev() {
-            if hist_cmd.starts_with(trimmed) && hist_cmd != trimmed {
-                let cand = Candidate {
-                    display: hist_cmd.clone(),
-                    replacement: hist_cmd.clone(),
-                };
-                if !results.contains(&cand) {
-                    results.push(cand);
-                    if results.len() >= MAX_COMPLETIONS {
-                        return results;
-                    }
-                }
-            }
-        }
-    }
-
-    // Source 2: Filesystem paths for the token under the cursor
-    // Extract token before cursor
-    let token = prefix.split_whitespace().last().unwrap_or("");
-
-    let fs_candidates = complete_filesystem(token, cwd);
-    for fc in fs_candidates {
-        if results.len() >= MAX_COMPLETIONS {
-            break;
-        }
-        if !results.contains(&fc) {
-            results.push(fc);
-        }
-    }
-
-    results
-}
-
 /// Find filesystem completion candidates relative to `cwd`.
-pub fn complete_filesystem(token: &str, cwd: &Path) -> Vec<Candidate> {
+pub fn complete_filesystem(token: &str, cwd: &Path) -> Vec<String> {
     let mut candidates = Vec::new();
 
     let (dir_part, file_prefix) = split_dir(token);
@@ -133,11 +69,7 @@ pub fn complete_filesystem(token: &str, cwd: &Path) -> Vec<Candidate> {
 
     for (name, is_dir) in entries {
         let suffix = if is_dir { "/" } else { "" };
-        let full_name = format!("{dir_part}{name}{suffix}");
-        candidates.push(Candidate {
-            display: full_name.clone(),
-            replacement: full_name,
-        });
+        candidates.push(format!("{dir_part}{name}{suffix}"));
         if candidates.len() >= MAX_COMPLETIONS {
             break;
         }

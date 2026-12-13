@@ -13,26 +13,6 @@ fn test_is_bash_mode_and_command_text() {
 }
 
 #[test]
-fn test_bash_mode_entered_and_left_by_typing_and_deleting_bang() {
-    let mut input = crate::state::InputState::default();
-    assert!(!is_bash_mode(&input.text));
-
-    // Typing '!' as first character enters bash mode
-    input.insert_char('!');
-    assert!(is_bash_mode(&input.text));
-
-    input.insert_str("cargo check");
-    assert!(is_bash_mode(&input.text));
-    assert_eq!(command_text(&input.text), "cargo check");
-
-    // Deleting back to empty leaves bash mode
-    while !input.text.is_empty() {
-        input.backspace();
-    }
-    assert!(!is_bash_mode(&input.text));
-}
-
-#[test]
 fn test_is_interactive_rules() {
     // Known programs
     assert!(is_interactive("vim main.rs"));

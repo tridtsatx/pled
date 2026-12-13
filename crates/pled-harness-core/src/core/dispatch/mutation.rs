@@ -29,7 +29,6 @@ impl Core {
                 | Request::SetModel(_)
                 | Request::SetFusion { .. }
                 | Request::SetEffort { .. }
-                | Request::SetNoticeLock { .. }
                 | Request::KillTask { .. }
                 | Request::AddCronJob { .. }
                 | Request::RemoveCronJob { .. }

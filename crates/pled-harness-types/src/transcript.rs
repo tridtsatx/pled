@@ -1,5 +1,5 @@
 //! Client-facing transcript items. The daemon converts model history into these;
-//! the TUI never sees provider message formats.
+//! clients never see provider message formats.
 
 use serde::{Deserialize, Serialize};
 
@@ -40,7 +40,7 @@ pub enum TranscriptKind {
     ToolCall {
         call_id: CallId,
         name: String,
-        /// `Bash cargo build --release`, `Edit src/tui/sidebar.rs`.
+        /// `Bash cargo build --release`, `Edit src/sidebar.rs`.
         title: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         intent: Option<String>,

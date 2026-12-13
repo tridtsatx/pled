@@ -31,15 +31,6 @@ impl<R: TranscriptRender> Transcript<R> {
             && self.cell_index(cell_id).is_none()
     }
 
-    fn rendered_line_count(&self, cell_id: u64) -> usize {
-        self.cell_line_index
-            .get(&cell_id)
-            .and_then(|index| self.cell_lines.get(*index))
-            .filter(|(id, _, _)| *id == cell_id)
-            .map(|(_, start, end)| end.saturating_sub(*start))
-            .unwrap_or(0)
-    }
-
     /// Whether the cell must survive an eviction pass: the streaming cell and
     /// any prompt still waiting for a verdict.
     fn is_pinned(cell_id: u64, live_cell: Option<u64>, kind: &CellKind) -> bool {
@@ -47,10 +38,7 @@ impl<R: TranscriptRender> Transcript<R> {
     }
 
     fn forget_evicted(&mut self, cell_id: u64) -> usize {
-        self.expanded.remove(&cell_id);
-        self.stable_revisions.remove(&cell_id);
         self.render.invalidate_cell(cell_id);
-        self.extents.remove(cell_id);
         self.tool_streams.remove(cell_id);
         let size = self.forget_bytes(cell_id);
         if !is_client_id(cell_id) {
@@ -67,7 +55,7 @@ impl<R: TranscriptRender> Transcript<R> {
         source: VecDeque<Cell>,
         side: CapSide,
         prefix_len: usize,
-    ) -> (usize, usize) {
+    ) -> usize {
         let live_present = self
             .live_cell
             .is_some_and(|live_id| source.iter().any(|cell| cell.id == live_id));
@@ -79,7 +67,7 @@ impl<R: TranscriptRender> Transcript<R> {
         if source.len() <= limit && self.bytes <= self.max_bytes {
             let retained_prefix = prefix_len.min(source.len());
             self.cells = source;
-            return (0, retained_prefix);
+            return retained_prefix;
         }
 
         let source_len = source.len();
@@ -87,7 +75,6 @@ impl<R: TranscriptRender> Transcript<R> {
         let mut to_free = self.bytes.saturating_sub(self.max_bytes);
         let mut retained = VecDeque::with_capacity(source_len.min(limit.max(1)));
         let mut retained_prefix = 0usize;
-        let mut evicted_lines = 0usize;
         let live_cell = self.live_cell;
 
         match side {
@@ -95,8 +82,6 @@ impl<R: TranscriptRender> Transcript<R> {
                 for (index, cell) in source.into_iter().enumerate().rev() {
                     let over = to_evict > 0 || to_free > 0;
                     if over && index > 0 && !Self::is_pinned(cell.id, live_cell, &cell.kind) {
-                        evicted_lines =
-                            evicted_lines.saturating_add(self.rendered_line_count(cell.id));
                         to_free = to_free.saturating_sub(self.forget_evicted(cell.id));
                         to_evict = to_evict.saturating_sub(1);
                     } else {
@@ -114,8 +99,6 @@ impl<R: TranscriptRender> Transcript<R> {
                         && index + 1 < source_len
                         && !Self::is_pinned(cell.id, live_cell, &cell.kind)
                     {
-                        evicted_lines =
-                            evicted_lines.saturating_add(self.rendered_line_count(cell.id));
                         to_free = to_free.saturating_sub(self.forget_evicted(cell.id));
                         to_evict = to_evict.saturating_sub(1);
                     } else {
@@ -126,10 +109,10 @@ impl<R: TranscriptRender> Transcript<R> {
         }
 
         self.cells = retained;
-        (evicted_lines, retained_prefix)
+        retained_prefix
     }
 
-    /// Prepend older items (history page).
+    /// Prepend a history page and return the number of older cells retained.
     pub fn prepend(&mut self, items: Vec<TranscriptItem>, has_more: bool) -> usize {
         self.has_more_history = has_more;
         self.loading_history = false;
@@ -188,18 +171,7 @@ impl<R: TranscriptRender> Transcript<R> {
             }
         }
 
-        let (evicted_lines, retained_prefix) =
-            self.replace_with_capped(combined, CapSide::Newest, older_len);
-        self.scroll_from_bottom = self.scroll_from_bottom.saturating_sub(evicted_lines);
-
-        let Transcript {
-            cells,
-            expanded,
-            render,
-            tool_streams,
-            ..
-        } = self;
-        render.measure_prepend(cells, retained_prefix, expanded, tool_streams)
+        self.replace_with_capped(combined, CapSide::Newest, older_len)
     }
 
     /// Oldest item seq still on screen: the cursor a history page is asked for.

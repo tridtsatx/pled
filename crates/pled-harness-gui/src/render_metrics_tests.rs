@@ -3,10 +3,8 @@ use std::time::Duration;
 use super::*;
 
 #[test]
-fn a_measured_run_replaces_only_the_gui_report() {
+fn a_measured_run_replaces_the_gui_report() {
     let dir = tempfile::tempdir().unwrap();
-    let tui = dir.path().join("render-metrics.json");
-    std::fs::write(&tui, b"terminal reading").unwrap();
     let path = dir.path().join(GUI_RENDER_REPORT);
     let metrics = Metrics::default();
     metrics.record(Duration::from_micros(15), Duration::from_micros(24));
@@ -22,7 +20,6 @@ fn a_measured_run_replaces_only_the_gui_report() {
     assert!(std::fs::metadata(&path).unwrap().len() < 4096);
     Metrics::default().write(dir.path()).unwrap();
     assert_eq!(read().frame.count, 0);
-    assert_eq!(std::fs::read(tui).unwrap(), b"terminal reading");
 }
 
 #[gpui::test]

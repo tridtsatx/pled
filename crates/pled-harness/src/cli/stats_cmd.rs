@@ -12,7 +12,6 @@ use anyhow::{Context, bail};
 use pled_harness_client::{Client, ClientOptions};
 use pled_harness_config::Paths;
 use pled_harness_i18n::t;
-use pled_harness_tui::render_metrics::{self, RenderStats};
 use pled_harness_types::{
     AgentLaunchStats, GUI_RENDER_REPORT, GuiRenderStats, HistogramSnapshot, ProviderStats, Reply,
     Request, RuntimeStats, StoreStats,
@@ -55,36 +54,19 @@ pub fn run(socket: Option<PathBuf>, paths: Paths, json: bool) -> anyhow::Result<
             ),
         };
 
-        // Client snapshots outlive the process that wrote them. Keep `render`
-        // as the terminal report for existing JSON consumers.
-        let (render, gui_render) = read_frames(&state_dir);
+        let gui_render = read_frames(&state_dir);
 
         if json {
             let payload = serde_json::json!({
                 "core": core,
                 "providers": providers,
-                "render": render,
                 "gui_render": gui_render,
             });
             println!("{}", serde_json::to_string_pretty(&payload)?);
             return Ok(());
         }
         print_report(&core, &providers);
-        print_render("TUI", render.as_ref().map(|r| (r.sampled_at_ms, r.draws)));
-        if let Some(render) = render.as_ref().filter(|r| r.draws > 0) {
-            print_tui_frames(render);
-        }
-        print_render(
-            "GUI",
-            gui_render
-                .as_ref()
-                .map(|r| (r.sampled_at_ms, r.frame.count)),
-        );
-        if let Some(gui) = gui_render.as_ref().filter(|r| r.frame.count > 0) {
-            print_hist(&format!("  {}", t!("cli-stats-gui-frame")), &gui.frame);
-            print_hist(&format!("  {}", t!("cli-stats-gui-layout")), &gui.layout);
-            print_hist(&format!("  {}", t!("cli-stats-gui-paint")), &gui.paint);
-        }
+        print_render(gui_render.as_ref());
         Ok(())
     })
 }
@@ -93,12 +75,9 @@ pub fn run(socket: Option<PathBuf>, paths: Paths, json: bool) -> anyhow::Result<
 #[path = "stats_render_tests.rs"]
 mod stats_render_tests;
 
-fn read_frames(dir: &Path) -> (Option<RenderStats>, Option<GuiRenderStats>) {
-    let tui = render_metrics::read_report(&dir.join("render-metrics.json"));
-    let gui = std::fs::File::open(dir.join(GUI_RENDER_REPORT))
-        .ok()
-        .and_then(|file| serde_json::from_reader(std::io::BufReader::new(file.take(4096))).ok());
-    (tui, gui)
+fn read_frames(dir: &Path) -> Option<GuiRenderStats> {
+    let file = std::fs::File::open(dir.join(GUI_RENDER_REPORT)).ok()?;
+    serde_json::from_reader(std::io::BufReader::new(file.take(4096))).ok()
 }
 
 fn print_report(core: &RuntimeStats, providers: &ProviderStats) {
@@ -210,130 +189,24 @@ fn print_report(core: &RuntimeStats, providers: &ProviderStats) {
 /// just quit, and the rest of the report is whatever the daemon is holding right
 /// now. Mixing them would invite reading a two-hour-old client as the cost of
 /// the current one.
-fn print_render(surface: &str, sample: Option<(u64, u64)>) {
+fn print_render(sample: Option<&GuiRenderStats>) {
     println!();
     match sample {
         None => {
-            println!("{}", t!("cli-stats-render-no-client", surface = surface));
-            println!(
-                "  {}",
-                t!("cli-stats-render-no-client-hint", surface = surface)
-            );
+            println!("{}", t!("cli-stats-render-no-client"));
+            println!("  {}", t!("cli-stats-render-no-client-hint"));
         }
-        Some((_, 0)) => println!("{}", t!("cli-stats-render-no-frames", surface = surface)),
-        Some((at, _)) => println!(
-            "{}",
-            t!(
-                "cli-stats-render-header",
-                surface = surface,
-                age = age_ms(at)
-            )
-        ),
+        Some(gui) if gui.frame.count == 0 => println!("{}", t!("cli-stats-render-no-frames")),
+        Some(gui) => {
+            println!(
+                "{}",
+                t!("cli-stats-render-header", age = age_ms(gui.sampled_at_ms))
+            );
+            print_hist(&format!("  {}", t!("cli-stats-gui-frame")), &gui.frame);
+            print_hist(&format!("  {}", t!("cli-stats-gui-layout")), &gui.layout);
+            print_hist(&format!("  {}", t!("cli-stats-gui-paint")), &gui.paint);
+        }
     }
-}
-
-fn print_tui_frames(render: &RenderStats) {
-    println!(
-        "  {}",
-        t!(
-            "cli-stats-render-draws",
-            draws = render.draws,
-            content = render.content_draws,
-            anim = render.anim_draws,
-            dropped = render.dropped_frames
-        )
-    );
-    print_hist(
-        &format!("  {}", t!("cli-stats-render-frame")),
-        &render.frame,
-    );
-    print_hist(
-        &format!("  {}", t!("cli-stats-render-layout")),
-        &render.layout,
-    );
-    print_hist(
-        &format!("  {}     ", t!("cli-stats-render-backend")),
-        &render.backend,
-    );
-    if render.resize_frames > 0 {
-        println!(
-            "  {}",
-            t!("cli-stats-render-resize", count = render.resize_frames)
-        );
-        println!("  {}", t!("cli-stats-render-resize-note"));
-    }
-    let last_backlog = render
-        .stream_backlog
-        .map_or_else(|| t!("cli-stats-render-backlog-none"), |v| v.to_string());
-    println!(
-        "  {}",
-        t!(
-            "cli-stats-render-cadence",
-            cadence = render.cadence_multiplier,
-            peak = render.stream_backlog_high_water,
-            last = last_backlog
-        )
-    );
-    println!("  {}", explain_render(render));
-}
-
-/// What the frame numbers say about the client, in the order a reader needs
-/// them: is the animation being stretched, and if so is that the client being
-/// slow or the report catching a resize.
-fn explain_render(render: &RenderStats) -> String {
-    if render.frame.count == 0 {
-        return t!("cli-stats-explain-render-no-frames");
-    }
-    let p50 = render.frame.quantile_micros(0.50);
-    let p99 = render.frame.quantile_micros(0.99);
-    let layout_p50 = render.layout.quantile_micros(0.50);
-    let backend_p50 = render.backend.quantile_micros(0.50);
-
-    let cadence = if render.cadence_multiplier > 1 {
-        t!(
-            "cli-stats-explain-render-stretched",
-            cadence = render.cadence_multiplier
-        )
-    } else {
-        t!("cli-stats-explain-render-nominal")
-    };
-
-    // The resize verdict comes first because it is the one that would
-    // otherwise be misread: a couple of window drags can put a slow frame in
-    // every distribution without the client being slow.
-    if render.resize_frames * 2 > render.draws {
-        return t!("cli-stats-explain-render-resize", cadence = cadence);
-    }
-    if backend_p50 > layout_p50 * 2 && backend_p50 > 5_000 {
-        return t!(
-            "cli-stats-explain-render-backend",
-            cadence = cadence,
-            backend = backend_p50,
-            layout = layout_p50
-        );
-    }
-    if layout_p50 > 5_000 {
-        return t!(
-            "cli-stats-explain-render-layout",
-            cadence = cadence,
-            layout = layout_p50,
-            backend = backend_p50
-        );
-    }
-    if render.dropped_frames > render.draws {
-        return t!(
-            "cli-stats-explain-render-dropped",
-            cadence = cadence,
-            p50 = p50,
-            p99 = p99
-        );
-    }
-    t!(
-        "cli-stats-explain-render-healthy",
-        cadence = cadence,
-        p50 = p50,
-        p99 = p99
-    )
 }
 
 /// Human-readable age of a sample, so a report that outlived its window is

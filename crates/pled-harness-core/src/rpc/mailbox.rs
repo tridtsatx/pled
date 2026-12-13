@@ -256,7 +256,6 @@ impl Mailbox {
             return Ok(Opened::NotAnswering);
         }
         let (reply, rx) = oneshot::channel();
-        // Never parked by the notice lock (`Injection::is_holdable`).
         parent.injections.push(question.clone());
         state.question = Some(OpenQuestion {
             injection: question,

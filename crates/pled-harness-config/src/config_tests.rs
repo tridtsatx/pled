@@ -26,11 +26,8 @@ input_per_m = 0.30
 output_per_m = 2.50
 
 [ui]
-ascii_only = false
-mouse = true
-[ui.hints]
-model = true
-effort = true
+show_thinking = true
+auto_copy = false
 
 [exec]
 yield_after_secs = 10
@@ -83,9 +80,8 @@ fn parse_spec_example() {
     assert!((pricing.input_per_m - 0.30).abs() < 1e-6);
     assert!((pricing.output_per_m - 2.50).abs() < 1e-6);
 
-    assert!(!cfg.ui.ascii_only);
-    assert!(cfg.ui.mouse);
-    assert_eq!(cfg.ui.ups, pled_harness_types::Ups::Fixed(10));
+    assert!(cfg.ui.show_thinking);
+    assert!(!cfg.ui.auto_copy);
 
     assert_eq!(cfg.exec.yield_after_secs, 10);
     assert_eq!(cfg.exec.stall_secs, 120);
@@ -151,9 +147,7 @@ fn defaults_from_empty_text() {
     assert_eq!(cfg.permissions.default_mode, Mode::Build);
     assert!(!cfg.permissions.allow_catastrophic);
 
-    assert!(!cfg.ui.ascii_only);
-    assert!(cfg.ui.mouse);
-    assert_eq!(cfg.ui.ups, pled_harness_types::Ups::Fixed(10));
+    assert!(cfg.ui.auto_copy);
     assert_eq!(cfg.ui.transcript_cells, 500);
 }
 
@@ -248,7 +242,7 @@ fn load_repairs_out_of_range_values_instead_of_refusing_the_file() {
         "[limits]\nmax_provider_concurrency = 4096\n\
          [provider]\nmax_retries = 101\n\
          [exec]\nmax_tasks = 0\n\
-         [ui]\nups = 900\n\
+         [ui]\ntranscript_cells = 1\n\
          [context]\ntool_output_cap_chars = 500000\n",
     )
     .expect("out-of-range values must be repaired, not rejected");
@@ -256,7 +250,7 @@ fn load_repairs_out_of_range_values_instead_of_refusing_the_file() {
     assert_eq!(cfg.limits.max_provider_concurrency, 1_024);
     assert_eq!(cfg.provider.max_retries, 100);
     assert_eq!(cfg.exec.max_tasks, 1);
-    assert_eq!(cfg.ui.ups, pled_harness_types::Ups::Fixed(240));
+    assert_eq!(cfg.ui.transcript_cells, 10);
     assert_eq!(cfg.context.tool_output_cap_chars, 128_000);
 
     let dir = tempdir().expect("tempdir");
@@ -277,8 +271,8 @@ fn load_still_rejects_a_config_it_cannot_read() {
     for source in [
         "[provider]\nmax_retries = \"many\"\n",
         "[exec]\nmax_tasks = \"lots\"\n",
-        "[ui]\nups = 10.5\n",
-        "[ui]\nanimation = \"wobbly\"\n",
+        "[ui]\ntranscript_cells = 10.5\n",
+        "[ui]\nshow_thinking = \"sometimes\"\n",
     ] {
         assert!(parse(source).is_err(), "source must be rejected: {source}");
     }
@@ -718,11 +712,11 @@ fn update_config_value_nested_write() {
     let paths = Paths::under(dir.path());
 
     // 1. Write nested value to non-existent file
-    crate::update_config_value(&paths, "ui.mouse", toml::Value::Boolean(false))
+    crate::update_config_value(&paths, "ui.auto_copy", toml::Value::Boolean(false))
         .expect("update_config_value should succeed on missing file");
 
     let cfg = load(&paths).expect("load updated config");
-    assert!(!cfg.ui.mouse);
+    assert!(!cfg.ui.auto_copy);
 
     // 2. Set deeper nested key
     crate::update_config_value(
@@ -733,7 +727,7 @@ fn update_config_value_nested_write() {
     .expect("update nested");
     let cfg = load(&paths).expect("load updated config");
     assert_eq!(cfg.context.idle.warm_for, "2h");
-    assert!(!cfg.ui.mouse);
+    assert!(!cfg.ui.auto_copy);
 
     // 3. Set top-level / existing table key
     crate::update_config_value(&paths, "exec.yield_after_secs", toml::Value::Integer(42))
@@ -747,123 +741,90 @@ fn update_and_remove_config_value_keys_round_trip() {
     let dir = tempdir().expect("tempdir");
     let paths = Paths::under(dir.path());
 
-    // 1. Update keys.follow_agent
-    crate::update_config_value(
-        &paths,
-        "keys.follow_agent",
-        toml::Value::String("ctrl+a".to_string()),
-    )
-    .expect("update keys.follow_agent");
-
+    crate::update_config_value(&paths, "keys.double_shift", toml::Value::Boolean(false))
+        .expect("update keys.double_shift");
     let cfg = load(&paths).expect("load updated config");
-    assert_eq!(
-        cfg.keys.bindings.get("follow_agent").map(|s| s.as_str()),
-        Some("ctrl+a")
-    );
+    assert!(!cfg.keys.double_shift_enabled());
 
-    // 2. Remove keys.follow_agent
-    crate::remove_config_value(&paths, "keys.follow_agent").expect("remove keys.follow_agent");
-
-    let cfg2 = load(&paths).expect("load updated config");
-    assert_eq!(cfg2.keys.bindings.get("follow_agent"), None);
+    crate::remove_config_value(&paths, "keys.double_shift").expect("remove keys.double_shift");
+    let cfg = load(&paths).expect("load after removal");
+    assert!(cfg.keys.double_shift_enabled());
 }
 
 #[test]
-fn test_ups_toml_parsing() {
-    // 1. Integer form
-    let cfg1 = parse("[ui]\nups = 10\n").expect("parse ups = 10");
-    assert_eq!(cfg1.ui.ups, pled_harness_types::Ups::Fixed(10));
+fn legacy_display_settings_do_not_block_loading_or_change_desktop_preferences() {
+    let dir = tempdir().unwrap();
+    let paths = Paths::under(dir.path());
+    fs::write(
+        &paths.config_file,
+        r#"
+[tui]
+enabled = true
+[ui]
+mouse = false
+ascii_only = true
+color = "ansi"
+ups = "dynamic"
+animation = "eco"
+shimmer = "kitt"
+agent_view = "panel"
+images = "sixel"
+image_max_width = 60
+vim = true
+notify = "osc9"
+terminal_title = false
+show_thinking = true
+auto_copy = false
+notify_after_secs = 42
 
-    let cfg2 = parse("[ui]\nups = 60\n").expect("parse ups = 60");
-    assert_eq!(cfg2.ui.ups, pled_harness_types::Ups::Fixed(60));
+[theme]
+name = "graphite"
+[theme.overrides]
+accent = '#ff5500'
+[font]
+family = "Mono"
+size = 14
 
-    // 2. String form: dynamic
-    let cfg3 = parse("[ui]\nups = \"dynamic\"\n").expect("parse ups = dynamic");
-    assert_eq!(cfg3.ui.ups, pled_harness_types::Ups::Dynamic);
+[gui]
+theme = "pled-light"
+[exec]
+yield_after_secs = 19
+"#,
+    )
+    .unwrap();
+    fs::write(
+        paths.keybindings_file(),
+        "[keys]\nfollow_agent = 'ctrl+a'\ndouble_shift = false\ndouble_shift_ms = 275\n",
+    )
+    .unwrap();
 
-    // 3. String form: auto
-    let cfg4 = parse("[ui]\nups = \"auto\"\n").expect("parse ups = auto");
-    assert_eq!(cfg4.ui.ups, pled_harness_types::Ups::Auto);
-
-    // 4. Default when omitted
-    let cfg5 = parse("[ui]\nmouse = false\n").expect("parse without ups");
-    assert_eq!(cfg5.ui.ups, pled_harness_types::Ups::Fixed(10));
-
-    // 5. Invalid values must fail
-    assert!(parse("[ui]\nups = \"invalid\"\n").is_err());
-    assert!(parse("[ui]\nups = -1\n").is_err());
-}
-
-#[test]
-fn test_animation_toml_parsing() {
-    // Default when omitted.
-    let cfg = parse("[ui]\nmouse = false\n").expect("parse without animation");
-    assert_eq!(cfg.ui.animation, pled_harness_types::AnimationMode::Smooth);
-
-    for (raw, want) in [
-        ("smooth", pled_harness_types::AnimationMode::Smooth),
-        ("balanced", pled_harness_types::AnimationMode::Balanced),
-        ("eco", pled_harness_types::AnimationMode::Eco),
-    ] {
-        let cfg = parse(&format!("[ui]\nanimation = \"{raw}\"\n")).expect("parse animation mode");
-        assert_eq!(cfg.ui.animation, want);
+    let (cfg, report) = crate::load_with_report(&paths.config_file).expect("legacy config loads");
+    assert_eq!(cfg.gui.theme_name(), "pled-light");
+    assert!(cfg.ui.show_thinking);
+    assert!(!cfg.ui.auto_copy);
+    assert_eq!(cfg.ui.notify_after_secs, 42);
+    assert!(!cfg.keys.double_shift_enabled());
+    assert_eq!(cfg.keys.double_shift_threshold_ms(), 275);
+    assert_eq!(cfg.exec.yield_after_secs, 19);
+    for issue in &report.issues {
+        assert!(
+            matches!(issue.kind, crate::ConfigIssueKind::Unknown { .. }),
+            "{issue:?}"
+        );
     }
-
-    // Unknown values must fail.
-    assert!(parse("[ui]\nanimation = \"wobbly\"\n").is_err());
-    assert!(parse("[ui]\nanimation = 3\n").is_err());
+    let saved = toml::Value::try_from(&cfg).unwrap();
+    assert!(saved.get("font").is_none());
+    assert!(saved.get("theme").is_none());
+    assert!(saved["ui"].get("animation").is_none());
+    assert!(saved["keys"].get("follow_agent").is_none());
 }
 
 #[test]
-fn test_ups_frame_interval_clamping() {
-    use std::time::Duration;
-
-    // Fixed values and clamping
-    assert_eq!(
-        pled_harness_types::Ups::Fixed(0).frame_interval(None),
-        Some(Duration::from_millis(1000))
-    );
-    assert_eq!(
-        pled_harness_types::Ups::Fixed(10).frame_interval(None),
-        Some(Duration::from_millis(100))
-    );
-    assert_eq!(
-        pled_harness_types::Ups::Fixed(60).frame_interval(None),
-        Some(Duration::from_millis(16))
-    );
-    assert_eq!(
-        pled_harness_types::Ups::Fixed(300).frame_interval(None),
-        Some(Duration::from_millis(4))
-    );
-
-    // Dynamic always returns None
-    assert_eq!(pled_harness_types::Ups::Dynamic.frame_interval(None), None);
-    assert_eq!(
-        pled_harness_types::Ups::Dynamic.frame_interval(Some(60)),
-        None
-    );
-
-    // Auto with detected Hz vs fallback
-    assert_eq!(
-        pled_harness_types::Ups::Auto.frame_interval(None),
-        Some(Duration::from_millis(100))
-    );
-    assert_eq!(
-        pled_harness_types::Ups::Auto.frame_interval(Some(60)),
-        Some(Duration::from_millis(16))
-    );
-    assert_eq!(
-        pled_harness_types::Ups::Auto.frame_interval(Some(144)),
-        Some(Duration::from_millis(6))
-    );
-    assert_eq!(
-        pled_harness_types::Ups::Auto.frame_interval(Some(0)),
-        Some(Duration::from_millis(1000))
-    );
-    assert_eq!(
-        pled_harness_types::Ups::Auto.frame_interval(Some(360)),
-        Some(Duration::from_millis(4))
-    );
+fn legacy_shared_theme_name_is_used_only_without_an_explicit_desktop_theme() {
+    let cfg = parse("[theme]\nname = ' my-custom-theme '\n").unwrap();
+    assert_eq!(cfg.gui.theme_name(), "my-custom-theme");
+    let cfg = parse("[theme]\nname = 'nord'\n").unwrap();
+    assert_eq!(cfg.gui.theme, None);
 }
 
 #[test]
@@ -876,7 +837,7 @@ fn dependency_records_are_held_to_warn_even_at_trace() {
     // Our own crates get the configured level...
     let ours = log::Metadata::builder()
         .level(log::Level::Trace)
-        .target("pled_harness_tui::keys")
+        .target("pled_harness_gui::shell")
         .build();
     assert!(log::Log::enabled(&logger, &ours));
 
@@ -975,7 +936,7 @@ fn load_merges_three_files() {
 
     fs::write(
         &paths.config_file,
-        "zdr = \"always\"\n[ui]\nmouse = false\n",
+        "zdr = \"always\"\n[ui]\nauto_copy = false\n",
     )
     .expect("write config");
     fs::write(
@@ -983,23 +944,17 @@ fn load_merges_three_files() {
         "[providers.acme]\nbase_url = \"https://acme.example/v1\"\n",
     )
     .expect("write providers");
-    fs::write(
-        keybindings_file(&paths),
-        "[keys]\nfollow_agent = \"ctrl+a\"\n",
-    )
-    .expect("write keybindings");
+    fs::write(keybindings_file(&paths), "[keys]\ndouble_shift_ms = 280\n")
+        .expect("write keybindings");
 
     let cfg = load(&paths).expect("merged load must succeed");
-    assert!(!cfg.ui.mouse);
+    assert!(!cfg.ui.auto_copy);
     assert_eq!(cfg.zdr, pled_harness_types::ZdrMode::Always);
     assert_eq!(
         cfg.providers.get("acme").map(|p| p.base_url.as_str()),
         Some("https://acme.example/v1")
     );
-    assert_eq!(
-        cfg.keys.bindings.get("follow_agent").map(|s| s.as_str()),
-        Some("ctrl+a")
-    );
+    assert_eq!(cfg.keys.double_shift_threshold_ms(), 280);
 
     // Merging must not create backup files.
     assert!(!backup_file(&paths).exists());
@@ -1009,12 +964,12 @@ fn load_merges_three_files() {
 fn load_missing_sibling_files_ok() {
     let dir = tempdir().expect("tempdir");
     let paths = Paths::under(dir.path());
-    fs::write(&paths.config_file, "[ui]\nascii_only = true\n").expect("write config");
+    fs::write(&paths.config_file, "[ui]\nshow_thinking = true\n").expect("write config");
 
     let cfg = load(&paths).expect("load with only config.toml must succeed");
-    assert!(cfg.ui.ascii_only);
+    assert!(cfg.ui.show_thinking);
     assert!(cfg.providers.is_empty());
-    assert!(cfg.keys.bindings.is_empty());
+    assert!(cfg.keys.double_shift.is_none());
 }
 
 #[test]
@@ -1031,10 +986,10 @@ base_url = "https://legacy.example/v1"
 api_key_env = "LEGACY_KEY"
 
 [keys]
-follow_agent = "alt+f"
+double_shift = false
 
 [ui]
-mouse = false
+auto_copy = false
 "#;
     fs::write(&paths.config_file, legacy).expect("write legacy config");
 
@@ -1044,11 +999,8 @@ mouse = false
         cfg.providers.get("legacy").map(|p| p.base_url.as_str()),
         Some("https://legacy.example/v1")
     );
-    assert_eq!(
-        cfg.keys.bindings.get("follow_agent").map(|s| s.as_str()),
-        Some("alt+f")
-    );
-    assert!(!cfg.ui.mouse);
+    assert!(!cfg.keys.double_shift_enabled());
+    assert!(!cfg.ui.auto_copy);
 
     // Three files exist afterwards.
     let providers_text = fs::read_to_string(providers_file(&paths)).expect("providers.toml");
@@ -1060,13 +1012,13 @@ mouse = false
 
     let keys_text = fs::read_to_string(keybindings_file(&paths)).expect("keybindings.toml");
     assert!(keys_text.contains("[keys]"), "{keys_text}");
-    assert!(keys_text.contains("follow_agent"));
+    assert!(keys_text.contains("double_shift"));
 
     // config.toml no longer carries the moved sections but keeps the rest.
     let stripped = fs::read_to_string(&paths.config_file).expect("stripped config.toml");
     assert!(!stripped.contains("[providers"), "{stripped}");
     assert!(!stripped.contains("[keys]"), "{stripped}");
-    assert!(stripped.contains("mouse = false"), "{stripped}");
+    assert!(stripped.contains("auto_copy = false"), "{stripped}");
     assert!(stripped.contains("[provider]"), "{stripped}");
 
     // Original preserved verbatim as .bak.
@@ -1113,7 +1065,7 @@ fn migration_is_idempotent() {
 
     fs::write(
         &paths.config_file,
-        "[providers.p]\nbase_url = \"https://p.example/v1\"\n[keys]\nquit = \"ctrl+q\"\n",
+        "[providers.p]\nbase_url = \"https://p.example/v1\"\n[keys]\ndouble_shift = false\n",
     )
     .expect("write legacy config");
 
@@ -1170,21 +1122,17 @@ fn update_config_value_routes_to_split_files() {
         "providers.* must not land in config.toml"
     );
 
-    crate::update_config_value(
-        &paths,
-        "keys.follow_agent",
-        toml::Value::String("ctrl+a".to_string()),
-    )
-    .expect("route keys.* to keybindings.toml");
+    crate::update_config_value(&paths, "keys.double_shift_ms", toml::Value::Integer(280))
+        .expect("route keys.* to keybindings.toml");
     let keys_text = fs::read_to_string(keybindings_file(&paths)).expect("read keybindings");
-    assert!(keys_text.contains("ctrl+a"));
+    assert!(keys_text.contains("double_shift_ms = 280"));
 
-    crate::update_config_value(&paths, "ui.mouse", toml::Value::Boolean(false))
+    crate::update_config_value(&paths, "ui.auto_copy", toml::Value::Boolean(false))
         .expect("route ui.* to config.toml");
     crate::update_config_value(&paths, "zdr", toml::Value::String("always".to_string()))
         .expect("route zdr to config.toml");
     let config_text = fs::read_to_string(&paths.config_file).expect("read config");
-    assert!(config_text.contains("mouse = false"), "{config_text}");
+    assert!(config_text.contains("auto_copy = false"), "{config_text}");
     assert!(config_text.contains("zdr"), "{config_text}");
 
     let cfg = load(&paths).expect("merged load");
@@ -1192,11 +1140,8 @@ fn update_config_value_routes_to_split_files() {
         cfg.providers.get("acme").map(|p| p.base_url.as_str()),
         Some("https://acme.example/v1")
     );
-    assert_eq!(
-        cfg.keys.bindings.get("follow_agent").map(|s| s.as_str()),
-        Some("ctrl+a")
-    );
-    assert!(!cfg.ui.mouse);
+    assert_eq!(cfg.keys.double_shift_threshold_ms(), 280);
+    assert!(!cfg.ui.auto_copy);
     assert_eq!(cfg.zdr, pled_harness_types::ZdrMode::Always);
 }
 
@@ -1205,19 +1150,15 @@ fn remove_config_value_routes_to_split_files() {
     let dir = tempdir().expect("tempdir");
     let paths = Paths::under(dir.path());
 
-    crate::update_config_value(
-        &paths,
-        "keys.follow_agent",
-        toml::Value::String("ctrl+a".to_string()),
-    )
-    .expect("seed keybinding");
-    crate::remove_config_value(&paths, "keys.follow_agent").expect("remove binding");
+    crate::update_config_value(&paths, "keys.double_shift_ms", toml::Value::Integer(280))
+        .expect("seed keybinding");
+    crate::remove_config_value(&paths, "keys.double_shift_ms").expect("remove binding");
 
     let keys_text = fs::read_to_string(keybindings_file(&paths)).expect("read keybindings");
-    assert!(!keys_text.contains("follow_agent"), "{keys_text}");
+    assert!(!keys_text.contains("double_shift_ms"), "{keys_text}");
 
     let cfg = load(&paths).expect("load after remove");
-    assert_eq!(cfg.keys.bindings.get("follow_agent"), None);
+    assert_eq!(cfg.keys.double_shift_ms, None);
 }
 
 #[test]

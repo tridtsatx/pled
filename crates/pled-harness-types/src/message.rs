@@ -353,8 +353,8 @@ pub fn estimate_tokens_for_chars(chars: usize) -> u32 {
     chars.div_ceil(4) as u32
 }
 
-/// Size limit for a tool call's transcript preview — the body the TUI cell can
-/// show and expand. Display-only: the model-facing `content` has its own cap.
+/// Size limit for a tool call's transcript preview, shown and expanded by the client.
+/// Display-only: the model-facing `content` has its own cap.
 pub const PREVIEW_CAP_CHARS: usize = 16_000;
 
 /// Smallest cap that leaves room for the marker line. Below it the head+tail cut

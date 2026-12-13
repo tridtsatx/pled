@@ -35,14 +35,7 @@ pub(crate) fn open(template: GuiOptions, runtime: Handle, error: Option<String>,
             ..Default::default()
         },
         |window, cx| cx.new(|cx| ConnectDialog::new(template, runtime, error, window, cx)),
-        |opened, cx| {
-            if let Err(error) = opened {
-                log::error!("failed to open the connect dialog: {error:#}");
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            }
-        },
+        crate::standalone::opened,
     )
     .detach();
 }

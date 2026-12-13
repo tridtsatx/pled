@@ -8,21 +8,10 @@ repository.workspace = true
 homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Markdown to ratatui lines, grapheme wrapping, diff rendering, render cache"
-
-[features]
-default = ["tui"]
-tui = ["dep:ratatui"]
+description = "Shared markdown model, syntax highlighting, streamed text pacing and unified diffs"
 
 [dependencies]
 pled-harness-types = { workspace = true }
 serde = { workspace = true }
-ratatui = { workspace = true, optional = true }
 pulldown-cmark = { workspace = true }
-unicode-width = { workspace = true }
-unicode-segmentation = { workspace = true }
 similar = { workspace = true }
-
-[dev-dependencies]
-insta = { workspace = true }
-pretty_assertions = { workspace = true }

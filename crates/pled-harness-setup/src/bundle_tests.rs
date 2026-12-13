@@ -18,7 +18,6 @@ fn sample() -> Bundle {
         ui: Some(UiPrefs {
             theme: Some("graphite".into()),
             show_thinking: Some(true),
-            vim: Some(false),
         }),
     }
 }
@@ -54,9 +53,27 @@ effort = "high"
 [ui]
 theme = "graphite"
 show_thinking = true
-vim = false
 "#;
     assert_eq!(Bundle::parse(text).unwrap(), sample());
+}
+
+#[test]
+fn legacy_setup_preserves_desktop_choices_without_reexporting_retired_keys() {
+    let bundle = Bundle::parse(
+        "version = 1\n[ui]\ntheme = 'pled-light'\nvim = true\nshow_thinking = false\n",
+    )
+    .unwrap();
+    let ui = bundle.ui.as_ref().unwrap();
+    assert_eq!(ui.theme.as_deref(), Some("pled-light"));
+    assert_eq!(ui.show_thinking, Some(false));
+    assert!(!bundle.to_toml().unwrap().contains("vim"));
+    let retired = Bundle::parse("version = 1\n[ui]\ntheme = 'nord'\nshow_thinking = true\n")
+        .unwrap()
+        .ui
+        .unwrap();
+    assert_eq!(retired.theme, None);
+    assert_eq!(retired.show_thinking, Some(true));
+    assert!(Bundle::parse("version = 1\n[ui]\nvim = 'bad'\nshow_thinking = true\n").is_err());
 }
 
 #[test]
@@ -189,7 +206,6 @@ fn summary_lists_every_change_with_masked_keys() {
         "default effort  high",
         "theme           graphite",
         "show thinking   on",
-        "vim keys        off",
     ] {
         assert!(
             summary.contains(expected),

@@ -1,5 +1,5 @@
 //! Sending prompts: the prompt gate, the prompt queue and pending batches,
-//! `[Image N]` token resolution, the detach-then-send batch steps, and
+//! the detach-then-send batch steps, and
 //! folding the user-message replies.
 
 use std::sync::Arc;
@@ -33,84 +33,39 @@ pub fn prompt_gate_open<T: TranscriptRender, D>(state: &ClientState<T, D>) -> bo
         && !state.prompt_path_held()
 }
 
-/// A terminal hands over a bracketed paste of any size in one event, and every
-/// step downstream — the prompt's normalize pass, the chip store — walks the
-/// whole payload. Cut it at the prompt's own cap (`PROMPT_MAX_BYTES`) here, so
-/// the loop never touches more than the cap and the loss is reported instead
-/// of silent.
-pub fn bound_paste<T: TranscriptRender, D>(
-    state: &mut ClientState<T, D>,
-    text: String,
-    now: Instant,
-) -> String {
-    let cap = pled_harness_types::PROMPT_MAX_BYTES;
-    let received = text.len();
-    let (text, truncated) = crate::state::pasted_text::cut_at_bytes(text, cap);
-    if truncated {
-        log::warn!("pasted text truncated to {cap} bytes ({received} bytes)");
-        state.push_toast(
-            ToastLevel::Warn,
-            t!("app-prompt-paste-truncated-title", cap = cap),
-            Some(t!("app-prompt-paste-truncated-detail", bytes = received)),
-            now,
-        );
-    }
-    text
-}
-
-pub fn resolve_request(request: Request, hooks: &mut impl OrchestrationHooks) -> Request {
-    match request {
-        Request::UserMessage {
-            text,
-            images,
-            message_id,
-            attachments,
-        } => {
-            let (text, images) = hooks.resolve_user_message(text, images);
-            Request::UserMessage {
-                text,
-                images,
-                message_id,
-                attachments,
-            }
-        }
-        other => other,
-    }
-}
-
 pub fn queue_user_message_request<T: TranscriptRender, D>(
     state: &mut ClientState<T, D>,
     request: Request,
+    hooks: &mut impl OrchestrationHooks,
 ) {
     let Request::UserMessage { text, .. } = request else {
         return;
     };
-    if state.input.queue_push(text.clone()) {
-        state.dirty = true;
-        return;
+    if state.input.prompt_queue.len() < crate::state::input::PROMPT_QUEUE_CAP {
+        state.input.prompt_queue.push_back(text);
+    } else {
+        queue_full(state, text, hooks);
     }
-    state.input.restore_text(text);
-    state.push_toast(
-        ToastLevel::Warn,
-        t!("app-prompt-queue-full-title"),
-        Some(t!(
-            "app-prompt-queue-full-detail",
-            max = crate::state::input::PROMPT_QUEUE_CAP
-        )),
-        Instant::now(),
-    );
 }
 
-pub fn queue_sequence<T: TranscriptRender, D>(
+fn queue_sequence<T: TranscriptRender, D>(
     state: &mut ClientState<T, D>,
     requests: Vec<Request>,
     text: String,
+    hooks: &mut impl OrchestrationHooks,
 ) {
     if state.session.queue_sequence(PromptBatch { requests }) {
-        state.dirty = true;
         return;
     }
-    state.input.restore_text(text);
+    queue_full(state, text, hooks);
+}
+
+fn queue_full<T: TranscriptRender, D>(
+    state: &mut ClientState<T, D>,
+    text: String,
+    hooks: &mut impl OrchestrationHooks,
+) {
+    hooks.on_prompt_inserted(text);
     state.push_toast(
         ToastLevel::Warn,
         t!("app-prompt-queue-full-title"),
@@ -133,7 +88,6 @@ fn send_ordered<T: TranscriptRender, D, F: Send + 'static>(
     state: &mut ClientState<T, D>,
     client: &Arc<Client>,
     bg_tx: &mpsc::UnboundedSender<BgResponse<F>>,
-    hooks: &mut impl OrchestrationHooks,
 ) {
     let client_context = client.event_context();
     if state.meta.is_none() || state.awaiting_snapshot || client_context.session.is_none() {
@@ -142,10 +96,6 @@ fn send_ordered<T: TranscriptRender, D, F: Send + 'static>(
         }
         return;
     }
-    let requests: Vec<Request> = requests
-        .into_iter()
-        .map(|request| resolve_request(request, hooks))
-        .collect();
     let scope = ReplyScope::Session {
         context: state.session_context(),
         client_context: client_context.clone(),
@@ -179,15 +129,13 @@ pub fn fold_barrier_reply<T: TranscriptRender, D>(
     res: Result<Reply, pled_harness_client::ClientError>,
     hooks: &mut impl OrchestrationHooks,
 ) -> Vec<Action> {
-    let (generation, deferred_epoch, slot) = match &scope {
-        ReplyScope::Session { context, .. } => {
-            (context.generation, context.deferred_epoch, context.slot)
-        }
+    let (generation, deferred_epoch) = match &scope {
+        ReplyScope::Session { context, .. } => (context.generation, context.deferred_epoch),
         ReplyScope::Global { context } | ReplyScope::Ui { context } => {
-            (context.generation, context.deferred_epoch, context.slot)
+            (context.generation, context.deferred_epoch)
         }
     };
-    let owned = state.owns_barrier_reply(generation, deferred_epoch, slot);
+    let owned = state.owns_barrier_reply(generation, deferred_epoch);
     // Still holding: `ContextCleared` has not dropped the queue yet, so the
     // prompts in it now were queued before the clear.
     let clear_pending = owned && barrier == RequestBarrier::Clear && state.clear_in_flight;
@@ -260,7 +208,7 @@ pub fn send_sequence<T: TranscriptRender, D, F: Send + 'static>(
 ) {
     let user_text = match requests.as_slice() {
         [Request::DetachTurn, Request::UserMessage { text, .. }] => text.clone(),
-        _ => return send_ordered(requests, state, client, bg_tx, hooks),
+        _ => return send_ordered(requests, state, client, bg_tx),
     };
     if state.meta.is_none()
         || !matches!(state.connection, crate::state::Connection::Connected)
@@ -272,24 +220,20 @@ pub fn send_sequence<T: TranscriptRender, D, F: Send + 'static>(
         || state.has_retry_request()
         || state.prompt_path_held()
     {
-        queue_sequence(state, requests, user_text);
+        queue_sequence(state, requests, user_text, hooks);
         return;
     }
     let client_context = client.event_context();
     if client_context.session.is_none() {
-        queue_sequence(state, requests, user_text);
+        queue_sequence(state, requests, user_text, hooks);
         return;
     }
-    let requests = requests
-        .into_iter()
-        .map(|request| resolve_request(request, hooks))
-        .collect::<Vec<_>>();
     let context = state.session_context();
     let Some(ticket) = state
         .session
         .begin_user_message_sequence(context, PromptBatch { requests })
     else {
-        state.input.restore_text(user_text);
+        hooks.on_prompt_inserted(user_text);
         return;
     };
     let Some(request) = ticket.sequence.requests.first().cloned() else {

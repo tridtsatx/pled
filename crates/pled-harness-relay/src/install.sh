@@ -7,8 +7,8 @@
 # Environment: PLED_INSTALL_BASE (downloads, default https://pled.sh), PLED_VARIANT
 # (v4|v3|musl, Linux only), PLED_VERSION (default: the newest published), PLED_INSTALL_DIR
 # (default /usr/local/bin as root, else ~/.local/bin; on macOS the app goes to /Applications as
-# root, else ~/Applications), PLED_DESKTOP (1: always add the app-launcher
-# entry, 0: never; default: when a graphical session is visible or the applications dir exists).
+# root, else ~/Applications), PLED_DESKTOP (GUI builds only: 1 adds a launcher entry,
+# 0 skips it; default: when a graphical session is visible or the applications dir exists).
 # Never uses sudo for the install, update or uninstall; --build may run the package manager
 # through sudo/doas, after asking. Everything lives in main(), so a truncated download runs nothing.
 set -eu
@@ -424,12 +424,10 @@ write_desktop_file() {
 
 # Writes $1/applications/pled.desktop (launching $2) and its icon, so app launchers list Pled
 # Harness, and next to it the hidden pled-url-handler.desktop that makes `pled://` links (the
-# pairing link a phone or a web page shows) run `pled open-url`. The musl build has no GUI (a
-# bare `pled` starts the TUI), so its entries open a terminal. The binary is already installed:
-# a failure here only warns.
+# pairing link a phone or a web page shows) run `pled open-url`. The binary is already
+# installed: a failure here only warns.
 install_desktop_entry() {
-    terminal=false
-    [ "$variant" != musl ] || terminal=true
+    [ "$variant" != musl ] || return 0
     case ${PLED_DESKTOP:-} in
         0) return 0 ;;
         1) ;;
@@ -451,7 +449,7 @@ install_desktop_entry() {
         write_desktop_file "$icon" "$ICON_SVG" &&
         write_desktop_file "$entry" '[Desktop Entry]' 'Type=Application' 'Name=Pled Harness' 'GenericName=Coding agent' \
             'Comment=Pled your case, not your wallet' "Exec=\"$2\"" "Icon=$icon" \
-            "Terminal=$terminal" 'Categories=Development;' 'Keywords=ai;agent;code;pled;'; then
+            'Terminal=false' 'Categories=Development;' 'Keywords=ai;agent;code;pled;'; then
         ok Launcher "$entry"
         info "added the app-launcher entry $entry"
     else
@@ -474,7 +472,7 @@ install_desktop_entry() {
         esac
     fi
     if write_desktop_file "$handler" '[Desktop Entry]' 'Type=Application' 'Name=Pled Harness link handler' \
-        'NoDisplay=true' "Exec=\"$2\" open-url %u" "Icon=$icon" "Terminal=$terminal" \
+        'NoDisplay=true' "Exec=\"$2\" open-url %u" "Icon=$icon" 'Terminal=false' \
         'MimeType=x-scheme-handler/pled;'; then
         info "added the pled:// link handler $handler"
         # A root install is for every user: their own mimeapps.list is not ours to write.
@@ -507,7 +505,11 @@ finish() {
     if [ "$onpath" = 0 ]; then
         printf '    export PATH="%s:$PATH"  %s# add to your shell profile%s\n' "$1" "$DIM" "$RST" >&2
     fi
-    printf '    %s%-20s%s %s# %s%s\n' "$BLD" pled "$RST" "$DIM" 'start the agent' "$RST" >&2
+    if [ "$variant" = musl ]; then
+        printf '    %s%-20s%s %s# %s%s\n' "$BLD" 'pled run "prompt"' "$RST" "$DIM" 'run one turn' "$RST" >&2
+    else
+        printf '    %s%-20s%s %s# %s%s\n' "$BLD" pled "$RST" "$DIM" 'open the desktop app' "$RST" >&2
+    fi
     printf '    %s%-20s%s %s# %s%s\n\n' "$BLD" 'pled setup <file>' "$RST" "$DIM" 'apply a shared setup' "$RST" >&2
 }
 
@@ -941,7 +943,7 @@ profile_dir() {
             telemetry-crashes.json heartbeat-token render-metrics.json gui-render-metrics.json \
             tasks/ tool-output/ remote/ remotes/ calibration/ ;;
         cache)
-            # ListKind::GitLog uses a decimal u64 fingerprint, not arbitrary git-* files.
+            # Legacy git caches use a decimal u64 fingerprint, not arbitrary git-* files.
             for git_cache in "$3"/git-[0-9]*.v1.json; do
                 fingerprint=${git_cache##*/git-}
                 fingerprint=${fingerprint%.v1.json}

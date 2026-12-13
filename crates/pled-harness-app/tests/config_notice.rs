@@ -9,7 +9,7 @@ fn config_notice_uses_the_receiving_language_and_can_be_redisplayed() {
     let paths = Paths::under(root.path());
     std::fs::write(
         &paths.config_file,
-        "[ui]\nvimm = true\n[provider]\nmax_retries = 101\n",
+        "[ui]\nauto_coppy = true\n[provider]\nmax_retries = 101\n",
     )
     .unwrap();
     let mut state: ClientState = ClientState::new(Config::default(), "test".into());
@@ -19,7 +19,7 @@ fn config_notice_uses_the_receiving_language_and_can_be_redisplayed() {
     let text = config_check_notice(&state.config_notice_shown).unwrap();
     assert!(text.contains("конфиг: 2 проблемы"), "{text}");
     assert!(
-        text.contains("ui.vimm: неизвестный ключ") && text.contains("ui.vim?"),
+        text.contains("ui.auto_coppy: неизвестный ключ") && text.contains("ui.auto_copy?"),
         "{text}"
     );
     assert!(text.contains("используется 100"), "{text}");
@@ -29,7 +29,7 @@ fn config_notice_uses_the_receiving_language_and_can_be_redisplayed() {
     pled_harness_i18n::set_language("en");
     let text = config_check_notice(&state.config_notice_shown).unwrap();
     assert!(
-        text.contains("config: 2 issues") && text.contains("did you mean ui.vim?"),
+        text.contains("config: 2 issues") && text.contains("did you mean ui.auto_copy?"),
         "{text}"
     );
     std::fs::write(&paths.config_file, "[bad").unwrap();

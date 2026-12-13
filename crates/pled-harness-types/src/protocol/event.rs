@@ -204,18 +204,6 @@ pub enum Event {
         item_seq: u64,
         text: String,
     },
-    /// The session's notice lock moved: the switch flipped, or the parked
-    /// backlog changed size. Fired on transitions only — a twenty-notice
-    /// backlog costs two events, not twenty — so a client can render the badge
-    /// from the wire without polling for it.
-    NoticeLockChanged {
-        session: SessionId,
-        locked: bool,
-        /// Injections parked across the session's resident agents.
-        held: usize,
-        /// Injections a cap refused since the daemon started.
-        dropped: u64,
-    },
     /// The conversation was reset in place (`Request::ClearContext`): the
     /// transcript, plan, subagents and finished tasks are gone (running tasks
     /// stay) and the context meter is back at zero. Clients drop everything

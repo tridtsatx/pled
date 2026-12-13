@@ -97,7 +97,7 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
                 text,
                 images,
                 attachments,
-                message_id: message_id.or_else(|| Some(format!("tui-{}", ClientId::generate()))),
+                message_id: message_id.or_else(|| Some(format!("gui-{}", ClientId::generate()))),
             },
             request => request,
         }

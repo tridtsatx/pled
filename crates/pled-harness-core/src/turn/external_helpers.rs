@@ -2,7 +2,6 @@
 //! persistence helpers for [`super::external`].
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use pled_harness_store::ExternalSessionRef;
 use pled_harness_transport::{ImageInput, UserInput};
@@ -12,7 +11,6 @@ use pled_harness_types::{
 
 use crate::CoreError;
 use crate::agent::Agent;
-use crate::notice_lock::DueOrigin;
 use crate::session::Session;
 use crate::transport_mcp::load_image_b64;
 
@@ -328,44 +326,34 @@ pub(crate) async fn drain_external_steer(
     turn_id: &TurnId,
     consumed_admissions: &mut Vec<String>,
 ) -> Result<bool, CoreError> {
-    let Some(taken) = agent.take_due(Instant::now()) else {
+    let mut renderable = agent.injections.drain();
+    if renderable.is_empty() {
         return Ok(false);
-    };
-    if taken
-        .items
-        .iter()
-        .any(|item| item.origin == DueOrigin::Held)
-    {
-        session.emit_notice_lock(agent, agent.notice_lock.held());
     }
 
     let mut cancelled_admissions = Vec::new();
     let mut steer_admissions = Vec::new();
     let mut has_unadmitted_steer = false;
-    let mut renderable = Vec::new();
-
-    for item in taken.items {
-        match item.injection {
-            crate::inject::Injection::UserSteer {
-                admission: Some(id),
-            } => {
-                if current_admission == Some(id.as_str())
-                    || consumed_admissions.iter().any(|seen| seen == &id)
-                {
-                    continue;
-                }
-                if agent.admission_is_cancelled(&id) {
-                    cancelled_admissions.push(id);
-                } else {
-                    steer_admissions.push(id);
-                }
-            }
-            crate::inject::Injection::UserSteer { admission: None } => {
-                has_unadmitted_steer = true;
-            }
-            other => renderable.push(other),
+    renderable.retain_mut(|item| {
+        let crate::inject::Injection::UserSteer { admission } = item else {
+            return true;
+        };
+        let Some(id) = admission.take() else {
+            has_unadmitted_steer = true;
+            return false;
+        };
+        if current_admission == Some(id.as_str())
+            || consumed_admissions.iter().any(|seen| seen == &id)
+        {
+            return false;
         }
-    }
+        if agent.admission_is_cancelled(&id) {
+            cancelled_admissions.push(id);
+        } else {
+            steer_admissions.push(id);
+        }
+        false
+    });
 
     if !cancelled_admissions.is_empty() {
         session

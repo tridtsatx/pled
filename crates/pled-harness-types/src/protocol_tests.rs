@@ -62,12 +62,6 @@ fn struct_requests_round_trip_with_field_names() {
             serde_json::json!(true),
         ),
         (
-            Request::SetNoticeLock { enabled: false },
-            "set_notice_lock",
-            "enabled",
-            serde_json::json!(false),
-        ),
-        (
             Request::StopAgent {
                 agent: AgentId::new("agt_1"),
             },
@@ -602,9 +596,6 @@ fn requests_a_client_can_send_validate() {
             limit: MAX_SESSION_SEARCH_HITS,
             cwd: Some(PathBuf::from("/w")),
         },
-        Request::GitLog {
-            after: Some("abc123".into()),
-        },
         Request::Login {
             provider: "mock".into(),
         },
@@ -886,12 +877,6 @@ fn a_request_past_a_cap_names_the_field() {
                 server: "s".repeat(SERVER_NAME_MAX_CHARS + 1),
             },
             "mcp server",
-        ),
-        (
-            Request::GitShow {
-                hash: "h".repeat(GIT_HASH_MAX_CHARS + 1),
-            },
-            "git hash",
         ),
         (
             Request::AddCronJob {

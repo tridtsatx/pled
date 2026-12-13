@@ -19,7 +19,6 @@ pub(super) fn remote_args(url: &str, paths: &Paths) -> anyhow::Result<RemoteArgs
         name: Some(host.name().to_owned()),
         session: None,
         prompt: None,
-        force_tui: false,
         pair_code: Some(code),
     })
 }

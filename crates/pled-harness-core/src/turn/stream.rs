@@ -67,11 +67,6 @@ pub struct StreamOutcome {
     pub tool_calls: Vec<PendingToolCall>,
     pub usage: Usage,
     pub interrupted: bool,
-    /// Milliseconds from the request going out to the first token of *content*
-    /// arriving. `None` when the model answered with no text and no reasoning —
-    /// a tool call has no first token, and reporting zero for it would put a
-    /// perfect latency at the bottom of the chart.
-    pub first_token_ms: Option<u64>,
     /// Milliseconds from the first output token of any kind (text, reasoning,
     /// tool-call arguments) to the end of the stream: the streaming time a
     /// tokens/second figure divides by (`pled_harness_types::throughput`). `None`
@@ -263,11 +258,6 @@ pub(crate) async fn consume_stream(
     // measurable only here: only the stream loop sees the first event, and only
     // the agent knows when it was spawned.
     let mut first_event_recorded = false;
-    // Started here rather than at the call site: the wait that matters to a
-    // reader is "how long until the first thing appeared", and the call site
-    // cannot see the stream begin.
-    let stream_started = Instant::now();
-    let mut first_token_ms: Option<u64> = None;
     let mut first_output_at: Option<Instant> = None;
     let mut failure = None;
 
@@ -336,9 +326,6 @@ pub(crate) async fn consume_stream(
                         }
                         match event_res {
                             Ok(StreamEvent::TextDelta { text }) => {
-                                first_token_ms.get_or_insert_with(|| {
-                                    stream_started.elapsed().as_millis() as u64
-                                });
                                 if text.is_empty() {
                                     continue;
                                 }
@@ -613,7 +600,6 @@ pub(crate) async fn consume_stream(
             tool_calls: Vec::new(),
             usage: turn_usage,
             interrupted: true,
-            first_token_ms,
             output_ms,
         });
     }
@@ -653,7 +639,6 @@ pub(crate) async fn consume_stream(
         tool_calls,
         usage: turn_usage,
         interrupted: false,
-        first_token_ms,
         output_ms,
     })
 }

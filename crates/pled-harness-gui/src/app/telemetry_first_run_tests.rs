@@ -43,7 +43,7 @@ fn first_run_banner_includes_the_local_config_diagnostic() {
     let mut rt = BridgeRuntime::start().expect("bridge runtime");
     let scratch = tempfile::tempdir().unwrap();
     let paths = Paths::under(scratch.path());
-    std::fs::write(&paths.config_file, "[ui]\nvimm = true\n").unwrap();
+    std::fs::write(&paths.config_file, "[ui]\nauto_coppy = true\n").unwrap();
     let mut model = AppModel::new(
         Config::default(),
         paths,
@@ -53,7 +53,7 @@ fn first_run_banner_includes_the_local_config_diagnostic() {
     model.core.config_notice_shown = pled_harness_config::check(&model.core.paths);
     let text = build_first_run_input(&model).config_notice.unwrap();
     assert!(
-        text.contains("ui.vimm: unknown key") && text.contains("did you mean ui.vim?"),
+        text.contains("ui.auto_coppy: unknown key") && text.contains("did you mean ui.auto_copy?"),
         "{text}"
     );
     drop(model);

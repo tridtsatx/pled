@@ -171,7 +171,7 @@ impl Paths {
             .unwrap_or_else(|| PathBuf::from("providers.toml"))
     }
 
-    /// Custom key bindings live next to `config.toml` in `keybindings.toml`.
+    /// Keyboard preferences live next to `config.toml` in `keybindings.toml`.
     pub fn keybindings_file(&self) -> PathBuf {
         self.config_file
             .parent()
@@ -208,13 +208,13 @@ impl Paths {
         self.state_dir.join("client.log")
     }
 
-    /// `pled acp` logs apart from the TUI: Zed runs one per window.
+    /// `pled acp` logs separately: Zed runs one per window.
     pub fn acp_log(&self) -> PathBuf {
         self.state_dir.join("acp.log")
     }
 
     /// Prompt and `!` history (`history.jsonl`, one `{ts, cwd, text}` per
-    /// line), appended by the TUI and compacted when it loads.
+    /// line), appended by the client and compacted when it loads.
     pub fn history_file(&self) -> PathBuf {
         self.state_dir.join("history.jsonl")
     }
@@ -238,7 +238,7 @@ impl Paths {
     }
 
     /// Content-addressed image store (`pled_harness_image::store`), shared by the daemon and
-    /// the TUI. Capped and evicted by the daemon at start.
+    /// the desktop client. Capped and evicted by the daemon at start.
     pub fn images_dir(&self) -> PathBuf {
         self.data_dir.join("images")
     }

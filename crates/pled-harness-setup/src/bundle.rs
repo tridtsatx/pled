@@ -15,7 +15,6 @@
 //! [ui]
 //! theme = "graphite"
 //! show_thinking = true
-//! vim = false
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +23,9 @@ use std::fmt::{self, Write as _};
 use pled_harness_auth::catalog::{self, AuthKind, LoginProvider};
 use pled_harness_i18n::t;
 use pled_harness_types::config::allowlist;
-use pled_harness_types::{Effort, ModelRoute, PROVIDER_MAX_CHARS};
+use pled_harness_types::{
+    DEFAULT_GUI_THEME, Effort, LIGHT_GUI_THEME, ModelRoute, PROVIDER_MAX_CHARS,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::SetupError;
@@ -145,8 +146,7 @@ impl Defaults {
     }
 }
 
-/// The few UI settings worth sharing (`config.toml`: `theme.name`, `ui.show_thinking`,
-/// `ui.vim`). Only built-in themes: a user theme file does not exist on the other side.
+/// Share only built-in themes: a user theme file does not exist on the other side.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiPrefs {
@@ -154,14 +154,16 @@ pub struct UiPrefs {
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_thinking: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vim: Option<bool>,
 }
 
 impl UiPrefs {
     pub fn is_empty(&self) -> bool {
-        self.theme.is_none() && self.show_thinking.is_none() && self.vim.is_none()
+        self.theme.is_none() && self.show_thinking.is_none()
     }
+}
+
+pub(crate) fn is_builtin_theme(name: &str) -> bool {
+    matches!(name, DEFAULT_GUI_THEME | LIGHT_GUI_THEME | "pled-dark")
 }
 
 /// The catalog provider `id` (canonical id or alias) names, when its credential can
@@ -189,7 +191,7 @@ impl Bundle {
         }
         // `message()` and not `to_string()`: the latter quotes the offending source
         // line, which may be the one holding a key.
-        let table: toml::Table =
+        let mut table: toml::Table =
             toml::from_str(text).map_err(|e| SetupError::Invalid(e.message().to_owned()))?;
         // Version first, so a newer file asks for an update instead of failing on a
         // key this build does not know yet.
@@ -200,6 +202,20 @@ impl Bundle {
                 return Err(SetupError::Invalid(format!(
                     "missing `version = {SCHEMA_VERSION}`"
                 )));
+            }
+        }
+        // Previous v1 exports included these preferences. Ignore only values
+        // the old schema accepted; all other unknown or malformed fields fail.
+        if let Some(ui) = table.get_mut("ui").and_then(toml::Value::as_table_mut) {
+            if matches!(ui.get("vim"), Some(toml::Value::Boolean(_))) {
+                ui.remove("vim");
+            }
+            if ui
+                .get("theme")
+                .and_then(toml::Value::as_str)
+                .is_some_and(pled_harness_config::theme::is_retired_palette)
+            {
+                ui.remove("theme");
             }
         }
         let mut bundle: Bundle = table
@@ -284,7 +300,7 @@ impl Bundle {
                     "the theme name is empty, too long or has invalid characters".into(),
                 );
             }
-            if pled_harness_render::find_builtin(theme).is_none() {
+            if !is_builtin_theme(theme) {
                 return invalid(format!("'{theme}' is not a built-in theme"));
             }
         }
@@ -511,9 +527,6 @@ pub fn render_summary_with_context(
                 "  {}",
                 t!("cli-setup-summary-show-thinking", value = on_off(on))
             );
-        }
-        if let Some(on) = ui.vim {
-            let _ = writeln!(out, "  {}", t!("cli-setup-summary-vim", value = on_off(on)));
         }
     }
     out

@@ -221,7 +221,7 @@ pub enum RaiseVerdict {
 
 /// The permission side of a raise. The real implementation forwards to the
 /// client's approval prompt; the trait exists so the routing rule is testable
-/// without a TUI.
+/// without an interactive client.
 pub trait RaiseGate: Send + Sync {
     fn request(
         &self,

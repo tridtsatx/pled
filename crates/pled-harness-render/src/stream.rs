@@ -1,11 +1,8 @@
-//! Paced reveal of streamed text. Port of jcode `jcode-tui-core/src/stream_buffer.rs`
-//! (see `jcode/crates/jcode-tui-core/src/stream_buffer.rs`): arrival and reveal are
-//! decoupled; a proportional controller reveals `BASE_REVEAL_CPS + backlog *
-//! REVEAL_BACKLOG_GAIN` chars/sec, capped at `MAX_REVEAL_CPS`, with the elapsed step
-//! clamped to `MAX_REVEAL_STEP` so idle gaps cannot bank budget. Reasoning and answer
-//! text are ordered segments of one stream.
+//! Paced reveal of streamed previews. A proportional controller reveals
+//! `BASE_REVEAL_CPS + backlog * REVEAL_BACKLOG_GAIN` chars/sec, capped at
+//! `MAX_REVEAL_CPS`, with the elapsed step clamped to `MAX_REVEAL_STEP`
+//! so idle gaps cannot bank budget.
 
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 #[cfg(test)]
@@ -17,31 +14,8 @@ pub const REVEAL_BACKLOG_GAIN: f32 = 3.0;
 pub const MAX_REVEAL_CPS: f32 = 960.0;
 pub const MAX_REVEAL_STEP: Duration = Duration::from_millis(50);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StreamKind {
-    Text,
-    Reasoning,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StreamOp {
-    Text(String),
-    Reasoning(String),
-    /// The live reasoning region ends here (exactly after its last revealed char).
-    CloseReasoning,
-}
-
-#[derive(Debug)]
-enum QueuedOp {
-    Chunk { kind: StreamKind, text: String },
-    CloseReasoning,
-}
-
-/// The reveal controller on its own: how many chars of a `backlog` to show now.
-///
-/// [`StreamBuffer`] drives its queue with it; a view that already holds the whole text
-/// (a streamed file preview) drives its own cursor with the same budget, so every
-/// paced reveal in the app speeds up and slows down the same way.
+/// How many chars of a `backlog` to show now. A view holding the whole text
+/// drives its preview cursor with this budget.
 #[derive(Clone, Copy, Debug)]
 pub struct RevealPacer {
     last_reveal: Instant,
@@ -88,143 +62,5 @@ impl RevealPacer {
         self.carry = 0.0;
         self.ceiling_carry = 0.0;
         self.last_reveal = now;
-    }
-}
-
-pub struct StreamBuffer {
-    queue: VecDeque<QueuedOp>,
-    backlog_chars: usize,
-    pacer: RevealPacer,
-    reasoning_open: bool,
-}
-
-impl StreamBuffer {
-    pub fn new(now: Instant) -> Self {
-        Self {
-            queue: VecDeque::new(),
-            backlog_chars: 0,
-            pacer: RevealPacer::new(now),
-            reasoning_open: false,
-        }
-    }
-
-    /// Queue arriving content.
-    pub fn push(&mut self, kind: StreamKind, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        match kind {
-            StreamKind::Text => {
-                if self.reasoning_open && !text.trim().is_empty() {
-                    self.queue.push_back(QueuedOp::CloseReasoning);
-                    self.reasoning_open = false;
-                }
-                self.push_chunk(StreamKind::Text, text);
-            }
-            StreamKind::Reasoning => {
-                self.reasoning_open = true;
-                self.push_chunk(StreamKind::Reasoning, text);
-            }
-        }
-    }
-
-    /// Queue a zero-width "reasoning closed" marker.
-    pub fn close_reasoning(&mut self) {
-        if self.reasoning_open {
-            self.queue.push_back(QueuedOp::CloseReasoning);
-            self.reasoning_open = false;
-        }
-    }
-
-    /// Reveal what the pacing budget allows since the last call. Splits only on char
-    /// boundaries (never inside a grapheme's base char sequence is not required).
-    pub fn reveal(&mut self, now: Instant) -> Vec<StreamOp> {
-        if self.backlog_chars == 0 {
-            self.pacer.reset(now);
-            return self.drain_ops(0, true);
-        }
-        let reveal = self.pacer.budget(now, self.backlog_chars);
-        self.drain_ops(reveal, false)
-    }
-
-    /// Reveal everything immediately (message complete, interrupt).
-    pub fn flush(&mut self) -> Vec<StreamOp> {
-        self.pacer = RevealPacer::new(self.pacer.last_reveal);
-        let ops = self.drain_ops(self.backlog_chars, true);
-        self.queue.clear();
-        self.backlog_chars = 0;
-        self.reasoning_open = false;
-        ops
-    }
-
-    /// Queued characters not yet revealed.
-    pub fn backlog_chars(&self) -> usize {
-        self.backlog_chars
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.queue.is_empty()
-    }
-
-    fn push_chunk(&mut self, kind: StreamKind, text: &str) {
-        self.backlog_chars += text.chars().count();
-        if let Some(QueuedOp::Chunk {
-            kind: last_kind,
-            text: last_text,
-        }) = self.queue.back_mut()
-            && *last_kind == kind
-        {
-            last_text.push_str(text);
-            return;
-        }
-        self.queue.push_back(QueuedOp::Chunk {
-            kind,
-            text: text.to_string(),
-        });
-    }
-
-    fn drain_ops(&mut self, mut char_count: usize, drain_all_markers: bool) -> Vec<StreamOp> {
-        let mut ops: Vec<StreamOp> = Vec::new();
-        loop {
-            match self.queue.front_mut() {
-                None => break,
-                Some(QueuedOp::CloseReasoning) => {
-                    self.queue.pop_front();
-                    ops.push(StreamOp::CloseReasoning);
-                }
-                Some(QueuedOp::Chunk { kind, text }) => {
-                    if char_count == 0 {
-                        let _ = drain_all_markers;
-                        break;
-                    }
-                    let kind = *kind;
-                    let available = text.chars().count();
-                    let take = char_count.min(available);
-                    let chunk = if take == available {
-                        let op = self.queue.pop_front();
-                        match op {
-                            Some(QueuedOp::Chunk { text, .. }) => text,
-                            _ => unreachable!(),
-                        }
-                    } else {
-                        let end = text
-                            .char_indices()
-                            .nth(take)
-                            .map(|(idx, _)| idx)
-                            .unwrap_or(text.len());
-                        let chunk = text[..end].to_string();
-                        text.replace_range(..end, "");
-                        chunk
-                    };
-                    char_count -= take;
-                    self.backlog_chars = self.backlog_chars.saturating_sub(take);
-                    match kind {
-                        StreamKind::Text => ops.push(StreamOp::Text(chunk)),
-                        StreamKind::Reasoning => ops.push(StreamOp::Reasoning(chunk)),
-                    }
-                }
-            }
-        }
-        ops
     }
 }

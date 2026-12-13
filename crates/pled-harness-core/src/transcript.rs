@@ -480,7 +480,7 @@ impl TranscriptState {
     }
 }
 
-/// `Bash cargo build`, `Edit src/tui/sidebar.rs` — the title is the first
+/// `Bash cargo build`, `Edit src/gui/sidebar.rs` — the title is the first
 /// *meaningful* string field: preferred keys (`command`, `path`, `pattern`, …)
 /// win over field order, so `write {content, path}` still titles by the path.
 pub(crate) fn tool_title(name: &str, input: &serde_json::Value, preferred: &[&str]) -> String {

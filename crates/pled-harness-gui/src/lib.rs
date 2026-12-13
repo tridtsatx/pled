@@ -34,11 +34,10 @@ use pled_harness_types::{Attach, Config, Request};
 #[cfg(feature = "standalone")]
 mod standalone;
 #[cfg(feature = "standalone")]
-pub use standalone::{GuiError, check_runtime, run};
+pub use standalone::{GuiError, run};
 
 /// What the app model starts from: what the `pled` binary passes into the desktop GUI
-/// (mirroring `pled_harness_tui::TuiOptions`), and what an embedded panel builds from its
-/// [`embed::EmbedOptions`].
+/// and what an embedded panel builds from its [`embed::EmbedOptions`].
 #[derive(Clone, Debug)]
 pub struct GuiOptions {
     pub client: ClientOptions,

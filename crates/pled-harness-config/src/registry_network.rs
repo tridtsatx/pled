@@ -4,7 +4,7 @@
 
 use pled_harness_types::{Config, DnsMode, IpFamily};
 
-use super::{ApplyMode, Clients, SettingEntry, SettingKind};
+use super::{ApplyMode, SettingEntry, SettingKind};
 
 /// Every network row, in registry order.
 pub(super) const ENTRIES: [SettingEntry; 5] = [
@@ -18,7 +18,6 @@ pub(super) const ENTRIES: [SettingEntry; 5] = [
             options: DnsMode::OPTIONS,
         },
         apply: ApplyMode::Immediate,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "network.dns.encrypted_only",
@@ -28,7 +27,6 @@ pub(super) const ENTRIES: [SettingEntry; 5] = [
         default_value: "true",
         kind: SettingKind::Bool,
         apply: ApplyMode::Immediate,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "network.ip_family",
@@ -40,7 +38,6 @@ pub(super) const ENTRIES: [SettingEntry; 5] = [
             options: IpFamily::OPTIONS,
         },
         apply: ApplyMode::Immediate,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "network.autotune.http1_fallback",
@@ -50,7 +47,6 @@ pub(super) const ENTRIES: [SettingEntry; 5] = [
         default_value: "true",
         kind: SettingKind::Bool,
         apply: ApplyMode::Immediate,
-        clients: Clients::Both,
     },
     SettingEntry {
         dotted_key: "network.autotune.prewarm",
@@ -60,7 +56,6 @@ pub(super) const ENTRIES: [SettingEntry; 5] = [
         default_value: "true",
         kind: SettingKind::Bool,
         apply: ApplyMode::Immediate,
-        clients: Clients::Both,
     },
 ];
 

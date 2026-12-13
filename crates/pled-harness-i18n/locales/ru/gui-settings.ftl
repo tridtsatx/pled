@@ -2,6 +2,7 @@
 ## Названия записей реестра, вкладок и групп — в registry.ftl.
 
 settings-title = Настройки
+settings-unset = не задано
 settings-search-placeholder = Поиск по настройкам
 settings-search-clear = Очистить
 settings-search-results = Результаты по запросу «{ $query }»
@@ -10,7 +11,6 @@ settings-search-clear-all = Сбросить поиск
 settings-remote-note = Это окно управляет Pled Harness на { $host }. Здесь доступны только настройки этого компьютера. Модели, инструменты, провайдеры, обновления и остальные настройки { $host } задаются в config.toml на { $host }.
 
 settings-row-default = по умолчанию { $value }
-settings-row-open = Открыть { $command }
 
 ## Внешний вид
 settings-appearance-theme-heading = Тема
@@ -125,7 +125,7 @@ settings-privacy-field-errors = Типы ошибок и число ошибок
 settings-privacy-field-crashes = Место сбоя в коде Pled Harness (файл и строка); сообщение panic не передаётся
 settings-privacy-field-system = Система: ОС, версия ядра, дистрибутив, libc, графический сервер, уровень и возможности CPU, число ядер, объём RAM
 settings-privacy-field-version = Версия Pled Harness, commit и вариант сборки
-settings-privacy-field-frontends = Типы используемых клиентов (TUI, GUI, встроенная панель, CLI или удалённый клиент); только при включённой статистике использования
+settings-privacy-field-frontends = Типы используемых клиентов (GUI, встроенная панель, CLI или удалённый клиент); только при включённой статистике использования
 settings-privacy-id-heading = Ваш ID
 settings-privacy-label-id = Ваш ID
 settings-privacy-label-page = Ваша страница
@@ -412,7 +412,7 @@ settings-first-run-telemetry-field-errors = Типы ошибок и число 
 settings-first-run-telemetry-field-crashes = Место сбоя в коде Pled Harness (файл и строка); сообщение panic не передаётся
 settings-first-run-telemetry-field-system = Система: ОС, версия ядра, дистрибутив, libc, графический сервер, уровень и возможности CPU, число ядер, объём RAM
 settings-first-run-telemetry-field-version = Версия Pled Harness, commit и вариант сборки
-settings-first-run-telemetry-field-frontends = Типы используемых клиентов (TUI, GUI, встроенная панель, CLI или удалённый клиент); только при включённой статистике использования
+settings-first-run-telemetry-field-frontends = Типы используемых клиентов (GUI, встроенная панель, CLI или удалённый клиент); только при включённой статистике использования
 settings-first-run-telemetry-open-page = Открыть вашу личную страницу отчётов
 settings-first-run-heartbeat-switch-label = Считать эту установку активной
 settings-first-run-heartbeat-blurb = Не чаще раза в час, пока вы работаете в Pled Harness, он сообщает pled.sh «установка активна»: один случайный идентификатор, который меняется каждые сутки по UTC. ОС, версия приложения и тип клиента не передаются. Так pled.sh считает активные установки за день. Это не связано со статистикой выше. Отключить отправку можно в разделе Настройки › Приватность.

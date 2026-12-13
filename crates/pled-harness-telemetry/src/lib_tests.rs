@@ -249,8 +249,45 @@ async fn pending_models_without_endpoint_provenance_are_anonymized_before_upgrad
 }
 
 #[tokio::test]
+async fn a_stored_retired_frontend_does_not_discard_the_pending_period() {
+    let server = serve("204 No Content").await;
+    let dir = tempfile::tempdir().unwrap();
+    let files = Files::in_dir(dir.path());
+    let old = serde_json::json!({
+        "period_start": T0,
+        "last_sent": T0 - PERIOD_SECS,
+        "verified_routes": true,
+        "counters": {
+            "frontends": ["gui", "tui", "run"],
+            "models": [
+                {"provider":"anthropic","model":"claude-x","turns":3,"failed_turns":1}
+            ]
+        }
+    });
+    crate::files::write_json(&files.state, &old).unwrap();
+    let t = telemetry(dir.path());
+    let url = format!("http://127.0.0.1:{}", server.port);
+    t.apply(&config(true, &url), Some("none"), T0 + 5).unwrap();
+    assert_eq!(t.status().last_sent, Some(T0 - PERIOD_SECS));
+    t.record_bash(false);
+    t.flush();
+    let stored: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&files.state).unwrap()).unwrap();
+    assert_eq!(
+        stored["counters"]["frontends"],
+        serde_json::json!(["gui", "run"])
+    );
+    t.send_if_due(T0 + PERIOD_SECS).await.unwrap().unwrap();
+    let sent: Report = serde_json::from_str(&server.requests.lock().unwrap()[0].2).unwrap();
+    assert_eq!(sent.period_start, T0);
+    assert_eq!(sent.app.frontends, ["gui", "run"]);
+    assert_eq!(sent.models[0].model, "claude-x");
+    assert_eq!((sent.models[0].turns, sent.models[0].failed_turns), (3, 1));
+}
+
+#[tokio::test]
 async fn only_frontends_used_while_opted_in_reach_the_period_report() {
-    use ClientFrontend::{Acp, Gui, Remote, Run, Tui};
+    use ClientFrontend::{Acp, Gui, Remote, Run};
     let server = serve("204 No Content").await;
     let url = format!("http://127.0.0.1:{}", server.port);
     let dir = tempfile::tempdir().unwrap();
@@ -262,7 +299,7 @@ async fn only_frontends_used_while_opted_in_reach_the_period_report() {
     t.flush();
 
     let restarted = enabled(dir.path(), &url);
-    restarted.record_frontend(Tui);
+    restarted.record_frontend(Run);
     restarted
         .send_if_due(T0 + PERIOD_SECS)
         .await
@@ -285,7 +322,7 @@ async fn only_frontends_used_while_opted_in_reach_the_period_report() {
         names.sort();
         names
     };
-    assert_eq!(frontends(0), ["gui", "tui"]);
+    assert_eq!(frontends(0), ["gui", "run"]);
     assert_eq!(frontends(1), ["acp", "remote", "run"]);
 }
 
@@ -680,13 +717,13 @@ async fn a_5xx_keeps_the_period_and_backs_off() {
 
     // After it the same counts go again, with the original period start, plus new ones.
     t.record_turn("anthropic", "claude-x", true, false);
-    t.record_frontend(ClientFrontend::Tui);
+    t.record_frontend(ClientFrontend::Run);
     let later = now + backoff_secs(1);
     assert!(t.send_if_due(later).await.unwrap().is_err());
     let sent: Report = serde_json::from_str(&server.requests.lock().unwrap()[1].2).unwrap();
     assert_eq!(sent.period_start, T0);
     assert_eq!((sent.models[0].turns, sent.models[0].failed_turns), (2, 1));
-    assert_eq!(sent.app.frontends, ["gui", "tui"]);
+    assert_eq!(sent.app.frontends, ["gui", "run"]);
 }
 
 #[tokio::test]

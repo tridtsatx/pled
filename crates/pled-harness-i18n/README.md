@@ -1,6 +1,6 @@
 # pled-harness-i18n
 
-Everything a person reads in Pled Harness (GUI, TUI, human CLI messages) comes from here, as
+Everything a person reads in Pled Harness (GUI and human CLI messages) comes from here, as
 [Fluent](https://projectfluent.org) messages. English and Russian are embedded in the binary;
 the user can add a language or override single messages.
 
@@ -31,7 +31,7 @@ let found = t!("files-found", count = n, dir = &name);  // placeables
   scan; give it its own test (see `settings_catalog_tests.rs`).
 - Lookups are cheap enough for a render path (a lock-free load and the formatting). They return
   `String`; do not cache the result across a language change. A cache of translated text should
-  remember `pled_harness_i18n::generation()` and rebuild when it moves (the TUI's `RenderContext` does).
+  remember `pled_harness_i18n::generation()` and rebuild when it moves.
 - A message missing from the language falls back to English **per message**; one missing from
   English shows its key (never a panic, and the test above catches it).
 
@@ -54,7 +54,6 @@ One file per area and language, so parallel work does not collide. An id starts 
 | `registry.ftl` | `registry-` | tab, group and entry names of the settings registry |
 | `app.ftl` | `app-` | texts built in pled-harness-app for all clients (errors, toasts, commands) |
 | `cli.ftl` | `cli-<command>-` | human messages of the `pled` command line |
-| `tui.ftl` | `tui-<screen>-` | the terminal UI (footer, status, menus, dialogs) |
 | `gui-settings.ftl` | `settings-` | the GUI Settings view |
 | `gui-transcript.ftl` | `transcript-` | transcript, tool cards, markdown, diffs |
 | `gui-shell.ftl` | `shell-` | window chrome, sidebar, tabs, toasts, remote windows |
@@ -62,7 +61,7 @@ One file per area and language, so parallel work does not collide. An id starts 
 | `gui-composer.ftl` | `composer-` | the input box, its footer, attachments |
 | `installer.ftl` | `installer-` | Pled Setup, the Windows installer window |
 
-A big area may split into more files (`tui-menus.ftl`, ...): create the file in `en/` and `ru/`.
+A big area may split into more files: create the file in `en/` and `ru/`.
 
 Id shape: lowercase words joined by hyphens, `area-screen-thing[-detail]`
 (`settings-appearance-theme-dark`). Say what the text *is*, not what it says (`-title`, `-hint`,
@@ -101,7 +100,7 @@ files-found = { $count ->
 
 Natural interface Russian. Use the common Russian word where there is one («настройки», «вкладка»,
 «поиск», «вставить»); keep product names, key chords (`ctrl+c`), config keys and code identifiers
-as they are. Short words in narrow places (the TUI footer, buttons): «ток.», «конт.» are fine there.
+as they are. Short words in narrow places (footers, buttons): «ток.», «конт.» are fine there.
 
 ## Settings registry text
 

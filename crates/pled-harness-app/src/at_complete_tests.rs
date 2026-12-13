@@ -55,25 +55,25 @@ fn a_fuzzy_query_finds_paths_at_any_depth() {
         "/repo",
         &[
             "crates/",
-            "crates/pled-harness-tui/",
-            "crates/pled-harness-tui/src/",
-            "crates/pled-harness-tui/src/keys.rs",
-            "crates/pled-harness-tui/src/keys_palette.rs",
-            "crates/pled-harness-tui/src/keys_palette_tests.rs",
-            "crates/pled-harness-tui/src/paste.rs",
+            "crates/pled-harness-gui/",
+            "crates/pled-harness-gui/src/",
+            "crates/pled-harness-gui/src/keys.rs",
+            "crates/pled-harness-gui/src/keys_palette.rs",
+            "crates/pled-harness-gui/src/keys_palette_tests.rs",
+            "crates/pled-harness-gui/src/paste.rs",
         ],
     );
     let candidates = complete_at_path("keys_pal", &index);
     assert_eq!(
         paths(&candidates),
         vec![
-            "crates/pled-harness-tui/src/keys_palette.rs",
-            "crates/pled-harness-tui/src/keys_palette_tests.rs",
+            "crates/pled-harness-gui/src/keys_palette.rs",
+            "crates/pled-harness-gui/src/keys_palette_tests.rs",
         ]
     );
     // Letters spread over the path match too; directories are candidates.
-    let candidates = complete_at_path("tuisrc", &index);
-    assert_eq!(candidates[0].path, "crates/pled-harness-tui/src/");
+    let candidates = complete_at_path("guisrc", &index);
+    assert_eq!(candidates[0].path, "crates/pled-harness-gui/src/");
     assert!(candidates[0].is_dir);
 }
 

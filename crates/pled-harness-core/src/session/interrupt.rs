@@ -127,7 +127,7 @@ impl Session {
             main.cancel_admission(admission);
         }
         self.mark_admissions_terminal(pending, "interrupted").await;
-        main.discard_injections();
+        main.injections.clear();
         let recovery = self.take_recovery_admissions(&main.id());
         for admission in &recovery {
             main.cancel_admission(admission);

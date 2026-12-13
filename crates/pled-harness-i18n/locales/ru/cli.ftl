@@ -86,9 +86,8 @@ cli-update-install-failed = не удалось обновить: { $error }
 
 ## Интерактивный запуск
 cli-interactive-chdir-failed = не удалось перейти в папку { $dir }
-cli-interactive-resume-hint = Продолжить эту сессию:
-cli-interactive-gui-fallback = pled: { $error }; запускаем TUI
-cli-interactive-no-display-fallback = pled: нет графического дисплея (WAYLAND_DISPLAY и DISPLAY не заданы); запускаем TUI
+cli-interactive-desktop-required = Интерактивные сессии доступны в настольном приложении. Нужен графический дисплей.
+    Без дисплея: `pled run` (один запрос), `pled acp`, `pled remote pair` (управление с телефона), `pled serve` или `pled daemon status`.
 
 ## pled remote connect
 cli-remote-connect-bad-code = код привязки
@@ -107,14 +106,6 @@ cli-remote-connect-sessions-count = { $count ->
 }
 cli-remote-connect-list-failed = не удалось получить список сессий: { $message }
 cli-remote-connect-listening = ждём события { $seconds } с
-cli-remote-tui-pair-prompt = Вставьте код привязки, который показала команда `pled remote pair` на хосте:
-cli-remote-tui-pair-read-failed = не удалось прочитать код привязки
-cli-remote-tui-folder-read-failed = не удалось прочитать папку
-cli-remote-tui-pair-no-terminal = чтобы ввести код привязки, нужен терминал (или сначала выполните привязку через `pled remote connect`)
-cli-remote-tui-pair-empty = код привязки не введён
-cli-remote-tui-folder-prompt = Папка на хосте для первой сессии:
-cli-remote-tui-folder-no-terminal = на хосте ещё нет сессий, а чтобы выбрать папку для первой, нужен терминал
-cli-remote-tui-folder-empty = папка не введена
 
 ## pled remote (хост)
 cli-remote-connect-daemon-failed = не удалось подключиться к daemon
@@ -259,7 +250,6 @@ cli-setup-summary-allowed-models = разрешённые модели   { $mode
 cli-setup-summary-allowed-models-replaces = разрешённые модели   { $models }  (вместо { $current })
 cli-setup-summary-theme = тема                 { $theme }
 cli-setup-summary-show-thinking = показ рассуждений    { $value }
-cli-setup-summary-vim = клавиши vim          { $value }
 cli-setup-outcome-applied = применено
 cli-setup-outcome-skipped = пропущено
 cli-setup-outcome-failed = ошибка
@@ -270,7 +260,6 @@ cli-setup-item-default-model = модель по умолчанию
 cli-setup-item-default-effort = уровень рассуждений
 cli-setup-item-theme = тема
 cli-setup-item-show-thinking = показ рассуждений
-cli-setup-item-vim-keys = клавиши vim
 cli-setup-detail-active-account = активный аккаунт { $label }
 cli-setup-detail-active-account-reason = активный аккаунт { $label } ({ $reason })
 cli-setup-detail-stored = сохранено
@@ -299,6 +288,7 @@ cli-setup-passphrase-too-short = пароль должен быть не кор�
 cli-setup-repeat-passphrase-prompt = Повторите пароль:
 cli-setup-passphrase-mismatch = пароли не совпадают
 cli-setup-cancelled = отменено
+cli-setup-hide-input-failed = не удалось отключить отображение пароля в терминале
 cli-io-flush-stdout = не удалось сбросить буфер stdout
 cli-io-flush-stderr = не удалось сбросить буфер stderr
 cli-io-read-stdin = не удалось прочитать stdin
@@ -376,29 +366,13 @@ cli-stats-opens-header = открытия сессий
 cli-stats-opens-none = пока не было
 cli-stats-opens-hist = открытие (включая возобновление)
 cli-stats-history-pages = отдано страниц истории: { $count }
-cli-stats-render-no-client = Отрисовка { $surface } (нет замеров)
-cli-stats-render-no-client-hint = запустите { $surface } с PLED_FRAME_METRICS=1 и закройте клиент, чтобы сохранить замеры
-cli-stats-render-no-frames = Отрисовка { $surface } (нет записанных кадров)
-cli-stats-render-header = Отрисовка { $surface } (замер { $age })
+cli-stats-render-no-client = Отрисовка GUI (нет замеров)
+cli-stats-render-no-client-hint = запустите настольное приложение с PLED_FRAME_METRICS=1 и закройте его, чтобы сохранить замеры
+cli-stats-render-no-frames = Отрисовка GUI (нет записанных кадров)
+cli-stats-render-header = Отрисовка GUI (замер { $age })
 cli-stats-gui-frame = панель GPUI (CPU, без вывода кадра на GPU)
 cli-stats-gui-layout = построение, вёрстка и подготовка к отрисовке
 cli-stats-gui-paint = отрисовка сцены
-cli-stats-render-draws = отрисовок { $draws }: контент { $content }, анимация { $anim }, отсечено ограничителем { $dropped }
-cli-stats-render-frame = кадр    (весь кадр, включая маркеры синхронизации)
-cli-stats-render-layout = вёрстка (prepare_frame + виджеты + шрифт)
-cli-stats-render-backend = вывод   (ratatui diff + write + flush)
-cli-stats-render-resize = в { $count } из этих кадров ещё и перевыделялись буферы (resize);
-cli-stats-render-resize-note = это время входит в кадр и вёрстку, отделить его нельзя.
-cli-stats-render-backlog-none = нет
-cli-stats-render-cadence = интервал между кадрами x{ $cadence }   пик очереди потока { $peak } симв., на последнем кадре { $last }
-cli-stats-explain-render-no-frames = отрисовка: кадров нет
-cli-stats-explain-render-stretched = интервал между кадрами увеличен до x{ $cadence }: отрисовка занимает много времени, поэтому частота снижена
-cli-stats-explain-render-nominal = обычный интервал между кадрами
-cli-stats-explain-render-resize = { $cadence }; большинство кадров вызвано resize, так что время уходит на перевёрстку, а не на обычную отрисовку
-cli-stats-explain-render-backend = { $cadence }; больше всего времени уходит на вывод (p50 { $backend } мкс против вёрстки { $layout } мкс): терминал не успевает обрабатывать вывод, дело не в виджетах этого крейта
-cli-stats-explain-render-layout = { $cadence }; больше всего времени уходит на вёрстку (p50 { $layout } мкс, вывод { $backend } мкс): смотреть надо в ленту и виджеты
-cli-stats-explain-render-dropped = { $cadence }; отсечено больше кадров, чем отрисовано, узкое место в ограничителе (p50 { $p50 } мкс, p99 { $p99 } мкс)
-cli-stats-explain-render-healthy = { $cadence }; в норме (p50 { $p50 } мкс, p99 { $p99 } мкс)
 cli-stats-age-secs = { $count } с назад
 cli-stats-age-mins = { $count } мин назад
 cli-stats-age-hours = { $count } ч назад
@@ -435,14 +409,13 @@ cli-run-stdin-empty = prompt из stdin пуст
 cli-invalid-model = некорректная модель: { $value }
 cli-invalid-effort = некорректный уровень рассуждений: { $value } (ожидается low, medium, high, max)
 cli-invalid-mode = некорректный режим: { $value } (ожидается build, auto, plan, bypass)
-cli-remote-no-subcommand = у --remote нет подкоманд; для TUI используйте `pled tui --remote`
+cli-remote-no-subcommand = у --remote нет подкоманд
 cli-runtime-create-failed = не удалось создать async runtime
 cli-client-logger-failed = не удалось инициализировать лог клиента
 cli-daemon-logger-failed = не удалось инициализировать лог daemon
 cli-config-load-failed = не удалось загрузить конфиг
 cli-dirs-create-failed = не удалось создать папки Pled Harness
 cli-cwd-failed = не удалось определить текущую папку
-cli-tui-failed = сбой TUI
 cli-unexpected-reply = неожиданный ответ daemon: { $reply }
 
 ## pled run

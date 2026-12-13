@@ -123,13 +123,6 @@ async fn assert_settled(h: &Harness, usage: Usage, requests: u64, cost: f64, unp
     assert_eq!(unknown, unpriced);
     assert!((measured - cost).abs() < 1e-12, "{records:?}");
     let resumed = resume(live).await;
-    for session in [live, &resumed] {
-        let report = session.accounting.report();
-        assert_eq!(report.requests_seen(), requests);
-        assert_eq!(report.reported_input, usage.input_tokens);
-        assert_eq!(report.reported_output, usage.output_tokens);
-        assert_eq!(report.cache_read, usage.cache_read_tokens);
-    }
     for totals in [live.snapshot().usage, stored, resumed.snapshot().usage] {
         assert_eq!(totals.turns, 1);
         assert_eq!(totals.input, usage.input_tokens);

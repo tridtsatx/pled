@@ -28,8 +28,7 @@ pub fn prompt_content_to_text(prompt: &[ContentBlock]) -> String {
     prompt_content_to_parts(prompt).0
 }
 
-/// Base64 length cap for one image block, matching the TUI's 20 MiB paste
-/// limit (`IMAGE_PASTE_MAX_BYTES`) after decoding — 4/3 ratio plus padding.
+/// Base64 length cap for one image block: 20 MiB decoded, 4/3 ratio plus padding.
 /// Checked before decoding so an oversized payload never allocates the
 /// decoded buffer.
 pub(crate) const MAX_IMAGE_B64_LEN: usize = 20 * 1024 * 1024 * 4 / 3 + 8;

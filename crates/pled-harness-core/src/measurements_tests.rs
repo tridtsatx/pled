@@ -58,7 +58,7 @@ async fn measurements_preserve_steps_and_cheap_title_after_resume() {
         .unwrap();
     let session = core.session(&id).unwrap();
     let main = session.main_agent().unwrap();
-    let mut meter = ExternalUsage::new(&session, &main, &route, Some(("", "", &[])));
+    let mut meter = ExternalUsage::new(&session, &main, &route, true);
     for (input_tokens, cache_read_tokens) in
         [(300_000, 250_000), (150_000, 125_000), (150_000, 125_000)]
     {
@@ -88,7 +88,7 @@ async fn measurements_preserve_steps_and_cheap_title_after_resume() {
                 input_tokens: 1000,
                 ..Default::default()
             },
-            SideRequest::Title(Default::default()),
+            SideRequest::Title,
             crate::measurements::Observation::reported(Duration::from_millis(17)),
         )
         .await;

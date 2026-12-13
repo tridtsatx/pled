@@ -772,15 +772,7 @@ async fn the_summary_quote_matches_the_request_actually_sent() {
             (stored.cost_usd, stored.turns, requests),
             (Some(billed), 0, 1)
         );
-        let report = session.accounting.report();
-        assert_eq!(
-            (
-                report.reported_input,
-                report.reported_output,
-                report.requests_seen()
-            ),
-            (100, 20, 1)
-        );
+        assert_eq!((stored.input, stored.output), (100, 20));
         if expected == "mock-flash" {
             assert_eq!(forecast.reusable, 0);
             let text = actual.messages[0].text();

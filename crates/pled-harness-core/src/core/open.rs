@@ -340,7 +340,6 @@ async fn open_session_unlocked(
                 questions: crate::questions::QuestionState::default(),
                 events: crate::transcript::EventSink::new(),
                 tasks: core.deps.tasks.clone(),
-                accounting: Arc::new(crate::analyze::SessionAccounting::new()),
                 git_mark: Default::default(),
                 fusion_team: Default::default(),
                 store: core.deps.store.clone(),

@@ -23,7 +23,7 @@ const BUILDS: [(&str, &str); 5] = [
     ),
     (
         "x86_64-linux-musl",
-        "Linux, static, no dependencies: Alpine and any Linux; terminal UI + daemon, no desktop GUI",
+        "Linux, static, no dependencies: Alpine and any Linux; headless CLI + daemon, no desktop GUI",
     ),
     (
         "x86_64-windows-v3.exe",
@@ -106,7 +106,7 @@ async fn downloads_section(dl: &Downloads) -> String {
         what,
     );
     format!(
-        "<section id=\"download\" class=\"dl\" aria-labelledby=\"download-h\">\n<h2 id=\"download-h\">Download</h2>\n<div class=\"grid\">\n{setup}{cards}{relay}</div>\n<h3>Install</h3>\n<pre><code>curl -fsSL https://pled.sh | sh</code></pre>\n<p class=\"dim\">It picks the build for your CPU and libc, checks the sha256, installs to ~/.local/bin (root: /usr/local/bin) and adds pled to your app launcher. On Windows: <code>irm https://pled.sh | iex</code></p>\n<p>Or by hand:</p>\n<pre><code>chmod +x {first} &amp;&amp; ./{first} --version</code></pre>\n<p class=\"dim\">Pick the first build your CPU runs; if unsure, take the static one. Check the file against its sha256. The relay server is for <a href=\"#self\">running your own relay</a>; you do not need it to use pled.</p>\n</section>\n"
+        "<section id=\"download\" class=\"dl\" aria-labelledby=\"download-h\">\n<h2 id=\"download-h\">Download</h2>\n<div class=\"grid\">\n{setup}{cards}{relay}</div>\n<h3>Install</h3>\n<pre><code>curl -fsSL https://pled.sh | sh</code></pre>\n<p class=\"dim\">It picks the build for your CPU and libc, checks the sha256, installs to ~/.local/bin (root: /usr/local/bin) and adds a launcher entry for desktop builds. On Windows: <code>irm https://pled.sh | iex</code></p>\n<p>Or by hand:</p>\n<pre><code>chmod +x {first} &amp;&amp; ./{first} --version</code></pre>\n<p class=\"dim\">Pick the first build your CPU runs. The static Linux build is headless only. Check the file against its sha256. The relay server is for <a href=\"#self\">running your own relay</a>; you do not need it to use pled.</p>\n</section>\n"
     )
 }
 

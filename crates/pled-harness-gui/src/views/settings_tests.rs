@@ -238,13 +238,13 @@ fn control_classification_matches_setting_kind_and_locks() {
         SettingControlKind::Bool
     );
 
-    let seg_entry = registry::find_entry("ui.animation").expect("known entry");
+    let seg_entry = registry::find_entry("permissions.default_mode").expect("known entry");
     assert!(matches!(
         classify_control(seg_entry, None, None),
         SettingControlKind::Segmented { .. }
     ));
 
-    let select_entry = registry::find_entry("ui.images").expect("known entry");
+    let select_entry = registry::find_entry("provider.effort").expect("known entry");
     assert!(matches!(
         classify_control(select_entry, None, None),
         SettingControlKind::Select { .. }
@@ -257,17 +257,11 @@ fn control_classification_matches_setting_kind_and_locks() {
     );
 
     let custom_options = vec![SelectOptionItem::from_raw("graphite")];
-    let theme_entry = registry::find_entry("theme.name").expect("known entry");
+    let language_entry = registry::find_entry("ui.language").expect("known entry");
     assert!(matches!(
-        classify_control(theme_entry, None, Some(&custom_options)),
+        classify_control(language_entry, None, Some(&custom_options)),
         SettingControlKind::Select { .. }
     ));
-
-    let action_entry = registry::find_entry("mcp.servers").expect("known entry");
-    assert_eq!(
-        classify_control(action_entry, None, None),
-        SettingControlKind::Action { command: "/mcp" }
-    );
 
     assert_eq!(
         classify_control(bool_entry, Some("Policy locked".into()), None),
@@ -306,23 +300,20 @@ fn text_commit_validates_bounds_and_handles_empty_reset() {
     assert!(prepare_text_commit(yield_entry, "0").is_err());
     assert!(prepare_text_commit(yield_entry, "abc").is_err());
 
-    let font_size = registry::find_entry("font.size").expect("known entry");
+    let default_route = registry::find_entry("provider.default").expect("known entry");
     assert_eq!(
-        prepare_text_commit(font_size, "   "),
+        prepare_text_commit(default_route, "   "),
         Ok(TextCommitResult::Reset)
     );
 }
 
 #[test]
-fn modified_check_skips_actions_and_collect_rules_preserves_order() {
+fn modified_check_and_collect_rules_preserves_order() {
     let mut cfg = Config::default();
-    let mcp_entry = registry::find_entry("mcp.servers").expect("known entry");
-    assert!(!is_setting_modified(&cfg, mcp_entry));
-
-    let vim_entry = registry::find_entry("ui.vim").expect("known entry");
-    assert!(!is_setting_modified(&cfg, vim_entry));
-    cfg.ui.vim = true;
-    assert!(is_setting_modified(&cfg, vim_entry));
+    let thinking_entry = registry::find_entry("ui.show_thinking").expect("known entry");
+    assert!(!is_setting_modified(&cfg, thinking_entry));
+    cfg.ui.show_thinking = true;
+    assert!(is_setting_modified(&cfg, thinking_entry));
 
     cfg.permissions.allow.push("cargo test *".to_owned());
     cfg.permissions.deny.push("rm -rf /".to_owned());
@@ -339,29 +330,6 @@ fn modified_check_skips_actions_and_collect_rules_preserves_order() {
 }
 
 #[test]
-fn gui_search_hides_tui_only_settings_entries() {
-    let tui_only_queries = [
-        ("ui.color", "ui.color"),
-        ("ui.ascii_only", "ui.ascii_only"),
-        ("font.family", "font.family"),
-        ("ui.mouse", "ui.mouse"),
-        ("ui.vim", "ui.vim"),
-        ("keys.double_shift", "keys.double_shift"),
-        ("theme.overrides", "theme.overrides"),
-    ];
-    for (query, key) in tui_only_queries {
-        let result = rank_settings_search(query);
-        assert!(
-            !result.hits.iter().any(|h| h.item.key() == key),
-            "expected GUI search to exclude TUI-only entry {key}"
-        );
-    }
-
-    let both = rank_settings_search("ui.show_thinking");
-    assert!(both.hits.iter().any(|h| h.item.key() == "ui.show_thinking"));
-}
-
-#[test]
 fn theme_switch_round_trips_config_and_appears_in_search() {
     let mut cfg = Config::default();
     assert_eq!(theme_mode_for_config(&cfg), ThemeMode::Dark);
@@ -374,10 +342,6 @@ fn theme_switch_round_trips_config_and_appears_in_search() {
         &toml::Value::String(theme_name_for_mode(ThemeMode::Light).to_owned()),
     );
     assert_eq!(cfg.gui.theme_name(), "pled-light");
-    assert_eq!(
-        cfg.theme.name, "graphite",
-        "the terminal UI's theme is untouched"
-    );
     assert_eq!(theme_mode_for_config(&cfg), ThemeMode::Light);
 
     registry::apply_to_config(
@@ -434,11 +398,9 @@ fn value_rows_keep_a_slot_whether_modified_or_not() {
 }
 
 #[test]
-fn locked_and_action_rows_have_no_reset_slot() {
+fn locked_rows_have_no_reset_slot() {
     let locked = SettingControlKind::Locked {
         reason: "env".into(),
     };
-    let action = SettingControlKind::Action { command: "/x" };
     assert_eq!(reset_slot(&locked, true), ResetSlot::Absent);
-    assert_eq!(reset_slot(&action, false), ResetSlot::Absent);
 }

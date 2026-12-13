@@ -234,6 +234,15 @@ impl ToolRegistry {
                 .any(|name| self.state.tools.contains_key(name))
     }
 
+    /// The effective tool name without cloning a dispatcher's arguments.
+    pub fn call_name<'a>(&self, name: &'a str, input: &'a Value) -> &'a str {
+        if name == lazy::NAME && self.dispatches() {
+            input.get("name").and_then(Value::as_str).unwrap_or(name)
+        } else {
+            name
+        }
+    }
+
     /// The call a model made, as the tools see it: a dispatcher call becomes the call it
     /// carries; anything else, and a dispatcher call without a `name`, stays as it is.
     pub fn unwrap_call(&self, name: String, input: Value) -> (String, Value) {

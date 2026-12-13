@@ -20,9 +20,7 @@ config-integer-range = integer { $value } out of range ({ $min }..={ $max })
 config-invalid-float = invalid float '{ $value }'
 config-float-range = float { $value } out of range ({ $min }..={ $max })
 config-invalid-option = invalid option '{ $value }': expected one of { $options }
-config-invalid-ups = invalid updates per second '{ $value }': expected 'auto', 'dynamic', or { $range }
 config-invalid-fusion = invalid fusion pair '{ $value }': expected 'planner/model -> implementer/model'
-config-not-editable = setting '{ $key }' cannot be edited directly; use { $command }
 config-invalid-duration = invalid duration '{ $value }': expected a number with s, m, h or d (90s, 30m, 2h)
 config-invalid-model = invalid allowed_models entry '{ $value }': use provider/model or provider/*, up to { $max } characters without spaces or control characters
 config-invalid-relay = invalid relay URL '{ $value }': use wss://host[/path] (ws:// only for loopback), up to { $max } characters without spaces, credentials, query or fragment
@@ -44,9 +42,3 @@ config-providers-table = expected a providers table
 config-provider-table = expected a provider table
 config-models-array = expected an array of models
 config-empty-item = an empty item cannot be written
-
-## Terminal theme warnings
-config-theme-parse = failed to parse theme file { $path }: { $error }
-config-theme-read = failed to read theme file { $path }: { $error }
-config-theme-unknown = unknown theme '{ $name }', falling back to '{ $fallback }'
-config-theme-color = unparsable colour '{ $value }' for override '{ $key }'

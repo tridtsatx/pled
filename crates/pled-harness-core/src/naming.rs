@@ -257,12 +257,6 @@ async fn generate_title_http(
         wait_observer: Default::default(),
     };
 
-    let attribution = crate::analyze::RequestAttribution::from_request(
-        &req.system_static,
-        &req.system_dynamic,
-        &req.tools,
-        &req.messages,
-    );
     let started = std::time::Instant::now();
     let mut stream = match cancel.run_until_cancelled(provider.complete(req)).await? {
         Ok(s) => s,
@@ -305,7 +299,7 @@ async fn generate_title_http(
             &main,
             &route,
             usage,
-            SideRequest::Title(attribution),
+            SideRequest::Title,
             crate::measurements::Observation::reported(started.elapsed()),
         )
         .await;

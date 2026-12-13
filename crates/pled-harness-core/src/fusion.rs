@@ -400,7 +400,7 @@ pub(crate) fn record_implementer_usage(agent: &Agent, usage: pled_harness_types:
 
 /// The live status line for each half. `AgentInfo::activity` is the only
 /// channel a client already renders, so the phase labels ride on it rather
-/// than on a new event the TUI would have to learn.
+/// than on a new event clients would have to learn.
 pub(crate) fn planner_activity(route: &ModelRoute) -> String {
     format!("plan · {}", route.model)
 }

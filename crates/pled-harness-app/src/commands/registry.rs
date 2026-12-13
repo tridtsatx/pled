@@ -153,21 +153,9 @@ pub const COMMANDS: &[SlashCommand] = &[
         arg_hint: Cow::Borrowed(""),
     },
     SlashCommand {
-        name: Cow::Borrowed("editor"),
-        usage: Cow::Borrowed("/editor"),
-        help: Cow::Borrowed(key!("app-cmd-editor-help")),
-        arg_hint: Cow::Borrowed(""),
-    },
-    SlashCommand {
         name: Cow::Borrowed("import"),
         usage: Cow::Borrowed("/import"),
         help: Cow::Borrowed(key!("app-cmd-import-help")),
-        arg_hint: Cow::Borrowed(""),
-    },
-    SlashCommand {
-        name: Cow::Borrowed("analyze"),
-        usage: Cow::Borrowed("/analyze"),
-        help: Cow::Borrowed(key!("app-cmd-analyze-help")),
         arg_hint: Cow::Borrowed(""),
     },
     SlashCommand {
@@ -193,12 +181,6 @@ pub const COMMANDS: &[SlashCommand] = &[
         usage: Cow::Borrowed("/export [path]"),
         help: Cow::Borrowed(key!("app-cmd-export-help")),
         arg_hint: Cow::Borrowed("[path]"),
-    },
-    SlashCommand {
-        name: Cow::Borrowed("copy"),
-        usage: Cow::Borrowed("/copy"),
-        help: Cow::Borrowed(key!("app-cmd-copy-help")),
-        arg_hint: Cow::Borrowed("[code]"),
     },
     SlashCommand {
         name: Cow::Borrowed("help"),

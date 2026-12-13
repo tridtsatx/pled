@@ -1,9 +1,7 @@
-use std::hint::black_box;
 use std::time::Instant;
 
 use super::*;
 use crate::agent::History;
-use crate::analyze::RequestAttribution;
 
 fn exchange(i: usize) -> [Message; 4] {
     let id = CallId::new(format!("read_{i}"));
@@ -24,17 +22,6 @@ fn exchange(i: usize) -> [Message; 4] {
         ),
         Message::assistant_text("The lookup returns None when the key is missing."),
     ]
-}
-
-fn measure_attribution(history: &mut History) {
-    // Time only attribution, not the wire assembly the provider already needs.
-    let _ = history.for_request();
-    let start = Instant::now();
-    for _ in 0..100 {
-        let counts = black_box(&mut *history).attribution_counts();
-        black_box(RequestAttribution::from_counts("", "", &[], counts));
-    }
-    eprintln!("attribution (100 requests): {:?}", start.elapsed());
 }
 
 // cargo test -p pled-harness-core --lib long_history_cost -- --ignored --nocapture
@@ -72,7 +59,6 @@ async fn long_history_cost() {
             .await
             .unwrap()
     );
-    measure_attribution(&mut history);
     *main.history.lock().unwrap() = history;
 
     let mut elapsed = Duration::ZERO;
@@ -112,15 +98,8 @@ async fn long_history_cost() {
     }
 }
 
-fn check_attribution(history: &mut History) -> RequestAttribution {
-    let wire = history.for_request();
-    let actual = RequestAttribution::from_counts("", "", &[], history.attribution_counts());
-    assert_eq!(actual, RequestAttribution::from_request("", "", &[], &wire));
-    actual
-}
-
 #[tokio::test]
-async fn attribution_and_fork_see_live_cuts_and_compaction() {
+async fn fork_sees_live_cuts_before_compaction() {
     let (core, _mock, _tmp, id) = setup_test_session().await;
     let session = core.session(&id).unwrap();
     let main = session.main_agent().unwrap();
@@ -130,7 +109,6 @@ async fn attribution_and_fork_see_live_cuts_and_compaction() {
             for message in exchange(i) {
                 history.push(message);
             }
-            check_attribution(&mut history);
         }
         pled_harness_store::SpawnHistory {
             rows: history.rows(),
@@ -147,11 +125,7 @@ async fn attribution_and_fork_see_live_cuts_and_compaction() {
     let targets = [CallId::new("read_0")].into_iter().collect();
     let cut = crate::context_breakdown::stub_results(&session, &main, &targets).await;
     assert_eq!(cut.results, 1);
-    let stub = {
-        let mut history = main.history.lock().unwrap();
-        check_attribution(&mut history);
-        history.messages[2].clone()
-    };
+    let stub = main.history.lock().unwrap().messages[2].clone();
     let mut spec = sub_spec("after-cut");
     spec.fork = true;
     let child = session.spawn_agent(spec).await.unwrap();
@@ -161,34 +135,7 @@ async fn attribution_and_fork_see_live_cuts_and_compaction() {
 
     session.meta.write().unwrap().zdr = true;
     assert!(crate::compaction::compact(&session, &main).await.unwrap());
-    let mut history = main.history.lock().unwrap();
-    assert!(history.summary.is_some());
-    check_attribution(&mut history);
-    history.clear();
-    history.push(Message::user("abcd"));
-    let after_clear = check_attribution(&mut history);
-    assert_eq!(after_clear.categories.history, 1);
-    assert_eq!(after_clear.categories.tool_results, 0);
-}
-
-#[test]
-fn attribution_tracks_repaired_pairs_late_inserts_and_withdrawals() {
-    let mut history = History::default();
-    let [user, call, result, reply] = exchange(0);
-    let delayed = history.reserve(user);
-    history.push(call);
-    check_attribution(&mut history);
-    history.push(result);
-    check_attribution(&mut history);
-    history.push(reply);
-    check_attribution(&mut history);
-    history.commit_reserved(&delayed);
-    check_attribution(&mut history);
-    let (seq, _) = history.push(Message::user("unsent"));
-    // CLI accounting sees the message but does not advance the sent watermark.
-    let _ = history.attribution_counts();
-    history.withdraw(&[seq].into_iter().collect(), &Default::default());
-    check_attribution(&mut history);
+    assert!(main.history.lock().unwrap().summary.is_some());
 }
 
 #[tokio::test]

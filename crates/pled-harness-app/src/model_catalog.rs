@@ -1,6 +1,4 @@
-//! Rules over the model catalog that the model palette reads: the capability
-//! filter, the effort ladder a model accepts, the fuzzy match the search runs,
-//! and the short labels a row prints.
+//! Model catalog filters, effort levels, fuzzy matching and pricing.
 //!
 //! # Efforts
 //!
@@ -89,42 +87,6 @@ pub fn pick_default_chat_route(
 /// rendered as a number, and an unknown window is never guessed.
 const UNKNOWN: &str = "—";
 
-/// The capability filter. `All` keeps every model; the others keep the ones
-/// whose catalog entry claims the capability.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Capability {
-    #[default]
-    All,
-    Reasoning,
-    Vision,
-}
-
-impl Capability {
-    pub const ALL: [Capability; 3] = [Capability::All, Capability::Reasoning, Capability::Vision];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Capability::All => "all",
-            Capability::Reasoning => "reasoning",
-            Capability::Vision => "vision",
-        }
-    }
-
-    /// The next filter, wrapping at the end.
-    pub fn next(self) -> Capability {
-        let idx = Capability::ALL.iter().position(|k| *k == self).unwrap_or(0);
-        Capability::ALL[(idx + 1) % Capability::ALL.len()]
-    }
-
-    pub fn keeps(self, model: &ModelInfo) -> bool {
-        match self {
-            Capability::All => true,
-            Capability::Reasoning => model.supports_reasoning,
-            Capability::Vision => model.supports_vision,
-        }
-    }
-}
-
 /// The kind tabs: `all`, then every [`ModelKind`].
 pub const KIND_TABS: [Option<ModelKind>; 9] = [
     None,
@@ -137,20 +99,6 @@ pub const KIND_TABS: [Option<ModelKind>; 9] = [
     Some(ModelKind::Video),
     Some(ModelKind::Other),
 ];
-
-/// The tab `delta` steps from `current`, wrapping.
-pub fn step_kind(current: Option<ModelKind>, delta: isize) -> Option<ModelKind> {
-    let len = KIND_TABS.len() as isize;
-    let at = KIND_TABS
-        .iter()
-        .position(|tab| *tab == current)
-        .unwrap_or(0) as isize;
-    KIND_TABS[(at + delta).rem_euclid(len) as usize]
-}
-
-pub fn kind_label(kind: Option<ModelKind>) -> &'static str {
-    kind.map_or("all", ModelKind::as_str)
-}
 
 /// Whether `effort` may be selected on `model`. `None` in the catalog is
 /// "unknown", never "nothing works": every level stays selectable.
@@ -221,8 +169,7 @@ pub fn snap_effort(model: &ModelInfo, current: Effort) -> Option<Effort> {
 
 /// Where a query landed in a text: the score (higher is better) and the matched
 /// positions as **char** indices into `text.chars()`, ascending and deduplicated.
-/// Callers that render highlights convert them to whatever their text API wants
-/// (UTF-8 bytes for GPUI, columns for a terminal).
+/// The GUI converts them to UTF-8 byte offsets when highlighting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FuzzyMatch {
     pub score: i32,
@@ -375,17 +322,6 @@ fn best_alignment(query: &[char], text: &[char]) -> Option<Vec<usize>> {
     Some(positions)
 }
 
-/// `200k` for a known window, `1M` from a million up, [`UNKNOWN`] when the
-/// catalog said nothing.
-pub fn ctx_label(window: Option<u32>) -> String {
-    match window {
-        Some(tokens) if tokens >= 1_000_000 => format!("{}M", (tokens + 500_000) / 1_000_000),
-        Some(tokens) if tokens >= 1000 => format!("{}k", tokens / 1000),
-        Some(tokens) => tokens.to_string(),
-        None => UNKNOWN.to_string(),
-    }
-}
-
 /// `$3/15` per million input/output tokens (the row's column), `free` when
 /// both are zero, [`UNKNOWN`] when the catalog carries no price at all.
 pub fn price_label(pricing: Option<Pricing>) -> String {
@@ -404,7 +340,11 @@ pub fn price_detail(pricing: Option<Pricing>) -> String {
             text.push_str(&t!(
                 "app-price-step",
                 prices = format!("${} / ${}", usd(step.input_per_m), usd(step.output_per_m)),
-                size = ctx_label(Some(step.above_input_tokens)),
+                size = match step.above_input_tokens {
+                    n @ 1_000_000.. => format!("{}M", (u64::from(n) + 500_000) / 1_000_000),
+                    n @ 1_000.. => format!("{}k", n / 1_000),
+                    n => n.to_string(),
+                },
             ));
         }
     }
@@ -457,31 +397,6 @@ fn usd(amount: f64) -> String {
         .to_string()
 }
 
-/// `~93t/s`: the reference catalog's output speed (an estimate, hence the
-/// tilde); one decimal below 10. Empty when it carries none.
-pub fn speed_label(model: &ModelInfo) -> String {
-    match model
-        .tokens_per_sec
-        .filter(|tps| tps.is_finite() && *tps > 0.0)
-    {
-        Some(tps) if tps >= 10.0 => format!("~{:.0}t/s", tps.round()),
-        Some(tps) => format!("~{tps:.1}t/s"),
-        None => String::new(),
-    }
-}
-
-/// `✦ 58`: the reference catalog's intelligence score, rounded (`iq 58`
-/// under `ascii_only`). Empty when it rates none.
-pub fn intelligence_label(model: &ModelInfo, ascii: bool) -> String {
-    match model.intelligence.filter(|score| score.is_finite()) {
-        Some(score) => {
-            let mark = if ascii { "iq" } else { "✦" };
-            format!("{mark} {:.0}", score.round())
-        }
-        None => String::new(),
-    }
-}
-
 /// The thinking levels the strip offers for `model`: none for a model
 /// without reasoning control, else the levels it accepts.
 pub fn strip_efforts(model: &ModelInfo) -> Vec<Effort> {
@@ -489,23 +404,6 @@ pub fn strip_efforts(model: &ModelInfo) -> Vec<Effort> {
         accepted_efforts(model)
     } else {
         Vec::new()
-    }
-}
-
-/// A level's strip label: glyph and short name (`◑ med`), name only under
-/// `ascii_only`.
-pub fn effort_chip(effort: Effort, ascii: bool) -> &'static str {
-    match (effort, ascii) {
-        (Effort::Low, false) => "◔ low",
-        (Effort::Medium, false) => "◑ med",
-        (Effort::High, false) => "◒ high",
-        (Effort::XHigh, false) => "◕ xhigh",
-        (Effort::Max, false) => "◉ max",
-        (Effort::Low, true) => "low",
-        (Effort::Medium, true) => "med",
-        (Effort::High, true) => "high",
-        (Effort::XHigh, true) => "xhigh",
-        (Effort::Max, true) => "max",
     }
 }
 

@@ -157,9 +157,9 @@ fn index() -> String {
 /// collection keys below it are generated.
 const SETTINGS_HEAD: &str = "\
 # pled settings
-Files in the config dir (`~/.config/pled`; `PLED_HOME` holds everything, `PLED_CONFIG` overrides the config file): `config.toml` (settings), `providers.toml` (providers), `keybindings.toml` (key bindings), `project-permissions.toml` (per-project permission grants).
+Files in the config dir (`~/.config/pled`; `PLED_HOME` holds everything, `PLED_CONFIG` overrides the config file): `config.toml` (settings), `providers.toml` (providers), `project-permissions.toml` (per-project permission grants).
 The user changes settings with `/config`. You cannot change settings and must not read these files: name the key and ask the user to set it.
-A change applies at once unless its key says `next turn`, `restart` (daemon) or `restart client`.
+A change applies at once unless its key says `next turn` or `restart` (daemon).
 ";
 
 /// Docs that cover the collection keys `/config` cannot edit, by first key segment.
@@ -233,7 +233,7 @@ fn settings_section(section: &str) -> Result<String, ToolError> {
     for entry in entries {
         let applies = match entry.apply {
             ApplyMode::Immediate => String::new(),
-            ApplyMode::NextTurn | ApplyMode::Restart | ApplyMode::RestartClient => {
+            ApplyMode::NextTurn | ApplyMode::Restart => {
                 format!(", applies: {}", entry.apply.as_str())
             }
         };
@@ -248,7 +248,7 @@ fn settings_section(section: &str) -> Result<String, ToolError> {
     Ok(out)
 }
 
-/// `kind, default x` for one entry; an action entry names its command instead.
+/// `kind, default x` for one entry.
 fn describe_value(entry: &SettingEntry) -> String {
     let kind = match entry.kind {
         SettingKind::Bool => "bool".to_string(),
@@ -260,7 +260,6 @@ fn describe_value(entry: &SettingEntry) -> String {
             let named: Vec<&str> = options.iter().copied().filter(|o| !o.is_empty()).collect();
             format!("one of {}", named.join("|"))
         }
-        SettingKind::Action { command } => return format!("set with `{command}`"),
     };
     match entry.default_value {
         "" => format!("{kind}, default unset"),

@@ -1,8 +1,7 @@
 //! What a config load ignored or changed, by dotted key: unknown keys (typos —
 //! serde drops them silently), keys that do nothing, deprecated keys, and values
 //! repaired into range. The load itself never fails on any of these; the report
-//! is what makes them visible (the TUI shows it as a notice on attach, the load
-//! logs it).
+//! is what makes them visible in the log and the notice on attach.
 
 use pled_harness_i18n::t;
 
@@ -24,7 +23,7 @@ const SUGGEST_MAX_DISTANCE: usize = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConfigIssue {
-    /// Dotted key path, e.g. `ui.vimm`.
+    /// Dotted key path, e.g. `ui.auto_coppy`.
     pub key: String,
     pub kind: ConfigIssueKind,
 }

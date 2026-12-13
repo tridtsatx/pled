@@ -17,7 +17,6 @@ pled-harness-config = { workspace = true }
 pled-harness-auth = { workspace = true }
 pled-harness-i18n = { workspace = true }
 pled-harness-net = { workspace = true }
-pled-harness-render = { workspace = true, default-features = false }
 age = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }

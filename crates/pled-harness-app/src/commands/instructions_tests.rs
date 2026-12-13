@@ -10,7 +10,6 @@ fn state() -> ClientState {
         Config::default(),
         "test".into(),
         pled_harness_config::Paths::under(dir.path()),
-        false,
     )
 }
 

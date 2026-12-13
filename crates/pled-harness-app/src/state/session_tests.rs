@@ -51,18 +51,16 @@ fn snapshot(id: &str) -> SessionSnapshot {
 }
 
 #[test]
-fn leaving_slot_replaces_all_session_ui_state() {
+fn leaving_replaces_all_session_ui_state() {
     let mut state = test_state();
     state.meta = Some(meta("ses_old"));
-    state.input.text = "draft".into();
     state.input.queue_push("queued".into());
     state
         .files
         .observe_tool_item("write", &serde_json::json!({"path": "src/x.rs"}), 1);
-    state.files.preview_want = Some(crate::state::files::PreviewKey {
-        raw: "src/x.rs".into(),
+    state.panel.target = Some(PanelTarget::FileDiff {
+        path: "src/x.rs".into(),
     });
-    state.panel.target = Some(PanelTarget::McpServer("server".into()));
     state.panel.diff = Some(PanelDiff {
         path: "src/x.rs".into(),
         patch: None,
@@ -73,17 +71,8 @@ fn leaving_slot_replaces_all_session_ui_state() {
     });
     state.turn_active = true;
     state.turn_started_at = Some(Instant::now());
-    state.anim_frame = 42;
     state.phase = Some((Phase::Thinking, Instant::now()));
     state.phase_elapsed_ms = 100;
-    state.started_at = Instant::now();
-    state.second_parity = true;
-    state.last_focus_key = 9;
-    state.overlay_since = Some(Instant::now());
-    state.pending_copy = Some(crate::state::PendingCopy {
-        text: "copy".into(),
-        auto: false,
-    });
     state.pending_requests.push_back(Request::Ping);
     state.resync_want = true;
     state.resync_in_flight = true;
@@ -91,24 +80,18 @@ fn leaving_slot_replaces_all_session_ui_state() {
     state.last_event_seq = Some(9);
     let generation = state.session.generation;
 
-    state.leave_active_slot();
+    state.leave_session();
 
     assert_eq!(state.session.generation, generation + 1);
     assert!(state.meta.is_none());
-    // The draft is the user's and follows them (B12); the queue was the
-    // session's and is stashed for it, not carried over.
-    assert_eq!(state.input.text, "draft");
     assert!(state.input.prompt_queue.is_empty());
     assert!(state.files.rows.is_empty());
-    assert!(state.files.preview_want.is_none());
     assert!(state.panel.target.is_none());
     assert!(state.panel.diff.is_none());
     assert!(!state.turn_active);
     assert!(state.turn_started_at.is_none());
-    assert_eq!(state.anim_frame, 0);
     assert!(state.phase.is_none());
     assert_eq!(state.phase_elapsed_ms, 0);
-    assert!(state.pending_copy.is_none());
     assert!(state.pending_requests.is_empty());
     assert!(!state.resync_want);
     assert!(!state.resync_in_flight);
@@ -117,7 +100,7 @@ fn leaving_slot_replaces_all_session_ui_state() {
 }
 
 #[test]
-fn attach_context_rejects_a_snapshot_for_another_slot_or_session() {
+fn attach_context_rejects_a_snapshot_for_another_session() {
     let mut state = test_state();
     let target = SessionId::new("ses_target");
     let attach = Attach::Resume {
@@ -132,8 +115,6 @@ fn attach_context_rejects_a_snapshot_for_another_slot_or_session() {
 
     assert!(state.accepts_attach(&context, &client_context, &attach, &snapshot("ses_target")));
     assert!(!state.accepts_attach(&context, &client_context, &attach, &snapshot("ses_other")));
-    state.active_slot = 1;
-    assert!(!state.accepts_attach(&context, &client_context, &attach, &snapshot("ses_target")));
 }
 
 #[test]
@@ -155,7 +136,7 @@ fn failed_user_message_releases_gate_and_keeps_explicit_retry() {
     else {
         panic!("begin_user_message must assign a client message id");
     };
-    assert!(message_id.starts_with("tui-"));
+    assert!(!message_id.is_empty());
 
     assert_eq!(state.user_msgs_in_flight, 1);
     assert_eq!(
@@ -304,8 +285,6 @@ fn disconnect_keeps_pending_attach_for_reconnect_snapshot() {
             .is_some_and(|pending| pending.retry_requested)
     );
     assert!(!state.attach_in_flight);
-    assert!(!state.quit);
-    assert!(state.attach_error.is_none());
 
     assert!(state.apply_client_event(
         pled_harness_client::ClientEvent::Reconnecting {
@@ -604,31 +583,7 @@ fn reconnect_invalidates_deferred_context_and_clears_markers() {
     state.event_session_epoch = 1;
     state.awaiting_snapshot = false;
     state.transcript.loading_history = true;
-    state.input.at_comp.in_flight = Some(crate::state::input::AtKey {
-        query: "src".into(),
-        cursor_byte: 0,
-        cwd: "/tmp".into(),
-    });
-    state.input.bash_comp.in_flight = Some(crate::state::input::BashKey {
-        text: "git".into(),
-        cursor: 3,
-        cwd: "/tmp".into(),
-        history_len: 0,
-    });
-    state.files.preview_in_flight = Some(crate::state::files::PreviewKey {
-        raw: "src/main.rs".into(),
-    });
-    state.files.statused_at = Some(1);
-    state.files.statuses_in_flight = true;
     state.files.diff_in_flight = Some("src/main.rs".into());
-    state.rail.task_tail_in_flight = Some(crate::state::rail::TaskTailKey {
-        task: pled_harness_types::TaskId::new("task_1"),
-        output_bytes: 10,
-    });
-    state.git.loading = true;
-    state.git.loading_more = true;
-    state.git.log_after = Some("abc".into());
-    state.git.show_in_flight = Some("abc".into());
     state.resync_in_flight = true;
     let (cancel, _receiver) = tokio::sync::oneshot::channel();
     state.running_bash = Some(cancel);
@@ -649,17 +604,7 @@ fn reconnect_invalidates_deferred_context_and_clears_markers() {
     assert!(!state.context_is_current(&old_session));
     assert!(!state.ui_context_is_current(&old_ui));
     assert!(!state.transcript.loading_history);
-    assert!(state.input.at_comp.in_flight.is_none());
-    assert!(state.input.bash_comp.in_flight.is_none());
-    assert!(state.files.preview_in_flight.is_none());
-    assert!(state.files.statused_at.is_none());
-    assert!(!state.files.statuses_in_flight);
     assert!(state.files.diff_in_flight.is_none());
-    assert!(state.rail.task_tail_in_flight.is_none());
-    assert!(!state.git.loading);
-    assert!(!state.git.loading_more);
-    assert!(state.git.log_after.is_none());
-    assert!(state.git.show_in_flight.is_none());
     assert!(!state.resync_in_flight);
     assert!(state.running_bash.is_none());
 
@@ -800,7 +745,7 @@ fn every_fence_counter_survives_a_session_switch() {
     let message_id = state.session.next_user_message_id;
     let attach_token = state.session.next_attach_token;
 
-    state.leave_active_slot();
+    state.leave_session();
 
     assert_eq!(state.session.generation, generation + 1);
     assert_eq!(state.session.deferred_epoch, deferred_epoch);

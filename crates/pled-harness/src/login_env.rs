@@ -365,8 +365,7 @@ const NEVER_IMPORTED: &[&str] = &[
 /// Whether this start needs the login environment: macOS, no terminal on stdin or stdout, no
 /// `TERM` (a terminal sets it; launchd does not) and not already done by a parent Pled Harness.
 ///
-/// Independent of the GUI/TUI choice (`has_graphical_display`): a start from a terminal never
-/// loads, a start without one always does, whichever front end follows.
+/// Independent of display detection: this also runs before CLI commands.
 #[cfg(unix)]
 pub fn should_load(
     macos: bool,

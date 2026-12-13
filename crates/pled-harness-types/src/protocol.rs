@@ -50,8 +50,6 @@ pub const MARKETPLACE_SOURCE_MAX_CHARS: usize = 500;
 pub const QUERY_MAX_CHARS: usize = 200;
 /// Tool arguments of a plugin command and of an MCP prompt, summed.
 pub const ARGS_MAX_BYTES: usize = 64 * 1024;
-/// Git revision a request names.
-pub const GIT_HASH_MAX_CHARS: usize = 64;
 /// Page sizes a client may ask for. `0` keeps each store caller's own default.
 pub const MAX_HISTORY_PAGE: u32 = 1_000;
 pub const MAX_SESSION_PAGE: u32 = 1_000;
@@ -148,19 +146,20 @@ pub const SNAPSHOT_MAX_PENDING_PERMISSIONS: usize = 64;
 /// optional frontend kind to `ClientHello` for opt-in usage reports; v30 adds
 /// `FusionRejected` so each client can translate a refusal independently; v31 adds
 /// `UpdateStatus.source` for the daemon's installer or package manager; v32 pages
-/// agent cards via `SessionSnapshot.next_agent`, `GetAgents` and `Reply::Agents`.
+/// agent cards via `SessionSnapshot.next_agent`, `GetAgents` and `Reply::Agents`;
+/// v33 removes the terminal frontend kind, `Analyze`, git-history RPCs and notice-lock RPCs.
 ///
 /// A client and a daemon of different builds that agree on this number trust
 /// each other's wire, so a forgotten bump turns into a request the daemon cannot
 /// parse and a client that waits for a reply that never comes. The guard test
 /// next to [`PROTOCOL_SURFACE`] fails when the variant set changes without one.
-pub const PROTOCOL_VERSION: u32 = 32;
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// `(PROTOCOL_VERSION, hash of the variant names of Request/Reply/Event and of
 /// every enum they carry)` as of the last bump. Changing a variant set fails
 /// `protocol_surface_tests`, whose message gives the new value; bump
 /// [`PROTOCOL_VERSION`] together with it. A new wire enum belongs in that test's list.
-pub const PROTOCOL_SURFACE: (u32, u64) = (32, 0xea9e_a3d9_f2cb_06b9);
+pub const PROTOCOL_SURFACE: (u32, u64) = (33, 0x55b1_d738_729f_bab2);
 
 /// Message of the `Reply::Error` a daemon sends to a `Hello` with another protocol.
 /// Clients of later builds read `daemon requires N` out of it to talk to an older
@@ -183,7 +182,6 @@ pub fn parse_protocol_mismatch(message: &str) -> Option<u32> {
 #[serde(rename_all = "snake_case")]
 pub enum ClientFrontend {
     Gui,
-    Tui,
     Acp,
     Run,
     Remote,
@@ -240,7 +238,6 @@ impl Request {
             Request::SetEffort { .. } => "set_effort",
             Request::SetMode { .. } => "set_mode",
             Request::SetZdr { .. } => "set_zdr",
-            Request::SetNoticeLock { .. } => "set_notice_lock",
             Request::SetModelFlag { .. } => "set_model_flag",
             Request::StopAgent { .. } => "stop_agent",
             Request::SteerAgent { .. } => "steer_agent",
@@ -254,7 +251,6 @@ impl Request {
             Request::GetAgents { .. } => "get_agents",
             Request::GetHistory { .. } => "get_history",
             Request::RuntimeStats => "runtime_stats",
-            Request::Analyze => "analyze",
             Request::GetTaskOutput { .. } => "get_task_output",
             Request::ListSessions { .. } => "list_sessions",
             Request::DeleteSession { .. } => "delete_session",
@@ -301,9 +297,6 @@ impl Request {
             Request::SetApiKey { .. } => "set_api_key",
             Request::Logout { .. } => "logout",
             Request::SetAuthAccount { .. } => "set_auth_account",
-            Request::GitLog { .. } => "git_log",
-            Request::GitShow { .. } => "git_show",
-            Request::GitDiff { .. } => "git_diff",
             Request::Subscribe { .. } => "subscribe",
             Request::DebugStats => "debug_stats",
             Request::NetworkStatus => "network_status",

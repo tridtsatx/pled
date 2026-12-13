@@ -23,7 +23,7 @@ use super::{AppModel, AppUpdate};
 /// Per-image byte cap matching `pled_harness_image::prepare::MAX_INPUT_BYTES` (16 MiB).
 pub const MAX_IMAGE_INPUT_BYTES: usize = 16 * 1024 * 1024;
 
-/// Total raw image bytes per submitted message, matching TUI's `PASTED_IMAGES_MAX_TOTAL_BYTES` (50 MiB).
+/// Total raw image bytes per submitted message (50 MiB).
 pub const MAX_TOTAL_IMAGE_BYTES: usize = 50 * 1024 * 1024;
 
 /// Converts [`ComposerImage`] payloads into protocol [`ImageSource`] entries for
@@ -154,8 +154,7 @@ impl AppModel {
             && let Some(cmd) = trimmed.strip_prefix('!')
             && !cmd.trim().is_empty()
         {
-            // The TUI suspends itself to hand the terminal to `vim`, `less`, `ssh`…; the GUI
-            // has no terminal to hand over, so those are refused rather than left hanging.
+            // The GUI has no terminal to hand over, so interactive commands are refused.
             if pled_harness_app::bash::is_interactive(cmd) {
                 self.core.push_toast(
                     ToastLevel::Warn,

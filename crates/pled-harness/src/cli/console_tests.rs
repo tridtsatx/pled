@@ -1,7 +1,25 @@
 use clap::Parser;
 
-use super::is_windowless_start;
+use super::{is_windowless_start, secret_line};
 use crate::cli::Cli;
+
+#[test]
+fn secret_input_edits_unicode_and_never_accepts_a_cancelled_or_partial_password() {
+    assert_eq!(
+        secret_line("aπ\u{7f}é\u{8} b\r".as_bytes())
+            .unwrap()
+            .as_deref(),
+        Some("a b")
+    );
+    assert_eq!(
+        secret_line(" π \n".as_bytes()).unwrap().as_deref(),
+        Some(" π ")
+    );
+    for cancelled in ["partial", "partial\x03", "partial\x04", "partial\x1b"] {
+        assert_eq!(secret_line(cancelled.as_bytes()).unwrap(), None);
+    }
+    assert!(secret_line(&b"bad\xff\n"[..]).is_err());
+}
 
 fn windowless(args: &[&str], gui_build: bool) -> bool {
     let cli = Cli::try_parse_from(args).expect("args parse");
@@ -32,8 +50,7 @@ fn only_a_detached_serve_drops_it_in_any_build() {
 #[test]
 fn terminal_commands_keep_it() {
     for args in [
-        &["pled", "tui"][..],
-        &["pled", "run", "hi"],
+        &["pled", "run", "hi"][..],
         &["pled", "sessions", "list"],
         &["pled", "daemon", "status"],
         &["pled", "service", "status"],

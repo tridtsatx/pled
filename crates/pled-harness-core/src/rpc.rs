@@ -307,8 +307,8 @@ async fn resume(
         return Err(superseded(&session, &agent));
     };
     // The ended turn's finalization has run (this call holds the lock it ran
-    // under), so its report is queued or parked on `from` by now, if unread.
-    let previous_report = take_unread_report(&session, &from, &id);
+    // under), so its report is queued on `from` by now, if unread.
+    let previous_report = take_unread_report(&from, &id);
     // A fresh turn budget (`agents.max_turns`) and the live transcript tail a
     // finished agent gave up when it was retired.
     agent.reset_steps();
@@ -368,15 +368,9 @@ pub(crate) async fn persist_stop_origin(session: &Session, agent: &Agent) {
     }
 }
 
-/// Take `agent`'s unread report off `parent` — queued, or parked by the
-/// notice lock — and hand back its text.
-fn take_unread_report(session: &Session, parent: &Arc<Agent>, agent: &AgentId) -> Option<String> {
-    let mut reports = parent.injections.take_agent_finished(agent);
-    let held = parent.notice_lock.take_agent_finished(agent);
-    if !held.is_empty() {
-        session.emit_notice_lock(parent, parent.notice_lock.held());
-    }
-    reports.extend(held);
+/// Take `agent`'s unread report off `parent` and hand back its text.
+fn take_unread_report(parent: &Agent, agent: &AgentId) -> Option<String> {
+    let reports = parent.injections.take_agent_finished(agent);
     reports.into_iter().rev().find_map(|report| match report {
         Injection::AgentFinished { answer, .. } => Some(answer),
         Injection::UserSteer { .. }

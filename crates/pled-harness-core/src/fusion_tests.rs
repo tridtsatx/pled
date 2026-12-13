@@ -286,7 +286,6 @@ async fn harness(fusion: Option<(&str, &str)>, cast: Cast) -> (Harness, Provider
             temp.path().join("spool"),
             pled_harness_types::ExecConfig::default(),
         ),
-        accounting: std::sync::Arc::new(crate::analyze::SessionAccounting::new()),
         git_mark: Default::default(),
         fusion_team: Default::default(),
         store,

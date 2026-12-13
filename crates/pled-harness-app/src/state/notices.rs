@@ -51,10 +51,6 @@ pub struct Toast {
     pub level: ToastLevel,
     pub title: String,
     pub detail: Option<String>,
-    /// Liveness link to an input token (e.g. `[Image 3]`): once the label is
-    /// gone from the input text the toast is dead — a "pasted" line must not
-    /// outlive the token it describes.
-    pub token_label: Option<String>,
     /// When set, this toast represents an in-flight OAuth login for the named provider
     /// that can be cancelled via `Request::CancelLogin`.
     pub cancel_login_provider: Option<String>,
@@ -73,9 +69,6 @@ impl Toast {
 
 pub const TOAST_TTL_SECS: u64 = 6;
 pub const TOAST_MAX: usize = 2;
-/// Toast exit window: the strip line fades to `theme.faint` this long before
-/// expiry.
-pub const TOAST_EXIT_MS: u64 = 800;
 
 impl<T: TranscriptRender, D> ClientState<T, D> {
     pub fn apply_login_progress_with(
@@ -103,7 +96,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                     ToastLevel::Info,
                     t!("app-login-title"),
                     Some(detail),
-                    None,
                     Some(provider),
                     now,
                 );
@@ -148,7 +140,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 }
             }
         }
-        self.dirty = true;
     }
 
     pub fn push_toast(
@@ -158,20 +149,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         detail: Option<String>,
         now: Instant,
     ) {
-        self.push_toast_inner(level, title, detail, None, None, now);
-    }
-
-    /// `push_toast` plus a liveness link: the toast expires early once
-    /// `token_label` leaves the input text (token deleted or submitted).
-    pub fn push_toast_linked(
-        &mut self,
-        level: ToastLevel,
-        title: String,
-        detail: Option<String>,
-        now: Instant,
-        token_label: String,
-    ) {
-        self.push_toast_inner(level, title, detail, Some(token_label), None, now);
+        self.push_toast_inner(level, title, detail, None, now);
     }
 
     fn push_toast_inner(
@@ -179,7 +157,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         level: ToastLevel,
         title: String,
         detail: Option<String>,
-        token_label: Option<String>,
         cancel_login_provider: Option<String>,
         now: Instant,
     ) {
@@ -191,7 +168,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 && t.level == level
                 && t.title == title
                 && t.detail == detail
-                && t.token_label == token_label
                 && t.cancel_login_provider == cancel_login_provider
         }) && let Some(prev) = self.toasts.remove(pos)
         {
@@ -201,7 +177,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             level,
             title,
             detail,
-            token_label,
             cancel_login_provider,
             shown_at: now,
             count,
@@ -210,44 +185,12 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         while self.toasts.len() > TOAST_MAX {
             self.toasts.pop_front();
         }
-        self.dirty = true;
-    }
-
-    /// Drop expired toasts and toasts whose linked token left the input;
-    /// returns true when something changed.
-    pub fn expire_toasts(&mut self, now: Instant) -> bool {
-        let before = self.toasts.len();
-        let input_text = self.input.text.clone();
-        self.toasts.retain(|t| {
-            now.saturating_duration_since(t.shown_at).as_secs() < TOAST_TTL_SECS
-                && t.token_label
-                    .as_ref()
-                    .is_none_or(|label| input_text.contains(label.as_str()))
-        });
-        let changed = self.toasts.len() != before;
-        if changed {
-            self.dirty = true;
-        }
-        changed
-    }
-
-    /// Whether a toast sits inside its fade-out window, i.e. the fast tick
-    /// has visible work. Bounded: the last `TOAST_EXIT_MS` of each toast.
-    pub fn toast_needs_anim(&self, now: Instant) -> bool {
-        let ttl_ms = TOAST_TTL_SECS * 1000;
-        self.toasts.iter().any(|t| {
-            let age = now.saturating_duration_since(t.shown_at).as_millis() as u64;
-            ttl_ms.saturating_sub(age) < TOAST_EXIT_MS
-        })
     }
 
     pub fn push_notice(&mut self, text: String) {
         self.push_notice_with_level(ToastLevel::Info, text);
     }
 
-    /// The one way a notice enters the transcript: it is the answer to
-    /// something the user just did, so the view scrolls to it even when the
-    /// user was reading further up.
     pub fn push_notice_with_level(&mut self, level: ToastLevel, text: String) {
         let now = now_ms();
         self.transcript.push_cell(Cell {
@@ -258,8 +201,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             stats: None,
             perm_explain: None,
         });
-        self.transcript.scroll_to_bottom();
-        self.dirty = true;
     }
 
     /// A [`CellKind::WarnBlock`] at the end of the transcript, scrolled to like
@@ -274,8 +215,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             stats: None,
             perm_explain: None,
         });
-        self.transcript.scroll_to_bottom();
-        self.dirty = true;
     }
 
     /// Observe background tasks and subagents ending and record a line in the transcript.
@@ -371,8 +310,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             stats: None,
             perm_explain: None,
         });
-        self.transcript.scroll_to_bottom();
-        self.dirty = true;
     }
 }
 

@@ -5,7 +5,7 @@
 //! where the clear would sweep it or it would open the cleared context.
 //!
 //! A barrier drops on its own reply (`BgResponse::BarrierReply`, whenever the
-//! reply still belongs to this session generation, deferred epoch and slot,
+//! reply still belongs to this session generation and deferred epoch,
 //! even while a snapshot is awaited), on `ContextCleared` for a clear, and
 //! whenever the deferred epoch advances (connection change, disconnect, seq-gap
 //! resync) or the link starts reconnecting, after which its reply is stale
@@ -91,7 +91,6 @@ impl RequestBarrier {
             | Request::SetApiKey { .. }
             | Request::Logout { .. }
             | Request::SetAuthAccount { .. }
-            | Request::Analyze
             | Request::ContextBreakdown
             | Request::PruneContext { .. }
             | Request::UserMessage { .. }
@@ -100,7 +99,6 @@ impl RequestBarrier {
             | Request::CloseSession
             | Request::PermissionReply { .. }
             | Request::ExplainPermission { .. }
-            | Request::SetNoticeLock { .. }
             | Request::SetModelFlag { .. }
             | Request::StopAgent { .. }
             | Request::SteerAgent { .. }
@@ -124,10 +122,7 @@ impl RequestBarrier {
             | Request::SetCronEnabled { .. }
             | Request::RunCronJobNow { .. }
             | Request::ListMonitors
-            | Request::StopMonitor { .. }
-            | Request::GitLog { .. }
-            | Request::GitShow { .. }
-            | Request::GitDiff { .. } => None,
+            | Request::StopMonitor { .. } => None,
         }
     }
 }
@@ -164,14 +159,9 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
 }
 
 impl<T: TranscriptRender, D> ClientState<T, D> {
-    /// Whether a reply scoped to `(generation, deferred_epoch, slot)` is the
-    /// reply of a barrier raised in this state: barriers drop whenever any of
-    /// the three moves (a slot switch resets the session), so a reply from
-    /// before cannot lower a newer barrier.
-    pub fn owns_barrier_reply(&self, generation: u64, deferred_epoch: u64, slot: usize) -> bool {
-        generation == self.session.generation
-            && deferred_epoch == self.session.deferred_epoch
-            && slot == self.active_slot
+    /// A reply from before a session switch or reconnect cannot lower a newer barrier.
+    pub fn owns_barrier_reply(&self, generation: u64, deferred_epoch: u64) -> bool {
+        generation == self.session.generation && deferred_epoch == self.session.deferred_epoch
     }
 
     /// A snapshot landed after a clear lost its reply: an empty transcript
@@ -192,7 +182,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         self.clear_in_flight = false;
         self.clear_outcome_unknown = false;
         let mut dropped = self.input.prompt_queue.len();
-        self.input.queue_clear();
+        self.input.prompt_queue.clear();
         self.session.pending_sequences.retain(|sequence| {
             let prompt = sequence
                 .requests
@@ -210,6 +200,5 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             Some(t!("app-barriers-dropped-detail")),
             now,
         );
-        self.dirty = true;
     }
 }

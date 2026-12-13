@@ -6,7 +6,7 @@
 use pled_harness_types::Config;
 use pled_harness_types::config::is_instruction_file_name;
 
-use super::{ApplyMode, Clients, SettingEntry, SettingKind, ValidationError};
+use super::{ApplyMode, SettingEntry, SettingKind, ValidationError};
 
 pub(super) const KEY: &str = "context.instruction_files";
 
@@ -18,7 +18,6 @@ pub(super) const ENTRY: SettingEntry = SettingEntry {
     default_value: "AGENTS.md, PLED.md",
     kind: SettingKind::String,
     apply: ApplyMode::NextTurn,
-    clients: Clients::Both,
 };
 
 /// Current list as a comma-separated string, `None` for any other key.

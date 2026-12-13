@@ -7,10 +7,12 @@ mod tests {
         Attach, Effort, Mode, ModelRoute, PROMPT_MAX_BYTES, Request, SessionId,
     };
 
+    #[cfg(feature = "gui")]
+    use crate::cli::has_display_env;
     use crate::cli::{
         Cli, Command, DaemonAction, McpAction, PluginsAction, RemoteAction, ServiceAction,
-        SessionsAction, SetupAction, build_attach, has_display_env, override_requests,
-        parse_effort_override, parse_mode_override, parse_model_override, resolve_prompt,
+        SessionsAction, SetupAction, build_attach, override_requests, parse_effort_override,
+        parse_mode_override, parse_model_override, resolve_prompt,
     };
 
     #[test]
@@ -246,7 +248,8 @@ mod tests {
         assert!(help.contains("▄▄▄▄▄"));
         assert!(help.contains("-s, --session <ID>"));
         assert!(!help.contains("--resume"));
-        assert!(help.contains("tui"));
+        assert!(!help.contains("tui"));
+        assert!(!help.contains("--analyze-mode"));
         assert!(help.contains("serve"));
         assert!(help.contains("run"));
         assert!(help.contains("sessions"));
@@ -990,93 +993,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn parse_tui_shapes() {
-        let cli = Cli::try_parse_from(["pled", "tui"]).expect("tui plain");
-        match cli.command {
-            Some(Command::Tui {
-                prompt,
-                session,
-                continue_latest,
-                model,
-                effort,
-                mode,
-                dir,
-                socket,
-                analyze_mode,
-                remote,
-            }) => {
-                assert!(prompt.is_none());
-                assert!(session.is_none());
-                assert!(!continue_latest);
-                assert!(model.is_none());
-                assert!(effort.is_none());
-                assert!(mode.is_none());
-                assert!(dir.is_none());
-                assert!(socket.is_none());
-                assert!(!analyze_mode);
-                assert!(remote.is_none());
-            }
-            other => panic!("expected Tui, got {other:?}"),
-        }
-
-        let cli = Cli::try_parse_from([
-            "pled",
-            "tui",
-            "fix it",
-            "-s",
-            "ses-123",
-            "--model",
-            "bubna/gemini-3.8-flash",
-            "--effort",
-            "high",
-            "--mode",
-            "plan",
-            "-C",
-            "/tmp",
-            "--socket",
-            "/tmp/p.sock",
-            "--analyze-mode",
-        ])
-        .expect("tui with flags");
-        match cli.command {
-            Some(Command::Tui {
-                prompt,
-                session,
-                continue_latest,
-                model,
-                effort,
-                mode,
-                dir,
-                socket,
-                analyze_mode,
-                remote,
-            }) => {
-                assert_eq!(prompt.as_deref(), Some("fix it"));
-                assert_eq!(session.as_deref(), Some("ses-123"));
-                assert!(!continue_latest);
-                assert_eq!(model.as_deref(), Some("bubna/gemini-3.8-flash"));
-                assert_eq!(effort.as_deref(), Some("high"));
-                assert_eq!(mode.as_deref(), Some("plan"));
-                assert_eq!(dir, Some(PathBuf::from("/tmp")));
-                assert_eq!(socket, Some(PathBuf::from("/tmp/p.sock")));
-                assert!(analyze_mode);
-                assert!(remote.is_none());
-            }
-            other => panic!("expected Tui with flags, got {other:?}"),
-        }
-
-        let cli = Cli::try_parse_from(["pled", "tui", "-c"]).expect("tui -c");
-        assert!(matches!(
-            cli.command,
-            Some(Command::Tui {
-                continue_latest: true,
-                ..
-            })
-        ));
-        assert!(Cli::try_parse_from(["pled", "tui", "-c", "-s", "ses-1"]).is_err());
-    }
-
+    #[cfg(feature = "gui")]
     #[test]
     fn has_display_env_detects_wayland_or_x11() {
         use std::ffi::OsStr;

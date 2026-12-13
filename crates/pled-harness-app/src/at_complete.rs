@@ -2,7 +2,7 @@
 //!
 //! Candidates come from the project file index (`file_index`): the text
 //! after `@` fuzzy-matches whole cwd-relative paths with `nucleo-matcher`, so
-//! `@keys_pal` finds `crates/pled-harness-tui/src/keys_palette.rs` from any depth.
+//! `@keys_pal` finds `crates/pled-harness-gui/src/keys_palette.rs` from any depth.
 //! A bare `@` lists the cwd's top level, directories first. Results are
 //! capped to [`MAX_AT_CANDIDATES`] rows; the match runs on a blocking thread
 //! (`app::deferred`), never in draw.

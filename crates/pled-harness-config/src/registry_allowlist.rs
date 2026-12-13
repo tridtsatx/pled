@@ -6,7 +6,7 @@
 use pled_harness_types::Config;
 use pled_harness_types::config::allowlist;
 
-use super::{ApplyMode, Clients, SettingEntry, SettingKind, ValidationError};
+use super::{ApplyMode, SettingEntry, SettingKind, ValidationError};
 
 pub(super) const KEY: &str = "provider.allowed_models";
 
@@ -18,7 +18,6 @@ pub(super) const ENTRY: SettingEntry = SettingEntry {
     default_value: "",
     kind: SettingKind::String,
     apply: ApplyMode::Immediate,
-    clients: Clients::Both,
 };
 
 /// Current allowlist as a comma-separated string, `None` for any other key.

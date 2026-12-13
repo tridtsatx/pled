@@ -92,7 +92,7 @@ impl Root {
             .unwrap_or_default();
         let pasted = pasted.trim();
         if pasted.is_empty() {
-            self.pair.error = Some(t!("tui-paste-clipboard-empty"));
+            self.pair.error = Some(t!("app-paste-clipboard-empty"));
         } else {
             self.pair.error = None;
             self.pair

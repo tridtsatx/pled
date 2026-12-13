@@ -172,7 +172,6 @@ impl PaletteItem {
 pub fn slash_command_palette_items() -> Vec<PaletteItem> {
     pled_harness_app::commands::all_commands()
         .into_iter()
-        .filter(|cmd| !gui_slash_command_meta(&cmd.name).is_some_and(|meta| meta.hidden))
         .map(|cmd| {
             let skill = pled_harness_app::commands::is_skill(&cmd.name);
             PaletteItem::from_slash_command(&cmd, skill)

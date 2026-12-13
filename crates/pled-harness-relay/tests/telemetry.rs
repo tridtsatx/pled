@@ -122,7 +122,7 @@ fn report() -> Report {
     r.app.version = "1.2.3".into();
     r.app.commit = "abc1234".into();
     r.app.variant = "v3".into();
-    r.app.frontends = vec!["gui".into(), "tui".into()];
+    r.app.frontends = vec!["gui".into()];
     r.system.os = "linux".into();
     r.system.kernel = "6.8.0-45-generic".into();
     r.system.distro = Some("void".into());
@@ -202,10 +202,12 @@ async fn off_by_default_everything_404() {
 }
 
 #[tokio::test]
-async fn valid_report_is_stored_and_listed() {
+async fn legacy_frontend_report_is_stored_and_listed() {
     let relay = Relay::start(true, |_, _| {}).await;
     let before = now();
-    let resp = relay.post(ID, &json(&report())).await;
+    let mut legacy = report();
+    legacy.app.frontends.push("tui".into());
+    let resp = relay.post(ID, &json(&legacy)).await;
     assert_eq!(resp.status, 204, "{}", resp.head);
     // The directory did not exist: it was created.
     let stored = lines(&relay.file(ID));
@@ -226,6 +228,10 @@ async fn valid_report_is_stored_and_listed() {
     );
     let v: serde_json::Value = serde_json::from_str(&listed.body).unwrap();
     assert_eq!(v["reports"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        v["reports"][0]["report"]["app"]["frontends"],
+        serde_json::json!(["gui", "tui"])
+    );
     let empty = relay.get(&format!("/v1/telemetry/{OTHER}")).await;
     assert_eq!(empty.status, 200);
     assert_eq!(empty.body.trim(), r#"{"reports":[]}"#);

@@ -1,5 +1,5 @@
 //! Input history for the composer: Up/Down recall with the draft kept aside, shared
-//! in-memory with `pled_harness_app::bash::record_history` (same cap and dedupe as the TUI) and
+//! in-memory with `pled_harness_app::bash::record_history` and
 //! seeded from the shared `history.jsonl`. One instance holds the shell commands (`!cmd`
 //! lines, shown with their `!`), another the prompts (every other line).
 
