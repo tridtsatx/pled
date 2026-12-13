@@ -1,0 +1,28 @@
+[package]
+name = "pled-harness-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Markdown to ratatui lines, grapheme wrapping, diff rendering, render cache"
+
+[features]
+default = ["tui"]
+tui = ["dep:ratatui"]
+
+[dependencies]
+pled-harness-types = { workspace = true }
+serde = { workspace = true }
+ratatui = { workspace = true, optional = true }
+pulldown-cmark = { workspace = true }
+unicode-width = { workspace = true }
+unicode-segmentation = { workspace = true }
+similar = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }
+pretty_assertions = { workspace = true }

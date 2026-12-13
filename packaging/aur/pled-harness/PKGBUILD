@@ -1,0 +1,42 @@
+# Maintainer: Pled Harness <tridtsat@hdvt.dev>
+# Built from the source tarball (the workspace plus the pgpui GUI and rush-p shell forks it needs).
+# The binary loads the window libraries of the display server at run time
+# (dlopen: libxkbcommon, libxkbcommon-x11, libxcb, libwayland-client,
+# libwayland-egl, libvulkan, libEGL), so they are runtime `depends`, not
+# makedepends. The GUI ships embedded fonts, hence no fontconfig here.
+pkgname=pled-harness
+pkgver=1.2.0
+pkgrel=1
+pkgdesc="Background-first TUI coding agent with a GPUI desktop GUI, a daemon, ACP and remote control"
+arch=('x86_64' 'aarch64')
+url="https://pled.sh"
+license=('AGPL-3.0-or-later')
+depends=('gcc-libs' 'glibc' 'vulkan-icd-loader' 'wayland' 'libxkbcommon' 'libxkbcommon-x11' 'libxcb')
+optdepends=('xdg-utils: open sign-in pages in the browser')
+makedepends=('rust' 'cargo' 'pkgconf' 'fontconfig' 'freetype2')
+source=("pled-harness-src-${pkgver}.tar.gz"::"https://github.com/tridtsatx/pled/releases/download/v${pkgver}/pled-harness-src-${pkgver}.tar.gz"
+        "pled.desktop"
+        "pled-url-handler.desktop"
+        "pled.svg")
+sha256sums=('TODO: sha256 of the source tarball, see packaging/README.md'
+            'TODO: sha256 of packaging/aur/pled-harness/pled.desktop'
+            'TODO: sha256 of packaging/aur/pled-harness/pled-url-handler.desktop'
+            'TODO: sha256 of packaging/aur/pled-harness/pled.svg')
+
+build() {
+    cd "${srcdir}/pled-harness"
+    # makepkg's CARGO_* and RUSTFLAGS variables carry the user's job count,
+    # target dir and CPU flags; do not override them.
+    cargo build --release --locked -p pled-harness
+}
+
+package() {
+    cd "${srcdir}/pled-harness"
+    install -Dm755 "${CARGO_TARGET_DIR:-target}/release/pled" "${pkgdir}/usr/bin/pled"
+    ln -s pled "${pkgdir}/usr/bin/pled-harness"
+
+    install -Dm644 "${srcdir}/pled.desktop" "${pkgdir}/usr/share/applications/pled.desktop"
+    install -Dm644 "${srcdir}/pled-url-handler.desktop" "${pkgdir}/usr/share/applications/pled-url-handler.desktop"
+    install -Dm644 "${srcdir}/pled.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/pled.svg"
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

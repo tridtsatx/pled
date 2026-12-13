@@ -1,0 +1,242 @@
+//! Request routing, asynchronous execution and attachment generation fences.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use pled_harness_core::{Core, path_read::Caller};
+use pled_harness_types::{AgentId, Attach, Reply, Request, SessionId};
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+use super::wire::WireSender;
+use crate::remote::RemoteRequest;
+
+/// Fire-and-forget MCP status refresh. `ListMcpServers` walks the pool —
+/// listing prompts of a ready server can start a lazy one — so it always
+/// runs detached; a client reply must never wait on it.
+pub(super) fn spawn_mcp_status_refresh(core: &Arc<Core>, tasks: &mut JoinSet<()>) {
+    let core = Arc::clone(core);
+    tasks.spawn(async move {
+        let _ = core.handle_global(&Request::ListMcpServers).await;
+    });
+}
+
+pub(super) struct RequestJob {
+    pub(super) id: u64,
+    pub(super) request: Request,
+    pub(super) session: Option<SessionId>,
+    pub(super) generation: u64,
+    /// Who sent it: decides which files `StatPaths` / `ReadPath` serve.
+    pub(super) caller: Caller,
+}
+
+pub(super) struct RequestResult {
+    id: u64,
+    generation: u64,
+    session_bound: bool,
+    reply: Option<Reply>,
+}
+
+pub(super) enum ConnectionRequest {
+    Hello,
+    Attach(Attach),
+    Detach,
+    CloseSession,
+    Shutdown {
+        force: bool,
+    },
+    ShutdownIfIdle,
+    Ping,
+    /// Narrow the high-volume session events this connection receives.
+    Subscribe {
+        agents: Vec<AgentId>,
+        all: bool,
+    },
+    /// Daemon counters for benchmarks and diagnostics.
+    DebugStats,
+    /// Remote control: link status, pairing, the device list.
+    Remote(RemoteRequest),
+    /// Replace the daemon's own binary with the newest release: the machine's user only.
+    UpdateInstall,
+    /// Switch telemetry, replace its id or delete its data: the machine's user only (a
+    /// paired device must not opt this machine in).
+    TelemetryChange(Request),
+    /// Clear the cache or delete old logs: the machine's user only.
+    DiskChange(Request),
+}
+
+pub(super) fn into_connection_request(request: Request) -> Result<ConnectionRequest, Request> {
+    match request {
+        Request::Hello(_) => Ok(ConnectionRequest::Hello),
+        Request::Attach(attach) => Ok(ConnectionRequest::Attach(attach)),
+        Request::Detach => Ok(ConnectionRequest::Detach),
+        Request::CloseSession => Ok(ConnectionRequest::CloseSession),
+        Request::Shutdown { force } => Ok(ConnectionRequest::Shutdown { force }),
+        Request::ShutdownIfIdle => Ok(ConnectionRequest::ShutdownIfIdle),
+        Request::Ping => Ok(ConnectionRequest::Ping),
+        Request::Subscribe { agents, all } => Ok(ConnectionRequest::Subscribe { agents, all }),
+        Request::DebugStats => Ok(ConnectionRequest::DebugStats),
+        Request::UpdateInstall => Ok(ConnectionRequest::UpdateInstall),
+        request @ (Request::TelemetrySetEnabled { .. }
+        | Request::TelemetryNewId
+        | Request::TelemetryDeleteData) => Ok(ConnectionRequest::TelemetryChange(request)),
+        request @ (Request::DiskClearCache | Request::DiskDeleteOldLogs) => {
+            Ok(ConnectionRequest::DiskChange(request))
+        }
+        Request::RemoteStatus => Ok(ConnectionRequest::Remote(RemoteRequest::Status)),
+        Request::RemoteStartPairing => Ok(ConnectionRequest::Remote(RemoteRequest::StartPairing)),
+        Request::RemoteCancelPairing => Ok(ConnectionRequest::Remote(RemoteRequest::CancelPairing)),
+        Request::RemoteRenameDevice { device, name } => {
+            Ok(ConnectionRequest::Remote(RemoteRequest::Rename {
+                device,
+                name,
+            }))
+        }
+        Request::RemoteRevokeDevice { device } => {
+            Ok(ConnectionRequest::Remote(RemoteRequest::Revoke { device }))
+        }
+        request => Err(request),
+    }
+}
+
+fn cancelled_result(id: u64, generation: u64, session_bound: bool) -> RequestResult {
+    RequestResult {
+        id,
+        generation,
+        session_bound,
+        reply: None,
+    }
+}
+
+fn attachment_lease_held(
+    generation: &AtomicU64,
+    lease: &CancellationToken,
+    shutdown: &CancellationToken,
+    session_bound: bool,
+    job_generation: u64,
+) -> bool {
+    !session_bound
+        || (!lease.is_cancelled()
+            && generation.load(Ordering::Acquire) == job_generation
+            && !shutdown.is_cancelled())
+}
+
+async fn execute_request(
+    core: Arc<Core>,
+    job: RequestJob,
+    attachment_generation: Arc<AtomicU64>,
+    attachment_cancel: CancellationToken,
+    shutdown: CancellationToken,
+) -> RequestResult {
+    let session_bound = job.session.is_some();
+    if !attachment_lease_held(
+        &attachment_generation,
+        &attachment_cancel,
+        &shutdown,
+        session_bound,
+        job.generation,
+    ) {
+        return cancelled_result(job.id, job.generation, session_bound);
+    }
+
+    let RequestJob {
+        id,
+        request,
+        session,
+        generation,
+        caller,
+    } = job;
+    let reply = match session {
+        Some(session) => {
+            tokio::select! {
+                biased;
+                _ = attachment_cancel.cancelled() => {
+                    return cancelled_result(id, generation, true);
+                }
+                _ = shutdown.cancelled() => {
+                    return cancelled_result(id, generation, true);
+                }
+                reply = core.handle_from(&session, request, caller) => reply,
+            }
+        }
+        None => {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => {
+                    return cancelled_result(id, generation, false);
+                }
+                reply = core.handle_global(&request) => reply.unwrap_or(Reply::Error {
+                    message: "not attached to a session".to_string(),
+                }),
+            }
+        }
+    };
+    let stale = session_bound
+        && (attachment_cancel.is_cancelled()
+            || attachment_generation.load(Ordering::Acquire) != generation);
+    RequestResult {
+        id,
+        generation,
+        session_bound,
+        reply: (!stale).then_some(reply),
+    }
+}
+
+pub(super) fn spawn_request(
+    core: &Arc<Core>,
+    job: RequestJob,
+    tasks: &mut JoinSet<RequestResult>,
+    attachment_generation: &Arc<AtomicU64>,
+    attachment_cancel: &CancellationToken,
+    shutdown: &CancellationToken,
+) {
+    let core = Arc::clone(core);
+    let attachment_generation = Arc::clone(attachment_generation);
+    let attachment_cancel = attachment_cancel.clone();
+    let shutdown = shutdown.clone();
+    tasks.spawn(execute_request(
+        core,
+        job,
+        attachment_generation,
+        attachment_cancel,
+        shutdown,
+    ));
+}
+
+pub(super) fn advance_attachment(
+    generation: &Arc<AtomicU64>,
+    cancellation: &mut CancellationToken,
+) {
+    cancellation.cancel();
+    generation.fetch_add(1, Ordering::SeqCst);
+    *cancellation = CancellationToken::new();
+}
+
+pub(super) async fn send_request_result(
+    wire: &WireSender,
+    result: Option<Result<RequestResult, tokio::task::JoinError>>,
+    current_generation: u64,
+) -> bool {
+    match result {
+        Some(Ok(result)) => {
+            let reply = match result.reply {
+                Some(reply) if !result.session_bound || result.generation == current_generation => {
+                    reply
+                }
+                _ => Reply::Error {
+                    message: "request cancelled by connection lifecycle transition".into(),
+                },
+            };
+            wire.send_reply(result.id, reply).await
+        }
+        Some(Err(error)) => {
+            log::warn!("request task failed: {error}");
+            true
+        }
+        None => true,
+    }
+}
+
+#[cfg(test)]
+#[path = "requests_tests.rs"]
+mod requests_tests;

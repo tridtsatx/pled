@@ -1,0 +1,46 @@
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"The user wants an overview first, so I should avoid "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"editing anything. Listing the crates directory and "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"the manifests gives the shape of the workspace; "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"then a grep for public functions shows the API surface "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"without reading every file. After that, the library "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"entry points are worth a closer look, because they "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"decide how the crates are used. I should keep the "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"summary short, group the findings by crate, and "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"mention the caps because they are easy to miss. "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"If a file is long, an outline read is cheaper than "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":"the full text, and I can expand a symbol when needed. "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"I'll start with the layout of the workspace. "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_pgo0001","type":"function","function":{"name":"ls","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"{{WORKDIR}}/cra"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"tes\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_pgo0002","type":"function","function":{"name":"glob","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{\"pattern\":\"**/Cargo.tom"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"l\",\"path\":\"{{WORKDIR}}\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","model":"pgo","choices":[],"usage":{"prompt_tokens":1500,"completion_tokens":211,"total_tokens":1711,"prompt_tokens_details":{"cached_tokens":1125}}}
+
+data: [DONE]
+

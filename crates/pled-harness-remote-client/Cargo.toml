@@ -1,0 +1,27 @@
+[package]
+name = "pled-harness-remote-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "A pled-harness-client Client over a remote-control link: pair a device, resume it, reconnect through the relay"
+
+[dependencies]
+pled-harness-client = { workspace = true }
+pled-harness-config = { workspace = true }
+pled-harness-remote = { workspace = true }
+pled-harness-i18n = { workspace = true }
+tokio = { workspace = true, features = ["rt", "io-util"] }
+thiserror = { workspace = true }
+log = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# `gethostname`: the default name a paired device goes by.
+libc = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

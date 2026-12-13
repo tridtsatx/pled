@@ -1,0 +1,97 @@
+[package]
+name = "pled-harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Pled Harness: a coding agent with a terminal UI and a desktop app over one background daemon"
+readme = "../../README.md"
+
+[[bin]]
+name = "pled"
+path = "src/main.rs"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-sys = { workspace = true }
+pled-harness-config = { workspace = true }
+pled-harness-ipc = { workspace = true }
+pled-harness-auth = { workspace = true }
+pled-harness-client = { workspace = true }
+pled-harness-daemon = { workspace = true }
+pled-harness-store = { workspace = true }
+pled-harness-gui = { workspace = true, optional = true }
+pled-harness-tui = { workspace = true }
+pled-harness-plugin = { workspace = true }
+pled-harness-import = { workspace = true }
+pled-harness-outline = { workspace = true }
+# Direct dep only to forward the `lang-extra` feature below.
+pled-harness-symbols = { workspace = true }
+pled-harness-setup = { workspace = true }
+# `builtin_for_base_url`: `setup create` exports a custom provider as its builtin.
+pled-harness-provider = { workspace = true }
+# `pled calibrate` (hidden): measures a route's prompt cache and long-context quality.
+pled-harness-calibrate = { workspace = true }
+# `McpServerSpec` of a loop-transport calibration target.
+pled-harness-transport = { workspace = true }
+pled-harness-remote = { workspace = true }
+# `hosts`: the paired hosts and the remote client `pled --remote` drives.
+pled-harness-remote-client = { workspace = true }
+# `qr::QrMatrix`: the pairing code drawn in the terminal by `pled-harness remote pair`.
+pled-harness-app = { workspace = true }
+pled-harness-i18n = { workspace = true }
+pled-harness-update = { workspace = true }
+pled-harness-telemetry = { workspace = true }
+pled-harness-acp = { workspace = true, optional = true }
+# The hidden worker is callable on every OS; only Windows selects it for tasks by default.
+pled-harness-shell = { workspace = true }
+toml_edit = { workspace = true }
+clap = { workspace = true, features = ["color"] }
+anyhow = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "net", "io-util", "io-std", "time"] }
+serde_json = { workspace = true }
+log = { workspace = true }
+libc = { workspace = true }
+mimalloc = { version = "0.1", optional = true, default-features = false }
+shlex = { workspace = true }
+# the login-shell probe's scratch output (src/login_env.rs)
+tempfile = { workspace = true }
+# passphrase prompt without echo for `pled-harness setup`
+crossterm = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+pled-harness-exec = { workspace = true }
+# The registry environment (src/login_env.rs): no login shell on Windows.
+winreg = "0.56"
+windows-sys = { workspace = true, features = ["Win32_System_Console", "Win32_System_Environment", "Win32_Security_Authentication_Identity"] }
+# `pled windows-integration`: the Start-menu shortcut is COM (`IShellLinkW`), which
+# windows-sys does not bind; the version pgpui's Windows backend already links.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+pled-harness-relay = { workspace = true, features = ["testing"] }
+pled-harness-mcp = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync"] }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+
+# The .ico of pled.exe on Windows (see build.rs); a no-op for other targets.
+[build-dependencies]
+embed-resource = "3"
+
+[features]
+default = ["acp", "gui"]
+# The GPUI desktop front end. Off for static musl builds: they cannot dlopen the system window
+# libraries, so a bare `pled-harness` there starts the TUI.
+gui = ["dep:pled-harness-gui"]
+acp = ["dep:pled-harness-acp"]
+# Outlines and symbols for C++, C#, Kotlin, Ruby, PHP and Swift (plus Scala for symbols) too:
+# about +19 MiB of grammars.
+lang-extra = ["pled-harness-outline/lang-extra", "pled-harness-symbols/lang-extra"]
+# Use mimalloc as the global allocator (returns freed memory to the OS more eagerly).
+mimalloc = ["dep:mimalloc"]
+

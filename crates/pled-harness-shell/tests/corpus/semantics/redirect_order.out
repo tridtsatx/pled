@@ -1,0 +1,3 @@
+term: err
+file: out
+both: err out 

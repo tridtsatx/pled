@@ -1,0 +1,86 @@
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"## Rollout\n\n### Next steps\n\n1. Add the "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"`Cancelled` variant and map the killed "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"child to it.\n2. Teach `is_expected` "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"about the new variant (it is **not** "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"expected: show an error).\n3. Extend "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"`git_tests.rs` with a cancelled-process "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"case.\n4. Re-run the crate's tests; compare "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"the snapshot of the error text.\n\nInline "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"notes: `VcsError::Cancelled` replaces "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"the old `Failed(\"signal\")` string, so\ncallers "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"that matched on text must switch to "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"the enum. See [the spec](docs/vcs.md) "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"for the\nwording of user-facing messages.\n\n### "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"Configuration shape\n\n```toml\n[workspace]\nmembers "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"= [\"crates/sample-symbols\", \"crates/sample-vcs\", "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"\"crates/sample-skills\"]\n\n[workspace.package]\nedition "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"= \"2024\"\n```\n\nThe machine-readable summary "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"the tool emits looks like this:\n\n```json\n{\n "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":" \"crates\": 3,\n  \"files\": 24,\n  \"tests\": "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"{ \"unit\": 11, \"integration\": 4, \"snapshots\": "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"13 },\n  \"caps\": { \"dirty_bytes\": 4096, "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"\"log_page\": 200 }\n}\n```\n\n### Proposed "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"change\n\n```diff\n--- a/crates/sample-vcs/src/error.rs\n+++ "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"b/crates/sample-vcs/src/error.rs\n@@ "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"-18,4 +18,7 @@ pub enum VcsError {\n "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"    /// git exited non-zero with a message "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"we do not classify further.\n     #[error(\"git "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"failed: {0}\")]\n     Failed(String),\n+ "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"   /// The caller dropped the request "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"before git finished.\n+    #[error(\"git "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"was cancelled\")]\n+    Cancelled,\n }\n```\n\n### "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"Reproducing the counts\n\n```bash\nfor "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"crate in crates/*; do\n  printf '%-16s "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"%5s lines\\n' \"$(basename \"$crate\")\" "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"\"$(cat \"$crate\"/src/*.rs | wc -l)\"\ndone\ngit "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"log --oneline | head -5\nrg -n 'pub (async "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":")?fn' crates/sample-vcs/src | sort -t: "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"-k3 | head\n```\n"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","model":"pgo","choices":[],"usage":{"prompt_tokens":4200,"completion_tokens":385,"total_tokens":4585,"prompt_tokens_details":{"cached_tokens":3150}}}
+
+data: [DONE]
+

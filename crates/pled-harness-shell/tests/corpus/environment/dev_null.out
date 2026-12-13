@@ -1,0 +1,4 @@
+exists
+cat rc=0
+write rc=0
+0

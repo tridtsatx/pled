@@ -1,0 +1,41 @@
+[package]
+name = "pled-harness-installer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Pled Setup: the per-user Windows installer and uninstaller of Pled Harness"
+# A release asset (pled-harness-<version>-x86_64-windows-setup.exe), not a crate: it embeds the
+# fonts of pled-harness-gui by path.
+publish = false
+
+[[bin]]
+name = "pled-installer"
+path = "src/main.rs"
+
+[dependencies]
+dirs = { workspace = true }
+gpui = { workspace = true }
+pled-harness-i18n = { workspace = true }
+pled-harness-sys = { workspace = true }
+pled-harness-update = { workspace = true }
+reqwest = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "process"] }
+
+# The window and the registry read are Windows only; elsewhere the crate builds for its logic
+# and tests. The Windows side of an install is `pled.exe windows-integration`'s.
+[target.'cfg(windows)'.dependencies]
+gpui_platform = { workspace = true }
+# The version pled-harness uses for the same key.
+winreg = "0.56"
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+tempfile = { workspace = true }

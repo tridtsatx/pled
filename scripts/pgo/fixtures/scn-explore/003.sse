@@ -1,0 +1,26 @@
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"One more look at how the skills crate "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"discovers its files."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_pgo0007","type":"function","function":{"name":"grep","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"pattern\":\"fn \",\"path\":"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"{{WORKDIR}}/crates/samp"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"le-skills/src/lib.rs\",\"c"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"ontext\":1,\"max_results\":"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"30}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","model":"pgo","choices":[],"usage":{"prompt_tokens":7600,"completion_tokens":44,"total_tokens":7644,"prompt_tokens_details":{"cached_tokens":5700}}}
+
+data: [DONE]
+

@@ -1,0 +1,43 @@
+[package]
+name = "pled-harness-remote"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Remote control: end-to-end encrypted (Noise) device sessions through a relay, pairing, host and device sides"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-sys = { workspace = true }
+pled-harness-relay-wire = { workspace = true }
+bytes = { workspace = true }
+snow = { workspace = true }
+blake2 = { workspace = true }
+zeroize = { workspace = true }
+base64 = { workspace = true }
+tokio = { workspace = true, features = ["rt", "net", "io-util", "sync", "time", "macros", "fs"] }
+tokio-util = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+rand = { workspace = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rustls-native-certs = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-roots = { workspace = true }
+
+[dev-dependencies]
+# The crate's own tests run against the real relay on 127.0.0.1.
+pled-harness-relay = { workspace = true, features = ["testing"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net"] }

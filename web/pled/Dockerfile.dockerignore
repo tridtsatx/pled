@@ -1,0 +1,8 @@
+*
+!web/pled
+web/pled/node_modules
+web/pled/dist
+web/pled/dist-ssr
+web/pled/deploy
+!crates/pled-harness-relay/src/install.sh
+!crates/pled-harness-relay/src/install.ps1

@@ -1,0 +1,345 @@
+# Built-in priors of a route's prompt cache (crates/pled-harness-provider/src/cache_priors.rs).
+#
+# Cache rows: first match wins. With a channel, provider ids are exact; `*` in a model
+# glob matches any run of characters. Quality is separate and always uses exact ids.
+# A field that is absent is unknown and keeps the CacheProfile default; `unknown` names what
+# nobody measured or documented. Nothing here is a guess: every number has its `source`.
+#
+# `pled calibrate <provider/model>` writes new entries in this format (`<out>/profile.toml`);
+# paste a measured entry above the rows it supersedes and set `measured_at`.
+#
+# Two kinds of source:
+#   "manual 2026-12-07"  the owner's hand-run dialog of 73K tokens, cached part read from usage
+#                        after a history edit; the channel of the run was not recorded, so the
+#                        unassigned rows are archival only, not defaults for other channels.
+#   vendor doc pages     prompt-caching guides read on measured_at.
+
+# --- Qwen Token Plan, intl (pled calibrate 2026-12-11, 64K-token dialog) ------------------------
+# Measured through the owner's custom provider pointing at token-plan.maas.qwencloudapi.com; the
+# cache is the host's, so the rows name only the built-in provider of that endpoint.
+
+[[entry]]
+provider = "alibaba-token-plan"
+channel = "subscription"
+model = "deepseek-v4.1-flash*"
+source = "pled calibrate 2026-12-11"
+measured_at = "2026-12-11"
+notes = "11/11 hits; cuts and one-char edits fall short by at most 82 tokens (128-token step); a 351-token prompt is read back; edited history with kept reasoning is accepted. TTL: read after 52m30s, not after 65m. Quality: no drop up to 362K tokens (4/4 at 25-90% of a 400K window), larger fills not run."
+unknown = ["rewrite_tokens_per_s", "quality_threshold_tokens"]
+ttl_secs = 3150
+granularity = { kind = "step", tokens = 128 }
+p_hit = 1.0
+min_cacheable_tokens = 351
+mid_edit = "silent_drop"
+
+[[entry]]
+provider = "alibaba-token-plan"
+channel = "subscription"
+model = "deepseek-v4-pro*"
+source = "pled calibrate 2026-12-11"
+measured_at = "2026-12-11"
+notes = "11/11 hits; cuts fall short by at most 237 tokens (256-token step); prefill ~48K tokens/s; edited history with kept reasoning is accepted."
+unknown = ["ttl_secs", "quality_threshold_tokens"]
+granularity = { kind = "step", tokens = 256 }
+p_hit = 1.0
+rewrite_tokens_per_s = 48300
+min_cacheable_tokens = 330
+mid_edit = "silent_drop"
+
+[[entry]]
+provider = "alibaba-token-plan"
+channel = "subscription"
+model = "qwen4-max*"
+source = "pled calibrate 2026-12-11"
+measured_at = "2026-12-11"
+notes = "11/11 hits; cuts fall short by at most 211 tokens (256-token step); prefill ~27K tokens/s; edited history with kept reasoning is accepted. TTL: still read after 65m (the longest gap probed), so 3900 is a lower bound. Quality: no drop up to 359K tokens (4/4 at 25-90% of a 400K window), larger fills not run."
+unknown = ["quality_threshold_tokens"]
+ttl_secs = 3900
+granularity = { kind = "step", tokens = 256 }
+p_hit = 1.0
+rewrite_tokens_per_s = 26600
+min_cacheable_tokens = 357
+mid_edit = "silent_drop"
+
+[[entry]]
+provider = "alibaba-token-plan"
+channel = "subscription"
+model = "glm-5.4*"
+source = "pled calibrate 2026-12-11"
+measured_at = "2026-12-11"
+notes = "11/11 hits; cuts fall short by at most 215 tokens (256-token step); first-token time did not grow with the uncached size, so no prefill speed; edited history with kept reasoning is accepted."
+unknown = ["ttl_secs", "rewrite_tokens_per_s", "quality_threshold_tokens"]
+granularity = { kind = "step", tokens = 256 }
+p_hit = 1.0
+min_cacheable_tokens = 346
+mid_edit = "silent_drop"
+
+# --- Devin (pled calibrate 2026-12-11) -----------------------------------------------------------
+
+[[entry]]
+provider = "devin"
+channel = "subscription"
+model = "swe-2*"
+source = "pled calibrate 2026-12-11"
+measured_at = "2026-12-11"
+notes = "appends hit, but cuts read neither up to their position nor up to an earlier request's end; reported cache reads exceed the prompt (the gateway's own accounting), so p_hit is only 'reads something'; prefill ~20K tokens/s."
+unknown = ["ttl_secs", "quality_threshold_tokens"]
+granularity = { kind = "best_effort" }
+p_hit = 1.0
+rewrite_tokens_per_s = 20000
+min_cacheable_tokens = 626
+mid_edit = "none"
+
+# --- Anthropic API (measured + docs) ----------------------------------------------------------
+
+[[entry]]
+provider = "anthropic"
+channel = "api_key"
+model = "claude-opus-5-5*"
+source = "manual 2026-12-07 (append, cuts, mid edit); platform.claude.com prompt-caching guide (lifetimes, breakpoints, minimum)"
+measured_at = "2026-12-11"
+notes = "append reads everything; a cut near the tail reads 59K (the end of the previous request, a breakpoint); a cut deep in the history reads only the system prompt, 19.6K with one milestone breakpoint. Editing a reply before a kept thinking block answered 400 on the owner's account. pled calibrate 2026-12-11: 11/11 hits, cuts without a milestone read nothing, first read-back at 564 tokens; its mid-edit probe produced no signed thinking, so rejected stays."
+unknown = ["rewrite_tokens_per_s", "quality_threshold_tokens"]
+ttl_secs = 300
+ttl_long_secs = 3600
+granularity = { kind = "breakpoints", lookback_blocks = 20, max_breakpoints = 4 }
+p_hit = 1.0
+min_cacheable_tokens = 564
+mid_edit = "rejected"
+
+[[entry]]
+provider = "anthropic"
+channel = "api_key"
+model = "claude-sonnet-5-5*"
+source = "manual 2026-12-07 (append, cuts, mid edit); platform.claude.com prompt-caching guide (lifetimes, breakpoints, minimum)"
+measured_at = "2026-12-11"
+notes = "same shape as Opus 5.5: append reads everything, a cut near the tail reads up to the end of the previous request, a cut deep in the history reads only the system prompt. Editing a reply before a kept thinking block answered 400 on the owner's account. pled calibrate 2026-12-11: 11/11 hits, first read-back at 582 tokens, prefill ~52K tokens/s; TTL read after 4m30s, not after 6m (the documented 5 min). Quality: no drop up to 360K tokens (4/4 at 25-90% of a 400K window)."
+unknown = ["quality_threshold_tokens"]
+ttl_secs = 300
+ttl_long_secs = 3600
+granularity = { kind = "breakpoints", lookback_blocks = 20, max_breakpoints = 4 }
+p_hit = 1.0
+rewrite_tokens_per_s = 52600
+min_cacheable_tokens = 582
+mid_edit = "rejected"
+
+[[entry]]
+provider = "anthropic"
+channel = "api_key"
+model = "claude-haiku-5-5*"
+source = "pled calibrate 2026-12-11; platform.claude.com prompt-caching guide (lifetimes, breakpoints)"
+measured_at = "2026-12-11"
+notes = "11/11 hits, cuts without a milestone read nothing, first read-back at 555 tokens; quality 4/4 up to 304K, 3/4 at 364K (of a 400K window). Mid edit as on the other Anthropic models: thinking after a cut is dropped by the provider."
+unknown = ["rewrite_tokens_per_s", "quality_threshold_tokens"]
+ttl_secs = 300
+ttl_long_secs = 3600
+granularity = { kind = "breakpoints", lookback_blocks = 20, max_breakpoints = 4 }
+p_hit = 1.0
+min_cacheable_tokens = 555
+mid_edit = "rejected"
+
+# --- OpenAI / Codex (docs) -------------------------------------------------------------------
+
+[[entry]]
+provider = "openai"
+channel = "subscription"
+model = "gpt-6*"
+source = "developers.openai.com prompt-caching guide: GPT-5.6 and later"
+measured_at = "2026-12-11"
+notes = "default lifetime 30 minutes, 12 hours available in the Responses API; cached_tokens is reported at the exact eligible boundary (no 128-token rounding). Not measured."
+unknown = ["p_hit", "mid_edit", "rewrite_tokens_per_s", "quality_threshold_tokens"]
+ttl_secs = 1800
+ttl_long_secs = 43200
+granularity = { kind = "exact_token" }
+min_cacheable_tokens = 1024
+
+[[entry]]
+provider = "openai-api"
+channel = "api_key"
+model = "gpt-6*"
+source = "developers.openai.com prompt-caching guide: GPT-5.6 and later"
+measured_at = "2026-12-11"
+notes = "Documented Responses API lifetimes and exact eligible boundary. Not measured."
+unknown = ["p_hit", "mid_edit", "rewrite_tokens_per_s", "quality_threshold_tokens"]
+ttl_secs = 1800
+ttl_long_secs = 43200
+granularity = { kind = "exact_token" }
+min_cacheable_tokens = 1024
+
+# --- DeepSeek (measured) ---------------------------------------------------------------------
+
+[[entry]]
+channel = "unknown"
+model = "deepseek-v4*flash*"
+source = "manual 2026-12-07"
+measured_at = "2026-12-07"
+notes = "append reads everything; a cut near the tail (message 34 of 41) reads 60K, exactly to the cut; a cut deep (message 6) reads 10.5K, exactly to the cut; a one-char edit in the middle reads up to its position in steps of about 128 tokens. Lifetime between 16 and 40 minutes: the lower bound is used. Needs `reasoning_content` of every kept assistant message when tools are used."
+unknown = ["min_cacheable_tokens", "rewrite_tokens_per_s", "quality_threshold_tokens"]
+ttl_secs = 960
+granularity = { kind = "step", tokens = 128 }
+p_hit = 1.0
+mid_edit = "requires_reasoning"
+
+# --- GLM (measured) --------------------------------------------------------------------------
+
+[[entry]]
+channel = "unknown"
+model = "glm-5.3-flash*"
+source = "manual 2026-12-07"
+measured_at = "2026-12-07"
+notes = "append reads everything; a cut near the tail reads 57.7K, a cut deep reads 0; a one-char edit always reads 34.8K whatever its position (large blocks), so reuse after a cut is not predictable from the cut position. Lifetime under 6 minutes."
+unknown = ["ttl_secs", "min_cacheable_tokens", "mid_edit", "rewrite_tokens_per_s", "quality_threshold_tokens"]
+granularity = { kind = "best_effort" }
+p_hit = 1.0
+
+# --- SWE 2.1 on Devin (measured) --------------------------------------------------------------
+
+[[entry]]
+provider = "devin"
+channel = "subscription"
+model = "swe-2*"
+source = "manual 2026-12-07"
+measured_at = "2026-12-07"
+notes = "append reads everything; a cut near the tail reads 58.7K, a cut deep reads 0; a one-char edit always reads 23.0K whatever its position. Lifetime under 6 minutes."
+unknown = ["ttl_secs", "min_cacheable_tokens", "mid_edit", "rewrite_tokens_per_s", "quality_threshold_tokens"]
+granularity = { kind = "best_effort" }
+p_hit = 1.0
+
+# --- Gemini 4 Neon (measured) ----------------------------------------------------------------
+
+[[entry]]
+channel = "unknown"
+model = "gemini-4-neon*"
+source = "manual 2026-12-07"
+measured_at = "2026-12-07"
+notes = "a best-effort implicit cache: an append request read between 0% and 80% of its prefix, jumping from request to request; a deep cut read 0."
+unknown = ["ttl_secs", "p_hit", "min_cacheable_tokens", "mid_edit", "rewrite_tokens_per_s", "quality_threshold_tokens"]
+granularity = { kind = "best_effort" }
+
+# §6 quality matrix. `external = []` means unknown, not zero accuracy. Replace this section
+# with the output of the calibrate example import_quality (JSON snapshot on stdin).
+# The 2026-12-11 notes give rounded prompt sizes only for some fills. Do not extrapolate
+# to a larger window, infer a threshold or apply an intl observation to the CN deployment.
+
+[quality."anthropic/claude-opus-5-5"]
+channel = "api_key"
+internal = { status = "unknown" }
+external = []
+
+[quality."anthropic/claude-sonnet-5-5"]
+channel = "api_key"
+external = []
+[quality."anthropic/claude-sonnet-5-5".internal]
+status = "observed"
+source = "pled calibrate (rounded sizes)"
+measured_at = "2026-12-11"
+window_tokens = 400000
+points = [
+    { fill_percent = 25, passed = 4, counted = 4 },
+    { fill_percent = 50, passed = 4, counted = 4 },
+    { fill_percent = 75, passed = 4, counted = 4 },
+    { fill_percent = 90, passed = 4, counted = 4, tokens = 360000 },
+]
+
+[quality."anthropic/claude-haiku-5-5"]
+channel = "api_key"
+external = []
+[quality."anthropic/claude-haiku-5-5".internal]
+status = "observed"
+source = "pled calibrate (rounded sizes)"
+measured_at = "2026-12-11"
+window_tokens = 400000
+points = [
+    { fill_percent = 25, passed = 4, counted = 4 },
+    { fill_percent = 50, passed = 4, counted = 4 },
+    { fill_percent = 75, passed = 4, counted = 4, tokens = 304000 },
+    { fill_percent = 90, passed = 3, counted = 4, tokens = 364000 },
+]
+
+[quality."openai/gpt-6.2-sol"]
+channel = "subscription"
+internal = { status = "unknown" }
+external = []
+
+[quality."openai/gpt-6.2-terra"]
+channel = "subscription"
+internal = { status = "unknown" }
+external = []
+
+[quality."antigravity/gemini-4-neon"]
+channel = "cli"
+internal = { status = "unknown" }
+external = []
+
+[quality."alibaba-token-plan/qwen4-max"]
+channel = "subscription"
+external = []
+[quality."alibaba-token-plan/qwen4-max".internal]
+status = "observed"
+source = "pled calibrate (rounded sizes)"
+measured_at = "2026-12-11"
+window_tokens = 400000
+points = [
+    { fill_percent = 25, passed = 4, counted = 4 },
+    { fill_percent = 50, passed = 4, counted = 4 },
+    { fill_percent = 75, passed = 4, counted = 4 },
+    { fill_percent = 90, passed = 4, counted = 4, tokens = 359000 },
+]
+
+# Spec labels, not routable ids: neither appears in the respective offline model list.
+[quality."alibaba-token-plan/qwen4-coder"]
+channel = "subscription"
+pending_id = true
+internal = { status = "unknown" }
+external = []
+
+[quality."cerebras/qwen3.8"]
+channel = "api_key"
+pending_id = true
+internal = { status = "unknown" }
+external = []
+
+[quality."alibaba-token-plan/deepseek-v4.1-flash"]
+channel = "subscription"
+external = []
+[quality."alibaba-token-plan/deepseek-v4.1-flash".internal]
+status = "observed"
+source = "pled calibrate (rounded sizes)"
+measured_at = "2026-12-11"
+window_tokens = 400000
+points = [
+    { fill_percent = 25, passed = 4, counted = 4 },
+    { fill_percent = 50, passed = 4, counted = 4 },
+    { fill_percent = 75, passed = 4, counted = 4 },
+    { fill_percent = 90, passed = 4, counted = 4, tokens = 362000 },
+]
+
+[quality."opencode-go/deepseek-v4.1-flash"]
+channel = "subscription"
+internal = { status = "unknown" }
+external = []
+
+[quality."opencode-go/glm-5.3"]
+channel = "subscription"
+internal = { status = "unknown" }
+external = []
+
+[quality."opencode-go/glm-5.3-flash"]
+channel = "subscription"
+internal = { status = "unknown" }
+external = []
+
+[quality."opencode-go/kimi-k3"]
+channel = "subscription"
+internal = { status = "unknown" }
+external = []
+
+[quality."opencode-go/minimax-m4"]
+channel = "subscription"
+internal = { status = "unknown" }
+external = []
+
+[quality."devin/swe-2-1"]
+channel = "subscription"
+internal = { status = "unknown" }
+external = []

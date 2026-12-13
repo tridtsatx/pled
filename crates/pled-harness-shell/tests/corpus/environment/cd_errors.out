@@ -1,0 +1,4 @@
+bash: cd: /nonexistent_zz: No such file or directory
+rc=1
+bash: cd: f: Not a directory
+rc=1

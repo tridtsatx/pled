@@ -1,0 +1,24 @@
+---
+source: crates/pled-harness-tui/tests/snapshot_tests.rs
+expression: view
+---
+" ╭─ Models ─────────────────────────────────────── alt+p ─╮ "
+" │ All models · 3 models                                  │ "
+" │ Kind:  all  chat  image  tts  stt …          alt+←/→   │ "
+" │ ⌕ type to search                                       │ "
+" │                                                        │ "
+" │   anthropic/claude-opus-5          200k ◫     $15/75   │ "
+" │   ──────────────────────────────────────────────────   │ "
+" │ ❯ anthropic/claude-3-7-sonnet ●    200k ◫      $3/15   │ "
+" │   bubna/gemini-3.8-flash           200k ◫  $0.25/1.5   │ "
+" │                                                        │ "
+" │                                                        │ "
+" │                                                        │ "
+" │                                                        │ "
+" │                                                        │ "
+" │ Claude Sonnet 3.7 · 200k ctx · $3 / $15 per M · rea…   │ "
+" │ ● current · thinking low medium high xhigh             │ "
+" ├────────────────────────────────────────────────────────┤ "
+" │ ⏎ use or assign · ↑/↓ models · ← providers · type to … │ "
+" │ alt+f favourite · alt+z zdr · alt+k reasoning/vision … │ "
+" ╰────────────────────────────────────────────────────────╯ "

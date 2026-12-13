@@ -1,0 +1,7 @@
+single $x double val
+a	b Aé
+tab:\ta
+a\ b
+a\'b
+$'a\nb'
+a\$b

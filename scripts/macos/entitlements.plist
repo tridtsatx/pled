@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Plugin engine (wasmtime + cranelift) compiles WebAssembly to machine code at run time. It
+         maps plain RW memory and flips it to RX (no MAP_JIT), which the hardened runtime kills
+         (SIGKILL) without this entitlement; com.apple.security.cs.allow-jit alone did not help
+         (checked on the Mac with a wasmtime probe, 2026-12-09). -->
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+</dict>
+</plist>

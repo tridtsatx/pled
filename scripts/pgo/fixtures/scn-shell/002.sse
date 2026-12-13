@@ -1,0 +1,20 @@
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"reasoning_content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"Running a longer command with a lot "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"content":"of output."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_pgo0021","type":"function","function":{"name":"bash","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"cat crates/*"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"/src/*.rs | head -400\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","created":1700000000,"model":"pgo","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"chatcmpl-pgo","object":"chat.completion.chunk","model":"pgo","choices":[],"usage":{"prompt_tokens":3700,"completion_tokens":41,"total_tokens":3741,"prompt_tokens_details":{"cached_tokens":2775}}}
+
+data: [DONE]
+

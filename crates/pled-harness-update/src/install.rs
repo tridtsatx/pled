@@ -1,0 +1,354 @@
+//! Downloading a release and putting it in place of the running binary.
+//!
+//! Every step before the final swap works on a temp file next to the binary (same
+//! filesystem, so a rename is atomic): download, size and sha256 check, `chmod 755`,
+//! `--version` run. Anything that fails leaves the installed binary untouched and the
+//! temp file removed. A running daemon keeps its old inode, so nothing running breaks.
+//!
+//! On Unix the swap is one rename over the running file. Windows cannot overwrite or
+//! delete a running `.exe`, but it can rename it: the running binary becomes
+//! `pled.exe.old` (removed at the next start, see [`remove_old`]) and the new one
+//! takes its name.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use sha2::{Digest, Sha256};
+use tokio::process::Command;
+
+use crate::listing::{Release, is_sha256, read_capped};
+use crate::{UpdateError, join};
+
+/// A release binary is tens of MiB; this is a ceiling against a hostile or broken server.
+const DOWNLOAD_MAX_BYTES: u64 = 1 << 30;
+/// The whole download, from the request to the last byte.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// `--version` of the new binary must answer within this.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+/// `<hex>  <name>` plus slack.
+const SHA_FILE_MAX_BYTES: usize = 4096;
+/// A fresh executable can be briefly "busy" when another thread forked while its
+/// write handle was still open; a retry after the handle closed in the child succeeds.
+const BUSY_RETRIES: u32 = 5;
+const BUSY_PAUSE: Duration = Duration::from_millis(100);
+
+/// How far an install is, for a front end that shows it (the Windows installer). Reported
+/// in order; `Download` once per received chunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// `done` bytes of `total` (the listing's size, when it gives one) are in.
+    Download { done: u64, total: Option<u64> },
+    /// The download is complete; its sha256 and `--version` are being checked.
+    Verify,
+    /// Verified; moving it into place.
+    Place,
+}
+
+/// What an install left behind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    pub version: String,
+    /// The file that was replaced.
+    pub path: PathBuf,
+}
+
+/// Replaces `exe` (a resolved path, see [`crate::replaceable_exe`]) with `release`.
+pub async fn install(
+    client: &reqwest::Client,
+    base_url: &str,
+    release: &Release,
+    exe: &Path,
+) -> Result<Installed, UpdateError> {
+    install_with_progress(client, base_url, release, exe, |_| {}, |_| Ok(())).await
+}
+
+/// [`install`], telling `progress` how far it is. `exe` may not exist yet (a first
+/// install); its directory must. `before_place` sees the verified temporary
+/// executable. An error aborts before any rename, including the Windows .old swap.
+pub async fn install_with_progress<E: From<UpdateError>>(
+    client: &reqwest::Client,
+    base_url: &str,
+    release: &Release,
+    exe: &Path,
+    mut progress: impl FnMut(Progress) + Send,
+    before_place: impl FnOnce(&Path) -> Result<(), E> + Send,
+) -> Result<Installed, E> {
+    let path = tokio::time::timeout(
+        DOWNLOAD_TIMEOUT,
+        download_verified(client, base_url, release, exe, &mut progress),
+    )
+    .await
+    .map_err(|_| UpdateError::Timeout)??;
+    progress(Progress::Place);
+    before_place(&path)?;
+    swap(path, exe)?;
+    Ok(Installed {
+        version: release.version.clone(),
+        path: exe.to_path_buf(),
+    })
+}
+
+async fn download_verified(
+    client: &reqwest::Client,
+    base_url: &str,
+    release: &Release,
+    exe: &Path,
+    progress: &mut (impl FnMut(Progress) + Send),
+) -> Result<tempfile::TempPath, UpdateError> {
+    if release.name.ends_with(".dmg") {
+        // A disk image is not a binary: the installer owns the app bundle.
+        return Err(UpdateError::NotABinary(release.name.clone()));
+    }
+    let dir = exe.parent().ok_or_else(|| {
+        UpdateError::io("locating the binary", std::io::ErrorKind::NotFound.into())
+    })?;
+    let expected = expected_sha(client, base_url, release).await?;
+    // Windows decides by extension whether a file is a program: the temp copy needs `.exe`
+    // for the `--version` run below.
+    let mut temp = tempfile::Builder::new()
+        .prefix(".pled-update-")
+        .suffix(std::env::consts::EXE_SUFFIX)
+        .tempfile_in(dir)
+        .map_err(|err| UpdateError::io(format!("creating a file in {}", dir.display()), err))?;
+    let digest = download(client, base_url, release, temp.as_file_mut(), progress).await?;
+    progress(Progress::Verify);
+    if digest != expected {
+        return Err(UpdateError::Mismatch(format!(
+            "sha256 is {digest}, expected {expected}"
+        )));
+    }
+    set_executable(temp.as_file())?;
+    // Close the write handle before running the file.
+    let path = temp.into_temp_path();
+    check_version(&path, &release.version).await?;
+    Ok(path)
+}
+
+/// Puts `new` (a verified file next to `exe`) in place of `exe`.
+#[cfg(not(windows))]
+fn swap(new: tempfile::TempPath, exe: &Path) -> Result<(), UpdateError> {
+    new.persist(exe)
+        .map(|_| ())
+        .map_err(|err| UpdateError::io(format!("replacing {}", exe.display()), err.error))
+}
+
+#[cfg(windows)]
+use swap_windows as swap;
+
+/// Windows cannot overwrite or delete a running `.exe`, but it can rename it: `exe`
+/// becomes `<exe>.old` and `new` takes its name. A failed move puts the old one back,
+/// so there is never half an install. A first install (no `exe` yet) is the plain move.
+#[cfg(any(windows, test))]
+pub(super) fn swap_windows(new: tempfile::TempPath, exe: &Path) -> Result<(), UpdateError> {
+    if !exe.exists() {
+        return new
+            .persist(exe)
+            .map(|_| ())
+            .map_err(|err| UpdateError::io(format!("creating {}", exe.display()), err.error));
+    }
+    // Leftovers of earlier updates go first; one a still-running daemon holds stays, and
+    // the running binary moves aside under the next free name instead.
+    remove_old(exe);
+    let old = free_old_path(exe);
+    std::fs::rename(exe, &old)
+        .map_err(|err| UpdateError::io(format!("renaming {}", exe.display()), err))?;
+    // Keep the temp guard until placement succeeds; even a failure clearing the
+    // temporary attribute on Windows must put the original executable back.
+    if let Err(err) = new.persist(exe) {
+        std::fs::rename(&old, exe).map_err(|restore| {
+            UpdateError::io(
+                format!("restoring {} from {}", exe.display(), old.display()),
+                restore,
+            )
+        })?;
+        return Err(UpdateError::io(
+            format!("moving the update into {}", exe.display()),
+            err.error,
+        ));
+    }
+    Ok(())
+}
+
+/// How many rename-aside names (`pled.exe.old`, `pled.exe.old.1` …) a run looks at: each
+/// one is a daemon from an earlier update still running, so a handful is plenty.
+const MAX_OLD: usize = 8;
+
+/// The running binary's rename-aside name: `pled.exe` → `pled.exe.old`; `n > 0` gives
+/// `pled.exe.old.<n>`, used while an older `.old` is still held by its daemon.
+pub(crate) fn old_path_n(exe: &Path, n: usize) -> PathBuf {
+    let mut name = exe.as_os_str().to_owned();
+    name.push(".old");
+    if n > 0 {
+        name.push(format!(".{n}"));
+    }
+    PathBuf::from(name)
+}
+
+/// Every rename-aside name an update may have left next to `exe`.
+pub fn old_paths(exe: &Path) -> Vec<PathBuf> {
+    (0..=MAX_OLD).map(|n| old_path_n(exe, n)).collect()
+}
+
+/// The first rename-aside name that is free (absent after [`remove_old`]).
+#[cfg(any(windows, test))]
+fn free_old_path(exe: &Path) -> PathBuf {
+    (0..MAX_OLD)
+        .map(|n| old_path_n(exe, n))
+        .find(|path| !path.exists())
+        .unwrap_or_else(|| old_path_n(exe, MAX_OLD))
+}
+
+/// Removes the `pled.exe.old*` files earlier updates left. A daemon that still runs from
+/// one holds it until it restarts; then that removal fails and a later start retries.
+/// One attempt each, no wait: called at start and before a swap, on Windows only (Unix
+/// replaces the file in one rename and leaves nothing behind).
+pub fn remove_old(exe: &Path) {
+    if !cfg!(windows) {
+        return;
+    }
+    for old in old_paths(exe) {
+        match std::fs::remove_file(&old) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                log::debug!("cannot remove {}: {err}", old.display());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The digest the download must have: the listing's, or the one in `<name>.sha256`.
+async fn expected_sha(
+    client: &reqwest::Client,
+    base_url: &str,
+    release: &Release,
+) -> Result<String, UpdateError> {
+    if let Some(hex) = &release.sha256 {
+        return Ok(hex.clone());
+    }
+    let url = join(base_url, &format!("download/{}.sha256", release.name));
+    let response = client.get(url).send().await?;
+    if !response.status().is_success() {
+        return Err(UpdateError::Status(response.status().as_u16()));
+    }
+    let body = read_capped(response, SHA_FILE_MAX_BYTES).await?;
+    let text = String::from_utf8_lossy(&body);
+    let hex = text
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    if !is_sha256(&hex) {
+        return Err(UpdateError::Mismatch(format!(
+            "{}.sha256 holds no sha256",
+            release.name
+        )));
+    }
+    Ok(hex)
+}
+
+/// Streams the release into `file` and returns its sha256 (lowercase hex).
+async fn download(
+    client: &reqwest::Client,
+    base_url: &str,
+    release: &Release,
+    file: &mut std::fs::File,
+    progress: &mut (impl FnMut(Progress) + Send),
+) -> Result<String, UpdateError> {
+    let url = join(base_url, &format!("download/{}", release.name));
+    let mut response = client.get(url).send().await?;
+    if !response.status().is_success() {
+        return Err(UpdateError::Status(response.status().as_u16()));
+    }
+    let cap = release
+        .size
+        .unwrap_or(DOWNLOAD_MAX_BYTES)
+        .min(DOWNLOAD_MAX_BYTES);
+    let mut hasher = Sha256::new();
+    let mut total = 0u64;
+    while let Some(chunk) = response.chunk().await? {
+        total += chunk.len() as u64;
+        if total > cap {
+            return Err(UpdateError::Mismatch(format!("more than {cap} bytes")));
+        }
+        hasher.update(&chunk);
+        file.write_all(&chunk)
+            .map_err(|err| UpdateError::io("writing the download", err))?;
+        progress(Progress::Download {
+            done: total,
+            total: release.size,
+        });
+    }
+    if let Some(size) = release.size
+        && total != size
+    {
+        return Err(UpdateError::Mismatch(format!(
+            "{total} bytes, the listing says {size}"
+        )));
+    }
+    file.flush()
+        .map_err(|err| UpdateError::io("writing the download", err))?;
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+#[cfg(unix)]
+fn set_executable(file: &std::fs::File) -> Result<(), UpdateError> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(std::fs::Permissions::from_mode(0o755))
+        .map_err(|err| UpdateError::io("making the download executable", err))
+}
+
+#[cfg(not(unix))]
+fn set_executable(_file: &std::fs::File) -> Result<(), UpdateError> {
+    Ok(())
+}
+
+/// Runs `<binary> --version` and requires `version` in its words.
+async fn check_version(binary: &Path, version: &str) -> Result<(), UpdateError> {
+    let bad = |detail: String| UpdateError::BadBinary {
+        version: version.to_string(),
+        detail,
+    };
+    let mut attempt = 0;
+    let output = loop {
+        let mut cmd = Command::new(binary);
+        cmd.arg("--version")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        // The updater runs in the daemon and the GUI: no console window for the check.
+        pled_harness_sys::hide_console_window_tokio(&mut cmd);
+        let run = cmd.output();
+        match tokio::time::timeout(VERSION_TIMEOUT, run).await {
+            Err(_) => return Err(bad("--version did not answer".to_string())),
+            Ok(Err(err)) if is_busy(&err) && attempt < BUSY_RETRIES => {
+                attempt += 1;
+                tokio::time::sleep(BUSY_PAUSE).await;
+            }
+            Ok(Err(err)) => return Err(bad(err.to_string())),
+            Ok(Ok(output)) => break output,
+        }
+    };
+    if !output.status.success() {
+        return Err(bad(format!("--version exited with {}", output.status)));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout.split_whitespace().any(|word| word == version) {
+        Ok(())
+    } else {
+        Err(bad(format!("--version says {:?}", stdout.trim())))
+    }
+}
+
+/// A file another process holds for a moment: on Unix `ETXTBSY`; on Windows
+/// `ERROR_ACCESS_DENIED` (5), `ERROR_SHARING_VIOLATION` (32) or `ERROR_LOCK_VIOLATION`
+/// (33), which is how a running or antivirus-scanned `.exe` refuses to start.
+pub(crate) fn is_busy(err: &std::io::Error) -> bool {
+    if err.kind() == std::io::ErrorKind::ExecutableFileBusy {
+        return true;
+    }
+    cfg!(windows) && matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}

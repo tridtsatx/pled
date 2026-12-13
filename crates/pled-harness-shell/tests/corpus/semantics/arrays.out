@@ -1,0 +1,9 @@
+x y z 4
+3 y
+0 2 3
+j=w
+k=v
+3 three
+2 l2
+b
+declare -a ar=([0]="1" [1]="2")

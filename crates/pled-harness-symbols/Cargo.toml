@@ -1,0 +1,62 @@
+[package]
+name = "pled-harness-symbols"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Tree-sitter symbol extraction: language detection, per-language queries, outline of functions/classes/methods"
+
+# Each grammar is a feature (compiled parse tables are the bulk of the binary: csharp, swift,
+# cpp, kotlin, scala and ruby are ~2-5 MiB each). `lang-core` (default) is the everyday set;
+# `lang-extra` adds the heavy ones. A file in a language that is not compiled in is reported by
+# the tool, not parsed. Mirrors `pled-harness-outline`'s feature names and grammar crate versions, so
+# a build with both crates ships one copy of each grammar.
+[features]
+default = ["lang-core"]
+all-languages = ["lang-core", "lang-extra"]
+lang-core = ["rust", "python", "javascript", "typescript", "go", "c", "java", "bash", "lua"]
+lang-extra = ["cpp", "csharp", "ruby", "php", "swift", "kotlin", "scala"]
+rust = ["dep:tree-sitter-rust"]
+python = ["dep:tree-sitter-python"]
+javascript = ["dep:tree-sitter-javascript"]
+typescript = ["dep:tree-sitter-typescript"]
+go = ["dep:tree-sitter-go"]
+c = ["dep:tree-sitter-c"]
+java = ["dep:tree-sitter-java"]
+bash = ["dep:tree-sitter-bash"]
+lua = ["dep:tree-sitter-lua"]
+cpp = ["dep:tree-sitter-cpp"]
+csharp = ["dep:tree-sitter-c-sharp"]
+ruby = ["dep:tree-sitter-ruby"]
+php = ["dep:tree-sitter-php"]
+swift = ["dep:tree-sitter-swift"]
+kotlin = ["dep:tree-sitter-kotlin-ng"]
+scala = ["dep:tree-sitter-scala"]
+
+[dependencies]
+thiserror = { workspace = true }
+tree-sitter = "0.26"
+tree-sitter-rust = { version = "0.24.2", optional = true }
+tree-sitter-python = { version = "0.25.0", optional = true }
+tree-sitter-javascript = { version = "0.25.0", optional = true }
+tree-sitter-typescript = { version = "0.23.2", optional = true }
+tree-sitter-go = { version = "0.25.0", optional = true }
+tree-sitter-c = { version = "0.24.2", optional = true }
+tree-sitter-cpp = { version = "0.23.4", optional = true }
+tree-sitter-java = { version = "0.23.5", optional = true }
+tree-sitter-c-sharp = { version = "0.23.5", optional = true }
+tree-sitter-ruby = { version = "0.23.1", optional = true }
+tree-sitter-php = { version = "0.25.1", optional = true }
+tree-sitter-swift = { version = "0.7.4", optional = true }
+tree-sitter-kotlin-ng = { version = "1.1.0", optional = true }
+tree-sitter-scala = { version = "0.26.2", optional = true }
+tree-sitter-lua = { version = "0.5.0", optional = true }
+tree-sitter-bash = { version = "0.25.1", optional = true }
+
+[dev-dependencies]
+insta = { workspace = true }
+pretty_assertions = { workspace = true }

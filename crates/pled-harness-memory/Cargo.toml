@@ -1,0 +1,20 @@
+[package]
+name = "pled-harness-memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Shared (global) and per-project agent memory: SQLite + FTS5 store, dedupe, ranked recall, prompt index"
+
+[dependencies]
+rusqlite = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+pled-harness-scan = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,0 +1,10 @@
+echo
+rc=1
+builtin
+none
+function
+via-builtin
+007
+myvar
+f
+cd

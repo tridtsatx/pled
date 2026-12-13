@@ -1,0 +1,298 @@
+//! The transcript drawn outside the frame pass: its rows as plain text for a
+//! copy, and the height of a prefix of it for a history page. Both fold
+//! exploration runs exactly as the frame does, through the same cache.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::RangeInclusive;
+
+use ratatui::text::Line;
+
+use pled_harness_app::state::task_output::TaskOutputCache;
+use pled_harness_render::{LineCache, RenderOptions};
+
+use super::toolgroup::{self, Segment};
+use super::{CellsSource, RenderParts, extent_key, is_fresh, segment_block};
+use crate::state::image_cache::ImageCellCache;
+use crate::state::selection::{MAX_SELECTION_BYTES, MAX_SELECTION_LINES};
+use crate::state::transcript::{Cell, RenderProfile, ToolStreams, Transcript};
+use crate::ui::cells::{decoration_gap, decoration_width, trailing_decoration_width};
+
+/// How much of a transcript a copy needs: the lines it reads, and how much
+/// plain text it may hold.
+#[derive(Clone, Debug)]
+pub(crate) struct PlainWindow {
+    pub lines: Option<RangeInclusive<usize>>,
+    pub max_bytes: usize,
+}
+
+impl PlainWindow {
+    pub fn for_lines(lines: RangeInclusive<usize>) -> Self {
+        Self {
+            lines: Some(lines),
+            max_bytes: MAX_SELECTION_BYTES,
+        }
+    }
+}
+
+/// Transcript lines as plain text, for the clipboard. `first_line` is the
+/// content line number `lines[0]` stands for, so the caller can index the
+/// result by transcript line without the copy having materialized everything
+/// above the selection.
+///
+/// `leads[i]` is how many leading columns of `lines[i]` are decoration — the
+/// user band's bar, the answer's marker and indent, a tool card's left edge —
+/// `trails[i]` how many trailing ones are (a card's right edge), and
+/// `gaps[i]` the columns inside the row that are (a card's top-edge fill,
+/// copied as two spaces). The text keeps them so columns stay aligned with
+/// the screen; the copy drops them. A missing entry means none.
+#[derive(Default)]
+pub(crate) struct PlainLines {
+    pub lines: Vec<String>,
+    pub leads: Vec<usize>,
+    pub trails: Vec<usize>,
+    pub gaps: Vec<Option<(usize, usize)>>,
+    pub first_line: usize,
+}
+
+/// One rendered row for a copy: its text and its decoration.
+struct PlainRow {
+    text: String,
+    lead: usize,
+    trail: usize,
+    gap: Option<(usize, usize)>,
+}
+
+/// Collects the lines a window covers, under the line and byte caps.
+struct PlainSink {
+    out: PlainLines,
+    bytes: usize,
+    start: usize,
+    end: usize,
+    max_bytes: usize,
+}
+
+impl PlainSink {
+    fn new(window: PlainWindow) -> Self {
+        Self {
+            out: PlainLines::default(),
+            bytes: 0,
+            start: window.lines.as_ref().map_or(0, |range| *range.start()),
+            end: window
+                .lines
+                .as_ref()
+                .map_or(usize::MAX, |range| *range.end()),
+            max_bytes: window.max_bytes,
+        }
+    }
+
+    fn push(&mut self, rendered: &[PlainRow], at: usize) {
+        for (offset, row) in rendered.iter().enumerate() {
+            let PlainRow {
+                text,
+                lead,
+                trail,
+                gap,
+            } = row;
+            let line = at.saturating_add(offset);
+            if line < self.start || line > self.end {
+                continue;
+            }
+            self.bytes = self.bytes.saturating_add(text.len());
+            if self.out.lines.is_empty() {
+                self.out.first_line = line;
+            }
+            self.out.lines.push(text.clone());
+            self.out.leads.push(*lead);
+            self.out.trails.push(*trail);
+            self.out.gaps.push(*gap);
+            if self.full() {
+                return;
+            }
+        }
+    }
+
+    fn full(&self) -> bool {
+        self.bytes > self.max_bytes || self.out.lines.len() >= MAX_SELECTION_LINES
+    }
+}
+
+/// How far the cells from `prefix` on moved down when the first `prefix`
+/// cells were put in front of them: the lines the view now draws up to the
+/// end of the block the first of them sits in, minus what those same cells
+/// drew there on their own. Without a group straddling `prefix` that is the
+/// prefix's own lines; with one, the group is measured whole on both sides.
+pub(crate) fn measure_cell_lines(
+    cells: &VecDeque<Cell>,
+    prefix: usize,
+    expanded: &HashSet<u64>,
+    cache: &mut LineCache,
+    images: &mut ImageCellCache,
+    tool_streams: &ToolStreams,
+    profile: &RenderProfile,
+) -> usize {
+    let no_revisions = HashMap::new();
+    let src = CellsSource {
+        cells,
+        expanded,
+        stable_revisions: &no_revisions,
+        live_id: None,
+        tool_streams,
+        // A prepended page is measured as the cards were first drawn, before any
+        // task's end or output reached them.
+        task_outcomes: &HashMap::new(),
+        task_tails: &TaskOutputCache::default(),
+        width: profile.width,
+        anim_frame: profile.anim_frame,
+    };
+    let mut parts = RenderParts { cache, images };
+    let opts = &profile.options;
+    let mut now = 0usize;
+    let mut through = prefix;
+    for segment in toolgroup::segments(cells.iter(), expanded, opts.thinking) {
+        let (start, end) = match &segment {
+            Segment::Cell(index) => (*index, index + 1),
+            Segment::Group(range) => (range.start, range.end),
+        };
+        if start >= prefix {
+            break;
+        }
+        through = through.max(end);
+        let block = segment_block(&src, &segment, opts, &mut parts);
+        now = now.saturating_add(block.lines().len());
+    }
+    // The cells of a straddling group that were already there, segmented as
+    // the view drew them before the page landed (its block is likely still
+    // cached from that draw).
+    let mut before = 0usize;
+    let old = cells
+        .iter()
+        .skip(prefix)
+        .take(through.saturating_sub(prefix));
+    for segment in toolgroup::segments(old, expanded, opts.thinking) {
+        let segment = match segment {
+            Segment::Cell(index) => Segment::Cell(prefix + index),
+            Segment::Group(range) => Segment::Group(prefix + range.start..prefix + range.end),
+        };
+        let block = segment_block(&src, &segment, opts, &mut parts);
+        before = before.saturating_add(block.lines().len());
+    }
+    now.saturating_sub(before)
+}
+
+pub(crate) fn plain_lines(
+    transcript: &mut Transcript,
+    width: u16,
+    opts: &RenderOptions,
+    anim_frame: u64,
+    welcome_ms: u64,
+    window: PlainWindow,
+) -> PlainLines {
+    transcript
+        .render
+        .set_render_profile(width, opts, anim_frame);
+    let Transcript {
+        cells,
+        expanded,
+        render,
+        extents,
+        stable_revisions,
+        header,
+        live_cell,
+        tool_streams,
+        task_outcomes,
+        task_tails,
+        ..
+    } = &mut *transcript;
+    let mut sink = PlainSink::new(window);
+    let mut line = 0usize;
+
+    if let Some(info) = header.as_ref() {
+        let rendered: Vec<PlainRow> =
+            crate::ui::header::render(info, width, opts, anim_frame, welcome_ms, cells.is_empty())
+                .iter()
+                .map(|l| PlainRow {
+                    text: line_text(l),
+                    lead: 0,
+                    trail: 0,
+                    gap: None,
+                })
+                .collect();
+        sink.push(&rendered, line);
+        line += rendered.len();
+    }
+
+    let src = CellsSource {
+        cells,
+        expanded,
+        stable_revisions,
+        live_id: *live_cell,
+        tool_streams,
+        task_outcomes,
+        task_tails,
+        width,
+        anim_frame,
+    };
+    extents.sync(render.cache.generation());
+    let mut parts = RenderParts {
+        cache: &mut render.cache,
+        images: &mut render.images,
+    };
+    for segment in toolgroup::segments(cells.iter(), expanded, opts.thinking) {
+        if line > sink.end || sink.full() {
+            break;
+        }
+        // A block wholly above the window is only counted: the height the
+        // frame measured answers for it without drawing it again.
+        if !is_fresh(&src, &segment) {
+            let (id, key) = extent_key(&src, &segment, opts);
+            if let Some(count) = extents.get(id, &key)
+                && line + count <= sink.start
+            {
+                line += count;
+                continue;
+            }
+        }
+        // A group's rows are tool rows: its first cell's kind names their
+        // decoration (the body gutter).
+        let first = match &segment {
+            Segment::Cell(index) => *index,
+            Segment::Group(range) => range.start,
+        };
+        let Some(kind) = cells.get(first).map(|cell| &cell.kind) else {
+            break;
+        };
+        let block = segment_block(&src, &segment, opts, &mut parts);
+        let rendered: Vec<PlainRow> = block
+            .lines()
+            .iter()
+            .map(|l| PlainRow {
+                text: line_text(l),
+                lead: decoration_width(kind, l, opts),
+                trail: trailing_decoration_width(kind, l, opts),
+                gap: decoration_gap(kind, l, opts),
+            })
+            .collect();
+        sink.push(&rendered, line);
+        line += rendered.len();
+    }
+    sink.out
+}
+
+/// A row's text; a picture row (image placeholder cells, `ui::image_rows`)
+/// reads as blanks, one per cell.
+pub(super) fn line_text(line: &Line<'_>) -> String {
+    let mut out = String::new();
+    for span in &line.spans {
+        let text = span.content.as_ref();
+        if text.starts_with(pled_harness_image::kitty::PLACEHOLDER) {
+            let cells = text
+                .chars()
+                .filter(|c| *c == pled_harness_image::kitty::PLACEHOLDER)
+                .count();
+            out.extend(std::iter::repeat_n(' ', cells));
+        } else {
+            out.push_str(text);
+        }
+    }
+    out
+}

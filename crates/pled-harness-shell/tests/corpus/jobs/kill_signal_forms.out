@@ -1,0 +1,6 @@
+-s TERM rc=143
+-TERM rc=143
+-SIGTERM rc=143
+-15 rc=143
+-s SIGTERM rc=143
+job rc=0

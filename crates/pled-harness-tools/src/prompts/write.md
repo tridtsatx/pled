@@ -1,0 +1,1 @@
+Create or overwrite a whole file; parent directories are created. Read an existing file before overwriting it. An overwrite that would revert lines another agent changed after your read is rejected.

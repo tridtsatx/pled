@@ -1,0 +1,3 @@
+// The app icon: the first icon resource of the executable is what Explorer, the taskbar and
+// the window class show.
+1 ICON "pled.ico"

@@ -1,0 +1,7 @@
+err-trap
+trap -- 'echo exit-trap' EXIT
+dbg
+a
+dbg
+ret
+zero

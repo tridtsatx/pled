@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="referrer" content="no-referrer">
+<title>Pled Harness - Pled your case, not your wallet</title>
+<meta name="description" content="Pled Harness is a coding agent for the terminal and the desktop, written in Rust. Remote control relays only end-to-end encrypted frames.">
+<!--icon-->
+<style>
+<!--css--></style>
+</head>
+<body>
+<header>
+<div class="wrap">
+<a class="brand" href="/" aria-label="Pled Harness"><!--brand--></a>
+<nav aria-label="Sections"><a href="#what">What it is</a><!--downloads-nav--><a href="#remote">Remote control</a><a href="#telemetry">Telemetry</a><a href="#self">Run your own</a></nav>
+</div>
+</header>
+
+<main>
+<div class="wrap">
+
+<div class="hero">
+<h1>Pled your case, not your wallet.</h1>
+<p>Pled Harness is a coding agent for the terminal and the desktop, written in Rust: one binary, no runtime. A terminal UI and a desktop app talk to one background daemon, so a session outlives the window it was started in.</p>
+<p class="dim">Pled comes in two editions: Harness, the agent on its own (this page; its command is <code>pled</code>), and IDE, an editor with the agent built in. Open source, AGPL-3.0. Use it freely at work and to build commercial software; forks must stay open. Remote control through the hosted relay is free: no account, no payment.</p>
+</div>
+
+<section id="what" aria-labelledby="what-h">
+<h2 id="what-h">What it is</h2>
+<div class="grid">
+<div class="card"><h3>A daemon owns the sessions</h3><p>Close the terminal and the work keeps running. Reattach from the TUI or the GUI and the transcript is still there.</p></div>
+<div class="card"><h3>Your providers, your keys</h3><p>OpenAI, OpenRouter, Kimi, Z.AI, Gemini, local Ollama or LM Studio, or any OpenAI-compatible endpoint. Keys stay in your config directory.</p></div>
+<div class="card"><h3>Agents that cooperate</h3><p>Subagents, plans, background tasks, edits anchored to line hashes so two agents cannot silently overwrite each other.</p></div>
+<div class="card"><h3>Cheap by default</h3><p>Memory and CPU are treated as product features. Every cache states its cap and its owner, and nothing ticks while a session is idle.</p></div>
+</div>
+</section>
+
+<!--downloads-->
+<section id="remote" aria-labelledby="remote-h">
+<span class="tag">Remote control &middot; in development</span>
+<h2 id="remote-h">Drive your desktop sessions from your phone</h2>
+<p class="free"><strong>Free to use.</strong> The relay at rc.pled.sh costs nothing: no account, no payment, no sign-up. Everything that passes through it is end-to-end encrypted and nothing is stored. It is open source, so anyone can <a href="#self">run their own</a> instead. It is a free service run on a best-effort basis, with no uptime guarantee.</p>
+<p>Your Pled Harness daemon and your phone both dial <em>out</em> to this relay, so it works through home routers and mobile networks without opening a port. The relay pairs the two connections into a room and forwards frames between them. What is inside the frames, it cannot read.</p>
+
+<figure class="flow" role="img" aria-label="The phone and the Pled Harness daemon exchange encrypted frames through the relay. The relay in the middle only sees ciphertext.">
+<div class="node"><strong>Phone</strong><span>holds its own key</span></div>
+<div class="wire">ciphertext</div>
+<div class="node mid"><strong>Relay</strong><span>forwards bytes, stores nothing</span></div>
+<div class="wire">ciphertext</div>
+<div class="node"><strong>Pled Harness daemon</strong><span>holds its own key</span></div>
+</figure>
+
+<h3>Pairing</h3>
+<ol class="steps">
+<li>Turn on remote control in Pled Harness and choose <em>Pair a device</em>. Pled Harness shows a QR code on your own screen.</li>
+<li>The code carries the relay address, a room name, the daemon's public key and a one-time secret that expires in ten minutes. It never goes through the relay.</li>
+<li>The phone scans it, and the two run a Noise handshake (<code>XXpsk3</code>) proving they both hold that secret. After that each remembers the other's key and later sessions use <code>KK</code>.</li>
+<li>Revoking a phone deletes its key on the daemon; it is cut off at once.</li>
+</ol>
+
+<h3>What the relay can and cannot see</h3>
+<table>
+<tbody>
+<tr><th scope="row">Your prompts, code, replies, tool output</th><td class="yes">Never. Only Noise ciphertext (X25519, ChaCha20-Poly1305, BLAKE2s). The keys are generated on your devices and never leave them.</td></tr>
+<tr><th scope="row">Forging or altering messages</th><td class="yes">Not possible without the keys; a tampered frame fails to decrypt and is dropped. A relay can still refuse service or drop frames.</td></tr>
+<tr><th scope="row">Which room, how much, when</th><td class="no">Yes: a room name (a hash of the daemon's public key), message sizes, timing and the connecting IP address. That is the metadata of any relay, and it is why you can run your own.</td></tr>
+<tr><th scope="row">Stored anything</th><td class="yes">Nothing of your sessions. Rooms live in memory and vanish when the process restarts. With a telemetry directory configured, the relay writes <a href="#telemetry">opt-in reports and active-install counter snapshots</a> to disk.</td></tr>
+</tbody>
+</table>
+<p class="dim">Frames are capped at 1 MiB, rate limited per connection, and idle connections are closed. The relay pings; your devices need no timers of their own while idle.</p>
+</section>
+
+<section id="telemetry" aria-labelledby="telemetry-h">
+<h2 id="telemetry-h">Telemetry</h2>
+<p class="free"><strong>Usage reports are off by default. The active-install heartbeat is on by default.</strong> Control them separately on the welcome page or in Settings, Privacy.</p>
+
+<h3>Active users today</h3>
+<p>When a client attaches or a turn starts, the daemon can POST to <code>/v1/alive</code>. All windows share at most one attempt per hour, even after errors, restarts or UTC midnight. No idle timer. The body contains only a random 128-bit token, new each UTC day. No User-Agent, version, OS or report id is sent. Turning off <code>telemetry.heartbeat</code> stops requests and deletes the local token and attempt deadline.</p>
+<p>The relay periodically saves tokens and last-seen times in <code>alive.bin</code> so the count survives restarts. It counts distinct tokens seen in the last 24 hours; one install can count twice across UTC midnight. No headers or addresses are stored with tokens. The relay sees network addresses and uses separate in-memory counters for hourly rate limits.</p>
+
+<h3>What an opted-in Pled Harness sends</h3>
+<p>One small report about once a day, made of counts and coarse facts. This is the whole list:</p>
+<table>
+<tbody>
+<tr><th scope="row">Period</th><td>When the period it covers started and ended.</td></tr>
+<tr><th scope="row">The build</th><td>Version, short commit and variant (<code>v2</code>, <code>v3</code>, <code>v4</code>, <code>musl</code>, <code>macos</code> or <code>dev</code>). Frontend types used: desktop app, terminal UI, editor (ACP), one-shot run, remote. No window or device ids.</td></tr>
+<tr><th scope="row">Your system</th><td>Operating system and kernel release, distribution id, C library and version when known, display type, CPU level and a fixed short list of CPU features, number of cores, and RAM rounded to whole GiB.</td></tr>
+<tr><th scope="row">Models</th><td>Turn and failure counts by provider and model on built-in endpoints. Custom providers, overridden endpoints and local deployments are grouped under <code>custom</code> for both names.</td></tr>
+<tr><th scope="row">Tools</th><td>For each built-in tool: how many calls, and how many failed. MCP and plugin tools are counted as <code>mcp</code> and <code>plugin</code>, never by name.</td></tr>
+<tr><th scope="row">Shell commands</th><td>Only how many ran and how many failed.</td></tr>
+<tr><th scope="row">Errors</th><td>How often each kind of error happened, by its fixed name such as <code>provider_rate_limited</code>.</td></tr>
+<tr><th scope="row">Crashes</th><td>Where in Pled Harness's own source code a crash happened (file and line), the version, and when.</td></tr>
+</tbody>
+</table>
+
+<p>Report and deletion requests include a User-Agent with product, version, OS, architecture and build variant if set. The relay saves the edition and receipt time alongside the report, not the header.</p>
+
+<h3>What it never sends</h3>
+<p>Your prompts, replies or code. File paths or project names. The commands you run or any tool arguments. Error messages. Your hostname, user name, or IP address. Your API keys or provider addresses. The relay does not store the address a report came from; it only counts requests per address for a while to keep abuse out.</p>
+
+<h3>Your id, your data</h3>
+<p>Opting in creates a random 256-bit id (64 hex digits). The local welcome page and Settings, Privacy show <code>https://pled.sh/telemetry/&lt;your id&gt;</code>. Keep it private: anyone with the link can view and delete all reports for that id. Paired clients do not receive it. Reports expire after 180 days, with at most 500 reports or 2 MiB per id. Changing ids does not delete old reports; deleting reports does not turn off future reporting or affect the heartbeat.</p>
+</section>
+
+<section id="self" aria-labelledby="self-h">
+<h2 id="self-h">Run your own relay</h2>
+<p>The relay is one small static binary, open source in the Pled Harness repository. It keeps rooms in memory, needs no database, and serves this page too; files only if you switch on downloads or telemetry. Run it if you want the relay's metadata (room names, sizes, timing, addresses) on a machine you control.</p>
+
+<h3>1. Get it</h3>
+<p>Take <!--relay-dl-->, or build it from source, or use Docker:</p>
+<pre><code># from source
+cargo build --release -p pled-harness-relay
+
+# or Docker, from a checkout of the repository
+docker build -f crates/pled-harness-relay/Dockerfile -t pled-relay .
+docker run -d --restart=always -p 8080:8080 pled-relay</code></pre>
+<p>Without Docker, run <code>PLED_RELAY_BIND=0.0.0.0:8080 ./pled-relay</code> under systemd or any supervisor. <code>GET /healthz</code> answers <code>ok</code>.</p>
+
+<h3>2. Configure (optional)</h3>
+<p>Every setting is an environment variable or a flag of the same meaning (<code>--help</code> lists them). The defaults suit a small private relay.</p>
+<table>
+<tbody>
+<tr><th scope="row"><code>PLED_RELAY_BIND</code></th><td>Address to listen on. Default <code>0.0.0.0:8080</code>.</td></tr>
+<tr><th scope="row"><code>PLED_RELAY_TRUSTED_PROXY</code></th><td>Comma-separated IPs or CIDRs of your reverse proxy. Only from these peers is <code>X-Forwarded-For</code> believed, so per-address limits see the real client. Default: none.</td></tr>
+<tr><th scope="row"><code>PLED_RELAY_MAX_ROOMS</code>, <code>_MAX_DEVICES</code></th><td>Rooms in memory (1024) and devices per room (8).</td></tr>
+<tr><th scope="row"><code>PLED_RELAY_MAX_CONNS_PER_IP</code></th><td>Concurrent connections per client address (16).</td></tr>
+<tr><th scope="row"><code>PLED_RELAY_MAX_FRAME</code></th><td>Largest frame in bytes (1 MiB).</td></tr>
+<tr><th scope="row"><code>PLED_RELAY_RATE_FRAMES</code>, <code>_RATE_BYTES</code></th><td>Sustained rate per connection (200 frames/s, 8 MiB/s); <code>_BURST_FRAMES</code> and <code>_BURST_BYTES</code> set the bursts.</td></tr>
+<tr><th scope="row"><code>PLED_RELAY_IDLE_SECS</code>, <code>_PING_SECS</code></th><td>Silence before a connection is closed (70) and the relay's ping interval (25).</td></tr>
+<tr><th scope="row"><code>PLED_RELAY_TELEMETRY_DIR</code></th><td>Optional. Stores <a href="#telemetry">opt-in reports</a> (one file per id) and the independent <code>alive.bin</code> counter snapshot. Unset: both report and heartbeat routes are off.</td></tr>
+<tr><th scope="row"><code>PLED_RELAY_DOWNLOADS_DIR</code></th><td>Optional. A directory of binaries to serve under <code>/download/</code> with the Download section on this page. Unset: off.</td></tr>
+</tbody>
+</table>
+
+<h3>3. Put it behind TLS</h3>
+<p>Phones and the daemon connect with <code>wss://</code>, so terminate TLS in a reverse proxy that passes WebSocket upgrades and does not time out an idle socket early. nginx:</p>
+<pre><code>location /v1/relay {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_read_timeout 3600s;
+}</code></pre>
+<p>Then set <code>PLED_RELAY_TRUSTED_PROXY=127.0.0.1</code>. HAProxy and Caddy (<code>reverse_proxy 127.0.0.1:8080</code>) work the same way; Caddy handles upgrades by itself.</p>
+
+<h3>4. Point Pled Harness at it</h3>
+<p>In Pled Harness open Settings, Remote, and set the relay URL, or edit <code>config.toml</code>:</p>
+<pre><code>[remote]
+relay_url = "wss://relay.example.com/v1/relay"</code></pre>
+<p class="dim">Pair the phone again afterwards: the pairing code carries the relay address.</p>
+</section>
+
+
+</div>
+</main>
+
+<footer>
+<div class="wrap">
+<p>Pled Harness &middot; AGPL-3.0 &middot; <a href="https://github.com/tridtsatx/pled">source on GitHub</a></p>
+<p>No cookies, no scripts, no analytics, no external requests: this page is a single document served by the relay itself.</p>
+</div>
+</footer>
+</body>
+</html>

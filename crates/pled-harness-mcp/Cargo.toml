@@ -1,0 +1,52 @@
+[package]
+name = "pled-harness-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "MCP client over stdio JSON-RPC: server pool, lazy start, tool listing and calls"
+
+[[bin]]
+# A fake MCP server for the tests (`tests/support/fake_mcp.rs`); never run by `cargo test` itself.
+# Behind a feature only the crate's own tests turn on (the self dev-dependency below), so
+# `cargo install` and dependents never build or install it.
+name = "pled-fake-mcp"
+path = "tests/support/fake_mcp.rs"
+test = false
+required-features = ["fake-server"]
+
+[features]
+# The test-only `pled-fake-mcp` binary.
+fake-server = []
+
+[dependencies]
+pled-harness-types = { workspace = true }
+tokio = { workspace = true, features = ["rt", "process", "io-util", "sync", "time", "macros", "net"] }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+pled-harness-net = { workspace = true }
+reqwest = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+base64 = { workspace = true }
+
+# Windows: finds `npx.cmd` and the other shims (`pled_harness_sys::launcher`); the Job Object
+# every stdio server runs in, so its whole tree ends with it (`pled_harness_exec::job`).
+[target.'cfg(windows)'.dependencies]
+pled-harness-sys = { workspace = true }
+pled-harness-exec = { workspace = true }
+
+[dev-dependencies]
+pled-harness-mcp = { path = ".", features = ["fake-server"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
+tempfile = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true }

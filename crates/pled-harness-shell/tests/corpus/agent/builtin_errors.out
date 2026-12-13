@@ -1,0 +1,13 @@
+bash: cd: -Q: invalid option
+rc=2
+bash: read: -Z: invalid option
+bash: type: nope_zz: not found
+bash: local: can only be used in a function
+bash: pushd: /nonexistent_zz: No such file or directory
+rc=1
+bash: nonexistent_zz/f: No such file or directory
+rc=1
+bash: nonexistent_zz: No such file or directory
+rc=1
+bash: export: `1a=b': not a valid identifier
+rc=1

@@ -1,0 +1,34 @@
+[package]
+name = "pled-harness-transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Loop transports: drive official agent CLIs (Claude Code, Antigravity) with pled-harness's own tools and prompt"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-sys = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+tokio = { workspace = true, features = ["rt", "process", "io-util", "sync", "time", "macros"] }
+
+# Windows: the Job Object every CLI tree runs in (`pled_harness_exec::job`).
+[target.'cfg(windows)'.dependencies]
+pled-harness-exec = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+# The Windows tests count the processes a killed CLI tree leaves.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true }

@@ -1,0 +1,25 @@
+# Template file for 'pled-harness'
+pkgname=pled-harness
+version=1.2.0
+revision=1
+build_style=cargo
+build_wrksrc=pled-harness
+make_install_args="--path crates/pled-harness"
+hostmakedepends="pkg-config"
+makedepends="fontconfig-devel freetype-devel"
+depends="vulkan-loader wayland libxkbcommon libxkbcommon-x11 libxcb xdg-utils"
+short_desc="Background-first TUI coding agent with a GPUI desktop GUI and a daemon"
+maintainer="Pled Harness <tridtsat@hdvt.dev>"
+license="AGPL-3.0-or-later"
+homepage="https://pled.sh"
+distfiles="https://github.com/tridtsatx/pled/releases/download/v${version}/pled-harness-src-${version}.tar.gz"
+checksum=TODO
+
+post_install() {
+	ln -s pled "${DESTDIR}/usr/bin/pled-harness"
+
+	vinstall assets/pled-mark.svg 644 usr/share/icons/hicolor/scalable/apps pled.svg
+	vinstall "${FILESDIR}/pled.desktop" 644 usr/share/applications
+	vinstall "${FILESDIR}/pled-url-handler.desktop" 644 usr/share/applications
+	vlicense LICENSE
+}

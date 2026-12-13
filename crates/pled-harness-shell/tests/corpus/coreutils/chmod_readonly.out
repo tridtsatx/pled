@@ -1,0 +1,20 @@
+644
+444
+644
+444
+644
+444
+644
+644
+append rc=1
+append rc=0
+mode of 'f' changed from 0644 (rw-r--r--) to 0444 (r--r--r--)
+mode of 'f' retained as 0444 (r--r--r--)
+mode of 'f' changed from 0444 (r--r--r--) to 0644 (rw-r--r--)
+mode of 'f' retained as 0644 (rw-r--r--)
+-rw-r--r--
+-r--r--r--
+rc=1
+444 d/e/b
+644 d/e/b
+removed

@@ -1,0 +1,27 @@
+[package]
+name = "pled-harness-update"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Release detection and self-update for pled-harness: listing, 24 h gate, verified atomic binary replacement"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-sys = { workspace = true }
+pled-harness-net = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["rt", "time", "fs", "process", "io-util"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "net", "io-util", "time"] }

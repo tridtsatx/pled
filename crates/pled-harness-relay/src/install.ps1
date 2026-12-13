@@ -1,0 +1,508 @@
+# Pled Harness installer for Windows (the binary is `pled.exe`): picks the build for this CPU,
+# checks its sha256 and installs it. Also updates and uninstalls.
+#   irm https://pled.sh | iex
+#   iex "& {$(irm https://pled.sh)} [install|update|uninstall] [--yes] [--purge]"
+#   (not [scriptblock]::Create: ConstrainedLanguage refuses it)
+# Environment: PLED_INSTALL_BASE (downloads, default https://pled.sh), PLED_VARIANT
+# (windows-v3|windows-v2), PLED_VERSION (default: the newest published), PLED_INSTALL_DIR
+# (default %LOCALAPPDATA%\Programs\Pled), PLED_DESKTOP (1: always add the Start-menu shortcut and the pled:// link handler,
+# 0: never; default: add it, since a Windows session always has a desktop).
+# Needs no admin: the binary goes under %LOCALAPPDATA% and PATH is the user's (HKCU:\Environment).
+# Works in Windows PowerShell 5.1 and PowerShell 7, also in ConstrainedLanguage mode (Smart App
+# Control, WDAC): cmdlets and core types only, no Add-Type, COM or .NET method calls. The Windows
+# side (user PATH, Start-menu shortcut, pled:// handler, "Installed apps" entry, and the whole
+# uninstall) is done by the downloaded binary: `pled.exe windows-integration install|uninstall`.
+# Everything lives in Main(), so a truncated download runs nothing.
+$ErrorActionPreference = 'Stop'
+
+# Set by Read-Args / Main; the env overrides are read in Main, never at parse time.
+$script:BASE = 'https://pled.sh'
+$script:CMD = 'install'
+$script:YES = $false
+$script:PURGE = $false
+$script:VERSION = ''
+$script:INSTALL_DIR = ''
+$script:DESKTOP = ''
+$script:TMP = ''
+$script:FILES = @()
+
+# --- output --------------------------------------------------------------------------------------
+
+# Everything goes to the host: stdout may be the pipe that carries this script.
+function Say([string]$Message) { Write-Host "pled-install: $Message" }
+
+# A finished step, the shape of install.sh's "  + Label  detail".
+function Ok([string]$Label, [string]$Detail) {
+    Write-Host ("  {0} {1,-9} {2}" -f '+', $Label, $Detail)
+}
+
+function Warn([string]$Message) {
+    Write-Host "pled-install: warning: $Message" -ForegroundColor Yellow
+}
+
+function Hint([string]$Message) { Write-Host "pled-install: $Message" }
+
+# Stops the script. A throw, not `exit`: under `irm | iex` an exit would close the user's
+# session, while a throw still ends a `-File` run with exit code 1.
+function Die([string]$Message) { throw "pled-install: $Message" }
+
+# --- arguments -----------------------------------------------------------------------------------
+
+function Show-Usage {
+    @'
+Pled Harness installer (Windows)
+
+Usage: irm https://pled.sh | iex
+       iex "& {$(irm https://pled.sh)} [command] [options]"
+
+Commands:
+  install      install the newest build (the default)
+  update       install the newest build over the installed one when it is newer
+  uninstall    remove pled.exe, its PATH entry, Start-menu shortcut, pled:// link handler and
+               Installed apps entry (also: remove, delete)
+
+Options:
+  --yes        answer yes to every question
+  --purge      with uninstall: delete only known Pled Harness settings and data
+  -h, --help   show this text
+
+Environment: PLED_INSTALL_DIR, PLED_INSTALL_BASE, PLED_VARIANT, PLED_VERSION, PLED_DESKTOP.
+'@ | Write-Host
+}
+
+# Fills CMD, YES and PURGE; anything unknown prints the usage and exits 2.
+function Read-Args([string[]]$ArgList) {
+    $given = 0
+    foreach ($a in $ArgList) {
+        switch -Regex ($a) {
+            '^(install|update)$' { $script:CMD = $a; $given++; continue }
+            '^(uninstall|remove|delete)$' { $script:CMD = 'uninstall'; $given++; continue }
+            '^--yes$' { $script:YES = $true; continue }
+            '^--purge$' { $script:PURGE = $true; continue }
+            '^(-h|--help)$' { Show-Usage; exit 0 }
+            default { Say "unknown argument: $a"; Show-Usage; exit 2 }
+        }
+    }
+    if ($given -gt 1) { Say 'one command at a time'; Show-Usage; exit 2 }
+    if ($script:PURGE -and $script:CMD -ne 'uninstall') {
+        Say '--purge goes with uninstall'; Show-Usage; exit 2
+    }
+}
+
+# --- the platform --------------------------------------------------------------------------------
+
+# $true in FullLanguage; $false where policy (Smart App Control, WDAC, AppLocker) locks this
+# session to ConstrainedLanguage, which allows no .NET calls and no Add-Type.
+function Test-FullLanguage {
+    return $ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage'
+}
+
+# 5.1 may still offer TLS 1.0/1.1 to the server: ask for 1.2 (7 already does). Setting it is a
+# .NET call: in ConstrainedLanguage the system default (TLS 1.2+ on supported Windows) stays.
+function Enable-Tls12 {
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -and (Test-FullLanguage)) {
+        $proto = [Net.ServicePointManager]::SecurityProtocol
+        [Net.ServicePointManager]::SecurityProtocol = $proto -bor [Net.SecurityProtocolType]::Tls12
+    }
+}
+
+# Stops unless this is x86_64 Windows: ARM64 and 32-bit PowerShell have no build.
+function Assert-X64 {
+    $arch = $env:PROCESSOR_ARCHITECTURE
+    $native = $env:PROCESSOR_ARCHITEW6432
+    if ($arch -eq 'ARM64' -or $native -eq 'ARM64') {
+        Die 'only x86_64 Windows builds exist; this is ARM64'
+    }
+    # A 32-bit process on 64-bit Windows reports x86 here (and AMD64 in PROCESSOR_ARCHITEW6432).
+    if ($arch -ne 'AMD64') {
+        Die "only x86_64 Windows builds exist, and this is a 32-bit PowerShell ($arch); run the 64-bit one"
+    }
+}
+
+# $true / $false: whether the CPU has AVX2 (IsProcessorFeaturePresent(40),
+# PF_AVX2_INSTRUCTIONS_AVAILABLE); $null when ConstrainedLanguage forbids asking. The baseline
+# build is then installed, and pled's own update moves to the AVX2 build at the next release
+# (it checks the CPU itself).
+function Test-Avx2 {
+    if (-not (Test-FullLanguage)) { return $null }
+    # Members only: a `using` line here does not compile (C# allows it only above a type).
+    Add-Type -Namespace Pled -Name Cpu -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern bool IsProcessorFeaturePresent(uint feature);
+'@
+    return [Pled.Cpu]::IsProcessorFeaturePresent(40)
+}
+
+# --- fetching ------------------------------------------------------------------------------------
+
+# The body of $Url as text.
+function Fetch-Text([string]$Url) {
+    return (Invoke-WebRequest -UseBasicParsing -Uri $Url).Content
+}
+
+# Downloads $Url into $Path with a progress bar. Windows 10 1803+ ships curl.exe, whose bar costs
+# nothing; Windows PowerShell's own bar slows the download many times over, so the fallback
+# (no curl.exe) downloads silently.
+function Fetch-File([string]$Url, [string]$Path) {
+    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    if (Test-Path -LiteralPath $curl) {
+        & $curl --fail --location --progress-bar --retry 2 --output $Path $Url
+        if ($LASTEXITCODE -ne 0) { throw "curl.exe exited with $LASTEXITCODE" }
+        return
+    }
+    $old = $ProgressPreference
+    $ProgressPreference = 'SilentlyContinue'
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path
+    } finally {
+        $ProgressPreference = $old
+    }
+}
+
+# --- the listing ---------------------------------------------------------------------------------
+
+# The files of downloads.json: objects with name, size and sha256.
+function Read-Listing([string]$Json) {
+    $parsed = $Json | ConvertFrom-Json
+    return @($parsed.files)
+}
+
+# Splits pled-harness-<version>-x86_64-windows-<variant>.exe into @(version, variant), the variant
+# as the installer names it (windows-v3): @() otherwise.
+function Split-Name([string]$Name) {
+    if ($Name -match '^pled-harness-([0-9][0-9.]*)-x86_64-windows-(v[0-9]+)\.exe$') {
+        return , @($Matches[1], "windows-$($Matches[2])")
+    }
+    return @()
+}
+
+# $true when dotted version $A is newer than $B (numeric per part, missing parts are 0).
+function Test-Newer([string]$A, [string]$B) {
+    $x = @($A -split '\.'); $y = @($B -split '\.')
+    $n = $x.Count
+    if ($y.Count -gt $n) { $n = $y.Count }
+    for ($i = 0; $i -lt $n; $i++) {
+        $xi = if ($i -lt $x.Count) { [int]('0' + $x[$i]) } else { 0 }
+        $yi = if ($i -lt $y.Count) { [int]('0' + $y[$i]) } else { 0 }
+        if ($xi -ne $yi) { return $xi -gt $yi }
+    }
+    return $false
+}
+
+# The highest version listed for $Variant, or ''.
+function Newest-Version($Files, [string]$Variant) {
+    $best = ''
+    foreach ($f in $Files) {
+        $pair = Split-Name ([string]$f.name)
+        if ($pair.Count -ne 2 -or $pair[1] -ne $Variant) { continue }
+        if ($best -eq '' -or (Test-Newer $pair[0] $best)) { $best = $pair[0] }
+    }
+    return $best
+}
+
+# The size the listing gives $Name, or $null.
+function Listed-Size($Files, [string]$Name) {
+    foreach ($f in $Files) { if ($f.name -eq $Name) { return $f.size } }
+    return $null
+}
+
+# --- installing ----------------------------------------------------------------------------------
+
+# The sha256 of $Path in lowercase hex. Get-FileHash is a script function of a Windows
+# module: trusted under Smart App Control or WDAC, but where the whole session is locked to
+# ConstrainedLanguage it cannot run, and certutil (always on Windows) does the same job.
+function Get-Sha256([string]$Path) {
+    try { return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant() }
+    catch { }
+    foreach ($line in @(& certutil.exe -hashfile $Path SHA256 2>$null)) {
+        # Older Windows print the digest as space-separated bytes.
+        $hex = $line -replace '\s', ''
+        if ($hex -match '^[0-9a-fA-F]{64}$') { return $hex.ToLowerInvariant() }
+    }
+    Die "cannot compute the sha256 of $Path"
+}
+
+# Downloads $File into $TMP and checks it against its .sha256; stops on any difference.
+function Get-File([string]$File) {
+    $size = Listed-Size $script:FILES $File
+    $sizeText = if ($null -eq $size) { '' } else { '{0:N1} MiB' -f ($size / 1MB) }
+    try { Fetch-File "$script:BASE/download/$File" $script:TMP }
+    catch { Die "download of $File failed: $($_.Exception.Message)" }
+    Ok 'Download' "$File $sizeText"
+    try { $sumfile = Fetch-Text "$script:BASE/download/$File.sha256" }
+    catch { Die "download of $File.sha256 failed: $($_.Exception.Message)" }
+    $expected = ($sumfile.Trim() -split '\s+')[0].ToLowerInvariant()
+    if ($expected -notmatch '^[0-9a-f]{64}$') { Die "$File.sha256 is not a sha256 digest" }
+    $actual = Get-Sha256 $script:TMP
+    if ($actual -ne $expected) {
+        Die "sha256 mismatch for $File (expected $expected, got $actual); nothing installed"
+    }
+    Ok 'Verify' "sha256 $($actual.Substring(0, 12))... matches"
+}
+
+# The install dir: PLED_INSTALL_DIR, else %LOCALAPPDATA%\Programs\Pled.
+function Pick-Dir {
+    if ($script:INSTALL_DIR) { return $script:INSTALL_DIR.TrimEnd('\', '/') }
+    if (-not $env:LOCALAPPDATA) { Die 'LOCALAPPDATA is not set; set PLED_INSTALL_DIR' }
+    return Join-Path $env:LOCALAPPDATA 'Programs\Pled'
+}
+
+# The installed pled.exe: in PLED_INSTALL_DIR when that is set (and only there, so a test never
+# touches the real one), else the one on PATH, else the default dir's. '' when there is none.
+function Find-Installed {
+    if ($script:INSTALL_DIR) {
+        $cand = Join-Path ($script:INSTALL_DIR.TrimEnd('\', '/')) 'pled.exe'
+        if (Test-Path -LiteralPath $cand) { return $cand }
+        return ''
+    }
+    $onPath = Get-Command pled.exe -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    $cand = Join-Path (Pick-Dir) 'pled.exe'
+    if ($onPath -and (Test-Harness $onPath.Source)) { return $onPath.Source }
+    if (Test-Path -LiteralPath $cand) { return $cand }
+    if ($onPath) { return $onPath.Source }
+    return ''
+}
+
+# Inspect the existing file before running even --version. The IDE also has a
+# pled.exe; only Harness implements these hidden subcommands. Skip reparse points.
+function Test-Harness([string]$Path) {
+    $file = Get-Item -LiteralPath $Path -Force
+    return (-not $file.PSIsContainer -and -not ($file.Attributes -band 1024) -and
+        (Select-String -LiteralPath $Path -Encoding UTF8 -SimpleMatch -Quiet -Pattern 'windows-integration') -and
+        (Select-String -LiteralPath $Path -Encoding UTF8 -SimpleMatch -Quiet -Pattern 'mcp-bridge'))
+}
+
+function Assert-Harness([string]$Path) {
+    if (-not (Test-Harness $Path)) { Die "refusing to use ${Path}: not a Pled Harness installation" }
+}
+
+# The version pled.exe at $Path reports ("pled 1.2.0" -> "1.2.0"), '' when it cannot run.
+function Installed-Version([string]$Path) {
+    try { $line = & $Path --version 2>$null | Select-Object -First 1 } catch { return '' }
+    if (-not $line) { return '' }
+    return (($line -split '\s+')[1] -split '[^0-9.]')[0]
+}
+
+# Hands the Windows side to the installed binary: user PATH, Start-menu shortcut, pled://
+# handler and the "Installed apps" entry. PLED_DESKTOP=0 leaves out the shortcut and the
+# handler. Then puts $Dir on this session's PATH too (a running shell keeps what it read).
+function Register-Windows([string]$Exe, [string]$Dir, $flags) {
+    & $Exe windows-integration install @flags
+    if ($LASTEXITCODE -ne 0) {
+        Die "pled.exe is installed at $Exe, but registering it with Windows failed (see above)"
+    }
+    $want = $Dir.TrimEnd('\')
+    if (@($env:Path -split ';' | Where-Object { $_.TrimEnd('\') -eq $want }).Count -eq 0) {
+        $env:Path = "$Dir;$env:Path"
+    }
+}
+
+# Moves $From to $Dest. Windows cannot replace a running .exe, so an existing one is renamed to
+# pled.exe.old first (the trick self-update uses; pled.exe deletes its .old files on the next
+# start). An .old a still-running daemon holds stays; the next free pled.exe.old.<n> is used.
+function Move-IntoPlace([string]$From, [string]$Dest) {
+    $old = $null
+    foreach ($n in 0..8) {
+        $candidate = if ($n -eq 0) { "$Dest.old" } else { "$Dest.old.$n" }
+        if (-not $old -and -not (Test-Path -LiteralPath $candidate)) { $old = $candidate }
+    }
+    if (-not $old) { Die "cannot replace $Dest; stop pled.exe and run again (nothing installed)" }
+    $renamed = $false
+    if (Test-Path -LiteralPath $Dest) {
+        Assert-Harness $Dest
+        try {
+            Move-Item -LiteralPath $Dest -Destination $old
+            $renamed = $true
+        } catch {
+            Die "cannot replace $Dest; stop pled.exe and run again (nothing installed)"
+        }
+    }
+    try {
+        Move-Item -LiteralPath $From -Destination $Dest
+    } catch {
+        if ($renamed) { Move-Item -LiteralPath $old -Destination $Dest -ErrorAction SilentlyContinue }
+        Die "cannot install to $Dest"
+    }
+}
+
+function Do-Install {
+    # 1. The CPU and the build it gets.
+    Assert-X64
+    $avx2 = $null
+    if ($env:PLED_VARIANT) { $variant = $env:PLED_VARIANT }
+    else {
+        $avx2 = Test-Avx2
+        if ($avx2) { $variant = 'windows-v3' } else { $variant = 'windows-v2' }
+    }
+    if ($variant -notin 'windows-v3', 'windows-v2') {
+        Die 'PLED_VARIANT must be windows-v3 or windows-v2'
+    }
+    Ok 'System' "Windows x86_64"
+    if ($env:PLED_VARIANT) { Ok 'Build' "$variant (PLED_VARIANT)" }
+    elseif ($avx2) { Ok 'Build' 'AVX2 -> v3 build' }
+    elseif ($null -eq $avx2) { Ok 'Build' 'v2 baseline build (ConstrainedLanguage cannot check AVX2; pled update picks the AVX2 build later)' }
+    else { Ok 'Build' 'no AVX2 -> v2 baseline build' }
+
+    # 2. The version: pinned, or the newest the listing has for this variant.
+    if (-not $script:VERSION) {
+        try { $script:FILES = Read-Listing (Fetch-Text "$script:BASE/downloads.json") }
+        catch { Die "cannot read $script:BASE/downloads.json: $($_.Exception.Message)" }
+        $script:VERSION = Newest-Version $script:FILES $variant
+        $found = 'newest published'
+        # No AVX2 build published (yet): the baseline build runs on every x86_64 CPU, and
+        # pled update moves to the AVX2 build once one appears.
+        if (-not $script:VERSION -and $variant -eq 'windows-v3' -and -not $env:PLED_VARIANT) {
+            $variant = 'windows-v2'
+            $script:VERSION = Newest-Version $script:FILES $variant
+            $found = 'newest published; no AVX2 build yet, using the baseline one'
+        }
+    } else {
+        $found = 'pinned by PLED_VERSION'
+        # Only for the download size; a pinned version works without the listing.
+        try { $script:FILES = Read-Listing (Fetch-Text "$script:BASE/downloads.json") } catch { $script:FILES = @() }
+    }
+    if (-not $script:VERSION) { Die "no pled build for $variant is published at $script:BASE" }
+    if ($script:VERSION -match '[^0-9A-Za-z._-]') { Die "bad version: $script:VERSION" }
+    $name = "pled-harness-$script:VERSION-x86_64-$variant.exe"
+    Ok 'Version' "$script:VERSION ($found)"
+
+    # 3. Where it goes; an update first checks whether it is needed.
+    $verb = 'Installed'
+    if ($script:CMD -eq 'update') {
+        $dest = Find-Installed
+        if (-not $dest) {
+            Die 'pled is not installed; run without update to install it'
+        }
+        Assert-Harness $dest
+        $curv = Installed-Version $dest
+        if ($curv) { Ok 'Installed' "pled $curv" } else { Ok 'Installed' $dest }
+        if (-not $curv) {
+            Warn "cannot read the version of $dest; installing $script:VERSION over it"
+        } elseif ($env:PLED_VERSION) {
+            # A pinned version is installed unless it is the one already there.
+            if ($curv -eq $script:VERSION) { Hint "pled $curv is up to date"; return }
+        } elseif (-not (Test-Newer $script:VERSION $curv)) {
+            Hint "pled $curv is up to date"; return
+        }
+        $dir = Split-Path -Parent $dest
+        $verb = 'Updated'
+    } else {
+        $dir = Pick-Dir
+        $dest = Join-Path $dir 'pled.exe'
+        if (Test-Path -LiteralPath $dest) { Assert-Harness $dest }
+    }
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    if (Test-Path -LiteralPath $dest -PathType Container) { Die "$dest is a directory" }
+
+    # 4. Download beside the target (same volume: the move is a rename), check, then move in.
+    $script:TMP = Join-Path $dir ".pled-install-$PID-$(Get-Random).exe"
+    Say "installing $name"
+    Get-File $name
+    $check = ''
+    $code = 1
+    try {
+        $check = (& $script:TMP --version 2>$null | Select-Object -First 1)
+        $code = $LASTEXITCODE
+    } catch { }
+    if ($code -ne 0 -or -not $check) { Die "the new $name does not run on this machine" }
+    Ok 'Check' "$check runs on this machine"
+    # Ask the verified binary before replacing anything. Check again at registration.
+    $flags = @()
+    if ($script:DESKTOP -eq '0') { $flags += '--no-shortcut', '--no-url-handler' }
+    & $script:TMP windows-integration install --check-only --dir $dir @flags
+    if ($LASTEXITCODE -ne 0) { Die 'Windows integration check failed; nothing installed' }
+    Move-IntoPlace $script:TMP $dest
+    $script:TMP = ''
+    Ok 'Install' $dir
+    Hint "installed $check at $dest"
+
+    # 5. PATH, the Start-menu shortcut, the pled:// link handler and the Installed apps entry.
+    Register-Windows $dest $dir $flags
+    Write-Host ''
+    Write-Host "  $verb $check at $dest"
+}
+
+# --- uninstalling --------------------------------------------------------------------------------
+
+# The pled data dirs that exist: config under %APPDATA%, data/state/cache under %LOCALAPPDATA%
+# (see pled-harness-config paths.rs).
+function Pled-Dirs {
+    $found = @()
+    foreach ($base in @($env:APPDATA, $env:LOCALAPPDATA)) {
+        if ($base) {
+            $d = Join-Path $base 'Pled'
+            if ((Test-Path -LiteralPath $d) -and $found -notcontains $d) { $found += $d }
+        }
+    }
+    return $found
+}
+
+# Asks QUESTION [y/N]; --yes answers yes.
+function Confirm([string]$Question) {
+    if ($script:YES) { return $true }
+    $answer = Read-Host "  $Question [y/N]"
+    return $answer -match '^(y|yes)$'
+}
+
+function Do-Uninstall {
+    $dest = Find-Installed
+    if (-not $dest) {
+        Say 'nothing to remove: pled is not installed'
+        return
+    }
+    Assert-Harness $dest
+    # Pre-coexistence builds remove foreign handlers even without --purge and
+    # recursively delete shared profiles with it. Never delegate to those builds.
+    $help = & $dest windows-integration install --help
+    if ($LASTEXITCODE -ne 0 -or -not ($help -match '--check-only')) {
+        Die 'update Pled Harness before uninstalling: this version cannot preserve shared IDE data'
+    }
+    # --purge: list the user data and ask before pled.exe deletes it.
+    $flags = @()
+    if ($script:PURGE) {
+        $all = Pled-Dirs
+        if ($all.Count -eq 0) {
+            Hint 'no pled config, data, state or cache directories to delete'
+        } else {
+            Say '--purge would delete known Pled Harness files under:'
+            $all | ForEach-Object { Write-Host "    $_" }
+            if (Confirm 'Delete Harness settings, logins and sessions?') {
+                $flags += '--purge'
+            } else {
+                Hint 'kept those directories'
+            }
+        }
+    }
+    # pled.exe stops its daemon, removes what the install registered and then itself.
+    & $dest windows-integration uninstall @flags
+    if ($LASTEXITCODE -ne 0) { Die "uninstalling $dest failed (see above)" }
+    Say 'uninstalled'
+}
+
+# --- main ----------------------------------------------------------------------------------------
+
+function Main([string[]]$ArgList) {
+    Enable-Tls12
+    Read-Args $ArgList
+    if ($env:PLED_INSTALL_BASE) { $script:BASE = $env:PLED_INSTALL_BASE }
+    $script:BASE = $script:BASE.TrimEnd('/')
+    if ($env:PLED_VERSION) { $script:VERSION = $env:PLED_VERSION }
+    if ($env:PLED_INSTALL_DIR) { $script:INSTALL_DIR = $env:PLED_INSTALL_DIR }
+    if ($null -ne $env:PLED_DESKTOP) { $script:DESKTOP = $env:PLED_DESKTOP }
+    if ($script:DESKTOP -notin '', '0', '1') { Die 'PLED_DESKTOP must be 0 or 1' }
+    if ($script:BASE -match '^http://') {
+        Warn "$script:BASE is plain http; the sha256 comes from the same server"
+    } elseif ($script:BASE -notmatch '^https://') {
+        Die 'PLED_INSTALL_BASE must start with https:// or http://'
+    }
+    try {
+        if ($script:CMD -eq 'uninstall') { Do-Uninstall } else { Do-Install }
+    } finally {
+        if ($script:TMP -and (Test-Path -LiteralPath $script:TMP)) {
+            Remove-Item -LiteralPath $script:TMP -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Main $args

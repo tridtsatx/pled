@@ -1,0 +1,31 @@
+[package]
+name = "pled-harness-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "XDG paths, TOML config loading, env overrides, file logger"
+
+[dependencies]
+pled-harness-i18n = { workspace = true }
+pled-harness-types = { workspace = true }
+pled-harness-render = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+toml_edit = { workspace = true }
+serde_ignored = { workspace = true }
+dirs = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true, features = ["std"] }
+libc = { workspace = true }
+chrono = { workspace = true }
+notify = "8.2.0"
+tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

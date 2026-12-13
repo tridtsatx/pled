@@ -1,0 +1,1 @@
+Maintain the plan the user sees for multi-step work. `set` replaces the list (keep ids stable), `update` changes one item. Call it in the same step as real work (next to the call that starts or finishes an item), never in a step of its own; mark the last item done before your final answer. Keep exactly one item `active`; report `progress` only when you can measure it.

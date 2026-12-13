@@ -1,0 +1,11 @@
+600
+700
+544
+555
+mode of 'f' changed from 0555 (r-xr-xr-x) to 0644 (rw-r--r--)
+mode of 'f' changed from 0644 (rw-r--r--) to 0744 (rwxr--r--)
+700 d
+700 d/a
+700 d/e
+700 d/e/b
+-rwxr--r--

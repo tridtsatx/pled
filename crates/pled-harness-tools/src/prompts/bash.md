@@ -1,0 +1,1 @@
+Run a shell command in the working directory. A command still running after a few seconds moves to the background (or pass `background: true`): you get a task id, keep working, and `<task_finished>` arrives when it ends; `bg` inspects or kills it. Long output is cut head+tail. Prefer `read`, `grep` and `glob` to their shell forms; a lone `cat FILE` runs as `read`.

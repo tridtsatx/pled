@@ -1,0 +1,71 @@
+[package]
+name = "pled-harness-tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Tool trait, ToolHost, and the built-in tool set (read/write/edit/bash/grep/glob/ls/plan/agent/bg/webfetch/mcp)"
+
+[[bin]]
+# The fake MCP server of the proxy tests: the source is the one of `pled-harness-mcp`, built
+# here so `CARGO_BIN_EXE_*` reaches the integration tests (cargo builds no bin of a dependency).
+# Behind a feature only the crate's own tests turn on, so installs never build it.
+name = "pled-fake-mcp-tools"
+path = "../pled-harness-mcp/tests/support/fake_mcp.rs"
+test = false
+required-features = ["fake-mcp"]
+
+[features]
+# The test-only `pled-fake-mcp-tools` binary.
+fake-mcp = []
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-sys = { workspace = true }
+pled-harness-config = { workspace = true }
+pled-harness-image = { workspace = true }
+pled-harness-skills = { workspace = true }
+pled-harness-scan = { workspace = true }
+pled-harness-exec = { workspace = true }
+pled-harness-risk = { workspace = true }
+pled-harness-render = { workspace = true }
+pled-harness-mcp = { workspace = true }
+pled-harness-plugin = { workspace = true }
+pled-harness-coreutils = { workspace = true }
+pled-harness-outline = { workspace = true }
+pled-harness-memory = { workspace = true }
+pled-harness-symbols = { workspace = true }
+tokio = { workspace = true, features = ["rt", "fs", "io-util", "sync", "time", "macros", "process"] }
+tokio-util = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+ignore = { workspace = true }
+globset = { workspace = true }
+grep-searcher = { workspace = true }
+grep-regex = { workspace = true }
+grep-matcher = { workspace = true }
+similar = { workspace = true }
+pled-harness-net = { workspace = true }
+reqwest = { workspace = true }
+url = { workspace = true }
+dom_smoothie = { workspace = true }
+htmd = { workspace = true }
+regex = { workspace = true }
+libc = { workspace = true }
+futures = { workspace = true }
+# The `bash` tool's report file from the embedded shell (Windows).
+tempfile = { workspace = true }
+
+[dev-dependencies]
+pled-harness-tools = { path = ".", features = ["fake-mcp"] }
+image = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+pretty_assertions = { workspace = true }

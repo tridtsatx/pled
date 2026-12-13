@@ -1,0 +1,68 @@
+# In the disposable project described in README.md, send four prompts on mock/lead.
+repeat = true
+
+[[models]]
+id = "lead"
+tier = "frontier"
+context_window = 200000
+
+[[models]]
+id = "scout"
+tier = "standard"
+context_window = 64000
+
+[[models.responses]]
+kind = "slow"
+delay_ms = 900
+text = "Scout checked the entry point and the project notes.\nRESULT: done"
+
+# 1: reasoning and file previews.
+[[responses]]
+kind = "reasoning_then_text"
+reasoning = "The project notes should describe the behavior of the entry point. I'll compare the two before editing."
+text = "### Project tour\n\nOpen [README.md](README.md) or jump to [main](src/main.rs#L1).\n\n```rust\nfn main() { println!(\"hello\"); }\n```"
+
+# 2: separate steps, so each tool sees the preceding one's changes.
+[[responses]]
+kind = "tool_calls"
+calls = [{ name = "read", input = '{"path":"README.md"}' }]
+
+[[responses]]
+kind = "tool_calls"
+calls = [{ name = "edit", input = '{"path":"README.md","old_string":"Draft","new_string":"Ready"}' }]
+
+[[responses]]
+kind = "tool_calls"
+calls = [{ name = "bash", input = '{"command":"cat README.md"}' }]
+
+[[responses]]
+kind = "text"
+text = "Updated [README.md](README.md) from **Draft** to **Ready**."
+
+# 3: transient retry countdown, then success.
+[[responses]]
+kind = "error"
+message = "temporary outage"
+retry_ms = 1200
+
+[[responses]]
+kind = "text"
+text = "Recovered on retry."
+
+# 4: a terminal provider error.
+[[responses]]
+kind = "error"
+message = "offline failure"
+
+# 5: select Fusion (lead + scout) before sending this prompt.
+[[responses]]
+kind = "tool_calls"
+calls = [{ name = "delegate", input = '{"task":"Compare src/main.rs with README.md and report back."}' }]
+
+[[responses]]
+kind = "text"
+text = "Delegated the comparison to Scout."
+
+[[responses]]
+kind = "text"
+text = "Reviewed Scout's report. The entry point matches the project notes."

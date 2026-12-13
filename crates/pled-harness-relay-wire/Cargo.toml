@@ -1,0 +1,15 @@
+[package]
+name = "pled-harness-relay-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Host-link frames and close codes of the pled-harness relay (docs/remote-relay.md): one codec for the relay and for the daemon's relay client"
+
+[dependencies]
+bytes = { workspace = true }
+thiserror = { workspace = true }

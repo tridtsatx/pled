@@ -1,0 +1,137 @@
+use std::path::{Path, PathBuf};
+
+use super::{by_layout, by_location};
+use crate::Platform;
+
+fn parts(word: &str) -> Vec<&str> {
+    word.split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect()
+}
+
+#[test]
+fn default_layouts_are_secret_by_layout() {
+    for word in [
+        "~/.config/pled/providers.toml",
+        "$XDG_CONFIG_HOME/pled/providers.toml",
+        "/home/u/.config/pled/providers.toml",
+        "~/.pled/providers.toml",
+        "~/.local/state/pled/auth.json",
+        "~/.pled/state/auth.json",
+        "./pled/auth.json",
+    ] {
+        assert!(by_layout(&parts(word)), "{word}");
+    }
+    for word in [
+        "~/.config/pled/config.toml",
+        "~/.config/pled/keybindings.toml",
+        "providers.toml",
+        "crates/pled-harness-auth/auth.json",
+        "~/.config/other/providers.toml",
+    ] {
+        assert!(!by_layout(&parts(word)), "{word}");
+    }
+}
+
+#[test]
+fn the_daemons_own_files_are_secret_wherever_they_live() {
+    let home = Path::new("/home/u");
+    let files = [
+        PathBuf::from("/srv/pled-home/providers.toml"),
+        PathBuf::from("/home/u/custom/state/auth.json"),
+    ];
+    for word in [
+        "/srv/pled-home/providers.toml",
+        "/srv/pled-home/./x/../providers.toml",
+        "~/custom/state/auth.json",
+        "$HOME/custom/state/auth.json",
+    ] {
+        assert!(by_location(Platform::Unix, word, &files, home), "{word}");
+    }
+    for word in [
+        "/srv/pled-home/config.toml",
+        // No working directory to resolve a relative word against.
+        "providers.toml",
+    ] {
+        assert!(!by_location(Platform::Unix, word, &files, home), "{word}");
+    }
+    assert!(!by_location(
+        Platform::Unix,
+        "/srv/pled-home/providers.toml",
+        &[],
+        home
+    ));
+}
+
+#[test]
+fn registered_files_count_as_protected_reads() {
+    // A path no other test classifies: the registry is process-wide.
+    super::register([PathBuf::from("/pled-own-secrets-test/home/providers.toml")]);
+    assert!(crate::is_protected_read(
+        "/pled-own-secrets-test/home/providers.toml"
+    ));
+    assert!(!crate::is_protected_read(
+        "/pled-own-secrets-test/home/config.toml"
+    ));
+}
+
+#[test]
+fn windows_layouts_are_secret_whatever_the_case_or_separator() {
+    let words = [
+        r"%APPDATA%\Pled\providers.toml",
+        r"%LOCALAPPDATA%\Pled\auth.json",
+        r"$env:APPDATA\Pled\providers.toml",
+        r"C:\Users\u\AppData\Roaming\Pled\providers.toml",
+        r"c:/users/u/appdata/local/PLED/AUTH.JSON",
+        r"\\?\C:\Users\u\AppData\Roaming\Pled\providers.toml",
+        r"C:\Users\u\.pled\state\auth.json",
+    ];
+    for word in words {
+        assert!(
+            crate::is_protected_read_on(Platform::Windows, word),
+            "{word}"
+        );
+    }
+    for word in [
+        r"%APPDATA%\Pled\config.toml",
+        r"C:\Users\u\AppData\Roaming\Other\providers.toml",
+        r"C:\Users\u\proj\providers.toml",
+    ] {
+        assert!(
+            !crate::is_protected_read_on(Platform::Windows, word),
+            "{word}"
+        );
+    }
+    // Unix reads `\` as part of a name.
+    assert!(!crate::is_protected_read_on(Platform::Unix, words[0]));
+}
+
+#[test]
+fn windows_registered_files_match_by_key() {
+    let home = Path::new(r"C:\Users\u");
+    let files = [
+        PathBuf::from(r"D:\pled-home\providers.toml"),
+        PathBuf::from(r"C:\Users\u\custom\auth.json"),
+    ];
+    for word in [
+        r"D:\pled-home\providers.toml",
+        "d:/PLED-HOME/./x/../providers.toml",
+        "/d/pled-home/providers.toml",
+        r"\\?\D:\pled-home\providers.toml",
+        r"~\custom\auth.json",
+        "$HOME/custom/auth.json",
+        r"%USERPROFILE%\custom\auth.json",
+    ] {
+        assert!(by_location(Platform::Windows, word, &files, home), "{word}");
+    }
+    for word in [
+        r"D:\pled-home\config.toml",
+        "providers.toml",
+        r"E:\pled-home\providers.toml",
+    ] {
+        assert!(
+            !by_location(Platform::Windows, word, &files, home),
+            "{word}"
+        );
+    }
+}

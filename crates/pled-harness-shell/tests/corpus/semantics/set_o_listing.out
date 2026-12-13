@@ -1,0 +1,6 @@
+errexit off
+noglob off
+pipefail off
+extglob off
+globstar off
+nullglob off

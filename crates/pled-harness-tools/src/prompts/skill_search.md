@@ -1,0 +1,1 @@
+Find skills that are not in the system prompt's list: describe the task in a few words. Returns the best matches, each with its description and why it matched; then load one with `skill`. Search before saying no skill exists, and skip it when a listed skill already fits.

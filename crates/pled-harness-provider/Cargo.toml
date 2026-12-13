@@ -1,0 +1,40 @@
+[package]
+name = "pled-harness-provider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Provider trait, OpenAI-compatible chat completions streaming, model catalog, retries"
+
+[dependencies]
+pled-harness-config = { workspace = true }
+pled-harness-types = { workspace = true }
+pled-harness-auth = { workspace = true }
+pled-harness-net = { workspace = true }
+pled-harness-image = { workspace = true }
+pled-harness-transport = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tokio-stream = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+rand = { workspace = true }
+bytes = { workspace = true }
+ruzstd = { workspace = true }
+# `cache_priors`: the built-in table is TOML.
+toml = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util"] }
+pretty_assertions = { workspace = true }
+tempfile = { workspace = true }

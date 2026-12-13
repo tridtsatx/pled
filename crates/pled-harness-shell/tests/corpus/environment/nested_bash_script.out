@@ -1,0 +1,4 @@
+script a
+rc=4
+script b
+rc=4

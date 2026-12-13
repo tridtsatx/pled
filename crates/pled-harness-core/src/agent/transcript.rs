@@ -1,0 +1,246 @@
+//! Transcript-tail access and per-reader paging into persisted history.
+
+use pled_harness_types::{ContentBlock, Message, TranscriptItem};
+
+use super::{Agent, History};
+
+/// A steer can reserve its own message while the assistant is streaming.
+/// Claim the assistant's position at the first cell, not at the last delta.
+#[derive(Default)]
+pub(crate) struct StreamItems {
+    message_seq: Option<u64>,
+    index: usize,
+}
+
+impl StreamItems {
+    pub(crate) fn next(&mut self, agent: &Agent) -> u64 {
+        let message = *self.message_seq.get_or_insert_with(|| {
+            agent
+                .history
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .reserve_seq()
+        });
+        let seq = crate::transcript::store_item_seq(message, self.index);
+        self.index += 1;
+        agent
+            .transcript
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .reserve_item(seq);
+        seq
+    }
+
+    pub(crate) async fn persist(
+        self,
+        session: &crate::session::Session,
+        agent: &Agent,
+        mut message: Message,
+        text_cells: [Option<u64>; 2],
+        calls: impl Iterator<Item = u64> + Clone,
+    ) -> Result<(), crate::CoreError> {
+        let Some(seq) = self.message_seq else {
+            return crate::turn::persist_history_message(session, agent, message)
+                .await
+                .map(|_| ());
+        };
+        let cells = text_cells.into_iter().flatten().chain(calls);
+        // Some transports announce tools out of index order. Keep the order
+        // actually shown, without moving a signature-only reasoning prefix.
+        if !cells.clone().is_sorted() {
+            let start = usize::from(matches!(message.content.first(),
+                Some(ContentBlock::Reasoning { text, .. }) if text.is_empty()));
+            let mut blocks: Vec<_> = cells.clone().zip(message.content.drain(start..)).collect();
+            blocks.sort_unstable_by_key(|(id, _)| *id);
+            message
+                .content
+                .extend(blocks.into_iter().map(|(_, block)| block));
+        }
+        // Never recycle a position already published to clients, even if the
+        // write fails. The next store page simply skips the gap.
+        let reservation = History::reserved_message(seq, message);
+        session
+            .append_agent_message(agent, seq, reservation.message())
+            .await?;
+        agent
+            .history
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .commit_reserved(&reservation);
+        let mut transcript = agent.transcript.lock().unwrap_or_else(|p| p.into_inner());
+        for item_seq in cells {
+            transcript.link_message(item_seq, seq);
+        }
+        Ok(())
+    }
+}
+
+impl Agent {
+    pub(crate) fn seed_history_floor(&self, floor: Option<u64>) {
+        self.transcript
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .history_floor = floor;
+    }
+
+    /// The store boundary: `seq < floor` are the messages older than the tail.
+    pub fn history_floor(&self) -> Option<u64> {
+        self.transcript
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .history_floor
+    }
+
+    /// Read up to `max_items` transcript items older than the in-memory tail out
+    /// of the store, and report whether anything older is left.
+    ///
+    /// The position is the reader's own: `before_seq` is the oldest item seq
+    /// the caller holds. The floor bounds the store read even when the tail
+    /// rolls over concurrently. The item cursor can fall inside a message
+    /// when a reader kept only its suffix before eviction.
+    ///
+    /// Messages are the unit the store pages in, but `max_items` is a budget in
+    /// items, and one message can project into several items. A page is
+    /// therefore never split mid-message: cutting between a `tool_use` and its
+    /// `tool_result` would strand a tool call that never resolves, and cutting
+    /// anywhere else would either overrun the budget or drop items the next
+    /// page could not reproduce. So the last message that does not fit is held
+    /// back whole, and the page's oldest item is the first of its message.
+    pub async fn load_older_history(
+        &self,
+        store: &pled_harness_store::Store,
+        session_id: &pled_harness_types::SessionId,
+        before_seq: Option<u64>,
+        max_items: usize,
+    ) -> (Vec<TranscriptItem>, bool) {
+        let Some(floor) = self
+            .transcript
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .history_floor
+        else {
+            return (Vec::new(), false);
+        };
+        self.history_before(store, session_id, before_seq, max_items, floor)
+            .await
+    }
+
+    pub(crate) async fn history_before(
+        &self,
+        store: &pled_harness_store::Store,
+        session_id: &pled_harness_types::SessionId,
+        before_seq: Option<u64>,
+        max_items: usize,
+        floor: u64,
+    ) -> (Vec<TranscriptItem>, bool) {
+        use std::sync::Arc;
+
+        let mut cursor = before_seq.map_or(floor, |before| {
+            let last = crate::transcript::store_item_message_seq(before.saturating_sub(1));
+            floor.min(last.map_or(0, |seq| seq + 1))
+        });
+        if max_items == 0 {
+            return (Vec::new(), cursor > 0);
+        }
+
+        let agent_id = self.id();
+        let mut items: Vec<TranscriptItem> = Vec::new();
+        let mut more = true;
+
+        while more && cursor > 0 && items.len() < max_items {
+            let want = max_items - items.len();
+            // How many messages to ask for. Starts optimistic (one item per
+            // message) and shrinks when a message turns out to be wider.
+            let mut read_limit = want.min(u32::MAX as usize) as u32;
+
+            loop {
+                let rows = match store
+                    .load_messages_before(
+                        session_id,
+                        &agent_id,
+                        (cursor != crate::transcript::STORE_END).then_some(cursor),
+                        read_limit,
+                    )
+                    .await
+                {
+                    Ok(rows) => rows,
+                    Err(error) => {
+                        log::warn!("history page read failed for {agent_id}: {error}");
+                        return (items, false);
+                    }
+                };
+                if rows.is_empty() {
+                    more = false;
+                    break;
+                }
+
+                let first_seq = rows[0].seq;
+                let tuples: Vec<_> = rows
+                    .into_iter()
+                    .map(|row| (row.seq, Arc::new(row.message)))
+                    .collect();
+                let mut projected = crate::transcript::history_to_items(&agent_id, &tuples);
+                if let Some(before) = before_seq {
+                    projected.truncate(projected.partition_point(|entry| entry.item.seq < before));
+                }
+
+                if projected.len() > want {
+                    // Overran the item budget. Re-read proportionally fewer
+                    // messages, using the ratio this window just revealed. Each
+                    // retry strictly shrinks the read, so this terminates.
+                    let shrunk =
+                        ((tuples.len() as u64 * want as u64) / projected.len() as u64).max(1);
+                    let shrunk = u32::try_from(shrunk).unwrap_or(1);
+                    if shrunk < read_limit {
+                        read_limit = shrunk;
+                        continue;
+                    }
+                    // Cannot shrink: one message is wider than the whole
+                    // budget. Take it whole — a bounded overrun beats dropping
+                    // the message or looping forever.
+                } else if projected.is_empty() {
+                    // A window of hidden messages projects to nothing. Consume
+                    // it so the cursor still moves, then read further back.
+                    cursor = first_seq;
+                    break;
+                }
+
+                items.extend(projected.into_iter().map(|entry| entry.item));
+                cursor = first_seq;
+                break;
+            }
+        }
+
+        // Later windows are older: put the page in age order, as seqs are.
+        items.sort_by_key(|item| item.seq);
+        (items, more && cursor > 0)
+    }
+
+    /// Last `limit` transcript items before `before_seq` from the in-memory tail;
+    /// older items come from the store (see `load_older_history`).
+    pub fn transcript_tail(
+        &self,
+        before_seq: Option<u64>,
+        limit: usize,
+    ) -> (Vec<TranscriptItem>, bool) {
+        let (items, more, _) = self.tail_page(before_seq, limit);
+        (items, more)
+    }
+
+    /// Capture the boundary with the cells: a concurrent eviction between the
+    /// tail read and the store read must not return the same message twice.
+    pub(crate) fn tail_page(
+        &self,
+        before_seq: Option<u64>,
+        limit: usize,
+    ) -> (Vec<TranscriptItem>, bool, Option<u64>) {
+        let transcript = self.transcript.lock().unwrap_or_else(|p| p.into_inner());
+        let mut tail = transcript.tail.iter().rev().filter(|item| {
+            before_seq.is_none_or(|before| item.seq < before) && transcript.in_memory(item)
+        });
+        let mut items: Vec<_> = tail.by_ref().take(limit).cloned().collect();
+        items.reverse();
+        let floor = transcript.history_floor;
+        (items, floor.is_some() || tail.next().is_some(), floor)
+    }
+}

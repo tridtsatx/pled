@@ -1,0 +1,134 @@
+use pled_harness_types::TranscriptItem;
+use pled_harness_types::ids::{AgentId, CallId};
+use pled_harness_types::transcript::{ToolStatus, TranscriptKind};
+
+use super::*;
+
+#[test]
+fn running_rows_animate_only_inside_live_work() {
+    let running = ToolCallRow::new("c1", "bash", ToolRowStatus::Running);
+    assert!(running.animates(true));
+    assert!(
+        !running.animates(false),
+        "stuck Running after the turn stays still"
+    );
+    assert!(!ToolCallRow::new("c2", "bash", ToolRowStatus::Ok).animates(true));
+
+    let edit = ToolCallRow::new("c3", "edit", ToolRowStatus::Running);
+    assert!(edit.awaits_diff(true));
+    assert!(!edit.awaits_diff(false));
+    assert!(
+        !edit.clone().diff_stats(1, 0).awaits_diff(true),
+        "diff arrived"
+    );
+    assert!(!running.awaits_diff(true), "only edits wait for a diff");
+
+    let group = ToolGroup::from_items(vec![
+        ToolCallRow::new("g1", "grep", ToolRowStatus::Ok),
+        ToolCallRow::new("g2", "read", ToolRowStatus::Running),
+    ]);
+    assert!(group.animates(true));
+    assert!(!group.animates(false));
+}
+
+#[test]
+fn groups_search_read_list() {
+    let items = [
+        TranscriptItem {
+            seq: 1,
+            agent: AgentId::main(),
+            ts_ms: 100,
+            kind: TranscriptKind::ToolCall {
+                call_id: CallId::new("call_a"),
+                name: "grep".to_owned(),
+                title: "grep SURFACE_MIX".to_owned(),
+                intent: Some("2 matches".to_owned()),
+                status: ToolStatus::Ok,
+                preview: "src/theme.rs:10: const SURFACE_MIX: f32 = 0.35;".to_owned(),
+                diff: None,
+                duration_ms: Some(12),
+                task: None,
+            },
+        },
+        TranscriptItem {
+            seq: 2,
+            agent: AgentId::main(),
+            ts_ms: 110,
+            kind: TranscriptKind::ToolCall {
+                call_id: CallId::new("call_b"),
+                name: "read".to_owned(),
+                title: "read src/theme.rs".to_owned(),
+                intent: None,
+                status: ToolStatus::Running,
+                preview: "{\"path\": \"src/theme.rs\"}".to_owned(),
+                diff: None,
+                duration_ms: None,
+                task: None,
+            },
+        },
+        TranscriptItem {
+            seq: 3,
+            agent: AgentId::main(),
+            ts_ms: 120,
+            kind: TranscriptKind::ToolCall {
+                call_id: CallId::new("call_c"),
+                name: "bash".to_owned(),
+                title: "bash git status".to_owned(),
+                intent: None,
+                status: ToolStatus::Ok,
+                preview: "On branch feat/gui\nnothing to commit, working tree clean\n[exit code 0]"
+                    .to_owned(),
+                diff: None,
+                duration_ms: Some(25),
+                task: None,
+            },
+        },
+    ];
+
+    let rows: Vec<ToolCallRow> = items
+        .iter()
+        .filter_map(ToolCallRow::from_transcript_item)
+        .collect();
+    assert_eq!(rows.len(), 3);
+
+    let grouped = group_consecutive_calls(rows);
+    assert_eq!(grouped.len(), 2);
+    match &grouped[0] {
+        GroupedTranscriptEntry::Group(g) => {
+            assert_eq!(g.summary, "1 search · 1 read");
+            assert!(g.is_live());
+        }
+        GroupedTranscriptEntry::Single(_) => panic!("expected explore group"),
+    }
+    match &grouped[1] {
+        GroupedTranscriptEntry::Single(bash) => {
+            assert_eq!(bash.exit_code, Some(0));
+            let parsed = parse_command_output(bash.command.as_deref().unwrap_or(""), &bash.output)
+                .expect("parses git status");
+            assert!(matches!(parsed, CommandOutput::GitStatus(_)));
+        }
+        GroupedTranscriptEntry::Group(_) => panic!("expected standalone bash row"),
+    }
+}
+
+#[test]
+fn output_cap_constants_bound_large_outputs() {
+    let mut big = String::new();
+    for i in 0..600 {
+        big.push_str(&format!("line {i}\n"));
+    }
+    let capped = cap_output(&big, MAX_EXPANDED_LINES, MAX_EXPANDED_BYTES);
+    assert!(capped.truncated);
+    assert_eq!(capped.shown_lines, MAX_EXPANDED_LINES);
+    assert_eq!(capped.total_lines, 600);
+    assert!(capped.shown_bytes <= MAX_EXPANDED_BYTES);
+}
+
+#[test]
+fn header_line_is_one_line() {
+    use super::tool_row::header_line;
+    assert_eq!(header_line("src/main.rs"), "src/main.rs");
+    assert_eq!(header_line("  set -e\nD=/tmp/x; rm -rf $D"), "set -e …");
+    assert_eq!(header_line("\n\n  only\n\n"), "only");
+    assert_eq!(header_line(""), "");
+}

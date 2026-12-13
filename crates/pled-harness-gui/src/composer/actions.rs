@@ -1,0 +1,441 @@
+//! Keyboard routing, completion acceptance, submission, clipboard image paste,
+//! and drag-and-drop file attachment handlers for [`super::Composer`].
+
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui::{ClipboardEntry, Context, ExternalPaths, KeyDownEvent, Window};
+use pled_harness_i18n::t;
+
+use super::action_state::{UpArrowAction, merge_recalled_text, up_arrow_action};
+use super::chips::AttachmentChip;
+use super::logic::{
+    CommandAccept, MAX_POPUP_ITEMS, TriggerKind, apply_mention_completion, can_submit,
+    command_accept_behavior, filter_commands, highlight_file_candidates, mention_popup_limit,
+    rank_file_candidates, step_popup_selection,
+};
+use super::menus::{ActiveMenuSnapshot, build_mention_snapshot, build_slash_snapshot};
+use super::types::{ComposerEvent, ComposerImage};
+use super::{CachedPopupItems, Composer};
+
+impl Composer {
+    pub(super) fn sync_active_menu(&mut self, text_edited: bool) {
+        let text = self.input.text();
+        let caret = self.input.cursor_offset();
+        let (trigger_changed, key_changed) = if text_edited {
+            self.menu_state.on_text_edit(text, caret)
+        } else {
+            self.menu_state.on_caret_move(text, caret)
+        };
+
+        if !self.menu_state.is_open() {
+            self.popup_items = None;
+            self.popup_selected = 0;
+            return;
+        }
+
+        if trigger_changed || text_edited {
+            self.refresh_popup_items();
+            if key_changed || trigger_changed {
+                self.popup_selected = 0;
+            }
+        }
+    }
+
+    pub(super) fn refresh_popup_items(&mut self) {
+        let Some(trigger) = self.menu_state.active() else {
+            self.popup_items = None;
+            self.popup_selected = 0;
+            return;
+        };
+        let items = match trigger.kind {
+            TriggerKind::Slash => CachedPopupItems::Slash(filter_commands(
+                &self.commands,
+                &trigger.query,
+                MAX_POPUP_ITEMS,
+            )),
+            TriggerKind::Mention => {
+                let (raw, needs_filter) = self.file_candidates.query(&trigger.query);
+                let limit = mention_popup_limit(&trigger.query);
+                let ranked = if needs_filter {
+                    rank_file_candidates(&raw, &trigger.query, limit)
+                } else {
+                    highlight_file_candidates(raw, &trigger.query, limit)
+                };
+                CachedPopupItems::Mention(ranked)
+            }
+        };
+        let len = items.len();
+        self.popup_items = Some(items);
+        if len == 0 {
+            self.popup_selected = 0;
+        } else if self.popup_selected >= len {
+            self.popup_selected = len - 1;
+        }
+    }
+
+    pub(super) fn menu_snapshot(&self) -> Option<ActiveMenuSnapshot> {
+        self.menu_state.active()?;
+        match self.popup_items.as_ref()? {
+            CachedPopupItems::Slash(ranked) => Some(build_slash_snapshot(
+                &self.commands,
+                ranked,
+                self.popup_selected,
+            )),
+            CachedPopupItems::Mention(ranked) => Some(build_mention_snapshot(
+                ranked,
+                &self.changed_files,
+                self.popup_selected,
+                self.file_candidates.is_indexing(),
+            )),
+        }
+    }
+
+    pub(super) fn submit(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (text, images) = self.attachments.compose_submit_payload(self.input.text());
+        if text.is_empty() && images.is_empty() {
+            return;
+        }
+        // A bare `!` is a shell draft with no command yet: nothing to run, and not a message.
+        if !can_submit(&text, !images.is_empty()) {
+            return;
+        }
+        if images.is_empty() {
+            self.record_submit(&text, cx);
+        }
+        let steer = self.busy;
+        if steer {
+            let preview = if !text.is_empty() {
+                text.clone()
+            } else {
+                t!("composer-steer-images", count = images.len())
+            };
+            self.queued_steers.push(preview);
+        }
+
+        self.input.clear(Some(window));
+        self.clear_attachments(cx);
+        self.menu_state.reset();
+        self.popup_items = None;
+        self.popup_selected = 0;
+        self.clear_esc_armed();
+
+        cx.emit(ComposerEvent::Submit {
+            text,
+            images,
+            steer,
+        });
+        cx.notify();
+    }
+
+    /// Puts a queued message the host pulled out of its prompt queue (after
+    /// [`ComposerEvent::RecallQueued`]) back into the input with the caret at the end.
+    pub fn restore_queued_message(&mut self, text: &str, cx: &mut Context<Self>) {
+        let merged = merge_recalled_text(text, self.input.text());
+        self.set_text(merged, cx);
+    }
+
+    /// Up on a blank draft: drops the newest queued chip locally (the host
+    /// resyncs the authoritative list) and asks the host for its raw text.
+    fn recall_queued(&mut self, cx: &mut Context<Self>) {
+        let _ = self.queued_steers.pop_last();
+        cx.emit(ComposerEvent::RecallQueued);
+        cx.notify();
+    }
+
+    pub(super) fn accept_menu_item(
+        &mut self,
+        index: usize,
+        via_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(trigger) = self.menu_state.active().cloned() else {
+            return;
+        };
+        match self.popup_items.as_ref() {
+            Some(CachedPopupItems::Slash(ranked)) => {
+                let Some(item) = ranked.get(index) else {
+                    return;
+                };
+                let Some(cmd) = self.commands.get(item.index).cloned() else {
+                    return;
+                };
+                match command_accept_behavior(&cmd, via_tab) {
+                    CommandAccept::Run(cmd_text) => {
+                        let (_, images) = self.attachments.compose_submit_payload("");
+                        self.input.clear(Some(window));
+                        self.clear_attachments(cx);
+                        self.menu_state.reset();
+                        self.popup_items = None;
+                        self.popup_selected = 0;
+                        cx.emit(ComposerEvent::Submit {
+                            text: cmd_text,
+                            images,
+                            steer: self.busy,
+                        });
+                    }
+                    CommandAccept::Insert(completed) => {
+                        self.input.replace_utf8_range(
+                            trigger.from..trigger.to,
+                            &completed,
+                            Some(window),
+                        );
+                        self.sync_active_menu(true);
+                    }
+                }
+                self.input.focus(window, cx);
+                cx.notify();
+            }
+            Some(CachedPopupItems::Mention(ranked)) => {
+                let Some(item) = ranked.get(index) else {
+                    return;
+                };
+                let candidate = item.candidate.clone();
+                let (next_text, next_caret) = apply_mention_completion(
+                    self.input.text(),
+                    trigger.from,
+                    trigger.to,
+                    &candidate,
+                );
+                let inserted_end = next_caret.min(next_text.len());
+                let inserted_slice = &next_text[trigger.from..inserted_end];
+                self.input.replace_utf8_range(
+                    trigger.from..trigger.to,
+                    inserted_slice,
+                    Some(window),
+                );
+                self.sync_active_menu(true);
+                self.input.focus(window, cx);
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        let key = ks.key.as_str();
+        let mods = &ks.modifiers;
+        let primary_mod = mods.control || mods.platform;
+
+        if key != "escape" && self.esc_armed_at.is_some() {
+            self.clear_esc_armed();
+            cx.notify();
+        }
+
+        // 1. Completion popup keyboard navigation.
+        if self.menu_state.is_open() {
+            let count = self.popup_items.as_ref().map_or(0, CachedPopupItems::len);
+            match key {
+                "down" if !mods.modified() => {
+                    if count > 0 {
+                        self.popup_selected = step_popup_selection(self.popup_selected, count, 1);
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "up" if !mods.modified() => {
+                    if count > 0 {
+                        self.popup_selected = step_popup_selection(self.popup_selected, count, -1);
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "tab" if !mods.shift && !primary_mod && !mods.alt => {
+                    if count > 0 {
+                        self.accept_menu_item(self.popup_selected, true, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                "enter" if !mods.shift && !primary_mod && !mods.alt => {
+                    if count > 0 {
+                        self.accept_menu_item(self.popup_selected, false, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                "escape" if !mods.modified() => {
+                    self.dismiss_active_menu(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        // 2. Composer-level shortcuts.
+        if key == "tab" && mods.shift && !primary_mod && !mods.alt {
+            cx.emit(ComposerEvent::ModeCycle);
+            cx.stop_propagation();
+            return;
+        }
+        if key == "enter" && !mods.shift && !mods.alt && !primary_mod {
+            self.submit(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if (key == "up" || key == "down")
+            && !mods.modified()
+            && self.recall_shell_history(key == "up", cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
+        if key == "tab" && !mods.modified() && self.shell_tab(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if key == "up" {
+            match up_arrow_action(
+                !mods.modified(),
+                self.input.text(),
+                self.queued_steers.len(),
+            ) {
+                UpArrowAction::RecallQueued => {
+                    self.recall_queued(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                UpArrowAction::PassThrough => {}
+            }
+        }
+        // After the queue: with queued messages Up keeps editing the queue, as before.
+        if (key == "up" || key == "down")
+            && !mods.modified()
+            && self.recall_prompt_history(key == "up", cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape" && !mods.modified() {
+            // No completion popup is open: let `Esc` bubble to `Shell` so topmost overlays,
+            // drawers, toasts, and double-Esc stop follow one unified priority stack.
+            return;
+        }
+        // Ctrl+Shift+V pastes plain text only: no image or file attachments.
+        if primary_mod
+            && !mods.alt
+            && !mods.shift
+            && key == "v"
+            && self.try_paste_clipboard_attachments(cx)
+        {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if key == "backspace"
+            && !mods.modified()
+            && self.input.is_empty()
+            && !self.attachments.is_empty()
+        {
+            if let Some(removed) = self.attachments.pop_last()
+                && let Some(preview) = self.image_previews.remove(&removed.id)
+            {
+                preview.remove_asset(cx);
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+
+        // 3. Standard multi-line text input handling.
+        let outcome = self.input.handle_key_down(event, window, cx);
+        if outcome.consumed {
+            cx.stop_propagation();
+        }
+        if outcome.text_changed || outcome.selection_changed {
+            self.sync_active_menu(outcome.text_changed);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn handle_external_paths_drop(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut added = false;
+        for path in paths.paths() {
+            if self.attach_path(path) {
+                added = true;
+            }
+        }
+        if added {
+            self.input.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn try_paste_clipboard_attachments(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(item) = cx.read_from_clipboard() else {
+            return false;
+        };
+        let mut attached = false;
+        for entry in item.entries() {
+            match entry {
+                ClipboardEntry::Image(gpui_img) => {
+                    let composer_img = ComposerImage::from_gpui_image(gpui_img, None);
+                    if let Some(id) = self.attachments.push_image(composer_img) {
+                        self.image_previews.insert(id, Arc::new(gpui_img.clone()));
+                        attached = true;
+                    }
+                }
+                ClipboardEntry::ExternalPaths(ext) => {
+                    for path in ext.paths() {
+                        if self.attach_path(path) {
+                            attached = true;
+                        }
+                    }
+                }
+                ClipboardEntry::String(_) => {}
+            }
+        }
+        attached
+    }
+
+    /// Adds `path` as a chip above the draft (an image as an image); `false` when the chip list
+    /// is full.
+    pub(crate) fn attach_path_chip(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let added = self.attach_path(path);
+        if added {
+            cx.notify();
+        }
+        added
+    }
+
+    fn attach_path(&mut self, path: &Path) -> bool {
+        let Some(id) = self.attachments.push_path(path) else {
+            return false;
+        };
+        // An `@path` to this computer's file would name nothing (or another file) on the host.
+        if !self.local_files
+            && self
+                .attachments
+                .get(id)
+                .and_then(AttachmentChip::as_image)
+                .is_none()
+        {
+            self.attachments.remove_by_id(id);
+            return false;
+        }
+        let preview = self
+            .attachments
+            .get(id)
+            .and_then(AttachmentChip::as_image)
+            .and_then(ComposerImage::to_gpui_image);
+        if let Some(handle) = preview {
+            self.image_previews.insert(id, handle);
+        }
+        true
+    }
+}

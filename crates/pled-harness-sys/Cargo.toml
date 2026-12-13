@@ -1,0 +1,24 @@
+[package]
+name = "pled-harness-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "OS shims: portable shutdown signals and owner-only files for Unix and Windows"
+
+[dependencies]
+tokio = { workspace = true, features = ["signal", "process", "sync"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = { workspace = true }

@@ -1,0 +1,6 @@
+hello world
+literal $n $(echo no)
+tabs stripped
+nested world
+here-string world
+q: "double" 'single' $(echo escaped)

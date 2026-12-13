@@ -1,0 +1,26 @@
+[package]
+name = "pled-harness-disk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "What pled-harness occupies on disk: a capped, symlink-safe walk by category, and the safe clean-ups"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-config = { workspace = true }
+pled-harness-exec = { workspace = true }
+pled-harness-memory = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# Allocation size and reparse-point attributes of a file (src/allocated.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO"] }

@@ -1,0 +1,147 @@
+//! Built-in tools (spec §7). Each module owns one tool: name, description (prompt
+//! text the model sees — keep it short and precise), schema, kind, and `call`.
+//!
+//! Shared conventions:
+//! - every schema is an object; `intent` is added centrally;
+//! - a tool returns what it produced: the model-visible cut (head + tail to
+//!   `[context] tool_output_cap_chars`, its marker naming the dropped size) is made
+//!   once, by the turn loop, for every tool, and no argument lifts it. A tool
+//!   still shapes its own output where that is a feature (`read` pages by line,
+//!   `batch` splits a budget between its operations);
+//! - paths are resolved with `ctx.resolve`; the shared walk does not follow
+//!   symlinks; writes outside `ctx.cwd` require permission even in Auto mode
+//!   (spec §6.3 "writes stay inside cwd").
+
+pub mod agent;
+mod agent_models;
+pub mod ask_parent;
+pub mod ask_question;
+pub mod bash;
+pub mod batch;
+pub mod bg;
+pub mod checkpoint;
+pub mod context;
+pub mod delegate;
+pub mod edit;
+mod edit_fuzzy;
+mod edit_glob;
+mod edit_match;
+mod edit_regex;
+mod edit_replace;
+mod edit_teach;
+pub mod glob;
+pub mod grep;
+pub(crate) mod helpers;
+mod landing;
+pub mod lazy;
+pub mod ls;
+pub mod mcp;
+pub mod memory;
+mod memory_render;
+pub mod multi_edit;
+pub mod plan;
+pub mod plugin;
+pub mod read;
+mod read_image;
+pub mod read_outline;
+pub mod report_status;
+pub mod schedule;
+pub mod skill;
+pub mod skill_search;
+pub mod symbols;
+pub mod utils;
+pub mod webfetch;
+pub mod websearch;
+pub mod write;
+
+pub use landing::settle_writes;
+pub use skill::SkillTool;
+pub use skill_search::SkillSearchTool;
+
+use std::sync::Arc;
+
+use pled_harness_types::{ReadConfig, WebConfig};
+
+use crate::Tool;
+use crate::registry::ToolRegistry;
+
+/// Every built-in tool, in registration order, with `read` carrying the `[read]`
+/// settings. One list, one entry per name: a second `read` registered over the
+/// first (the daemon used to do exactly that) is a replaced tool, and the registry
+/// warns about it.
+pub fn builtin_tool_list(web: &WebConfig, read: &ReadConfig) -> Vec<Arc<dyn Tool>> {
+    vec![
+        Arc::new(read_outline::ConfiguredRead::new(read.clone())),
+        Arc::new(write::WriteTool),
+        Arc::new(edit::EditTool),
+        Arc::new(multi_edit::MultiEditTool),
+        Arc::new(bash::BashTool::default()),
+        Arc::new(utils::UtilTool),
+        Arc::new(ask_question::AskQuestionTool::default()),
+        Arc::new(bg::BgTool::default()),
+        Arc::new(schedule::CronTool::default()),
+        Arc::new(schedule::MonitorTool::default()),
+        Arc::new(grep::GrepTool::default()),
+        Arc::new(glob::GlobTool::default()),
+        Arc::new(ls::LsTool::default()),
+        Arc::new(symbols::SymbolsTool::default()),
+        Arc::new(plan::PlanTool::default()),
+        Arc::new(context::ContextTool::default()),
+        Arc::new(agent::AgentTool),
+        Arc::new(webfetch::WebFetchTool::default()),
+        Arc::new(websearch::WebSearchTool::with_config(web.clone())),
+        Arc::new(report_status::ReportStatusTool::default()),
+        Arc::new(ask_parent::AskParentTool::default()),
+        Arc::new(delegate::DelegateTool::default()),
+        Arc::new(memory::MemoryWriteTool::default()),
+        Arc::new(memory::MemoryReadTool::default()),
+        Arc::new(memory::MemoryRecallTool::default()),
+        Arc::new(memory::MemoryForgetTool::default()),
+        Arc::new(memory::MemoryListTool::default()),
+        Arc::new(batch::BatchTool::default()),
+    ]
+}
+
+/// All built-in tools with default settings. MCP tools are added per session by
+/// the core. `web` configures `websearch` (default result count, request timeout).
+pub fn builtin_tools(web: &WebConfig) -> ToolRegistry {
+    builtin_tools_with(web, &ReadConfig::default())
+}
+
+/// [`builtin_tools`] with the user's `[read]` settings (outline threshold).
+pub fn builtin_tools_with(web: &WebConfig, read: &ReadConfig) -> ToolRegistry {
+    builtin_tool_list(web, read)
+        .into_iter()
+        .fold(ToolRegistry::new(), ToolRegistry::with)
+}
+
+/// The tools that talk to the agent that spawned the caller. A subagent always
+/// gets them (they are its only channel back); the orchestrator never does.
+pub const SUBAGENT_ONLY: &[&str] = &[report_status::NAME, ask_parent::NAME];
+
+/// Tools only a Fusion lead has (`delegate`): kept out of every other session's
+/// schema list, since each tool schema is re-sent on every step.
+pub const FUSION_ONLY: &[&str] = &[delegate::NAME];
+
+/// Tool names a subagent gets by default: everything except `agent` (depth 1) and
+/// the lead's own [`FUSION_ONLY`] tools.
+pub fn subagent_tool_names(all: &ToolRegistry) -> Vec<String> {
+    all.names()
+        .filter(|name| *name != agent::NAME && !FUSION_ONLY.contains(name))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The orchestrator's set: everything except [`SUBAGENT_ONLY`], and except
+/// [`FUSION_ONLY`] unless the session runs in Fusion mode.
+pub fn orchestrator_tools(all: &ToolRegistry, fusion: bool) -> ToolRegistry {
+    all.subset(
+        all.names().filter(|name| {
+            !SUBAGENT_ONLY.contains(name) && (fusion || !FUSION_ONLY.contains(name))
+        }),
+    )
+}
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod mod_tests;

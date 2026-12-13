@@ -1,0 +1,10 @@
+class
+glob
+plus
+alt
+literal
+quoted-not-glob
+set
+unset
+tests
+errexit

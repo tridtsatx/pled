@@ -1,0 +1,73 @@
+[package]
+name = "pled-harness-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "pled-harness desktop GUI on GPUI"
+
+[dependencies]
+base64 = { workspace = true }
+chrono = { workspace = true }
+gpui = { workspace = true }
+gpui_platform = { workspace = true, optional = true }
+image = { workspace = true }
+log = { workspace = true }
+pled-harness-app = { workspace = true }
+pled-harness-auth = { workspace = true }
+pled-harness-client = { workspace = true }
+pled-harness-config = { workspace = true }
+pled-harness-i18n = { workspace = true }
+pled-harness-image = { workspace = true }
+pled-harness-net = { workspace = true }
+pled-harness-remote-client = { workspace = true }
+pled-harness-render = { workspace = true, default-features = false }
+pled-harness-setup = { workspace = true }
+pled-harness-types = { workspace = true }
+pled-harness-vcs = { workspace = true }
+serde_json = { workspace = true }
+similar = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+toml_edit = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+# `kill_tree` of the file-preview browser (a process group).
+libc = { workspace = true }
+
+# Platform features (and the window system itself) belong to the standalone app only: a host that
+# embeds `pled_harness_gui::embed::HarnessPanel` builds with `default-features = false` and keeps its own
+# platform choices (cargo unifies features, so `no-system-fonts` here would strip the host's fonts).
+[features]
+default = ["standalone"]
+# The `pled-harness` desktop window: `pled_harness_gui::run`, the platform backends and their libraries.
+standalone = ["dep:gpui_platform"]
+
+# Linux: both display servers, embedded fonts only (the platform text system loads no system fonts).
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { workspace = true, optional = true, features = ["wayland", "x11", "no-system-fonts"] }
+
+# macOS: `font-kit` is what gpui_macos renders text with (without it no text is drawn);
+# `runtime_shaders` compiles the Metal shaders at startup, so the build needs no full Xcode (`xcrun metal`).
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { workspace = true, optional = true, features = ["font-kit", "runtime_shaders"] }
+
+# Windows: DirectX through the platform backend (DirectWrite text, D3D11 rendering). Its
+# defaults are the whole native stack; no extra feature is needed.
+[target.'cfg(windows)'.dependencies]
+gpui_platform = { workspace = true, optional = true }
+
+[dev-dependencies]
+anyhow = { workspace = true }
+gpui = { workspace = true, features = ["test-support"] }
+pled-harness-remote = { workspace = true }
+# A real runtime for the panel tests and the example (the daemon bridge runs on it).
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+# The contract an embedding host follows: pled-harness's panel next to a host pane in one window.
+[[example]]
+name = "embed_host"
+required-features = ["standalone"]

@@ -1,0 +1,1 @@
+Edit several files atomically: `files` gives each path its `ops`, as in `edit`. Every anchor is checked first; if any is stale nothing is written and the current lines are returned. Without anchors: `path` plus `edits` of `old_string`/`new_string`, applied in order to one file.

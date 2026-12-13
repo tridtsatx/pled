@@ -1,0 +1,25 @@
+[package]
+name = "pled-harness-i18n"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+description = "Fluent messages for every frontend: embedded en/ru, user locale files, live language switch"
+build = "build.rs"
+
+[dependencies]
+fluent-bundle = { workspace = true }
+fluent-syntax = { workspace = true }
+unic-langid = { workspace = true }
+sys-locale = { workspace = true }
+arc-swap = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+regex = { workspace = true }
+tempfile = { workspace = true }

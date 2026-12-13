@@ -1,0 +1,9 @@
+line a b
+line c d
+a
+b
+c
+a
+b
+echo run a
+run a

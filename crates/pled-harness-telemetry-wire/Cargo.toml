@@ -1,0 +1,17 @@
+[package]
+name = "pled-harness-telemetry-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "The anonymous telemetry report (opt-in): one schema for the pled-harness daemon that sends it and the relay that stores it"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }

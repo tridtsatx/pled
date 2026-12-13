@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pled Harness
+GenericName=Coding agent
+Comment=Pled your case, not your wallet
+Exec=pled
+Icon=pled
+Terminal=true
+Categories=Development;
+Keywords=ai;agent;code;pled;

@@ -1,0 +1,1 @@
+Run several read-only lookups concurrently in one call. Reads, searches, globs, listings and read-only shell commands; results come back in order. Writing is refused; shell ops share one permission prompt. The ops share one output cap (short results leave room for long ones), so call a tool directly for one big result.

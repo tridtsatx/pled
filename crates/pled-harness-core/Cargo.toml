@@ -1,0 +1,88 @@
+[package]
+name = "pled-harness-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Session and agent runtime: turn loop, injections, permissions, compaction, plan, subagents"
+
+[[bin]]
+# The fake MCP server of the cli-mode tests: the source is the one of `pled-harness-mcp`, built
+# here so `CARGO_BIN_EXE_*` reaches the integration tests (cargo builds no bin of a dependency).
+# Behind a feature only the crate's own tests turn on, so installs never build it.
+name = "pled-fake-mcp-core"
+path = "../pled-harness-mcp/tests/support/fake_mcp.rs"
+test = false
+required-features = ["fake-mcp"]
+
+[features]
+# The test-only `pled-fake-mcp-core` binary.
+fake-mcp = []
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-sys = { workspace = true }
+pled-harness-config = { workspace = true }
+pled-harness-ipc = { workspace = true }
+pled-harness-auth = { workspace = true }
+pled-harness-skills = { workspace = true }
+pled-harness-provider = { workspace = true }
+pled-harness-net = { workspace = true }
+pled-harness-transport = { workspace = true }
+pled-harness-image = { workspace = true }
+pled-harness-tools = { workspace = true }
+pled-harness-risk = { workspace = true }
+pled-harness-exec = { workspace = true }
+pled-harness-mcp = { workspace = true }
+pled-harness-plugin = { workspace = true }
+pled-harness-store = { workspace = true }
+pled-harness-rules = { workspace = true }
+pled-harness-memory = { workspace = true }
+pled-harness-import = { workspace = true }
+pled-harness-vcs = { workspace = true }
+pled-harness-update = { workspace = true }
+pled-harness-disk = { workspace = true }
+pled-harness-telemetry = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "fs", "process", "io-util", "net"] }
+tokio-util = { workspace = true }
+base64 = { workspace = true }
+rand = { workspace = true }
+futures = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+globset = { workspace = true }
+similar = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+chrono = { workspace = true }
+
+# macOS: process stats via proc_pidinfo
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = { workspace = true }
+
+# Windows: process stats via GetProcessMemoryInfo and a thread snapshot.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+pled-harness-core = { path = ".", features = ["fake-mcp"] }
+pled-harness-risk = { workspace = true }
+tempfile = { workspace = true }
+base64 = { workspace = true }
+image = { workspace = true }
+# `test-util`: the paused clock the idle keep-warm tests run on.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }
+pretty_assertions = { workspace = true }
+
+# Windows: the tasks of these tests run in the embedded shell, as `pled shell-worker -c`
+# does; the test binary itself is the worker (`src/test_worker.rs`).
+[target.'cfg(windows)'.dev-dependencies]
+ctor = { workspace = true }
+pled-harness-shell = { workspace = true }

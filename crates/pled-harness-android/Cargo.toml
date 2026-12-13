@@ -1,0 +1,33 @@
+[package]
+name = "pled-harness-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "pled-harness Remote Control for Android: a GPUI phone app that drives the pled-harness daemon on your computer through the relay"
+publish = false
+
+# A shared library the GameActivity loads (the Gradle wrapper app lives outside this repository).
+# Everything but the entry point (`android_main`) also builds on the host, so
+# `cargo check --workspace` covers the UI and `cargo test -p pled-harness-android` runs the pure logic.
+[lib]
+# The Android app loads `libpled_harness_android.so` (MainActivity.kt and the manifest name it).
+name = "pled_harness_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+gpui = { workspace = true }
+log = { workspace = true }
+pled-harness-client = { workspace = true }
+pled-harness-i18n = { workspace = true }
+pled-harness-remote-client = { workspace = true }
+pled-harness-types = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "macros"] }
+
+# The window system and the activity glue exist on the phone only.
+[target.'cfg(target_os = "android")'.dependencies]
+gpui_android = { workspace = true }
+gpui_platform = { workspace = true }
+jni = "0.22.4"

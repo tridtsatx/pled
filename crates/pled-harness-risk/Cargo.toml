@@ -1,0 +1,18 @@
+[package]
+name = "pled-harness-risk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Deterministic shell command risk classification (blast radius tiers)"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tempfile = { workspace = true }

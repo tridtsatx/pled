@@ -1,0 +1,58 @@
+[package]
+name = "pled-harness-tui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "ratatui client: dialog, rail (plan/agents/background/session), agent panel, input, footer"
+
+[dependencies]
+pled-harness-app = { workspace = true }
+pled-harness-i18n = { workspace = true }
+pled-harness-types = { workspace = true }
+pled-harness-config = { workspace = true }
+pled-harness-client = { workspace = true }
+pled-harness-remote-client = { workspace = true }
+pled-harness-render = { workspace = true }
+pled-harness-import = { workspace = true }
+pled-harness-image = { workspace = true }
+# Local `git status`/`git diff` probes for the Files menu level (§5.5) — the
+# crate carries no ratatui and its calls run on spawned tasks, never in draw.
+pled-harness-vcs = { workspace = true }
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "process"] }
+futures = { workspace = true }
+ignore = { workspace = true }
+nucleo-matcher = { workspace = true }
+unicode-width = { workspace = true }
+unicode-segmentation = { workspace = true }
+chrono = { workspace = true }
+rand = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+arboard = { workspace = true }
+tempfile = { workspace = true }
+
+# Windows has no wl-paste/xclip/pbpaste: the clipboard image is read through
+# arboard (`clipboard_os`), which needs its bitmap support there.
+[target.'cfg(windows)'.dependencies]
+arboard = { workspace = true, features = ["image-data"] }
+
+[dev-dependencies]
+image = { workspace = true }
+# Decodes the sixel the image pass writes, to check what reaches the terminal
+# (the same version `pled-harness-image` encodes with).
+icy_sixel = "0.7.0"
+insta = { workspace = true }
+pretty_assertions = { workspace = true }
+# `test-util` for the paused clock the ticker's phase tests run on: the ticker
+# deadlines are a property of the arithmetic, and a real clock would only make
+# them flaky. Nothing in the crate's own code path pulls it in.
+tokio = { workspace = true, features = ["test-util"] }

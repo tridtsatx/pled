@@ -1,0 +1,40 @@
+[package]
+name = "pled-harness-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Local socket server: hello/attach, request routing to core, event streaming, idle shutdown"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-config = { workspace = true }
+pled-harness-ipc = { workspace = true }
+pled-harness-core = { workspace = true }
+pled-harness-telemetry = { workspace = true }
+pled-harness-provider = { workspace = true }
+pled-harness-image = { workspace = true }
+pled-harness-store = { workspace = true }
+pled-harness-tools = { workspace = true }
+pled-harness-exec = { workspace = true }
+pled-harness-mcp = { workspace = true }
+pled-harness-plugin = { workspace = true }
+pled-harness-skills = { workspace = true }
+pled-harness-remote = { workspace = true }
+pled-harness-sys = { workspace = true }
+tokio = { workspace = true, features = ["rt", "net", "io-util", "sync", "time", "macros", "signal", "fs"] }
+tokio-util = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+libc = { workspace = true }
+notify = "8.2.0"
+
+[dev-dependencies]
+pled-harness-relay = { workspace = true, features = ["testing"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "test-util"] }

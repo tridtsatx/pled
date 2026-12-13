@@ -1,0 +1,31 @@
+[package]
+name = "pled-harness-exec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Background task manager: processes, output spool, head/tail buffer, progress parsers, stall watchdog"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+tokio = { workspace = true, features = ["rt", "process", "io-util", "sync", "time", "fs", "macros", "net"] }
+tokio-util = { workspace = true, features = ["rt"] }
+regex = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+# Windows: Job Objects, process and disk accounting.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Console", "Win32_Security", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

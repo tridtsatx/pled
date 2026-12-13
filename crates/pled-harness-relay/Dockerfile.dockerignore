@@ -1,0 +1,8 @@
+*
+!Cargo.toml
+!Cargo.lock
+!crates/pled-harness-relay
+!crates/pled-harness-relay-wire
+!crates/pled-harness-telemetry-wire
+!crates/pled-harness-sys
+!crates/pled-harness-types

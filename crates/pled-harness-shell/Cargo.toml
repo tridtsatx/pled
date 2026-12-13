@@ -1,0 +1,36 @@
+[package]
+name = "pled-harness-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "An embedded bash-compatible shell (rush-p, a brush fork) with the in-process coreutils as builtins, for the bash tool on Windows"
+
+[dependencies]
+pled-harness-coreutils = { workspace = true }
+pled-harness-types = { workspace = true }
+pled-harness-risk = { workspace = true }
+brush-core = { workspace = true }
+brush-builtins = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+
+# Windows: the Job Object a `timeout` command's processes run in.
+[target.'cfg(windows)'.dependencies]
+pled-harness-exec = { workspace = true }
+tokio = { workspace = true, features = ["process", "signal"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+# tests/corpus.rs: kills a timed-out case's process group.
+[target.'cfg(unix)'.dev-dependencies]
+libc = { workspace = true }
+
+# tests/windows.rs: Ctrl-Break to the worker's process group, and the child's exit.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Console"] }

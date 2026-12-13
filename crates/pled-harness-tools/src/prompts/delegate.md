@@ -1,0 +1,5 @@
+You lead a Fusion pair: a persistent sidekick model does the legwork while you plan, decide and review. `delegate` hands it one narrow subtask. The first call starts the sidekick; later calls continue the same one with its context and prompt cache intact, so send follow-ups here instead of explaining everything again. Only one sidekick exists per session.
+
+Delegate exploration, mechanical edits, and running scoped tests; keep design decisions, cross-cutting changes and the final review for yourself. Give the goal, the files or areas involved, and what done looks like. The call returns at once; its report (under 300 words) arrives at your next step as `<agent_finished name="sidekick">`, so end your turn or work on something else meanwhile. Read the report critically before building on it: check diffs for anything important.
+
+When the sidekick asks a question, answer it with this tool: your message is the answer. If it has failed repeatedly, delegation pauses until the user speaks again and you do the work yourself.

@@ -1,0 +1,402 @@
+## Оболочка GUI: рамка окна, боковая панель, вкладки, уведомления, удалённые окна. Ключи начинаются с `shell-`.
+
+## Вход у провайдера и ошибки API key (показываются в уведомлении настроек).
+shell-auth-error-not-connected = нет подключения к daemon
+shell-auth-error-bridge-unavailable = bridge для связи с daemon недоступен
+# { $host } — имя удалённого хоста.
+shell-auth-error-custom-provider-remote = свои провайдеры настраиваются в config.toml на { $host }
+shell-auth-error-config-write = не удалось записать настройки провайдера: { $error }
+shell-auth-error-config-task = не удалось записать конфигурацию: { $error }
+
+## Отправка запроса: предупреждения об изображениях и уведомления.
+# { $max } — число.
+shell-image-warn-too-many = В одном сообщении можно отправить не больше { $max } изображений, остальные пропущены
+# { $index } — номер безымянного изображения, с единицы.
+shell-image-default-label = изображение { $index }
+shell-image-warn-too-large = { $label } пропущено: изображение больше { $mib } МиБ
+shell-image-warn-total-too-large = { $label } пропущено: изображения в сумме больше { $mib } МиБ
+shell-image-warn-empty = { $label } пропущено: у изображения нет ни данных, ни пути
+shell-toast-needs-terminal-title = нужен терминал
+# { $command } — команда shell.
+shell-toast-needs-terminal-body = `{ $command }` — интерактивная команда, запустите её в TUI или в отдельном терминале
+shell-toast-no-model-title = Модель не выбрана
+shell-toast-no-model-body = Подключите провайдера (Настройки → Провайдеры) и выберите модель, чтобы начать сессию.
+shell-toast-command-cancelled = команда остановлена
+shell-toast-no-effort-control = Для этой модели уровень рассуждений не настраивается
+
+## Уведомление о приостановке сессии.
+# { $cap } — число, { $label } — имя CLI (Claude Code, Antigravity).
+shell-eviction-message = Pled Harness держит запущенными не больше { $cap } процессов { $label }. Сессия, которая дольше всех простаивала, приостановлена и продолжит работу со следующим сообщением. Лимит можно изменить в разделе Настройки › Провайдеры.
+
+## Строки состояния просмотра файлов и вывода.
+shell-viewer-loading = Загрузка…
+shell-viewer-nothing = Ничего не загружено.
+# { $count } — число записей, { $more } — «+», если список обрезан.
+shell-viewer-items = { $count }{ $more } { $count ->
+    [one] элемент
+    [few] элемента
+    [many] элементов
+   *[other] элемента
+}
+# { $size } — размер, например «12.5 КиБ».
+shell-viewer-binary = бинарный файл · { $size }
+# { $from }, { $to } и { $total } — размеры, например «64.0 КиБ».
+shell-viewer-range = { $from } – { $to } из { $total }
+shell-viewer-range-stored = { $from } – { $to } из { $total } (сохранённый фрагмент, а не весь вывод команды)
+shell-viewer-label-loading = { $label } · загрузка…
+# { $value } — число.
+shell-size-bytes = { $value } Б
+shell-size-kib = { $value } КиБ
+shell-size-mib = { $value } МиБ
+
+## Ошибки приложения, подключение к daemon и уведомления о сбое запроса.
+shell-toast-turn-failed = запрос завершился ошибкой
+shell-toast-daemon-connect-failed = не удалось подключиться к daemon
+
+## Удалённый хост: ошибки, список сессий и диалог подключения.
+# { $host } — имя удалённого хоста.
+shell-remote-no-sessions-title = На { $host } пока нет сессий
+shell-remote-no-sessions-body = Укажите папку на { $host }, чтобы начать первую
+shell-remote-list-failed-title = Не удалось получить список сессий с { $host }
+shell-remote-setting-unchanged-title = Настройка не изменена
+shell-remote-setting-unchanged-body = { $key } задаётся на { $host }: поменяйте значение в config.toml на { $host }
+shell-remote-pairing-unusable = Сохранённая привязка повреждена: { $error }
+# { $name } — недопустимое имя удалённого хоста в кавычках.
+shell-remote-error-invalid-name = недопустимое имя удалённого хоста { $name }: можно использовать буквы, цифры, «.», «-» и «_» (не больше 64 символов, без «.» в начале)
+# { $names } — список имён привязанных хостов через запятую.
+shell-remote-error-ambiguous = привязано несколько удалённых хостов ({ $names }); укажите нужный: pled --remote <name>
+shell-remote-error-list = не удалось прочитать список привязанных хостов из { $path }: { $error }
+shell-remote-dialog-title = Подключение к удалённому Pled Harness
+shell-remote-field-code-placeholder = Код привязки
+shell-remote-field-name-placeholder = например, vps
+shell-remote-field-device-placeholder = Этот компьютер
+shell-remote-error-empty-code = Вставьте код привязки, который показал хост
+shell-remote-error-empty-device = Назовите этот компьютер: под этим именем он появится на хосте
+shell-remote-error-already-paired = { $name } уже привязан: подключитесь к нему выше или выберите другое имя
+shell-remote-error-pair-task = не удалось выполнить привязку: { $error }
+shell-remote-button-connect = Подключиться
+shell-remote-dialog-intro = Это окно будет управлять daemon Pled Harness на другом компьютере через relay. Здесь работает только GUI.
+shell-remote-paired-hosts = Привязанные хосты
+shell-remote-pair-new-host = Привязать новый хост
+shell-remote-pair-instructions = На хосте выполните `pled remote pair` (или откройте там Настройки › Remote) и вставьте код, который он выведет.
+shell-remote-label-code = Код привязки
+shell-remote-label-host-name = Имя хоста
+shell-remote-label-device-name = Имя этого компьютера на хосте
+shell-remote-button-pairing = Привязка…
+shell-remote-button-pair = Привязать и подключиться
+
+## Действия с файлами тем и предупреждения горячей перезагрузки.
+shell-theme-dir-create-error = не удалось создать { $path }: { $error }
+shell-theme-dir-toast-title = папка тем
+shell-theme-exported-title = тема экспортирована
+shell-theme-exported-body =
+    { $path }
+    Отредактируйте её или добавьте `extends` и оставьте только отличия.
+shell-theme-export-failed-title = не удалось экспортировать тему
+shell-theme-import-prompt = Импорт темы Zed
+shell-theme-import-failed-title = не удалось импортировать тему
+shell-theme-file-dialog-error = ошибка диалога выбора файла: { $error }
+shell-theme-imported-title = { $count ->
+    [one] импортирована { $count } тема
+    [few] импортированы { $count } темы
+    [many] импортировано { $count } тем
+   *[other] импортировано { $count } темы
+}
+shell-theme-file-too-large = файл больше 2 МиБ
+shell-theme-warnings-more = и ещё { $count }
+shell-theme-warnings-title = предупреждения темы
+shell-theme-not-applied = тема { $name } не применена
+
+## Заголовки окон.
+shell-window-title-remote = { $name } (удалённый) · { $product }
+shell-settings-window-title = Настройки { $product }
+shell-window-title = { $product }: { $line }
+# Шутливая строка после названия продукта в заголовке окна.
+shell-window-line-0 = Защищайте своё дело, а не кошелёк
+shell-window-line-1 = Протестую! Тесты проходят
+shell-window-line-2 = Защите больше нечего добавить, а daemon всё работает
+shell-window-line-3 = Тепло, уютно, типы проверены
+shell-window-line-4 = Вяжем diff петелька за петелькой
+shell-window-line-5 = Ваша честь, я могу объяснить эту регулярку
+shell-window-line-6 = Отказываюсь отвечать без рефакторинга
+shell-window-line-7 = Ноль таймеров, пока вы спите
+shell-window-line-8 = Ни один token не пострадал
+shell-window-line-9 = Дело закрыто, ветка смержена
+shell-window-line-10 = Укрыты свежим контекстным окном
+shell-window-line-11 = Оно скомпилировалось, честно
+shell-window-line-12 = Тот же агент, одеяло помягче
+shell-window-line-13 = Оплачиваемых часов: ноль
+shell-window-line-14 = Ходатайство об отклонении нестабильного теста
+shell-window-line-15 = Соткано из Rust, а не из шерсти
+
+## Значок акции модели и подсказка.
+shell-promo-tooltip = Скидка { $percent }% каждый день с { $from_local } до { $until_local } по вашему времени ({ $from_provider }–{ $to_provider } { $utc } по времени провайдера).
+shell-promo-chip-until = −{ $percent }% до { $until }
+
+## Подписи к лимитам подписок.
+shell-rate-5h = 5ч
+shell-rate-7d = 7д
+shell-rate-5h-named = 5ч { $name }
+shell-rate-7d-named = 7д { $name }
+shell-rate-quota = квота
+shell-rate-value-resets = { $pct }% · сброс в { $time }
+
+## Всплывающее окно контекста и снимок контекста.
+shell-context-no-model = Нет модели
+shell-context-popover-title = Контекст и расход tokens
+shell-context-window = Окно
+shell-context-io = Вход / выход
+shell-context-cache-hit = Попадания в кэш
+shell-context-turns-cost = Запросы / стоимость
+shell-context-subscription-quota = Квота подписки
+shell-context-view-button = Обзор контекста
+shell-context-compact-button = Сжать сейчас
+shell-context-reset-title = Сохранённые сбросы
+shell-context-reset-available = Доступно
+shell-context-reset-button = Сбросить лимит
+shell-context-reset-cancel = Отмена
+shell-context-reset-confirm-prompt = Использовать один сохранённый сброс? Период действия лимита Codex начнётся заново.
+shell-context-pruned-earlier = { $count ->
+    [one] { $count } результат уже заменён заглушкой
+    [few] { $count } результата уже заменены заглушками
+    [many] { $count } результатов уже заменены заглушками
+   *[other] { $count } результата уже заменены заглушками
+}
+
+## Всплывающее окно уровня рассуждений.
+shell-effort-popover-title = Уровень рассуждений
+
+## Диалог приостановки неактивной CLI-сессии.
+shell-eviction-dont-show = Больше не показывать
+shell-eviction-title = CLI-сессия приостановлена из-за простоя
+shell-eviction-open-settings = Открыть настройки
+shell-eviction-ok = ОК
+
+## Справочник горячих клавиш.
+shell-shortcut-section-navigation = Навигация
+shell-shortcut-section-model-turn = Модель и запрос
+shell-shortcut-section-transcript = Диалог
+shell-shortcut-section-composer = Поле ввода
+shell-shortcut-section-application = Приложение
+shell-shortcut-command-palette = Палитра команд
+shell-shortcut-switch-session = Переключить сессию
+shell-shortcut-new-session = Новая сессия
+shell-shortcut-new-session-folder = Новая сессия в папке…
+shell-shortcut-toggle-sidebar = Показать или скрыть боковую панель
+shell-shortcut-toggle-rail = Показать или скрыть панель активности
+shell-shortcut-context-view = Обзор контекста
+shell-shortcut-settings = Настройки
+shell-shortcut-shortcuts = Горячие клавиши
+shell-shortcut-model-picker = Выбор модели
+shell-shortcut-cycle-effort = Следующий уровень рассуждений
+shell-shortcut-cycle-mode = Следующий режим разрешений
+shell-shortcut-stop-turn = Остановить запрос
+shell-shortcut-toggle-last-tool = Свернуть или развернуть вывод последнего инструмента
+shell-shortcut-next-session = Следующая сессия
+shell-shortcut-prev-session = Предыдущая сессия
+shell-shortcut-session-slot = Сессия по номеру
+shell-shortcut-note-session-slot = Нумерация сверху вниз по боковой панели.
+shell-shortcut-zoom-in = Увеличить масштаб
+shell-shortcut-zoom-out = Уменьшить масштаб
+shell-shortcut-zoom-reset = Сбросить масштаб
+shell-shortcut-retry = Повторить последнее сообщение
+shell-shortcut-note-retry = Только когда агент не работает и очередь пуста.
+shell-shortcut-clear-chat = Очистить чат
+shell-shortcut-note-clear-chat = То же, что /clear.
+shell-shortcut-find = Поиск в диалоге
+shell-shortcut-note-find = Enter: следующее совпадение. Esc: закрыть.
+shell-shortcut-jump-message = Перейти к своему сообщению
+shell-shortcut-prev-own-message = Предыдущее своё сообщение
+shell-shortcut-next-own-message = Следующее своё сообщение
+shell-shortcut-transcript-top = В начало диалога
+shell-shortcut-transcript-bottom = В конец диалога
+shell-shortcut-note-empty-composer = Когда поле ввода пустое.
+shell-shortcut-copy-selection = Копировать выделенное
+shell-shortcut-copy-last-reply = Копировать последний ответ
+shell-shortcut-note-copy-last-reply = Когда поле ввода пустое. В меню выделения: копировать как Markdown.
+shell-shortcut-send-steer = Отправить / уточнить запрос
+shell-shortcut-recall-history = Листать отправленные сообщения
+shell-shortcut-note-recall-history = Когда поле ввода пустое. Down возвращает к черновику. Если в очереди есть сообщения, Up открывает их для правки.
+shell-shortcut-undo = Отменить
+shell-shortcut-redo = Повторить
+shell-shortcut-paste-plain = Вставить без форматирования
+shell-shortcut-slash-commands = Команды /
+shell-shortcut-mention-files = Упомянуть файлы проекта
+shell-shortcut-quit = Выйти из Pled Harness
+
+## Модальное окно перехода к сообщению.
+shell-jump-placeholder = Перейти к своему сообщению…
+shell-jump-no-matches = Подходящих сообщений нет.
+shell-jump-attachment = (вложение)
+
+## Панель активности: обзор и карточки.
+shell-rail-title = Активность
+shell-rail-empty = Здесь появятся план, субагенты, фоновые задачи и изменения, пока агент работает.
+shell-rail-card-changes = Изменения
+shell-rail-cache-percent = кэш { $pct }%
+shell-rail-no-cache = кэша пока нет
+shell-rail-card-context = Контекст
+shell-rail-card-plan = План
+shell-rail-agents-active = { $count } в работе
+shell-rail-card-agents = Агенты
+shell-rail-more-agents = Загрузить ещё агентов
+shell-rail-card-background = Фоновые задачи
+# Карточка напарника в панели активности (Devin Fusion).
+shell-sidekick-status-asking = спрашивает ведущую модель
+shell-sidekick-status-working = работает
+
+## Панель активности: подробности агента, файла, вывода, фоновой задачи и diff.
+shell-rail-detail-output = Вывод
+shell-rail-kv-status = Статус
+shell-rail-kv-model = Модель
+shell-rail-kv-effort = Рассуждения
+shell-rail-kv-tokens = Tokens
+shell-rail-tokens-in-out = { $input } вх. · { $output } вых.
+shell-rail-kv-duration = Длительность
+shell-rail-earlier-items = { $count ->
+    [one] Ещё { $count } запись выше
+    [few] Ещё { $count } записи выше
+    [many] Ещё { $count } записей выше
+   *[other] Ещё { $count } записи выше
+}
+shell-rail-no-transcript-items = Записи диалога ещё не загружены.
+shell-rail-agent-stop = Остановить
+shell-rail-agent-steer = Уточнить
+shell-rail-file-remote-open-off = Файл на { $host }: открытие на этом компьютере отключено.
+shell-rail-file-open-folder = Открыть папку
+shell-rail-file-open-browser = Открыть в браузере
+shell-rail-file-preview = Предпросмотр
+shell-rail-file-open-editor = Открыть в редакторе
+shell-rail-file-empty-folder = Папка пуста.
+shell-rail-file-not-text = { $name } не текстовый файл.
+shell-rail-file-empty-file = Файл пуст.
+shell-rail-output-nav-first = В начало
+shell-rail-output-nav-prev = Назад
+shell-rail-output-nav-next = Дальше
+shell-rail-output-nav-last = В конец
+shell-rail-output-copy-page = Копировать страницу
+shell-rail-output-empty = Вывода нет.
+shell-rail-output-range-loading = { $range } · загрузка…
+shell-rail-output-loading = Загрузка вывода…
+shell-rail-output-no-page = Страница не загружена.
+shell-rail-task-status-running = выполняется
+shell-rail-task-status-completed = завершена
+shell-rail-task-status-failed = ошибка
+shell-rail-task-status-killed = остановлена
+shell-rail-kv-progress = Ход выполнения
+shell-rail-kv-errors-warnings = Ошибки / предупреждения
+shell-rail-task-filter-all = Все
+shell-rail-task-filter-problems = Проблемы
+shell-rail-task-kill = Завершить
+shell-rail-task-ack = Понятно
+shell-rail-task-no-output = Вывода нет.
+shell-rail-task-exit-code = код выхода { $code }
+shell-rail-diff-touched = Изменено
+shell-rail-diff-ops = { $count } изм. (+{ $added } -{ $removed })
+shell-rail-diff-empty = Diff worktree загружается, или все изменения уже сохранены в commit.
+
+## Оболочка: действия, папки, встраивание в хост и уведомления горячих клавиш.
+shell-rail-steer-placeholder = Уточнить задачу субагенту…
+shell-toast-bridge-startup-failed = не удалось запустить bridge
+shell-queued-image-attachment = (изображение)
+shell-toast-not-a-folder = это не папка
+shell-folder-dialog-prompt = Открыть папку
+shell-toast-folder-dialog-failed = не удалось открыть диалог выбора папки
+shell-remote-link-not-opened = Здесь не открыть
+shell-remote-link-on-host = { $target } находится на { $host }
+shell-attach-failed = не удалось прикрепить
+shell-attach-choose-model = сначала выберите модель
+shell-attach-not-connected = Pled Harness не подключён
+shell-attach-not-sent = не отправлено
+shell-toast-no-own-messages = Здесь пока нет ваших сообщений
+shell-toast-retry-wait-turn = Повторить можно, когда агент закончит текущий запрос
+shell-toast-retry-queued = Повтор недоступен, пока в очереди есть сообщения
+shell-toast-nothing-to-retry = Повторять пока нечего
+shell-toast-copied-last-reply = Последний ответ скопирован
+shell-toast-no-reply-to-copy = Копировать пока нечего
+shell-palette-connect-remote-title = Подключиться к удалённому Pled Harness…
+shell-palette-connect-remote-desc = Управлять агентом на другой машине (VPS) в новом окне
+shell-toast-cannot-delete-busy-session = Нельзя удалить открытую или работающую сессию
+shell-toast-too-many-pinned-projects = Закреплено слишком много проектов: сначала открепите какой-нибудь
+
+## Боковая панель и контекстные меню сессий.
+shell-menu-rename-placeholder = Название сессии…
+shell-menu-cancel = Отмена
+shell-menu-delete-confirm = Удалить
+shell-menu-rename = Переименовать
+shell-menu-pin = Закрепить
+shell-menu-unpin = Открепить
+shell-menu-archive = В архив
+shell-menu-delete = Удалить…
+shell-menu-copy-id = Копировать ID сессии
+shell-menu-open-folder = Открыть папку
+shell-menu-delete-empty = Удалить пустые сессии
+shell-menu-pin-project = Закрепить проект
+shell-menu-unpin-project = Открепить проект
+shell-menu-confirm-delete-one = Удалить «{ $title }»? История сессии будет удалена безвозвратно.
+shell-menu-confirm-delete-many = { $count ->
+    [one] Удалить { $count } сессию? Её история будет удалена безвозвратно.
+    [few] Удалить { $count } сессии? Их история будет удалена безвозвратно.
+    [many] Удалить { $count } сессий? Их история будет удалена безвозвратно.
+   *[other] Удалить { $count } сессии? Их история будет удалена безвозвратно.
+}
+shell-menu-confirm-delete-empty = { $count ->
+    [one] Удалить { $count } пустую сессию? Это нельзя отменить.
+    [few] Удалить { $count } пустые сессии? Это нельзя отменить.
+    [many] Удалить { $count } пустых сессий? Это нельзя отменить.
+   *[other] Удалить { $count } пустые сессии? Это нельзя отменить.
+}
+shell-menu-archive-count = В архив: { $count }
+shell-menu-delete-count = Удалить: { $count }…
+shell-sidebar-daemon-version = { $version }
+shell-sidebar-daemon-connected = daemon подключён
+shell-sidebar-connecting = подключение…
+shell-sidebar-reconnecting = переподключение, попытка { $attempt }
+shell-sidebar-disconnected = нет связи
+shell-sidebar-remote-state = удалённый { $host } · { $state }
+shell-sidebar-new-session = Новая сессия
+shell-sidebar-find-session = Найти сессию
+shell-sidebar-no-sessions = Сессий пока нет
+shell-sidebar-group-pinned = Закреплённые
+shell-sidebar-needs-you = ждёт вас
+
+## Всплывающие уведомления.
+shell-toast-turn-failed-detail = запрос завершился ошибкой: { $detail }
+shell-toast-cancel = Отмена
+shell-toast-choose-model = Выбрать модель
+
+## Ошибки просмотра вывода daemon, конфигурации и входа.
+shell-error-not-connected-daemon = нет подключения к daemon
+shell-error-unexpected-reply = неожиданный ответ от daemon
+shell-error-unexpected-daemon-reply = неожиданный ответ daemon
+shell-toast-tool-details-failed = не удалось загрузить подробности вызова инструмента
+shell-toast-signed-in = Вход выполнен
+shell-config-save-failed = не удалось сохранить { $key }: { $error }
+shell-config-reset-failed = не удалось сбросить { $key }: { $error }
+shell-diff-remote-note = worktree находится на { $host }: в удалённом окне diff файлов не показывается
+
+## Ошибки запуска GUI.
+shell-gui-display-libraries = GUI не запускается: { $error }; установите недостающие библиотеки или запустите `pled tui`, чтобы работать в терминале
+
+## ссылки pled:// (pled open-url, открытие ссылки системой)
+remote-url-not-pled = это не ссылка pled://
+# { $kind } — то, что идёт после pled:// в ссылке, в сокращённом виде.
+remote-url-unsupported = ссылки pled://{ $kind } здесь не открываются: поддерживаются только ссылки привязки (pled://pair/1/…)
+remote-url-bad-pair = ссылка привязки повреждена или обрезана: скопируйте её заново с устройства, где она показана
+
+## Команда `pled` для Terminal (приложение macOS: предложение при первом запуске, а также Настройки › Shell)
+shell-cli-title = Запускать Pled из Terminal?
+shell-cli-offer = Установите команду pled, чтобы запускать Pled из Terminal. В /usr/local/bin появится ссылка; пароль от Mac спросим один раз.
+shell-cli-hint-settings = Позже её можно установить или удалить в Настройки › Shell.
+shell-cli-not-now = Не сейчас
+shell-cli-install = Установить
+shell-cli-working = Ждём ввода пароля…
+shell-cli-done = Готово. Откройте новое окно Terminal и введите pled.
+shell-cli-cancelled = Окно ввода пароля закрыто, ничего не изменилось. Команду можно установить только для вашей учётной записи: пароль для этого не нужен.
+# { $error } — сообщение шага, который не удался.
+shell-cli-failed = Не удалось установить команду: { $error }
+shell-cli-install-user = Только для моей учётной записи
+# { $path } — новая ссылка в домашней папке.
+shell-cli-user-done = Установлено в { $path }. Если Terminal не находит pled, добавьте эту строку в ~/.zshrc и откройте новое окно:
+shell-cli-copy-line = Скопировать строку
+shell-cli-ok = ОК

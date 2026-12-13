@@ -1,0 +1,88 @@
+//! pled binary.
+//!
+//! ```text
+//! pled [PROMPT] [-s ID] [--model M] [--effort E] [--mode M] [-C DIR] [--socket P]
+//! pled tui [PROMPT] [-s ID] [--model M] [--effort E] [--mode M] [-C DIR] [--socket P] [--remote [NAME]]
+//! pled --remote [NAME] [-s ID] [PROMPT]
+//! pled serve [--detach] [--socket P]
+//! pled run PROMPT [--json] [--model M] [--effort E] [--mode M] [-C DIR]
+//! pled sessions [list [--limit N] | delete ID]
+//! pled daemon [status | stop [--force]]
+//! pled remote pair|devices|revoke DEVICE
+//! pled service install|uninstall|status
+//! pled setup FILE|URL [--yes]
+//! pled setup create [--provider ID]... [--model M] [--effort E] [--with-ui] [--password] [-o FILE]
+//! ```
+//!
+//! - default: load config + prefs, build `GuiOptions` and run the GPUI desktop GUI on the
+//!   main thread (falling back to the TUI when `WAYLAND_DISPLAY`/`DISPLAY` are unset).
+//! - `tui`: load config + prefs, build `TuiOptions` with `Attach::New{cwd,..}` or `Resume`,
+//!   run the TUI on a `current_thread` runtime, and print the resume banner on normal exit.
+//! - `--remote [NAME]` (also `tui --remote`): drive a paired host through the relay instead
+//!   of the local daemon. The desktop GUI opens when this build has one and a display is
+//!   reachable (unless `tui` asked for the terminal); otherwise the TUI runs against the
+//!   host, pairing with its code first when this computer holds no identity.
+//! - `serve`: `--detach` re-executes itself detached (via `pled_harness_client::spawn_daemon`)
+//!   and exits; otherwise builds the core and runs the daemon on a multi-thread runtime
+//!   with 2 workers; logs to `paths.daemon_log()` (level from `PLED_LOG`).
+//! - `run`: headless — connect, attach New, send the prompt, print assistant text to
+//!   stdout as it streams (or every event as NDJSON with `--json`), exit after
+//!   `TurnEnded`; permission requests are auto-denied unless `--mode bypass|auto`.
+//! - `sessions`, `daemon`: thin wrappers over the client.
+
+use clap::Parser;
+
+mod cli;
+mod limits;
+mod login_env;
+#[path = "cli/shell_worker.rs"]
+mod shell_worker;
+
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+fn main() {
+    let cli = cli::Cli::parse();
+    // Workers inherit the task's cwd/environment: no login import, app config, GUI or
+    // install maintenance may run before the command.
+    if let Some(cli::Command::ShellWorker { command }) = &cli.command {
+        shell_worker::run(command);
+    }
+    // Let `pled sessions list | head` end quietly. The worker above must instead see
+    // EPIPE: a builtin writing to a closed pipeline is not the whole process.
+    #[cfg(unix)]
+    // SAFETY: resetting the SIGPIPE disposition before any thread exists is sound.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+    // A Windows update renames the running exe aside instead of replacing it: remove
+    // the leftover here, once, before anything else starts. Failed if the old daemon
+    // still runs from it; a later start retries.
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        pled_harness_update::remove_old(&exe);
+        // Tasks run in this binary's embedded shell (`pled shell-worker`).
+        pled_harness_exec::shell::set_shell_worker(exe);
+        // An update left the old version in "Installed apps".
+        cli::refresh_install_record();
+    }
+    // First, while the process is still single-threaded: a start from the macOS Dock gets the
+    // login shell's environment, and on Windows a daemon started from an old console gets the
+    // registry's (PATH with newly installed tools), before anything reads or inherits it.
+    login_env::apply_at_startup();
+    // Opt-in telemetry's crash record, for every subcommand: where Pled Harness panicked, never
+    // what it said, and only while `[telemetry] enabled`.
+    let paths = pled_harness_config::Paths::discover();
+    pled_harness_telemetry::install_panic_hook(pled_harness_telemetry::HookEnv {
+        config_file: paths.config_file,
+        state_dir: paths.state_dir,
+        app_version: pled_harness_config::APP_VERSION.to_string(),
+    });
+    if let Err(err) = cli::main(cli) {
+        eprintln!("pled: {err:#}");
+        // A link that is not ours to open is a usage error, like a bad flag (clap exits 2).
+        let usage = err.downcast_ref::<pled_harness_remote_client::open_url::OpenUrlError>();
+        std::process::exit(if usage.is_some() { 2 } else { 1 });
+    }
+}

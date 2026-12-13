@@ -1,0 +1,24 @@
+[package]
+name = "pled-harness-image"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Terminal image rendering (kitty placeholders, sixel, iTerm2, half blocks), protocol detection and the image store"
+
+[dependencies]
+image = { workspace = true }
+base64 = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+icy_sixel = "0.7.0"
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# A placeholder must be one grapheme one column wide, as ratatui segments text.
+unicode-segmentation = { workspace = true }
+unicode-width = { workspace = true }

@@ -1,0 +1,4 @@
+by-name
+by-number
+trap -- 'echo by-number' SIGTERM
+end

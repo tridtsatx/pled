@@ -1,0 +1,796 @@
+//! GPUI keyboard action handlers and modal overlay lifecycle for [`Shell`].
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use gpui::prelude::*;
+use gpui::{
+    App, Bounds, Context, FocusHandle, KeyDownEvent, Subscription, Window, point, px, size,
+};
+use pled_harness_config::registry::SettingsTab;
+use pled_harness_i18n::t;
+use pled_harness_types::{AgentId, ToastLevel};
+
+use crate::app::{AppUpdate, EvictionNotice};
+use crate::overlays::models::{ModelPicker, ModelPickerEvent};
+use crate::overlays::palette::{CommandPalette, CommandPaletteEvent};
+use crate::overlays::peek::{AgentPeek, AgentPeekEvent};
+use crate::overlays::sessions::{SessionSwitcher, SessionSwitcherEvent};
+use crate::overlays::shortcuts::{ShortcutsSheet, ShortcutsSheetEvent};
+use crate::views::pick_first_run_chat_model;
+
+use super::eviction_dialog::{EvictionDialog, EvictionDialogEvent};
+use super::keymap::{
+    CycleEffort, CycleMode, EscapeOutcome, NewSession, OpenContextView, OpenModelPicker,
+    OpenPalette, OpenSessions, OpenSettings, OpenShortcuts, Quit, StopOrEscape, ToggleLastTool,
+    ToggleRail, ToggleSidebar,
+};
+use super::layout::{ActiveDrawer, ActiveView, RailDetail};
+use super::overlays::{
+    ActiveOverlay, build_agent_peek_data, build_model_picker_input, build_palette_items,
+    build_session_entries,
+};
+use super::root::Shell;
+use super::session_logic::{NewSessionAction, decide_new_session_action};
+
+impl Shell {
+    pub(super) fn on_open_palette(
+        &mut self,
+        _: &OpenPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.overlay, Some(ActiveOverlay::Palette(_))) {
+            self.close_overlay(window, cx);
+        } else {
+            self.open_palette("", window, cx);
+        }
+    }
+
+    pub(super) fn on_open_model_picker(
+        &mut self,
+        _: &OpenModelPicker,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.overlay, Some(ActiveOverlay::ModelPicker(_))) {
+            self.close_overlay(window, cx);
+        } else {
+            self.open_model_picker(None, window, cx);
+        }
+    }
+
+    pub(super) fn on_open_sessions(
+        &mut self,
+        _: &OpenSessions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.overlay, Some(ActiveOverlay::Sessions(_))) {
+            self.close_overlay(window, cx);
+        } else {
+            self.open_sessions(window, cx);
+        }
+    }
+
+    pub(super) fn on_new_session(
+        &mut self,
+        _: &NewSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.trigger_new_session(window, cx);
+    }
+
+    pub(super) fn on_open_settings(
+        &mut self,
+        _: &OpenSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_view == ActiveView::Settings {
+            self.close_full_view(window, cx);
+        } else {
+            self.open_settings(SettingsTab::Appearance, window, cx);
+        }
+    }
+
+    pub(super) fn on_open_context(
+        &mut self,
+        _: &OpenContextView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_view == ActiveView::Context {
+            self.close_full_view(window, cx);
+        } else {
+            self.open_context_view(window, cx);
+        }
+    }
+
+    pub(super) fn on_open_shortcuts(
+        &mut self,
+        _: &OpenShortcuts,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.overlay, Some(ActiveOverlay::Shortcuts(_))) {
+            self.close_overlay(window, cx);
+        } else {
+            self.open_shortcuts(window, cx);
+        }
+    }
+
+    pub(super) fn on_toggle_sidebar(
+        &mut self,
+        _: &ToggleSidebar,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_sidebar_inner(window, cx);
+    }
+
+    pub(super) fn on_toggle_rail(
+        &mut self,
+        _: &ToggleRail,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_rail_inner(cx);
+    }
+
+    pub(super) fn on_cycle_mode(
+        &mut self,
+        _: &CycleMode,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.app.update(cx, |app, cx| app.cycle_mode(cx));
+    }
+
+    pub(super) fn on_cycle_effort(
+        &mut self,
+        _: &CycleEffort,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.app.update(cx, |app, cx| app.cycle_effort(cx));
+    }
+
+    pub(super) fn on_toggle_last_tool(
+        &mut self,
+        _: &ToggleLastTool,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.transcript
+            .update(cx, |view, cx| view.toggle_last_tool(cx));
+    }
+
+    fn reset_escape_arming(&mut self, cx: &mut Context<Self>) {
+        self.double_esc.reset();
+        self.composer.update(cx, |c, cx| c.set_esc_armed(false, cx));
+    }
+
+    pub(super) fn handle_root_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+            if self.handle_escape(window, cx) {
+                cx.stop_propagation();
+            }
+        } else {
+            self.reset_escape_arming(cx);
+            // Only with the shell itself focused: in a text field Delete is the field's.
+            let delete = matches!(event.keystroke.key.as_str(), "delete" | "backspace")
+                && !event.keystroke.modifiers.modified();
+            if delete && !self.sidebar_selection.is_empty() && self.focus_handle.is_focused(window)
+            {
+                self.delete_selected_sessions(window, cx);
+                cx.stop_propagation();
+            }
+        }
+    }
+
+    pub(super) fn on_stop_or_escape(
+        &mut self,
+        _: &StopOrEscape,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.handle_escape(window, cx);
+    }
+
+    fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.eviction_dialog.is_some() {
+            self.close_eviction_dialog(false, false, window, cx);
+            self.reset_escape_arming(cx);
+            return true;
+        }
+        if self.cli_dialog.is_some() {
+            // The dialog owns Esc while focused (it refuses while the password prompt is out).
+            return true;
+        }
+        if self.session_menu.is_some() || self.message_jump.is_some() {
+            // Both own their Esc while focused; a stray one must not stop the turn.
+            return true;
+        }
+        if !self.sidebar_selection.is_empty() {
+            self.sidebar_selection.clear();
+            self.reset_escape_arming(cx);
+            cx.notify();
+            return true;
+        }
+        if self.transcript.read(cx).is_find_open() {
+            self.transcript.update(cx, |t, cx| t.close_find(window, cx));
+            self.focus_composer(window, cx);
+            self.reset_escape_arming(cx);
+            return true;
+        }
+        if self
+            .transcript
+            .update(cx, |t, cx| t.close_lightbox_if_open(window, cx))
+        {
+            self.reset_escape_arming(cx);
+            return true;
+        }
+        let mut dismissed = self
+            .composer
+            .update(cx, |c, cx| c.close_lightbox_if_open(window, cx));
+        if !dismissed && self.overlay.is_some() {
+            self.close_overlay(window, cx);
+            dismissed = true;
+        }
+        if !dismissed {
+            dismissed = self.composer.update(cx, |c, cx| c.dismiss_menu_if_open(cx));
+        }
+        if !dismissed && self.drawer.take().is_some() {
+            if window.focused(cx).is_none()
+                && self.active_view == ActiveView::Chat
+                && self.first_run.is_none()
+            {
+                self.focus_composer(window, cx);
+            }
+            cx.notify();
+            dismissed = true;
+        }
+        if !dismissed && self.active_view != ActiveView::Chat {
+            self.close_full_view(window, cx);
+            dismissed = true;
+        }
+        if !dismissed && self.app.update(cx, |app, cx| app.dismiss_top_toast(cx)) {
+            cx.notify();
+            dismissed = true;
+        }
+        if dismissed {
+            self.reset_escape_arming(cx);
+            return true;
+        }
+        let running = {
+            let app = self.app.read(cx);
+            app.core.session.turn_active || app.core.is_running_bash()
+        };
+        match self.double_esc.on_escape(running, Instant::now()) {
+            EscapeOutcome::Ignored => {
+                self.composer.update(cx, |c, cx| c.set_esc_armed(false, cx));
+                false
+            }
+            EscapeOutcome::Armed => {
+                self.composer.update(cx, |c, cx| c.set_esc_armed(true, cx));
+                cx.notify();
+                true
+            }
+            EscapeOutcome::StopTurn => {
+                self.composer.update(cx, |c, cx| c.set_esc_armed(false, cx));
+                self.app.update(cx, |app, cx| app.interrupt(cx));
+                true
+            }
+        }
+    }
+
+    pub(super) fn on_quit(&mut self, _: &Quit, _window: &mut Window, cx: &mut Context<Self>) {
+        self.app.update(cx, |app, _| app.shutdown());
+        cx.quit();
+    }
+
+    pub(super) fn toggle_sidebar_inner(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let layout = self.dock_layout(window, cx);
+        if layout.can_dock_sidebar {
+            self.sidebar_pref = !self.sidebar_pref;
+            self.drawer = None;
+        } else {
+            self.drawer = if self.drawer == Some(ActiveDrawer::Sidebar) {
+                None
+            } else {
+                Some(ActiveDrawer::Sidebar)
+            };
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_rail_inner(&mut self, cx: &mut Context<Self>) {
+        self.rail_pref = !self.rail_pref;
+        if self.rail_pref {
+            // The rail's Context card shows the subscription windows.
+            self.refresh_rate_limits_if_stale(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_context_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.overlay, Some(ActiveOverlay::ContextPopover { .. })) {
+            self.close_overlay(window, cx);
+        } else {
+            self.refresh_rate_limits_if_stale(cx);
+            let prior = self.capture_pre_overlay_focus(window, cx);
+            self.set_overlay(
+                ActiveOverlay::ContextPopover {
+                    anchor: self.meter_bounds.get(),
+                },
+                None,
+                prior,
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn trigger_new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A remote window with no session yet has no folder on the host to start in.
+        let app = self.app.read(cx);
+        if app.remote().is_some() && app.core.session.meta.is_none() {
+            self.browse_folder(window, cx);
+            return;
+        }
+        self.new_session_in(None, window, cx);
+    }
+
+    /// A new session in `dir` (the current project when `None`), reusing an empty session
+    /// already open there.
+    pub(super) fn new_session_in(
+        &mut self,
+        dir: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A remote host's folder is not on this disk; its daemon is the one to open it.
+        let local = self.app.read(cx).remote().is_none();
+        if let Some(dir) = dir.as_ref().filter(|dir| local && !dir.is_dir()) {
+            self.app.update(cx, |app, cx| {
+                app.core.push_toast(
+                    ToastLevel::Error,
+                    t!("shell-toast-not-a-folder"),
+                    Some(dir.display().to_string()),
+                    std::time::Instant::now(),
+                );
+                cx.emit(AppUpdate {
+                    toasts: true,
+                    chrome: true,
+                    ..AppUpdate::default()
+                });
+                cx.notify();
+            });
+            return;
+        }
+        self.close_overlay(window, cx);
+        self.drawer = None;
+        if self.active_view != ActiveView::Chat {
+            self.close_full_view(window, cx);
+        }
+        if let Some(first_run) = &self.first_run {
+            if let Some(dir) = dir {
+                // Onboarding has no session to open: the folder is where the first one starts.
+                self.app.update(cx, |app, _| app.core.cwd = dir.clone());
+                first_run.update(cx, |view, cx| view.set_selected_folder(Some(dir), cx));
+                cx.notify();
+                return;
+            }
+            let input = first_run.read(cx).input().clone();
+            let folder = input
+                .selected_folder
+                .unwrap_or_else(|| self.app.read(cx).core.cwd());
+            if let Some(prov) = input.selected_provider {
+                let picked = {
+                    let app = self.app.read(cx);
+                    pick_first_run_chat_model(&app.core.models, &prov.id, &app.core.config)
+                };
+                if let Some(route) = picked {
+                    self.app.update(cx, |app, cx| {
+                        app.complete_onboarding_session(folder, route, None, cx)
+                    });
+                    cx.notify();
+                    return;
+                }
+                self.app.update(cx, |app, cx| app.list_models(cx));
+            }
+            self.open_model_picker(None, window, cx);
+            cx.notify();
+            return;
+        }
+        let action = {
+            let app = self.app.read(cx);
+            let cwd = dir.clone().unwrap_or_else(|| app.core.cwd());
+            let transcript_empty =
+                app.core.session.transcript.cells.is_empty() && self.transcript.read(cx).is_empty();
+            decide_new_session_action(
+                app.core.session.meta.as_ref(),
+                transcript_empty,
+                app.core.session.turn_active,
+                &app.core.sessions,
+                &cwd,
+                |id| app.session_status(id),
+            )
+        };
+        match action {
+            NewSessionAction::StayOnCurrent => {}
+            NewSessionAction::SwitchTo(id) => {
+                self.app.update(cx, |app, cx| app.switch_session(id, cx));
+            }
+            NewSessionAction::CreateNew => {
+                self.app
+                    .update(cx, |app, cx| app.new_session(dir, None, cx));
+            }
+        }
+        self.focus_composer(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn open_palette(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prior = self.capture_pre_overlay_focus(window, cx);
+        self.app.update(cx, |app, _| app.ensure_file_index());
+        let mut items = build_palette_items(self.app.read(cx));
+        items.extend(self.connect_remote_palette_item());
+        let palette = cx.new(|cx| CommandPalette::with_query(items, query, window, cx));
+        let sub = cx.subscribe_in(
+            &palette,
+            window,
+            |this, _, ev: &CommandPaletteEvent, window, cx| match ev {
+                CommandPaletteEvent::Selected(id) => {
+                    let chosen = id.to_string();
+                    this.close_overlay(window, cx);
+                    this.handle_palette_item(&chosen, window, cx);
+                }
+                CommandPaletteEvent::Closed => this.close_overlay(window, cx),
+            },
+        );
+        self.set_overlay(ActiveOverlay::Palette(palette), Some(sub), prior, cx);
+    }
+
+    pub(super) fn open_model_picker(
+        &mut self,
+        initial_query: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prior = self.capture_pre_overlay_focus(window, cx);
+        self.app.update(cx, |app, cx| {
+            if app.core.models.is_empty() {
+                app.list_models(cx);
+            }
+            if app.core.auth_providers.is_empty() {
+                app.list_auth(cx);
+            }
+        });
+        let input = build_model_picker_input(self.app.read(cx), initial_query);
+        let picker = cx.new(|cx| ModelPicker::new(input, window, cx));
+        let sub = cx.subscribe_in(
+            &picker,
+            window,
+            |this, _, ev: &ModelPickerEvent, window, cx| match ev {
+                ModelPickerEvent::Apply {
+                    route,
+                    effort,
+                    use_for,
+                } => {
+                    this.close_overlay(window, cx);
+                    if let Some(first_run) = &this.first_run {
+                        let folder = first_run
+                            .read(cx)
+                            .input()
+                            .selected_folder
+                            .clone()
+                            .unwrap_or_else(|| this.app.read(cx).core.cwd());
+                        this.app.update(cx, |app, cx| {
+                            app.complete_onboarding_session(folder, route.clone(), None, cx);
+                        });
+                    } else {
+                        this.app.update(cx, |app, cx| {
+                            app.apply_model_selection(route.clone(), *effort, *use_for, cx);
+                        });
+                    }
+                    if this.active_view == ActiveView::Chat && this.first_run.is_none() {
+                        this.focus_composer(window, cx);
+                    }
+                }
+                ModelPickerEvent::ApplyFusion(choice) => {
+                    this.close_overlay(window, cx);
+                    if let Some(first_run) = &this.first_run {
+                        // No session yet: it starts on the lead and goes into Fusion
+                        // with the chosen pair as soon as it exists.
+                        if let Some(lead) = choice.lead.clone() {
+                            let folder = first_run
+                                .read(cx)
+                                .input()
+                                .selected_folder
+                                .clone()
+                                .unwrap_or_else(|| this.app.read(cx).core.cwd());
+                            this.app.update(cx, |app, cx| {
+                                app.complete_onboarding_session(
+                                    folder,
+                                    lead,
+                                    Some(choice.clone()),
+                                    cx,
+                                );
+                            });
+                        }
+                    } else {
+                        this.app.update(cx, |app, cx| {
+                            app.apply_fusion_selection(choice.clone(), cx);
+                        });
+                    }
+                    if this.active_view == ActiveView::Chat && this.first_run.is_none() {
+                        this.focus_composer(window, cx);
+                    }
+                }
+                ModelPickerEvent::TurnOffFusion => {
+                    this.close_overlay(window, cx);
+                    this.app.update(cx, |app, cx| app.turn_off_fusion(cx));
+                    if this.active_view == ActiveView::Chat && this.first_run.is_none() {
+                        this.focus_composer(window, cx);
+                    }
+                }
+                ModelPickerEvent::ToggleFavourite { route, favorite } => {
+                    this.app.update(cx, |app, cx| {
+                        app.toggle_model_favorite(route.clone(), *favorite, cx);
+                    });
+                }
+                ModelPickerEvent::Retry => {
+                    this.app.update(cx, |app, cx| app.list_models(cx));
+                }
+                ModelPickerEvent::Refresh => {
+                    this.app.update(cx, |app, cx| app.refresh_models(cx));
+                }
+                ModelPickerEvent::OpenProviderSettings => {
+                    this.close_overlay(window, cx);
+                    this.open_settings(SettingsTab::Providers, window, cx);
+                }
+                ModelPickerEvent::EditProfiles => {
+                    this.close_overlay(window, cx);
+                    this.open_settings(SettingsTab::Model, window, cx);
+                    // The editor of the session model's tier; a host-owned settings window
+                    // opens on the Model page with the cards.
+                    let app = this.app.read(cx);
+                    let tier = app
+                        .core
+                        .model()
+                        .map_or(pled_harness_types::ModelTier::Standard, |route| {
+                            crate::views::route_tier(&app.core.models, route)
+                        });
+                    if let Some(pane) = &this.settings_pane {
+                        pane.update(cx, |pane, cx| pane.open_profile_editor(tier, cx));
+                    }
+                }
+                ModelPickerEvent::ViewChanged(view) => {
+                    this.app.update(cx, |app, _| app.set_picker_view(*view));
+                }
+                ModelPickerEvent::Close => this.close_overlay(window, cx),
+            },
+        );
+        self.set_overlay(ActiveOverlay::ModelPicker(picker), Some(sub), prior, cx);
+    }
+
+    pub(super) fn open_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prior = self.capture_pre_overlay_focus(window, cx);
+        self.app.update(cx, |app, cx| app.list_sessions(cx));
+        let entries = build_session_entries(self.app.read(cx));
+        let switcher = cx.new(|cx| SessionSwitcher::new(entries, window, cx));
+        let sub = cx.subscribe_in(
+            &switcher,
+            window,
+            |this, _, ev: &SessionSwitcherEvent, window, cx| match ev {
+                SessionSwitcherEvent::Switch(id) => {
+                    this.close_overlay(window, cx);
+                    if this.active_view != ActiveView::Chat {
+                        this.close_full_view(window, cx);
+                    }
+                    this.app
+                        .update(cx, |app, cx| app.switch_session(id.clone(), cx));
+                }
+                SessionSwitcherEvent::NewSession => this.trigger_new_session(window, cx),
+                SessionSwitcherEvent::Rename { id, name } => {
+                    this.app.update(cx, |app, cx| {
+                        app.rename_session(id.clone(), name.clone(), cx);
+                    });
+                }
+                SessionSwitcherEvent::Delete(id) => {
+                    this.app
+                        .update(cx, |app, cx| app.delete_session(id.clone(), cx));
+                }
+                SessionSwitcherEvent::Closed => this.close_overlay(window, cx),
+            },
+        );
+        self.set_overlay(ActiveOverlay::Sessions(switcher), Some(sub), prior, cx);
+    }
+
+    pub(super) fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prior = self.capture_pre_overlay_focus(window, cx);
+        let sheet = cx.new(|cx| ShortcutsSheet::new(super::keymap::shortcuts(cx), window, cx));
+        let sub = cx.subscribe_in(
+            &sheet,
+            window,
+            |this, _, ev: &ShortcutsSheetEvent, window, cx| match ev {
+                ShortcutsSheetEvent::Closed => this.close_overlay(window, cx),
+            },
+        );
+        self.set_overlay(ActiveOverlay::Shortcuts(sheet), Some(sub), prior, cx);
+    }
+
+    pub(super) fn open_agent_peek(
+        &mut self,
+        agent: AgentId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prior = self.capture_pre_overlay_focus(window, cx);
+        self.app
+            .update(cx, |app, cx| app.open_agent_peek(agent.clone(), cx));
+        let Some(data) = build_agent_peek_data(self.app.read(cx), &agent) else {
+            return;
+        };
+        let anchor = self
+            .peek_anchors
+            .borrow()
+            .get(&agent)
+            .copied()
+            .unwrap_or_else(|| {
+                let frame = crate::frame::bounds(window, cx);
+                Bounds::new(
+                    point(
+                        frame.origin.x + frame.size.width - px(360.0),
+                        frame.origin.y + px(120.0),
+                    ),
+                    size(px(24.0), px(24.0)),
+                )
+            });
+        let peek = cx.new(|cx| AgentPeek::new(anchor, data, window, cx));
+        let sub = cx.subscribe_in(
+            &peek,
+            window,
+            |this, _, ev: &AgentPeekEvent, window, cx| match ev {
+                AgentPeekEvent::Open(id) => {
+                    this.close_overlay(window, cx);
+                    this.open_rail_detail(RailDetail::Agent(id.clone()), cx);
+                }
+                AgentPeekEvent::Stop(id) => {
+                    this.app
+                        .update(cx, |app, cx| app.stop_agent(id.clone(), cx));
+                }
+                AgentPeekEvent::Steer { id, message } => {
+                    this.app.update(cx, |app, cx| {
+                        app.steer_agent(id.clone(), message.clone(), cx);
+                    });
+                }
+                AgentPeekEvent::Closed => this.close_overlay(window, cx),
+            },
+        );
+        self.set_overlay(
+            ActiveOverlay::AgentPeek {
+                agent,
+                entity: peek,
+            },
+            Some(sub),
+            prior,
+            cx,
+        );
+    }
+
+    pub(super) fn capture_pre_overlay_focus(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<FocusHandle> {
+        if self.overlay.is_none() {
+            window.focused(cx)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn set_overlay(
+        &mut self,
+        overlay: ActiveOverlay,
+        sub: Option<Subscription>,
+        captured_focus: Option<FocusHandle>,
+        cx: &mut Context<Self>,
+    ) {
+        let replacing = self.overlay.is_some();
+        self.focus_stack.push_open(replacing, captured_focus);
+        if matches!(self.overlay, Some(ActiveOverlay::AgentPeek { .. }))
+            && !matches!(overlay, ActiveOverlay::AgentPeek { .. })
+        {
+            self.app.update(cx, |app, cx| app.close_agent_peek(cx));
+        }
+        self.overlay = Some(overlay);
+        self.overlay_sub = sub;
+        self.app.update(cx, |app, _| app.overlay_open = true);
+        cx.notify();
+    }
+
+    pub(super) fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_peek = matches!(self.overlay, Some(ActiveOverlay::AgentPeek { .. }));
+        self.overlay = None;
+        self.overlay_sub = None;
+        self.reset_confirm_armed = false;
+        self.app.update(cx, |app, cx| {
+            app.overlay_open = false;
+            if was_peek {
+                app.close_agent_peek(cx);
+            }
+        });
+        if let Some(saved_focus) = self.focus_stack.pop_close() {
+            match saved_focus {
+                Some(handle) => window.focus(&handle, cx),
+                None if self.active_view == ActiveView::Chat && self.first_run.is_none() => {
+                    self.focus_composer(window, cx);
+                }
+                None => window.focus(&self.focus_handle, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_eviction_dialog(
+        &mut self,
+        notice: EvictionNotice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.eviction_prior_focus = window.focused(cx);
+        let take_focus = self.may_move_focus(window, cx);
+        let dialog = cx.new(|cx| EvictionDialog::new(notice, take_focus, window, cx));
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            |this, _, ev: &EvictionDialogEvent, window, cx| match ev {
+                EvictionDialogEvent::Dismiss {
+                    dont_show_again,
+                    open_settings,
+                } => this.close_eviction_dialog(*dont_show_again, *open_settings, window, cx),
+            },
+        );
+        self.eviction_dialog = Some(dialog);
+        self.eviction_sub = Some(sub);
+        cx.notify();
+    }
+
+    pub(super) fn close_eviction_dialog(
+        &mut self,
+        dont_show_again: bool,
+        open_settings: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.eviction_dialog = None;
+        self.eviction_sub = None;
+        let prior = self.eviction_prior_focus.take();
+        self.app
+            .update(cx, |app, _| app.dismiss_eviction_notice(dont_show_again));
+        if open_settings {
+            self.open_settings(SettingsTab::Providers, window, cx);
+            return;
+        }
+        if let Some(handle) = prior {
+            window.focus(&handle, cx);
+        } else if self.active_view == ActiveView::Chat && self.first_run.is_none() {
+            self.focus_composer(window, cx);
+        }
+        cx.notify();
+    }
+}

@@ -1,0 +1,36 @@
+[package]
+name = "pled-harness-telemetry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Opt-in anonymous telemetry for the pled-harness daemon: counters, the report, the sender and the crash hook"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-sys = { workspace = true }
+pled-harness-telemetry-wire = { workspace = true }
+pled-harness-net = { workspace = true }
+pled-harness-exec = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+toml = { workspace = true }
+rand = { workspace = true }
+libc = { workspace = true }
+url = { workspace = true }
+reqwest = { workspace = true }
+log = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util", "sync", "time"] }
+
+# OS version and RAM on Windows (src/system.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation", "Wdk_System_SystemServices"] }

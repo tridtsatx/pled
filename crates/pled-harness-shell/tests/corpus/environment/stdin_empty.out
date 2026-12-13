@@ -1,0 +1,2 @@
+cat rc=0
+read rc=1 []

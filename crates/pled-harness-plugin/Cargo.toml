@@ -1,0 +1,37 @@
+[package]
+name = "pled-harness-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+description = "pled-harness: plugin host (Lua and WASM) for the pled-harness coding agent"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+mlua = { workspace = true }
+wasmtime = { workspace = true }
+wasmtime-wasi = { workspace = true }
+
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+thiserror = { workspace = true }
+dirs = { workspace = true }
+pled-harness-net = { workspace = true }
+reqwest = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
+log = { workspace = true }
+
+[dev-dependencies]
+flate2 = { workspace = true }
+tar = { workspace = true }
+async-trait = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

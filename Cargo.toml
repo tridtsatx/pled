@@ -1,0 +1,333 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/pled-harness-types",
+    "crates/pled-harness-config",
+    "crates/pled-harness-risk",
+    "crates/pled-harness-render",
+    "crates/pled-harness-exec",
+    "crates/pled-harness-provider",
+    "crates/pled-harness-mcp",
+    "crates/pled-harness-store",
+    "crates/pled-harness-symbols",
+    "crates/pled-harness-tools",
+    "crates/pled-harness-coreutils",
+    "crates/pled-harness-core",
+    "crates/pled-harness-daemon",
+    "crates/pled-harness-client",
+    "crates/pled-harness-tui",
+    "crates/pled-harness",
+    "crates/pled-harness-plugin",
+    "crates/pled-harness-import",
+    "crates/pled-harness-image",
+    "crates/pled-harness-skills",
+    "crates/pled-harness-scan",
+    "crates/pled-harness-acp",
+    "crates/pled-harness-auth",
+    "crates/pled-harness-net",
+    "crates/pled-harness-rules",
+    "crates/pled-harness-memory",
+    "crates/pled-harness-outline",
+    "crates/pled-harness-vcs",
+    "crates/pled-harness-app",
+    "crates/pled-harness-gui",
+    "crates/pled-harness-transport",
+    "crates/pled-harness-setup",
+    "crates/pled-harness-relay",
+    "crates/pled-harness-relay-wire",
+    "crates/pled-harness-telemetry-wire",
+    "crates/pled-harness-telemetry",
+    "crates/pled-harness-remote",
+    "crates/pled-harness-remote-client",
+    "crates/pled-harness-update",
+    "crates/pled-harness-disk",
+    "crates/pled-harness-android",
+    "crates/pled-harness-i18n",
+    "crates/pled-harness-sys",
+    "crates/pled-harness-shell",
+    "crates/pled-harness-ipc",
+    "crates/pled-harness-installer",
+    "crates/pled-harness-calibrate",
+]
+
+[workspace.package]
+version = "1.2.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+rust-version = "1.100"
+repository = "https://github.com/tridtsatx/pled"
+homepage = "https://pled.sh"
+keywords = ["cli", "tui", "agent", "llm", "terminal"]
+categories = ["command-line-utilities", "development-tools"]
+
+[workspace.dependencies]
+pled-harness-types = { path = "crates/pled-harness-types", version = "1.2.0" }
+pled-harness-config = { path = "crates/pled-harness-config", version = "1.2.0" }
+pled-harness-risk = { path = "crates/pled-harness-risk", version = "1.2.0" }
+pled-harness-render = { path = "crates/pled-harness-render", version = "1.2.0" }
+pled-harness-exec = { path = "crates/pled-harness-exec", version = "1.2.0" }
+pled-harness-provider = { path = "crates/pled-harness-provider", version = "1.2.0" }
+pled-harness-mcp = { path = "crates/pled-harness-mcp", version = "1.2.0" }
+pled-harness-store = { path = "crates/pled-harness-store", version = "1.2.0" }
+pled-harness-symbols = { path = "crates/pled-harness-symbols", version = "1.2.0" }
+pled-harness-tools = { path = "crates/pled-harness-tools", version = "1.2.0" }
+pled-harness-core = { path = "crates/pled-harness-core", version = "1.2.0" }
+pled-harness-daemon = { path = "crates/pled-harness-daemon", version = "1.2.0" }
+pled-harness-client = { path = "crates/pled-harness-client", version = "1.2.0" }
+pled-harness-tui = { path = "crates/pled-harness-tui", version = "1.2.0" }
+pled-harness-plugin = { path = "crates/pled-harness-plugin", version = "1.2.0" }
+pled-harness-import = { path = "crates/pled-harness-import", version = "1.2.0" }
+pled-harness-image = { path = "crates/pled-harness-image", version = "1.2.0" }
+pled-harness-skills = { path = "crates/pled-harness-skills", version = "1.2.0" }
+pled-harness-scan = { path = "crates/pled-harness-scan", version = "1.2.0" }
+pled-harness-acp = { path = "crates/pled-harness-acp", version = "1.2.0" }
+pled-harness-auth = { path = "crates/pled-harness-auth", version = "1.2.0" }
+pled-harness-net = { path = "crates/pled-harness-net", version = "1.2.0" }
+pled-harness-vcs = { path = "crates/pled-harness-vcs", version = "1.2.0" }
+pled-harness-coreutils = { path = "crates/pled-harness-coreutils", version = "1.2.0" }
+pled-harness-rules = { path = "crates/pled-harness-rules", version = "1.2.0" }
+pled-harness-memory = { path = "crates/pled-harness-memory", version = "1.2.0" }
+pled-harness-outline = { path = "crates/pled-harness-outline", version = "1.2.0" }
+pled-harness-app = { path = "crates/pled-harness-app", version = "1.2.0" }
+pled-harness-gui = { path = "crates/pled-harness-gui", version = "1.2.0" }
+pled-harness-transport = { path = "crates/pled-harness-transport", version = "1.2.0" }
+pled-harness-setup = { path = "crates/pled-harness-setup", version = "1.2.0" }
+pled-harness-remote = { path = "crates/pled-harness-remote", version = "1.2.0" }
+pled-harness-remote-client = { path = "crates/pled-harness-remote-client", version = "1.2.0" }
+pled-harness-update = { path = "crates/pled-harness-update", version = "1.2.0" }
+pled-harness-disk = { path = "crates/pled-harness-disk", version = "1.2.0" }
+pled-harness-relay = { path = "crates/pled-harness-relay", version = "1.2.0" }
+pled-harness-relay-wire = { path = "crates/pled-harness-relay-wire", version = "1.2.0" }
+pled-harness-telemetry-wire = { path = "crates/pled-harness-telemetry-wire", version = "1.2.0" }
+pled-harness-telemetry = { path = "crates/pled-harness-telemetry", version = "1.2.0" }
+pled-harness-i18n = { path = "crates/pled-harness-i18n", version = "1.2.0" }
+pled-harness-sys = { path = "crates/pled-harness-sys", version = "1.2.0" }
+pled-harness-shell = { path = "crates/pled-harness-shell", version = "1.2.0" }
+pled-harness-ipc = { path = "crates/pled-harness-ipc", version = "1.2.0" }
+pled-harness-calibrate = { path = "crates/pled-harness-calibrate", version = "1.2.0" }
+
+# named pipes on Windows (pled-harness-ipc)
+interprocess = { version = "2.4.11", default-features = false }
+widestring = "1.2.1"
+
+# async
+tokio = { version = "1", default-features = false }
+tokio-util = { version = "0.7", default-features = false }
+tokio-stream = { version = "0.1", default-features = false }
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+async-trait = "0.1"
+
+# serde
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+toml_edit = "0.22"
+serde_ignored = "0.1.14"
+
+# errors / logging
+thiserror = "2"
+anyhow = "1"
+log = { version = "0.4", features = ["release_max_level_warn"] }
+tracing = "0.1"
+
+# http
+bytes = "1"
+flate2 = "1"
+# zstd decoding (the reference model catalog), pure Rust
+ruzstd = "0.9.1"
+tar = { version = "0.4", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "charset", "rustls-tls-native-roots", "system-proxy", "socks"] }
+url = "2"
+# encrypted DNS (DoH/DoT) for pled-harness-net; ring + the system roots, like reqwest here
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "https-ring", "tls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8"
+# Mozilla roots for Android, which has no system store rustls-native-certs can read.
+webpki-roots = "1.0"
+dom_smoothie = "0.18.1"
+htmd = "0.5.5"
+
+# terminal
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
+crossterm = { version = "0.29", features = ["event-stream", "bracketed-paste"] }
+unicode-width = "0.2"
+unicode-segmentation = "1"
+pulldown-cmark = { version = "0.12", default-features = false }
+arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
+
+# remote control: Noise sessions (pure-Rust crypto, no ring/aws-lc), WebSocket link to the relay, QR codes
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
+blake2 = "0.11"
+zeroize = "1"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+qrcode = { version = "0.15", default-features = false }
+
+# gui: pgpui, our fork of GPUI, checked out next to this repo (~/Documents/zed/pgpui). Its packages
+# are named pgpui-*; the library names (`use gpui::...`) are the dependency keys here.
+# The version is what crates.io resolves once published (the path wins locally).
+gpui = { path = "../pgpui/crates/gpui", package = "pgpui", version = "0.3.0-pled.1", default-features = false }
+# platform features live in crates/pled-harness-gui/Cargo.toml (per target)
+gpui_platform = { path = "../pgpui/crates/gpui_platform", package = "pgpui-platform", version = "0.3.0-pled.1", default-features = false }
+# the Android platform (pled-harness-android only, behind cfg(target_os = "android"))
+gpui_android = { path = "../pgpui/crates/gpui_platform_android", package = "pgpui-platform-android", version = "0.3.0-pled.1" }
+
+# shell: rush-p, our fork of brush, checked out next to this repo (~/Documents/zed/rush-p). Its
+# packages are named rush-p-*; the library names (`use brush_core::...`) are the dependency keys.
+brush-core = { path = "../rush-p/brush-core", package = "rush-p-core", version = "=0.6.0-pled.1" }
+brush-builtins = { path = "../rush-p/brush-builtins", package = "rush-p-builtins", version = "=0.3.0-pled.1" }
+
+# fs / search
+ignore = "0.4"
+globset = "0.4"
+grep-searcher = "0.1"
+grep-regex = "0.1"
+grep-matcher = "0.1"
+# fuzzy scoring + match indices for the Shift Shift search overlay
+nucleo-matcher = "0.3.1"
+similar = "2"
+dirs = "5"
+
+# storage
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# i18n: Fluent messages (plurals, placeables), language ids, the OS language, lock-free bundle swap
+fluent-bundle = "0.16.0"
+fluent-syntax = "0.12.0"
+unic-langid = "0.9.6"
+sys-locale = "0.3.2"
+arc-swap = "1.9.5"
+
+# misc
+clap = { version = "4", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rand = "0.9"
+libc = "0.2"
+# Windows APIs (process stats): linked from the system DLLs, no extra crate.
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
+regex = "1"
+shlex = "1"
+base64 = "0.22"
+sha2 = "0.10"
+# passphrase encryption of shared setup bundles (scrypt recipient, ASCII armor)
+age = { version = "0.13", default-features = false, features = ["armor"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+
+# dev
+tempfile = "3"
+# a test binary that doubles as the Windows shell worker (pled-harness-core tests)
+ctor = "1.0.14"
+insta = { version = "1", features = ["yaml"] }
+pretty_assertions = "1"
+
+# plugins
+mlua = { version = "0.12", features = ["lua54", "vendored", "send", "serialize"] }
+wasmtime = { version = "48", default-features = false, features = ["component-model", "cranelift", "runtime", "async", "wat"] }
+wasmtime-wasi = "48"
+
+[profile.dev]
+debug = 0
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 0
+
+# Hot loops of the terminal/render stack stay optimized in dev builds (same rationale as jcode).
+[profile.dev.package.ratatui]
+opt-level = 3
+[profile.dev.package.ratatui-core]
+opt-level = 3
+[profile.dev.package.ratatui-widgets]
+opt-level = 3
+[profile.dev.package.ratatui-crossterm]
+opt-level = 3
+[profile.dev.package.crossterm]
+opt-level = 3
+[profile.dev.package.unicode-width]
+opt-level = 3
+[profile.dev.package.unicode-segmentation]
+opt-level = 3
+[profile.dev.package.regex]
+opt-level = 3
+[profile.dev.package.regex-automata]
+opt-level = 3
+[profile.dev.package.aho-corasick]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+[profile.dev.package.rusqlite]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+debug = 0
+strip = "symbols"
+panic = "unwind"
+
+# Cold code optimized for size: the plugin compiler (cranelift, module parsing), one-off
+# shader translation (naga), image codecs, D-Bus and SVG parsing run rarely and briefly, while
+# they weigh several MB at opt-level 3. The wasm runtime, wgpu (per frame) and everything on
+# the agent's turn path stay at 3.
+[profile.release.package.cranelift-codegen]
+opt-level = "s"
+[profile.release.package.cranelift-assembler-x64]
+opt-level = "s"
+[profile.release.package.cranelift-frontend]
+opt-level = "s"
+[profile.release.package.cranelift-entity]
+opt-level = "s"
+[profile.release.package.cranelift-bforest]
+opt-level = "s"
+[profile.release.package.cranelift-control]
+opt-level = "s"
+[profile.release.package.cranelift-native]
+opt-level = "s"
+[profile.release.package.cranelift-bitset]
+opt-level = "s"
+[profile.release.package.wasmtime-environ]
+opt-level = "s"
+[profile.release.package.wasmtime-internal-cranelift]
+opt-level = "s"
+[profile.release.package.wasmparser]
+opt-level = "s"
+[profile.release.package.wast]
+opt-level = "s"
+[profile.release.package.wat]
+opt-level = "s"
+[profile.release.package.naga]
+opt-level = "s"
+[profile.release.package.image]
+opt-level = "s"
+[profile.release.package.png]
+opt-level = "s"
+[profile.release.package.zune-jpeg]
+opt-level = "s"
+[profile.release.package.gif]
+opt-level = "s"
+[profile.release.package.image-webp]
+opt-level = "s"
+[profile.release.package.zbus]
+opt-level = "s"
+[profile.release.package.zvariant]
+opt-level = "s"
+[profile.release.package.usvg]
+opt-level = "s"
+[profile.release.package.accesskit_unix]
+opt-level = "s"
+[profile.release.package.accesskit_atspi_common]
+opt-level = "s"
+
+[profile.test]
+debug = 0
+incremental = true
+
+# The optional dependency patches from pgpui's README that apply to the targets Pled ships:
+# calloop (Linux: idle callbacks get a time budget per dispatch, so a flood of them cannot starve
+# input and display events) and khronos-egl (an EGL call that fails but reports EGL_SUCCESS is an
+# error, not a panic). The Windows screen-capture and web patches are for features Pled does not use.
+[patch.crates-io]
+calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
+khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }

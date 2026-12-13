@@ -1,0 +1,20 @@
+pkgbase = pled-harness-bin
+	pkgdesc = Background-first TUI coding agent with a daemon, ACP and remote control (static binary)
+	pkgver = 1.2.0
+	pkgrel = 1
+	url = https://pled.sh
+	arch = x86_64
+	license = AGPL-3.0-or-later
+	provides = pled-harness
+	conflicts = pled-harness
+	options = !strip !debug
+	source = pled-harness-1.2.0-x86_64-linux-musl::https://github.com/tridtsatx/pled/releases/download/v1.2.0/pled-harness-1.2.0-x86_64-linux-musl
+	source = pled.desktop
+	source = pled-url-handler.desktop
+	source = pled.svg
+	sha256sums = TODO: sha256 of the musl release binary, see packaging/README.md
+	sha256sums = TODO: sha256 of packaging/aur/pled-harness-bin/pled.desktop
+	sha256sums = TODO: sha256 of packaging/aur/pled-harness-bin/pled-url-handler.desktop
+	sha256sums = TODO: sha256 of packaging/aur/pled-harness-bin/pled.svg
+
+pkgname = pled-harness-bin

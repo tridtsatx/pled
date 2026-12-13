@@ -1,0 +1,43 @@
+[package]
+name = "pled-harness-relay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "End-to-end encrypted relay for pled-harness remote control: pairs WebSockets into rooms and forwards opaque frames"
+
+# Phase 1 of the rename keeps the binary name; phase 2 renames binaries.
+[[bin]]
+name = "pled-relay"
+path = "src/main.rs"
+
+[dependencies]
+pled-harness-relay-wire = { workspace = true }
+pled-harness-telemetry-wire = { workspace = true }
+pled-harness-sys = { workspace = true }
+pled-harness-types = { workspace = true }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws", "query"] }
+bytes = { workspace = true }
+clap = { workspace = true, features = ["env"] }
+futures = { workspace = true }
+log = "0.4"
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util", "fs"] }
+tokio-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tower-http = { version = "0.7.1", default-features = false, features = ["fs"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = "0.29"
+tempfile = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+# `testing::TestRelay`: the real server on 127.0.0.1 with a probe for other crates' E2E tests.
+testing = []

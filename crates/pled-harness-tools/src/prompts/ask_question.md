@@ -1,0 +1,1 @@
+Ask the user to choose between options and wait for the answer. Only for a decision that is genuinely theirs (a trade-off, an ambiguity the code cannot settle), never one you can make yourself. Mark at most one option recommended. The user may also answer in their own words or dismiss the question.

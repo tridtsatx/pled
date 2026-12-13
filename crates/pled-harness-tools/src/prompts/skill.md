@@ -1,0 +1,1 @@
+Load instructions when a skill matches the task. Small skills load whole; large ones return front matter and an outline with sizes. Load just the heading you need. Bodies and sections are capped (~16K); a cut ends with `[... truncated ...]`.

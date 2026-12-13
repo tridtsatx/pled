@@ -1,0 +1,24 @@
+---
+source: crates/pled-harness-tui/tests/snapshot_tests.rs
+expression: view
+---
+" pled  ~/zed/pled  master  ·  session ses_abcdef123         "
+"                                                            "
+"▌                                                           "
+"▌ Refactor TUI layout and split into modules                "
+"▌                                                           "
+"                                                            "
+"● I'll help you organize the TUI crate with a persistent    "
+"  rail and separate dialog column.                          "
+"                                                            "
+"╭─ ✔ read  crates/pled-harness-tui/src/layout.rs ── 0.2s ─╮ "
+"│ pub fn compute(area: Rect) -> ScreenLayout...           │ "
+"╰─────────────────────────────────────────────────────────╯ "
+"                                                            "
+"                                                            "
+"✻ Thinking… (0s · ↓ 22 tokens)                              "
+"────────────────────────────────────────────────────────────"
+"❯                                                           "
+"────────────────────────────────────────────────────────────"
+"sonnet-3.7 ◒ high  │  master  │  ctx ▱▱▱▱▱▱▱▱▱▱ 1% of 1M    "
+"» ask before edits and commands · ← 4 agents · 1 bg         "

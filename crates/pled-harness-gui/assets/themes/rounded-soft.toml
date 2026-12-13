@@ -1,0 +1,76 @@
+# Rounded Soft: the graphite palette with big corner radii, quiet borders and roomier spacing.
+# Copy it to ~/.config/pled/themes/ and pick it in Settings > Appearance. Every key is optional:
+# what is not set here comes from `extends`. `pled` writes the full list of tokens with
+# descriptions when you press "Export current theme" in the same page.
+
+[meta]
+name = "Rounded Soft"
+appearance = "dark"
+extends = "graphite"
+description = "Graphite colors, rounded shapes, softer borders, more air."
+
+# Quieter dividers and control borders: closer to the surfaces they sit on.
+[colors]
+line = "#232323"
+line_strong = "#2f2f2f"
+surface = "#1b1b1b"
+surface_2 = "#202020"
+hover = "#242424"
+
+# The whole radius scale grows; every component that follows it (buttons, cards, rows,
+# inputs, the composer, popovers) becomes rounder at once.
+[shape]
+radius_xs = 3
+radius_sm = 6
+radius_md = 10
+radius_lg = 14
+focus_ring = 3
+
+# 15% more space in every padding and gap built from the spacing scale.
+[spacing]
+density = 1.15
+
+[layout]
+row_h = 32
+topbar_h = 44
+sidebar_w = 256
+
+# Individual components can still be pinned, whatever the base tokens say.
+[components.button]
+height = 32
+height_sm = 28
+pad_x = 14
+pad_x_sm = 10
+
+[components.chip]
+height = 22
+pad_x = 9
+radius = 11
+
+[components.switch]
+width = 36
+height = 20
+knob_size = 14
+radius = 10
+knob_radius = 7
+
+[components.composer]
+radius = 16
+
+[components.toast]
+radius = 12
+padding = 12
+width = 360
+
+[components.popover]
+radius = 12
+padding = 6
+
+[components.tab]
+height = 28
+pad_x = 14
+radius = 8
+
+[components.menu]
+height = 32
+height_lg = 34
