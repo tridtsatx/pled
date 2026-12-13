@@ -8,7 +8,7 @@
 <h1>Pled Harness</h1>
 
 **Pled your case, not your wallet.**<br>
-A coding agent written in Rust: a terminal UI and a desktop app share one background daemon.
+A coding agent written in Rust with a desktop app and a headless CLI.
 
 [pled.sh](https://pled.sh) · [Docs](crates/pled-harness-tools/src/docs) · [Pled IDE](https://pled.sh/ide)
 
@@ -24,9 +24,8 @@ A coding agent written in Rust: a terminal UI and a desktop app share one backgr
 
 <img src="web/pled/public/shots/desktop-session.webp" alt="The Pled Harness desktop app: a finished turn with edits, a test run and the Activity panel with changes and context" width="100%">
 
-A background daemon owns every session; the terminal UI and the desktop app attach to it. Close the
-window and the work goes on, reattach from either one and the transcript is still there. Free, no
-account: Pled talks to providers directly with your keys.
+A background daemon keeps your sessions running when you close the desktop app. Reopen it to
+pick up where you left off. Free, no account: Pled talks to providers directly with your keys.
 
 ## Install
 
@@ -37,23 +36,25 @@ cargo install pled-harness               # from source, Rust 1.100+
 ```
 
 The binary is `pled`. Builds and checksums: [pled.sh/download](https://pled.sh/download/).
+The static Linux musl build is headless only.
 Windows notes (native shell, WSL2): [pled.sh/windows](https://pled.sh/windows).
 
 ## Quick start
 
 ```sh
-pled                      # desktop app, or the TUI without a display
-pled tui                  # terminal UI
+pled                      # open the desktop app
 pled -c                   # continue the latest session here
 pled run --json "…"       # headless, one turn, NDJSON events
+pled acp                  # connect an ACP editor
+pled remote pair          # pair a phone with the daemon
 ```
 
-`/login` signs in to a provider, `/model` picks a model; free models need no key at all.
+In the app, `/login` signs in to a provider and `/model` picks a model. Free models need no key.
 
 ## Highlights
 
-- **Sessions that outlive the window**, nine slots over one connection, a phone as a
-  [remote](https://pled.sh/relay) (end-to-end encrypted).
+- **Sessions that outlive the window**, with end-to-end encrypted
+  [remote control](https://pled.sh/relay) from your phone.
 - **Parallel subagents** with a plan, background tasks, `cron` and `monitor`; nothing blocks a turn.
 - **Hashline edits** and **outline reads**: the model edits by line anchors and reads big files as a
   tree-sitter outline.

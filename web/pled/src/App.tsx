@@ -146,7 +146,7 @@ function Editions() {
           href="/harness"
           name="Pled Harness"
           audience="For AI enthusiasts"
-          description="The agent on its own. A terminal UI and a desktop app share one background daemon, so a session keeps running after you close the window."
+          description="The standalone agent. Work in the desktop app or run a single turn from a script. A background daemon keeps sessions running after you close the window."
           traits={[
             { icon: icon(Gift), text: "Free models one click away, or bring your own keys" },
             { icon: icon(TreeStructure), text: "Subagents, plans and background tasks" },
@@ -188,7 +188,7 @@ function Editions() {
 
 function Core() {
   const clients = [
-    { icon: <TerminalWindow size={20} weight="duotone" />, label: "Terminal UI" },
+    { icon: <TerminalWindow size={20} weight="duotone" />, label: "Headless CLI" },
     { icon: <AppWindow size={20} weight="duotone" />, label: "Desktop app" },
     { icon: <Code size={20} weight="duotone" />, label: "Pled IDE" },
     { icon: <DeviceMobile size={20} weight="duotone" />, label: "Your phone" },
@@ -208,8 +208,8 @@ function Core() {
         <Reveal>
           <h2 className="text-3xl font-semibold tracking-tight text-balance text-strong md:text-4xl">Same agent underneath.</h2>
           <p className="mt-3 max-w-[62ch] text-dim">
-            Start a task in the terminal, review it in the editor, approve it from your phone. Every window talks
-            to one daemon that owns the sessions.
+            Start a task in the desktop app, review it in the editor, approve it from your phone.
+            One daemon keeps your sessions in sync across clients.
           </p>
         </Reveal>
         <Reveal delay={0.08} className="mt-12">
@@ -305,7 +305,7 @@ function Install() {
         <h2 className="text-3xl font-semibold tracking-tight text-balance text-strong md:text-4xl">Install Harness.</h2>
         <p className="mt-3 max-w-[44ch] text-dim">
           On Windows and macOS, download the installer. On Linux, run one line: it picks the build for your CPU and
-          libc, checks its sha256 and adds a launcher entry, and never asks for sudo.
+          libc, checks its sha256 and never asks for sudo.
         </p>
       </Reveal>
       <Reveal delay={0.08}>

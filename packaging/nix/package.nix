@@ -82,7 +82,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   '';
 
   meta = {
-    description = "Background-first TUI coding agent with a GPUI desktop GUI, a daemon, ACP and remote control";
+    description = "Coding agent with a desktop app, headless CLI, daemon, ACP and remote control";
     homepage = "https://pled.sh";
     license = lib.licenses.agpl3Plus;
     mainProgram = "pled";

@@ -45,7 +45,7 @@ export default function Telemetry() {
             [
               "The build",
               <>
-                The version, short commit and release variant (<Code>v2</Code>, <Code>v3</Code>, <Code>v4</Code>, <Code>musl</Code>, <Code>macos</Code> or <Code>dev</Code>). The kinds of frontend used: desktop app, terminal UI, editor (ACP), one-shot run or remote. No window or device ids.
+                The version, short commit and release variant (<Code>v2</Code>, <Code>v3</Code>, <Code>v4</Code>, <Code>musl</Code>, <Code>macos</Code> or <Code>dev</Code>). The kinds of frontend used: desktop app, editor (ACP), one-shot run or remote. No window or device ids.
               </>,
             ],
             [

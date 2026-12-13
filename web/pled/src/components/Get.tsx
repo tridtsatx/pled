@@ -83,7 +83,7 @@ export function GetHarness({ compact = false, className = "" }: { compact?: bool
       <Variant
         os="linux"
         primary={<CopyCommand command={INSTALL} windows={INSTALL_WINDOWS} />}
-        caption="Linux and macOS. Picks the build for your CPU and libc, never asks for sudo."
+        caption="Linux and macOS. Picks the build for your CPU and libc, never asks for sudo. Linux musl is the headless server build."
         extra={!compact && <Terminal label="Update later" command={UPDATE} />}
       />
       <Variant

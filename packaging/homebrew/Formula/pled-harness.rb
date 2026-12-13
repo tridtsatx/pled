@@ -1,5 +1,5 @@
 class PledHarness < Formula
-  desc "Background-first TUI coding agent with a daemon, ACP and remote control"
+  desc "Coding agent with a headless CLI and a desktop app on macOS"
   homepage "https://pled.sh"
 
   # macOS (Apple Silicon): built from the source tarball. The .dmg holds a signed
@@ -12,7 +12,7 @@ class PledHarness < Formula
     depends_on "pkgconf" => :build
   end
 
-  # Linux x86_64: the static musl binary (no GUI, a bare `pled` starts the TUI).
+  # Linux x86_64: static headless musl build with the daemon, ACP and remote control.
   on_linux do
     on_intel do
       url "https://github.com/tridtsatx/pled/releases/download/v1.2.0/pled-harness-1.2.0-x86_64-linux-musl",

@@ -393,22 +393,6 @@ def scenario_replies():
             3000,
         ),
     ]
-    tui = [
-        reply(
-            "Let me look at the parser first.",
-            REASONING,
-            [("read", {"path": path("crates/sample-vcs/src/parse.rs"), "mode": "full"})],
-            1100,
-        ),
-        reply(long_markdown("## Parser notes\n", INTRO, RUST, TABLE, PYTHON, STEPS), "", (), 2800),
-        reply(
-            "Checking where it is used.",
-            "",
-            [("grep", {"pattern": "parse::", "path": path("crates/sample-vcs/src")})],
-            3900,
-        ),
-        reply(long_markdown("## Usage\n", SHELL, DIFF, JSON_AND_TOML), REASONING, (), 4600),
-    ]
     gui = [
         reply(
             "Reading the manifest.",
@@ -420,14 +404,12 @@ def scenario_replies():
     ]
     pickers = [reply("Pickers are ready: the model palette, search, file mention and folder picker all open.", "", (), 900)]
     return {
-        "scn-ptui": pickers,
         "scn-pgui": pickers,
         "scn-explore": explore,
         "scn-edit": edit,
         "scn-shell": shell,
         "scn-docs": docs,
         "scn-think": think,
-        "scn-tui": tui,
         "scn-gui": gui,
     }
 
