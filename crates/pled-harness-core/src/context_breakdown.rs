@@ -74,7 +74,7 @@ pub(crate) async fn prune(
     let agent = session
         .main_agent()
         .ok_or_else(|| CoreError::AgentNotFound(AgentId::main()))?;
-    let _turn = agent.turn_lock.clone().try_lock_owned().map_err(|_| {
+    let _turn = agent.turn_lock.try_lock().map_err(|_| {
         CoreError::Invalid("a turn is running; prune once it has ended".to_string())
     })?;
     let rows = agent

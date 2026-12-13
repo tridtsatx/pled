@@ -15,7 +15,7 @@ use pled_harness_types::{
 };
 
 use crate::CoreError;
-use crate::agent::Agent;
+use crate::agent::{Agent, TurnGuard};
 use crate::permissions::PermissionState;
 use crate::transcript::EventSink;
 
@@ -51,10 +51,10 @@ fn optimistic_snapshot<T>(events: &EventSink, mut read: impl FnMut(u64) -> T) ->
 /// locks may be taken in is the one the turn already holds: turn lock first,
 /// `submit_lock` second. `agents` must come from the `AgentId`-ordered map so
 /// two callers locking the same session cannot cross.
-pub(crate) async fn lock_turns(agents: &[Arc<Agent>]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+pub(crate) async fn lock_turns(agents: &[Arc<Agent>]) -> Vec<TurnGuard> {
     let mut guards = Vec::with_capacity(agents.len());
     for agent in agents {
-        guards.push(agent.turn_lock.clone().lock_owned().await);
+        guards.push(agent.turn_lock.lock().await);
     }
     guards
 }

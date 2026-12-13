@@ -26,6 +26,7 @@ pub use history::History;
 pub(crate) use history::MessageReservation;
 pub(crate) use tool_pairing::{INTERRUPTED_TOOL_RESULT, SUMMARY_PREFIX, sanitize_tool_pairing};
 pub(crate) use transcript::StreamItems;
+pub use turn::{TurnGuard, TurnLock};
 
 #[derive(Clone, Debug)]
 pub(crate) struct TurnAdmission {
@@ -52,6 +53,11 @@ struct TurnFenceState {
 struct CancelledAdmissions {
     ids: HashSet<String>,
     order: VecDeque<String>,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static AFTER_TURN_PROBE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
 pub struct Agent {
@@ -98,12 +104,8 @@ pub struct Agent {
     /// one call at a time and may share files, so they still take turns.
     pub(crate) hook_lock: tokio::sync::Mutex<()>,
     turn_generation: std::sync::atomic::AtomicU64,
-    /// One turn at a time — and what `is_running` reads. `Arc` so
-    /// `start_turn` can claim it with an owned guard and move it into the
-    /// supervisor task, which holds it across the spawned turn's whole
-    /// lifetime: run, token cleanup, `TurnEnded` emission, and the post-block
-    /// (re-drive check + terminal landing).
-    pub turn_lock: Arc<tokio::sync::Mutex<()>>,
+    /// The supervisor holds the turn through cleanup, `TurnEnded` and the post-block.
+    pub turn_lock: TurnLock,
     pub(crate) message_write_lock: Arc<tokio::sync::Mutex<()>>,
     pub transcript: Mutex<TranscriptState>,
     /// The prompt a subagent was spawned with (persisted).
@@ -191,7 +193,7 @@ impl Agent {
             user_interrupted: std::sync::atomic::AtomicBool::new(false),
             hook_lock: tokio::sync::Mutex::new(()),
             turn_generation: std::sync::atomic::AtomicU64::new(0),
-            turn_lock: Arc::new(tokio::sync::Mutex::new(())),
+            turn_lock: TurnLock::new(),
             message_write_lock: Arc::new(tokio::sync::Mutex::new(())),
             transcript: Mutex::new(transcript),
             prompt: RwLock::new(prompt),
@@ -259,7 +261,7 @@ impl Agent {
             user_interrupted: std::sync::atomic::AtomicBool::new(false),
             hook_lock: tokio::sync::Mutex::new(()),
             turn_generation: std::sync::atomic::AtomicU64::new(0),
-            turn_lock: Arc::new(tokio::sync::Mutex::new(())),
+            turn_lock: TurnLock::new(),
             message_write_lock: Arc::new(tokio::sync::Mutex::new(())),
             transcript: Mutex::new(transcript),
             prompt: RwLock::new(prompt),

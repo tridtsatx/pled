@@ -240,25 +240,17 @@ async fn finish_task(core_weak: Weak<Core>, info: TaskInfo, routed: Routed) {
     let Some(session) = core.session(&info.session) else {
         return;
     };
-    if !persist_task(&session, &info).await {
+    if persist_task(&session, &info).await {
+        session.events.emit(Event::TaskUpdated(info.clone()));
+        // Foreground results already reached the model through wait_foreground.
+        if info.backgrounded {
+            announce_end(&session, info).await;
+        }
+    } else {
         lock(&routed).unmark(&info.id);
-        return;
     }
-    session.events.emit(Event::TaskUpdated(info.clone()));
-
-    // No toast here: `TaskUpdated` above is what the client
-    // reports a finished task from, as one transcript line.
-    // A popup on top of it said the same thing twice.
-
-    // A task that ended in the foreground was reported by the call waiting on
-    // it (`TaskManager::wait_foreground`): its result already holds the output
-    // and the exit code. A notice on top of that repeated up to 40 lines to the
-    // model, and one landing after the turn's last drain cost a model round
-    // trip of its own — or woke a new turn to say nothing new.
-    if !info.backgrounded {
-        return;
-    }
-    announce_end(&session, info).await;
+    // A task can outlive its turn and end without starting another one.
+    session.idle_watch.notify(&session);
 }
 
 /// The IO half of `Unreported`.
