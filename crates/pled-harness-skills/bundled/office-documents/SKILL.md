@@ -5,16 +5,16 @@ description: Build .docx, .pptx, and .xlsx files from Pled's compact XML DSL via
 
 # Office Documents (XML DSL)
 
-Write `<document>`, `<presentation>`, or `<workbook>` XML, check it, then build via `bash`:
+Write `<document>`, `<presentation>`, or `<workbook>` XML, check it, then build via `bash` (`$PLED_EXE` is this Pled; `pled` may not be on `PATH`):
 
 ```bash
-pled doc check in.xml
-pled doc build in.xml -o out.docx   # .docx | .pptx | .xlsx (chosen by extension)
+"$PLED_EXE" doc check in.xml
+"$PLED_EXE" doc build in.xml -o out.docx   # .docx | .pptx | .xlsx (chosen by extension)
 ```
 
-- `check`: exit `0` if valid (warnings to stderr), `1` on error. Strict roots: `<document>`->`.docx`, `<presentation>`->`.pptx`, `<workbook>`->`.xlsx`.
-- Unknown tags/bad values error; unknown attrs warn (error in `<workbook>`).
-- Stage 1: no PDF; `<diagram>`, `<formula>`, `<chart type="...">` error on build (use `<chart kind="bar|line|pie|doughnut|area">`). Formulas emit `<f>` + `fullCalcOnLoad="1"` without cached values.
+- `check`: exit `0` if valid (warnings to stderr), `1` on error. The root must match the extension (see the headings below).
+- Unknown tags/bad values error; unknown attrs warn (error in `<workbook>`). Content the output would drop (e.g. a document-only tag on a slide) fails `check` and `build` too.
+- No PDF; `<diagram>`, `<formula>`, `<chart type="...">` error on build (use `<chart kind="bar|line|pie|doughnut|area">`). Formulas emit `<f>` without cached values (Excel recalculates on open).
 
 ## `<document>` (.docx)
 

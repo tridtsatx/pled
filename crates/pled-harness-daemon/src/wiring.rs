@@ -298,6 +298,10 @@ pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> 
     }
     // Commands of a session reach this daemon (`pled mcp ...`) by it.
     tasks.set_daemon_socket(opts.socket.clone());
+    // `pled doc build ...` and friends work where `pled` is not on `PATH`.
+    if let Ok(exe) = std::env::current_exe() {
+        tasks.set_pled_exe(exe);
+    }
     // MCP servers declared by installed plugins join the configured ones under a
     // `<plugin>/<server>` name, so two plugins cannot collide on `github`.
     let mut mcp_servers = BTreeMap::new();

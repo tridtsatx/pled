@@ -24,6 +24,31 @@ async fn output_of(mgr: &TaskManager, session: &SessionId) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_task_gets_the_pled_executable_once_the_daemon_names_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mgr = TaskManager::new(tmp.path().to_path_buf(), ExecConfig::default());
+    let session = SessionId::new("ses_exe_test");
+    let read_exe = || async {
+        let spec = TaskSpec::new(
+            session.clone(),
+            AgentId::generate(),
+            "printf '%s' \"${PLED_EXE-unset}\"",
+            std::env::current_dir().unwrap(),
+        );
+        let info = mgr.spawn(spec).await.unwrap();
+        assert!(matches!(
+            mgr.wait(&info.id, Duration::from_secs(10), false).await,
+            WaitResult::Ended(_)
+        ));
+        tokio::fs::read_to_string(&info.output_path).await.unwrap()
+    };
+
+    assert_eq!(read_exe().await, "unset");
+    mgr.set_pled_exe(PathBuf::from("/opt/Pled.app/Contents/MacOS/pled"));
+    assert_eq!(read_exe().await, "/opt/Pled.app/Contents/MacOS/pled");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_task_gets_the_daemon_socket_and_its_own_session() {
     let tmp = tempfile::tempdir().unwrap();
     let mgr = TaskManager::new(tmp.path().to_path_buf(), ExecConfig::default());

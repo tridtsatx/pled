@@ -114,6 +114,10 @@ pub struct TaskManager {
     /// `PLED_SOCKET` (with `PLED_SESSION`), so `pled mcp ...` run by a
     /// command reaches the daemon and session that started it.
     daemon_socket: std::sync::OnceLock<PathBuf>,
+    /// The running Pled executable, set once by the daemon: tasks get it as
+    /// `PLED_EXE`, so a command can call `pled` where it is not on `PATH`
+    /// (the macOS app bundle, a Windows install).
+    pled_exe: std::sync::OnceLock<PathBuf>,
 }
 
 /// `[resources]` with the guard and the niceness off (`new`, `with_memory`).
@@ -189,12 +193,18 @@ impl TaskManager {
             state,
             memory,
             daemon_socket: std::sync::OnceLock::new(),
+            pled_exe: std::sync::OnceLock::new(),
         })
     }
 
     /// Tell every later task which daemon spawned it (first call wins).
     pub fn set_daemon_socket(&self, socket: PathBuf) {
         let _ = self.daemon_socket.set(socket);
+    }
+
+    /// Tell every later task which executable runs the daemon (first call wins).
+    pub fn set_pled_exe(&self, exe: PathBuf) {
+        let _ = self.pled_exe.set(exe);
     }
 
     /// The memory policy: ceilings, the live-session division, and raises.
@@ -275,6 +285,9 @@ impl TaskManager {
                 socket.to_string_lossy().into_owned(),
             ));
             env.push(("PLED_SESSION".to_string(), spec.session.to_string()));
+        }
+        if let Some(exe) = self.pled_exe.get() {
+            env.push(("PLED_EXE".to_string(), exe.to_string_lossy().into_owned()));
         }
         if let Some(ceiling) = &plan.ceiling {
             env.extend(ceiling.environment());
