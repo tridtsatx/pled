@@ -280,7 +280,17 @@ fn binary(op: BinOp, l: &Ast, r: &Ast, input: &Value, vars: &Vars) -> Res {
                 }
             }
         }
-        _ => {
+        BinOp::Add
+        | BinOp::Sub
+        | BinOp::Mul
+        | BinOp::Div
+        | BinOp::Mod
+        | BinOp::Eq
+        | BinOp::Ne
+        | BinOp::Lt
+        | BinOp::Le
+        | BinOp::Gt
+        | BinOp::Ge => {
             let rs = eval(r, input, vars)?;
             let ls = eval(l, input, vars)?;
             for rv in &rs {

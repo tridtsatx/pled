@@ -86,8 +86,18 @@ impl UpdateStatus {
     pub fn notice_version(&self) -> Option<&str> {
         match &self.phase {
             UpdatePhase::Installed { version } => Some(version),
-            _ if self.available() => self.latest.as_deref(),
-            _ => None,
+            UpdatePhase::Idle
+            | UpdatePhase::Checking
+            | UpdatePhase::Installing
+            | UpdatePhase::Failed { .. }
+                if self.available() =>
+            {
+                self.latest.as_deref()
+            }
+            UpdatePhase::Idle
+            | UpdatePhase::Checking
+            | UpdatePhase::Installing
+            | UpdatePhase::Failed { .. } => None,
         }
     }
 }

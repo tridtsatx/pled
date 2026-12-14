@@ -161,7 +161,10 @@ pub fn encode_messages(messages: &[Arc<Message>], supports_vision: bool) -> Vec<
                     .iter()
                     .filter_map(|b| match b {
                         ContentBlock::Image { source } => Some(source),
-                        _ => None,
+                        ContentBlock::Text { .. }
+                        | ContentBlock::Reasoning { .. }
+                        | ContentBlock::ToolUse { .. }
+                        | ContentBlock::ToolResult { .. } => None,
                     })
                     .collect();
                 encoded.push(user_message(msg.text(), &images, supports_vision));

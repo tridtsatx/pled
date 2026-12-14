@@ -162,7 +162,7 @@ impl Io {
             let path = resolve(&self.cwd, target);
             let opened = match kind {
                 RedirectKind::Append => OpenOptions::new().create(true).append(true).open(&path),
-                _ => File::create(&path),
+                RedirectKind::Truncate | RedirectKind::Pipe => File::create(&path),
             };
             let file = opened.map_err(|e| format!("can't redirect to `{target}` ({e})"))?;
             self.outputs

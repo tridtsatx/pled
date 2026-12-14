@@ -223,7 +223,7 @@ impl<'p> Interp<'p> {
                 *slot = Cell::Arr(array.clone());
                 Ok(array)
             }
-            _ => Err(Stop::Error(format!(
+            Some(Cell::Val(_)) | None => Err(Stop::Error(format!(
                 "can't use scalar {} as an array",
                 name(self, var)
             ))),

@@ -255,7 +255,7 @@ impl McpPool {
                         status
                     }
                 }
-                _ => status,
+                ServerStatus::Stopped | ServerStatus::Starting | ServerStatus::Failed(_) => status,
             };
 
             list.push((name.clone(), effective_status));
