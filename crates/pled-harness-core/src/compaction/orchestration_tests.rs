@@ -62,6 +62,98 @@ async fn after_step_sizes_the_next_request_in_provider_tokens() {
     }
 }
 
+/// Six large text messages all inside the kept tail, over the ceiling but inside the
+/// window: shake has nothing to stub and nothing is older than the tail. The forced
+/// compaction folds into the tail until the prompt fits the ceiling, rather than asking
+/// for a summary of an empty prefix on every step.
+#[tokio::test]
+async fn a_forced_compaction_folds_into_a_tail_that_alone_is_over_the_ceiling() {
+    let (core, mock, _tmp, id) = setup_test_session_with(|cfg| {
+        cfg.context.economy.enabled = false;
+        cfg.context.compaction_threshold = Some(0.5);
+        cfg.context.keep_recent_messages = 6;
+    })
+    .await;
+    let session = core.session(&id).unwrap();
+    let agent = session.main_agent().unwrap();
+    let route = agent.info().model;
+    let mut request = CompletionRequest {
+        model: route.model.clone(),
+        system_static: "s".repeat(4_000),
+        ..Default::default()
+    };
+    {
+        let mut history = agent.history.lock().unwrap();
+        // 6 x 3,000 tokens + 1,000 of system prompt: 19,000 against a 16,000 ceiling.
+        for i in 0..6 {
+            history.push(Message::user(i.to_string().repeat(12_000)));
+        }
+        request.messages = history.for_request();
+    }
+    economy::note_request(&agent, &route, &request);
+    let usage = Usage {
+        input_tokens: u64::from(request.estimate_input_tokens()),
+        ..Usage::default()
+    };
+    agent.note_request_usage(&usage);
+    economy::note_usage(&agent, &usage);
+    mock.push(MockResponse::Text(SUMMARY.into()));
+    economy::after_step(&session, &agent, &route).await;
+
+    assert_eq!(mock.requests().len(), 1, "one summary, not one per step");
+    request.messages = agent.history.lock().unwrap().for_request();
+    assert!(request.messages[0].text().contains(SUMMARY));
+    assert_eq!(request.messages.len(), 3 + 1);
+    assert!(request.estimate_input_tokens() <= 16_000);
+}
+
+/// What cannot shrink is not paid for: one message over the ceiling has no older part,
+/// so no summary is requested, the history stays, and the user is told once.
+#[tokio::test]
+async fn a_forced_compaction_that_cannot_shrink_asks_for_nothing_and_says_so_once() {
+    let (core, mock, _tmp, id) = setup_test_session_with(|cfg| {
+        cfg.context.economy.enabled = false;
+        cfg.context.compaction_threshold = Some(0.5);
+    })
+    .await;
+    let session = core.session(&id).unwrap();
+    let agent = session.main_agent().unwrap();
+    let route = agent.info().model;
+    let mut request = CompletionRequest {
+        model: route.model.clone(),
+        ..Default::default()
+    };
+    {
+        let mut history = agent.history.lock().unwrap();
+        history.push(Message::user("x".repeat(80_000)));
+        request.messages = history.for_request();
+    }
+    economy::note_request(&agent, &route, &request);
+    let usage = Usage {
+        input_tokens: u64::from(request.estimate_input_tokens()),
+        ..Usage::default()
+    };
+    agent.note_request_usage(&usage);
+    economy::note_usage(&agent, &usage);
+    for _ in 0..3 {
+        economy::after_step(&session, &agent, &route).await;
+    }
+    assert!(mock.requests().is_empty());
+    assert_eq!(agent.history.lock().unwrap().messages.len(), 1);
+    let notices = agent
+        .transcript
+        .lock()
+        .unwrap()
+        .tail
+        .iter()
+        .filter(|item| {
+            matches!(&item.kind, pled_harness_types::TranscriptKind::Notice { text, .. }
+                if text.contains("nothing more can be folded"))
+        })
+        .count();
+    assert_eq!(notices, 1);
+}
+
 #[tokio::test]
 async fn after_step_stops_shaking_when_the_scaled_request_fits() {
     let (core, mock, _tmp, id) = setup_test_session_with(|cfg| {
@@ -184,9 +276,14 @@ async fn session_with_streams(
     let agent = session.main_agent().unwrap();
     for (seq, text) in [(1, "goal"), (4, "constraint"), (5, "keep"), (6, "tail")] {
         agent.history.lock().unwrap().next_seq = seq;
-        crate::turn::persist_history_message(&session, &agent, Message::user(text))
-            .await
-            .unwrap();
+        // Big enough that a summary can beat the span it replaces.
+        crate::turn::persist_history_message(
+            &session,
+            &agent,
+            Message::user(format!("{text} {}", "x".repeat(1_500))),
+        )
+        .await
+        .unwrap();
     }
     (tmp, session)
 }
@@ -274,8 +371,15 @@ async fn unusable_transcript_is_paid_but_optional_compaction_preserves_history()
             prefix: &prefix,
             route: &route,
         });
-        let preview =
-            compaction::preview(&session, &route, &before, None, 0, compaction::Density(1.0));
+        let preview = compaction::preview(
+            &session,
+            &route,
+            &before,
+            None,
+            0,
+            compaction::Density(1.0),
+            0.8,
+        );
         let quote = compaction::select(&session, &agent, &preview, false, &route, true, 100);
         let priced = compaction::compact_priced(&session, &agent, 100, cached, 0.8, &quote)
             .await
@@ -301,7 +405,9 @@ async fn unusable_transcript_is_paid_but_optional_compaction_preserves_history()
                 .unwrap()
                 .contains("Automatic digest")
         );
-        assert_eq!(history.summary_upto, 4);
-        assert_eq!(history.message_seqs, [5, 6]);
+        // 26,000 tokens against a 25,600 ceiling: the kept messages halve (two, then
+        // one) until the digest and the tail leave room under it.
+        assert_eq!(history.summary_upto, 5);
+        assert_eq!(history.message_seqs, [6]);
     }
 }

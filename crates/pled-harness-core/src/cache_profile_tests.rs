@@ -45,6 +45,33 @@ async fn a_documented_route_starts_from_its_prior_and_evidence_corrects_it() {
     assert_eq!(session.cache_profile(&route).ttl_secs, Some(600));
 }
 
+/// The economist and the idle planner read one lifetime, and it is the profile's: what
+/// the provider documents, corrected by traffic. A prefix seen gone after 200 seconds is
+/// not trusted for a documented 300, though no hit ever supplied another figure.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_one_ttl_follows_the_provider_until_traffic_refutes_it() {
+    let (core, mock, _tmp, id) = setup_test_session_with(|_| {}).await;
+    mock.set_prompt_cache_ttl(Some(std::time::Duration::from_secs(300)));
+    let session = core.session(&id).unwrap();
+    let route = ModelRoute::new("mock", "mock-model");
+    assert_eq!(crate::economy::cache_ttl_secs(&session, &route), Some(300));
+
+    let mut evidence = CacheEvidence::default();
+    evidence.fold(
+        CacheObservation::Append {
+            gap_secs: 200,
+            expected_tokens: 30_000,
+            read_tokens: 0,
+        },
+        session.cache_prior(&route).min_cacheable_tokens,
+    );
+    session
+        .providers
+        .cache_board()
+        .seed(&route.provider, &route.model, evidence);
+    assert_eq!(crate::economy::cache_ttl_secs(&session, &route), None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn responses_fold_into_the_board_and_reach_the_store_in_batches() {
     let (core, _mock, _tmp, id) = setup_test_session_with(|_| {}).await;

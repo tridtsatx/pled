@@ -136,8 +136,6 @@ pub(crate) async fn stub_results(
         .zip(&outcome.messages)
         .position(|((_, old), new)| !Arc::ptr_eq(old, new));
     let first_seq = first.map(|i| rows[i].0);
-    // The history the cut keeps intact, in front of it.
-    let kept_history = messages_tokens(&messages[..first.unwrap_or(0)]);
     let rewritten: HashMap<u64, Arc<Message>> = rows
         .iter()
         .map(|(seq, _)| *seq)
@@ -165,15 +163,8 @@ pub(crate) async fn stub_results(
     if let Some(seq) = first_seq {
         // The provider's reasoning after `seq` no longer matches (`economy::mid_edit_point`),
         // and the next response tells how much of the kept prefix its cache still had
-        // (`cache_profile::observe`). Kept = the prompt before the history (the last
-        // observed prompt less the history estimate) plus the history before the cut.
+        // (`cache_profile::observe`, fed by `record_cut`).
         crate::economy::evaluate::record_cut(session, agent, seq);
-        let overhead = agent
-            .observed_prompt_tokens()
-            .map_or(0, |prompt| prompt.saturating_sub(u64::from(before)));
-        agent
-            .cache_obs
-            .note_cut(overhead.saturating_add(u64::from(kept_history)));
     }
     Stubbed {
         results: outcome.results as u32,

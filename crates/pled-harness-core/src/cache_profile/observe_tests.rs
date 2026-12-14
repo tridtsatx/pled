@@ -155,6 +155,32 @@ fn a_reported_cut_is_observed_once_as_a_cut() {
     assert!(matches!(next, Some(CacheObservation::Append { .. })));
 }
 
+/// An early cut and a later one before the same request: the provider can reuse only
+/// what the earliest kept. The later cut must not raise the bar the response is held to.
+#[test]
+fn several_cuts_before_one_response_are_observed_at_the_earliest() {
+    let (tracker, t0) = (Tracker::default(), Instant::now());
+    primed(&tracker, t0);
+    tracker.note_cut(8_000);
+    tracker.note_cut(15_000);
+    assert_eq!(tracker.available_prefix(&route("m"), 0), 8_000);
+    let obs = tracker.finish(
+        &route("m"),
+        &usage(15_000, 7_936),
+        0,
+        t0 + secs(15),
+        t0 + secs(20),
+    );
+    assert_eq!(
+        obs,
+        Some(CacheObservation::Cut {
+            gap_secs: 5,
+            kept_tokens: 8_000,
+            read_tokens: 7_936,
+        })
+    );
+}
+
 #[test]
 fn another_route_or_a_missing_prompt_size_starts_over() {
     let (tracker, t0) = (Tracker::default(), Instant::now());

@@ -120,6 +120,10 @@ pub(crate) fn record_cut(session: &Session, agent: &Agent, seq: u64) {
     let sizes = cuts::WireSizes::of(&wire, density);
     let layout = sizes.layout(sent.1, overhead, &milestones, profile.cut_reuse(), sent);
     let reusable = layout.reusable(first, profile.granularity);
+    // The next response is compared with what the cache kept before the cut: in the
+    // provider's tokens like everything else here, not the last prompt less a `chars/4`
+    // history (whose error and growth since that request would land in the overhead).
+    agent.cache_obs.note_cut(u64::from(layout.kept(first)));
     if let Some(last) = &mut agent.economy.lock(generation).last {
         last.reusable = reusable;
     }
@@ -190,6 +194,9 @@ fn plan(
     // The next reply needs its room in the window too, at least as much as the last one.
     let reply_reserve = last_output.max(crate::compaction::REPLY_RESERVE_TOKENS);
     let hard_cap = ceiling.tokens.min(window.saturating_sub(reply_reserve));
+    // The ceiling as a fraction of the window: the gate of a forced compaction and the
+    // size a folded prompt must fit under (`compaction::preview`).
+    let threshold = ceiling.fraction.min(hard_cap as f32 / window as f32);
     let forced_only = |context: u32| {
         (context >= hard_cap).then_some(Plan {
             inputs: None,
@@ -202,7 +209,7 @@ fn plan(
             batch: None,
             summary: None,
             context,
-            threshold: ceiling.fraction.min(hard_cap as f32 / window as f32),
+            threshold,
         })
     };
     if !cfg.enabled {
@@ -253,6 +260,7 @@ fn plan(
             snap.previous.as_deref(),
             raw_overhead,
             density,
+            threshold,
         );
         if preview.folded > 0 {
             let cached = !matches!(moment, Moment::TurnStart { cold: true });
@@ -338,7 +346,7 @@ fn plan(
         batch,
         summary,
         context,
-        threshold: ceiling.fraction.min(hard_cap as f32 / window as f32),
+        threshold,
     })
 }
 
@@ -568,6 +576,11 @@ async fn execute(
                 .await
         }
     };
+    if matches!(plan.decision.verdict, Verdict::Forced(_))
+        && matches!(&result, Ok(compacted) if !compacted.changed)
+    {
+        note_stuck(session, agent, plan.context);
+    }
     reading.executed = match &result {
         Ok(compacted) if compacted.changed => "compact",
         Ok(_) => "keep",
@@ -584,6 +597,30 @@ async fn execute(
             );
             None
         }
+    }
+}
+
+/// A hard ceiling asked for a compaction and it changed nothing: nothing is left to fold
+/// (a single message, the pinned tail) or to shake. No summary was paid for; the next
+/// request goes out over the ceiling and meets the provider's own limit, which the
+/// overflow recovery handles. Said once per generation instead of on every step.
+fn note_stuck(session: &Session, agent: &Agent, context: u32) {
+    let first = !std::mem::replace(
+        &mut agent
+            .economy
+            .lock(agent.compaction_generation())
+            .ceiling_stuck,
+        true,
+    );
+    if first {
+        session.emit_notice(
+            agent,
+            pled_harness_types::ToastLevel::Warn,
+            format!(
+                "Context is ~{} tokens, over its compaction ceiling, and nothing more can be folded or shaken",
+                pled_harness_types::time::format_tokens(u64::from(context))
+            ),
+        );
     }
 }
 

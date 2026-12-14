@@ -35,6 +35,9 @@ const RENDER_ARGS_CAP: usize = 600;
 const SUMMARY_BODY_CAP: usize = 16_000;
 /// Room kept for the model's reply when deciding what fits the window.
 pub(crate) const REPLY_RESERVE_TOKENS: u32 = 4_096;
+/// The smallest summary the pipeline accepts (`prompt::is_summary`: six headed sections
+/// with at least one line each): a span of this size or less cannot get smaller.
+const MIN_SUMMARY_TOKENS: u32 = 256;
 
 /// Which stage produced the result; persisted in the `compaction` table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +86,10 @@ pub struct PipelineConfig {
     pub overhead_tokens: u32,
     /// Manual compaction: skip the threshold gates and always summarise if possible.
     pub force: bool,
+    /// Fold only a span a summary can shrink. An automatic compaction never pays for a
+    /// summary of a span no bigger than the smallest valid one ([`MIN_SUMMARY_TOKENS`]);
+    /// `/compact` is the user's call and folds whatever it can.
+    pub require_gain: bool,
 }
 
 impl PipelineConfig {
@@ -261,7 +268,15 @@ pub(super) fn prepare(
         },
         |estimate| density.scale(estimate),
     );
-    let hard_limit = cfg.context_window.saturating_sub(REPLY_RESERVE_TOKENS);
+    // What the prompt after the fold must fit: the window (less the reply's room) and the
+    // ceiling the compaction exists to get under. A kept tail that alone is over the
+    // ceiling would leave the very next step forced to fold again, paying a summary
+    // each time without ever shrinking.
+    let limit = cfg
+        .context_window
+        .saturating_sub(REPLY_RESERVE_TOKENS)
+        .min(cfg.threshold_tokens());
+    let summary_room = pled_harness_types::estimate_tokens_for_chars(SUMMARY_BODY_CAP);
     let mut keep = cfg.keep_recent_messages;
     let rows: Vec<_> = shaken
         .messages
@@ -269,30 +284,44 @@ pub(super) fn prepare(
         .enumerate()
         .map(|(i, m)| (i as u64, m.clone()))
         .collect();
-    let (folded, tail, active) = loop {
+    let (mut folded, mut tail, mut active) = loop {
         let split = fold_boundary(&rows, keep);
         let folded = split.cut;
         let tail = messages_tokens(&shaken.messages[folded..]);
         if keep <= 1
             || cfg.context_window == 0
-            || shaken.tokens <= hard_limit
-            || density.scale(base.saturating_add(tail)) <= hard_limit
+            || shaken.tokens <= limit
+            || density.scale(base.saturating_add(tail).saturating_add(summary_room)) <= limit
         {
             break (folded, tail, split.active_request);
         }
         keep /= 2;
     };
     // Size the actual capped text, without allocating a second copy of the history.
-    let mut chars = Chars::default();
-    if folded > 0 {
-        write_request(
-            &mut chars,
-            previous.map(|s| split_pinned(s).0),
-            &messages[..folded],
-        );
-        if let Some(request) = &active {
-            chars.0 += super::active_request_note(request).chars().count() + 2;
+    let size_request = |folded: usize, active: &Option<ActiveRequest>| {
+        let mut chars = Chars::default();
+        if folded > 0 {
+            write_request(
+                &mut chars,
+                previous.map(|s| split_pinned(s).0),
+                &messages[..folded],
+            );
+            if let Some(request) = active {
+                chars.0 += super::active_request_note(request).chars().count() + 2;
+            }
         }
+        chars
+    };
+    let mut chars = size_request(folded, &active);
+    // A span no bigger than the smallest valid summary cannot shrink the prompt.
+    if cfg.require_gain
+        && folded > 0
+        && messages_tokens(&shaken.messages[..folded]) <= MIN_SUMMARY_TOKENS
+    {
+        folded = 0;
+        tail = messages_tokens(&shaken.messages);
+        active = None;
+        chars = size_request(folded, &active);
     }
     let transcript = pled_harness_types::estimate_tokens_for_chars(chars.0)
         .saturating_add(estimate_tokens(prompt::SUMMARY_SYSTEM));

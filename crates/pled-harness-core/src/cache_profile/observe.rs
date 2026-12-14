@@ -54,9 +54,15 @@ impl Tracker {
     }
 
     /// History was cut before the next request, keeping `kept_tokens` before the first
-    /// changed token. Called by whoever applies a deletion.
+    /// changed token. Called by whoever applies a deletion. Several cuts between two
+    /// requests leave only what the earliest of them kept.
     pub(crate) fn note_cut(&self, kept_tokens: u64) {
-        self.lock().cut_kept = Some(kept_tokens);
+        let mut state = self.lock();
+        state.cut_kept = Some(
+            state
+                .cut_kept
+                .map_or(kept_tokens, |kept| kept.min(kept_tokens)),
+        );
     }
 
     /// Physical prefix before applying hit odds, never the growth since the last send.

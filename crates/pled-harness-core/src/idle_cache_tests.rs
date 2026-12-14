@@ -543,6 +543,49 @@ async fn compact_is_gated_by_context_size() {
     assert_eq!(warm_pings(&session), 0);
 }
 
+/// The floor (and the hot-or-cold price of the summary) read the context in the
+/// provider's tokens, as every other decision does, not the raw `chars/4` estimate:
+/// a prompt the provider counts at twice its estimate is over a floor set just above
+/// the estimate.
+#[tokio::test(start_paused = true)]
+async fn the_idle_floor_reads_the_context_in_provider_tokens() {
+    // What the seeded session's request weighs by the estimate (system prompt, tools,
+    // history), measured on a throwaway session of the same shape.
+    let estimate = {
+        let (core, mock, _tmp, id) =
+            setup_test_session_with(idle(IdleCacheMode::Off, "5m", "30m")).await;
+        let session = core.session(&id).unwrap();
+        let main = session.main_agent().unwrap();
+        seed_history(&main);
+        mock.push(MockResponse::Text("answer".into()));
+        turn(&session, &main, "hi").await;
+        mock.requests()[0].estimate_input_tokens()
+    };
+    let (core, mock, _tmp, id) = setup_test_session_with(|config| {
+        idle(IdleCacheMode::Compact, "5m", "30m")(config);
+        config.context.idle.compact_min_tokens = estimate + 100;
+    })
+    .await;
+    let session = core.session(&id).unwrap();
+    let main = session.main_agent().unwrap();
+    let start = Instant::now();
+    seed_history(&main);
+    mock.push(MockResponse::Text("answer".into()));
+    turn(&session, &main, "hi").await;
+    // The provider counted that same request at twice the estimate.
+    crate::economy::note_usage(
+        &main,
+        &Usage {
+            input_tokens: u64::from(estimate) * 2,
+            ..Default::default()
+        },
+    );
+    mock.push(MockResponse::Text(SUMMARY.into()));
+    at(start, FIRST + secs(1)).await;
+    settle(|| summarized(&main) && !main.is_running() && !main.idle.is_armed()).await;
+    assert_eq!(mock.requests().len(), 2, "one summary call");
+}
+
 /// What one idle compaction of a seeded history sent and cost.
 struct IdleSummary {
     /// The turn's request first, then every summary request.

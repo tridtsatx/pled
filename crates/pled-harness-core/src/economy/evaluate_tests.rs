@@ -243,7 +243,8 @@ async fn without_usage_the_sent_overhead_counts_and_a_cut_limits_the_hot_summary
     let route = agent.info().model;
     let sent = {
         let mut hist = agent.history.lock().unwrap();
-        hist.push(Message::user("fold this"));
+        // ~500 tokens ahead of the cut: a span a summary can beat.
+        hist.push(Message::user(format!("fold this{}", "!".repeat(2_000))));
         hist.push(call("g", "grep", serde_json::json!({})));
         hist.push(Message::tool_result(
             CallId::new("g"),
@@ -516,6 +517,73 @@ async fn the_ceiling_sees_the_steps_results_in_provider_tokens() {
     assert_eq!(verdict, Some(Verdict::Forced(cost::Ceiling::Window)));
 }
 
+/// The next response is held to what the cache kept before the cut, counted in the
+/// provider's tokens. The last prompt less the whole history's `chars/4` estimate (the
+/// "overhead") swallows both the estimate's error (dense text: twice) and what the
+/// history grew by since that request, and told the evidence a wrong prefix.
+#[tokio::test]
+async fn a_cut_is_observed_at_the_provider_tokens_before_it() {
+    let (core, _mock, _tmp, id) =
+        crate::session::session_tests::setup_test_session_with(|_| {}).await;
+    let session = core.session(&id).unwrap();
+    let agent = session.main_agent().unwrap();
+    let route = agent.info().model;
+    {
+        let mut hist = agent.history.lock().unwrap();
+        hist.push(Message::user("p".repeat(40_000)));
+        hist.push(call("old", "grep", serde_json::json!({})));
+        hist.push(Message::tool_result(
+            CallId::new("old"),
+            "x".repeat(80_000),
+            false,
+        ));
+        hist.push(Message::user("next"));
+    }
+    let sent = pled_harness_provider::CompletionRequest {
+        model: route.model.clone(),
+        system_static: "s".repeat(4_000),
+        messages: agent.history.lock().unwrap().for_request(),
+        ..Default::default()
+    };
+    // What precedes the cut: the system prompt (1,000 estimated) and two messages.
+    let before_cut: u32 = 1_000
+        + sent.messages[..2]
+            .iter()
+            .map(|m| m.estimate_tokens())
+            .sum::<u32>();
+    crate::economy::note_request(&agent, &route, &sent);
+    // Dense text: the provider counts twice what `chars/4` says.
+    let usage = pled_harness_types::Usage {
+        input_tokens: u64::from(sent.estimate_input_tokens()) * 2,
+        ..Default::default()
+    };
+    agent.note_request_usage(&usage);
+    crate::economy::note_usage(&agent, &usage);
+    crate::cache_profile::observe_response(
+        &session,
+        &agent,
+        &route,
+        &usage,
+        tokio::time::Instant::now(),
+    );
+    {
+        // Growth since that request, which the old overhead sum would have eaten.
+        let mut hist = agent.history.lock().unwrap();
+        hist.push(call("new", "read", serde_json::json!({})));
+        hist.push(Message::tool_result(
+            CallId::new("new"),
+            "y".repeat(32_000),
+            false,
+        ));
+    }
+    crate::context_breakdown::stub_results(&session, &agent, &HashSet::from([CallId::new("old")]))
+        .await;
+    assert_eq!(
+        agent.cache_obs.available_prefix(&route, 0),
+        u64::from(before_cut) * 2
+    );
+}
+
 /// The history a compaction leaves is what its split really keeps: a recent edit's
 /// result stays out of the summary even when it is older than the kept messages.
 #[tokio::test(flavor = "multi_thread")]
@@ -528,7 +596,8 @@ async fn the_compacted_tail_is_what_the_split_keeps() {
     let agent = session.main_agent().unwrap();
     {
         let mut hist = agent.history.lock().unwrap();
-        hist.push(Message::user("go"));
+        // ~500 tokens: worth a summary, unlike a one-word request.
+        hist.push(Message::user("g".repeat(2_000)));
         hist.push(call("e1", "edit", serde_json::json!({"path": "a.rs"})));
         // ~2K tokens: the edit's result, older than the last four messages.
         hist.push(Message::tool_result(
@@ -549,9 +618,68 @@ async fn the_compacted_tail_is_what_the_split_keeps() {
         None,
         0,
         compaction::Density(1.0),
+        0.85,
     );
     assert!(forecast.tail >= 2_000, "{}", forecast.tail);
     assert_eq!(forecast.folded, 1);
+}
+
+/// The in-place summary keeps the agent's effort (changing it would break the cache it
+/// reads), so the model reasons before it writes, and that output is billed on top of
+/// the summary text: what the route's last step produced stands for it, up to the
+/// request's own output cap.
+#[tokio::test]
+async fn a_hot_summary_is_quoted_with_the_reasoning_it_will_bill() {
+    let (core, _mock, _tmp, id) = crate::session::session_tests::setup_test_session_with(|cfg| {
+        cfg.pricing
+            .insert("mock-model".into(), priced(3.0, 0.30, 3.75));
+        cfg.context.compaction_model = Some("mock/mock-model".into());
+        cfg.context.keep_recent_messages = 2;
+    })
+    .await;
+    let session = core.session(&id).unwrap();
+    let agent = session.main_agent().unwrap();
+    let route = agent.info().model;
+    {
+        let mut hist = agent.history.lock().unwrap();
+        hist.push(Message::user("f".repeat(2_000)));
+        hist.push(call("g", "grep", serde_json::json!({})));
+        hist.push(Message::tool_result(
+            CallId::new("g"),
+            "x".repeat(12_000),
+            false,
+        ));
+        hist.push(Message::user("keep this"));
+        hist.push(Message::assistant_text("tail"));
+    }
+    let snap = snapshot(&agent, &[]);
+    let preview = compaction::preview(
+        &session,
+        &route,
+        &snap.rows,
+        None,
+        0,
+        compaction::Density(1.0),
+        0.85,
+    );
+    assert!(preview.folded > 0);
+    let quote = |thought: u32| {
+        agent
+            .economy
+            .lock(agent.compaction_generation())
+            .last_output = thought;
+        let choice = compaction::select(&session, &agent, &preview, false, &route, true, 20_000);
+        assert!(choice.hot);
+        choice.quote.unwrap().output
+    };
+    let text = quote(0);
+    assert!(text > 0);
+    assert_eq!(quote(2_000), text + 2_000);
+    assert_eq!(
+        quote(100_000),
+        8_192,
+        "the request's own cap bounds the bill"
+    );
 }
 
 #[tokio::test]

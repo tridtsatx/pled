@@ -14,21 +14,25 @@ use crate::session::Session;
 /// and the summary it writes.
 const SUMMARY_HEADROOM_TOKENS: u32 = 16_000;
 
+/// `threshold`: the ceiling (a fraction of the window) the compacted prompt must get
+/// under; pricing and execution pass the same one, so they fold the same span.
 pub(super) fn config(
     session: &Session,
     route: &ModelRoute,
     overhead_tokens: u32,
+    threshold: f32,
 ) -> PipelineConfig {
     let ctx = &session.config.context;
     let profile = session.model_profile(route);
     PipelineConfig {
         context_window: context_window(session, route),
-        threshold: profile.compact_ceiling,
+        threshold,
         target_ratio: ctx.compaction_target_ratio,
         keep_recent_turns: keep_recent_turns(ctx.keep_recent_turns, profile.pruning),
         keep_recent_messages: ctx.keep_recent_messages,
         overhead_tokens,
         force: true,
+        require_gain: true,
     }
 }
 
@@ -39,9 +43,10 @@ pub(crate) fn preview(
     previous: Option<&str>,
     overhead: u32,
     density: pipeline::Density,
+    threshold: f32,
 ) -> pipeline::Preview {
     let messages: Vec<_> = rows.iter().map(|(_, m)| m.clone()).collect();
-    let cfg = config(session, route, overhead);
+    let cfg = config(session, route, overhead, threshold);
     pipeline::prepare(&messages, previous, &cfg, density)
 }
 
@@ -84,7 +89,7 @@ pub(crate) fn select(
         }
     };
     let output = pled_harness_types::estimate_tokens_for_chars(preview.output_chars);
-    let quote = |route: &ModelRoute, input, reusable| {
+    let quote = |route: &ModelRoute, input, reusable, output| {
         if refusal.is_some()
             || preview.folded == 0
             || !session.providers.is_model_allowed(route)
@@ -97,10 +102,15 @@ pub(crate) fn select(
             rates: economy::route_rates(session, route)?,
             input,
             reusable,
-            output: tokens(route, output),
+            output,
         })
     };
-    let cold = quote(&route, tokens(&route, preview.transcript), 0);
+    let cold = quote(
+        &route,
+        tokens(&route, preview.transcript),
+        0,
+        tokens(&route, output),
+    );
     let hot = near;
     if cached
         && refusal.is_none()
@@ -113,16 +123,25 @@ pub(crate) fn select(
         && session.providers.is_model_allowed(hot)
         && session.providers.check_zdr(hot).is_ok()
     {
-        let reusable = agent
-            .economy
-            .lock(agent.compaction_generation())
-            .last
-            .as_ref()
-            .filter(|last| last.route == *hot)
-            .map_or(0, |last| last.reusable.min(context));
+        let (reusable, thought) = {
+            let state = agent.economy.lock(agent.compaction_generation());
+            let reusable = state
+                .last
+                .as_ref()
+                .filter(|last| last.route == *hot)
+                .map_or(0, |last| last.reusable.min(context));
+            (reusable, state.last_output)
+        };
         let ask = hot::instruction(has_previous, preview.active.as_ref());
         let input = context.saturating_add(preview.density.scale(estimate_tokens(&ask)));
-        let warm = quote(hot, input, reusable);
+        // The in-place request keeps the agent's effort (changing it would break the
+        // cache it reads), so the model reasons before it writes, and that output is
+        // billed (and waited for) on top of the summary itself. What a step of this
+        // route last produced stands for it: the cap is the most it can bill.
+        let hot_output = tokens(hot, output)
+            .saturating_add(thought)
+            .min(hot::HOT_SUMMARY_MAX_OUTPUT_TOKENS);
+        let warm = quote(hot, input, reusable, hot_output);
         let cheaper = warm.zip(cold).is_some_and(|(warm, cold)| {
             let weights = economy::weights(session);
             let hit = f64::from(session.cache_profile(hot).p_hit).clamp(0.0, 1.0);
