@@ -268,6 +268,32 @@ fn test_prompt_prefix_byte_identical_across_steps_of_turn() {
 }
 
 #[test]
+fn bundled_skills_alone_add_no_skills_section_to_the_prompt() {
+    let bundled = pled_harness_skills::SkillRegistry::bundled();
+    let listing = bundled.listing(pled_harness_skills::ListingLimits {
+        budget_tokens: 600,
+        max_listed: 20,
+        auto_pinned: 3,
+    });
+    assert!(listing.is_empty(), "{listing:?}");
+    let tools = [tool("skill", ""), tool("skill_search", "")];
+    let out = system_dynamic(&DynamicContext {
+        skills: &listing,
+        skills_enabled: true,
+        ..tools_ctx(&tools, false)
+    });
+    assert!(!out.contains("## Skills"), "{out}");
+    assert!(!out.contains("office-documents"), "{out}");
+    // Still reachable through search.
+    assert!(
+        bundled
+            .search("docx xlsx pptx", 3)
+            .iter()
+            .any(|hit| hit.name == "office-documents")
+    );
+}
+
+#[test]
 fn test_system_dynamic_skills_section() {
     let listing = pled_harness_skills::SkillListing {
         entries: vec![

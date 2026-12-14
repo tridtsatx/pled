@@ -1,4 +1,4 @@
-use crate::{LoadLimits, SkillRegistry};
+use crate::{ListingLimits, LoadLimits, SkillRegistry};
 
 #[test]
 fn office_documents_bundled_skill_loads_inline_and_is_searchable() {
@@ -18,7 +18,7 @@ fn office_documents_bundled_skill_loads_inline_and_is_searchable() {
             },
         )
         .expect("open bundled skill");
-    assert!(opened.contains("pled doc build"), "{opened}");
+    assert!(opened.contains("\"$PLED_EXE\" doc build"), "{opened}");
     assert!(opened.contains("<document>"), "{opened}");
     assert!(opened.contains("<presentation"), "{opened}");
     assert!(opened.contains("<workbook"), "{opened}");
@@ -29,6 +29,29 @@ fn office_documents_bundled_skill_loads_inline_and_is_searchable() {
 
     let hits = reg.search("docx pptx xlsx xml", 5);
     assert!(hits.iter().any(|h| h.name == "office-documents"));
+}
+
+#[test]
+fn bundled_skills_are_listed_only_when_pinned() {
+    let limits = ListingLimits {
+        budget_tokens: 600,
+        max_listed: 20,
+        auto_pinned: 3,
+    };
+    let reg = SkillRegistry::bundled();
+    assert!(reg.listing(limits).is_empty());
+
+    let tmp = tempfile::tempdir().unwrap();
+    crate::testkit::write_skill(tmp.path(), "mine", "My own skill", "body");
+    let (user, _) = SkillRegistry::load(&[tmp.path().to_path_buf()]);
+    let layered = user.layered_over(&SkillRegistry::bundled());
+    let listing = layered.listing(limits);
+    let names: Vec<_> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["mine"]);
+    assert_eq!(listing.hidden, 0);
+
+    let pinned = SkillRegistry::bundled().with_policy(vec!["office-documents".into()], vec![]);
+    assert_eq!(pinned.listing(limits).entries.len(), 1);
 }
 
 #[test]

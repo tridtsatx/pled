@@ -111,6 +111,7 @@ fn check(input: &Path, out: &mut impl Write, err: &mut impl Write) -> anyhow::Re
     let source = read_xml_source(input)?;
     let parsed = pled_harness_office::parse_dsl(&source)?;
     write_diagnostics(err, &parsed.diagnostics)?;
+    parsed.ensure_nothing_dropped()?;
     let warnings = parsed.diagnostics.len();
     let noun = if warnings == 1 { "warning" } else { "warnings" };
     writeln!(out, "ok: <{}> ({warnings} {noun})", parsed.doc.root_name())?;

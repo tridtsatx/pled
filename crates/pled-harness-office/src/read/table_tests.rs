@@ -35,6 +35,15 @@ fn csv_to_markdown_and_budgets() {
 }
 
 #[test]
+fn markdown_output_past_the_cap_is_a_limit_error() {
+    let csv = format!("a,b\n{}\n", vec!["x".repeat(40) + ",y"; 20].join("\n"));
+    let tables = read_tables(csv.as_bytes(), "csv", &TableOptions::default()).unwrap();
+    assert!(tables_to_markdown_capped(&tables, 4096).is_ok());
+    let err = tables_to_markdown_capped(&tables, 256).unwrap_err();
+    assert!(matches!(err, OfficeError::Limit(_)), "{err}");
+}
+
+#[test]
 fn excel_serial_dates_format_as_iso() {
     assert_eq!(
         excel_serial_to_iso(45000.0, false).as_deref(),

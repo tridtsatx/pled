@@ -12,6 +12,7 @@ use quick_xml::events::Event;
 
 use crate::error::OfficeError;
 use crate::ooxml::{self, append_text};
+use crate::rels;
 
 pub fn to_markdown(bytes: &[u8]) -> Result<String, OfficeError> {
     to_markdown_with_limits(
@@ -19,6 +20,7 @@ pub fn to_markdown(bytes: &[u8]) -> Result<String, OfficeError> {
         ooxml::MAX_ZIP_ENTRIES,
         ooxml::MAX_SLIDES,
         ooxml::MAX_TOTAL_XML_BYTES,
+        ooxml::MAX_MARKDOWN_BYTES,
     )
 }
 
@@ -27,9 +29,10 @@ pub(crate) fn to_markdown_with_limits(
     max_entries: usize,
     max_slides: usize,
     mut xml_budget: u64,
+    max_markdown: usize,
 ) -> Result<String, OfficeError> {
     let mut zip = ooxml::open_with_limits(bytes, max_entries)?;
-    let slide_names = ooxml::numbered_slide_parts_with_limit(&zip, max_slides)?;
+    let slide_names = rels::ordered_slide_parts(&mut zip, &mut xml_budget, max_slides)?;
 
     let mut out = String::new();
     for (i, name) in slide_names.iter().enumerate() {
@@ -42,9 +45,9 @@ pub(crate) fn to_markdown_with_limits(
             out.push_str("\n\n");
         }
 
-        let notes_name = format!("ppt/notesSlides/notesSlide{slide_num}.xml");
-        if let Some(nxml) =
-            ooxml::read_optional_xml_with_budget(&mut zip, &notes_name, &mut xml_budget)?
+        if let Some(notes_name) = rels::notes_part(&mut zip, name, &mut xml_budget)?
+            && let Some(nxml) =
+                ooxml::read_optional_xml_with_budget(&mut zip, &notes_name, &mut xml_budget)?
         {
             let notes = extract_text(&nxml)?;
             let trimmed = notes.trim();
@@ -54,6 +57,7 @@ pub(crate) fn to_markdown_with_limits(
                 out.push_str("\n\n");
             }
         }
+        ooxml::check_markdown_len(out.len(), max_markdown)?;
     }
 
     if out.is_empty() {

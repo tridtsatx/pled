@@ -3,7 +3,7 @@
 //! Listed: pinned skills (the user's, then the project's), then the most
 //! used ones, while the whole section fits `budget_tokens` (chars / 4, the
 //! estimate used everywhere in pled) and `max_listed` entries. Every other
-//! skill is reached with `skill_search`. A registry that fits whole is listed
+//! skill is reached with `skill_search`. Built-in skills are listed only when pinned. A registry that fits whole is listed
 //! whole, so a handful of skills needs no search at all.
 
 use std::fmt::Write as _;
@@ -95,11 +95,18 @@ impl SkillListing {
 }
 
 impl SkillRegistry {
+    /// Built-in skills stay out of the always-sent prompt unless pinned; they are
+    /// still found by `skill_search`.
+    fn listable(&self, skill: &Skill) -> bool {
+        !skill.is_bundled() || self.pinned().contains(&skill.name)
+    }
+
     /// The listing for the system prompt under `limits`.
     pub fn listing(&self, limits: ListingLimits) -> SkillListing {
-        let total = self.skills().len();
+        let listable: Vec<&Skill> = self.skills().iter().filter(|s| self.listable(s)).collect();
+        let total = listable.len();
         if total <= limits.max_listed {
-            let entries: Vec<_> = self.skills().iter().map(ListedSkill::new).collect();
+            let entries: Vec<_> = listable.iter().copied().map(ListedSkill::new).collect();
             let whole_chars = entries.iter().map(ListedSkill::line_chars).sum();
             if tokens(whole_chars) <= limits.budget_tokens {
                 return SkillListing { entries, hidden: 0 };
@@ -120,7 +127,11 @@ impl SkillRegistry {
             if picked.iter().any(|entry| entry.name == *name) {
                 continue;
             }
-            let Some(candidate) = self.get(name).map(ListedSkill::new) else {
+            let Some(candidate) = self
+                .get(name)
+                .filter(|s| self.listable(s))
+                .map(ListedSkill::new)
+            else {
                 continue;
             };
             // Reserve the footer for what the pick leaves out.

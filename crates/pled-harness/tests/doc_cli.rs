@@ -159,6 +159,37 @@ fn doc_check_and_build_exit_codes() {
 }
 
 #[test]
+fn blocking_diagnostic_fails_check_and_build_without_writing_a_file() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let src = tmp.path().join("drop.xml");
+    // <toc> is document-only; on a slide it would be silently dropped.
+    std::fs::write(
+        &src,
+        "<presentation><slide layout=\"content\"><title>Hi</title><toc/></slide></presentation>",
+    )
+    .unwrap();
+
+    let check = pled_bin()
+        .args(["doc", "check"])
+        .arg(&src)
+        .output()
+        .unwrap();
+    assert_eq!(check.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&check.stderr).contains("<toc>"));
+
+    let out = tmp.path().join("out.pptx");
+    let build = pled_bin()
+        .args(["doc", "build"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(build.status.code(), Some(1));
+    assert!(!out.exists(), "a partial file must not be written");
+}
+
+#[test]
 fn bundled_skill_xml_examples_all_check_and_build() {
     let skill_md = include_str!("../../pled-harness-skills/bundled/office-documents/SKILL.md");
     let mut examples = Vec::new();

@@ -77,32 +77,21 @@ pub fn open_with_limits(bytes: &[u8], max_entries: usize) -> Result<Zip<'_>, Off
     Ok(zip)
 }
 
-pub(crate) fn numbered_slide_parts_with_limit(
-    zip: &Zip<'_>,
-    max_slides: usize,
-) -> Result<Vec<String>, OfficeError> {
-    if zip.len() > MAX_ZIP_ENTRIES {
-        return Err(OfficeError::Limit("too many zip entries".into()));
+/// Largest Markdown a single read may produce (8 MiB). Exceeding it is a `Limit` error, never a
+/// truncated result: every reader (docx, pptx, tables) fails the same way.
+pub const MAX_MARKDOWN_BYTES: usize = 8 * 1024 * 1024;
+
+/// Largest `rows × columns` a DOCX table may pad out to when rendered as a pipe table.
+pub const MAX_TABLE_CELLS: usize = 100_000;
+
+/// Fail once the Markdown written so far passes `max` bytes.
+pub(crate) fn check_markdown_len(len: usize, max: usize) -> Result<(), OfficeError> {
+    if len > max {
+        return Err(OfficeError::Limit(format!(
+            "converted markdown exceeds the {max} byte limit"
+        )));
     }
-    let mut names = Vec::new();
-    for name in zip.file_names() {
-        let name = name.map_err(|_| OfficeError::Malformed("invalid zip entry name".into()))?;
-        if name.starts_with("ppt/slides/slide") && name.ends_with(".xml") {
-            if names.len() >= max_slides {
-                return Err(OfficeError::Limit(format!(
-                    "presentation exceeds {max_slides} slide limit"
-                )));
-            }
-            names.push(name.into_owned());
-        }
-    }
-    names.sort_by_key(|name| {
-        name.trim_start_matches("ppt/slides/slide")
-            .trim_end_matches(".xml")
-            .parse::<usize>()
-            .unwrap_or(usize::MAX)
-    });
-    Ok(names)
+    Ok(())
 }
 
 fn normalise_part_name(name: &str) -> String {

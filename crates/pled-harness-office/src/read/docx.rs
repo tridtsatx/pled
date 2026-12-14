@@ -3,7 +3,9 @@
 //! Reads `word/document.xml` from an OOXML package and emits compact Markdown:
 //! headings (`#`/`##`/...) from `w:pStyle`, list items from `w:numPr`,
 //! bold/italic via `w:b`/`w:i`, paragraphs separated by blank lines, and
-//! tables as GFM pipe tables.
+//! tables as GFM pipe tables. Text comes only from `w:t`; tracked deletions
+//! (`w:del`, `w:moveFrom`) and `mc:Fallback` copies are skipped. A table nested
+//! in a cell is flattened into that cell's text (pipe tables cannot nest).
 //!
 //! Ported from plexify `apps/converter/src/parse_docx.rs`.
 
@@ -14,17 +16,39 @@ use crate::error::OfficeError;
 use crate::ooxml::{self, append_text, attr_value};
 
 pub fn to_markdown(bytes: &[u8]) -> Result<String, OfficeError> {
-    to_markdown_with_limits(bytes, ooxml::MAX_ZIP_ENTRIES, ooxml::MAX_TOTAL_XML_BYTES)
+    to_markdown_with_limits(
+        bytes,
+        ooxml::MAX_ZIP_ENTRIES,
+        ooxml::MAX_TOTAL_XML_BYTES,
+        Caps::default(),
+    )
+}
+
+/// Output-side caps: padded table size and total Markdown length.
+#[derive(Clone, Copy)]
+pub(crate) struct Caps {
+    pub table_cells: usize,
+    pub markdown_bytes: usize,
+}
+
+impl Default for Caps {
+    fn default() -> Self {
+        Self {
+            table_cells: ooxml::MAX_TABLE_CELLS,
+            markdown_bytes: ooxml::MAX_MARKDOWN_BYTES,
+        }
+    }
 }
 
 pub(crate) fn to_markdown_with_limits(
     bytes: &[u8],
     max_entries: usize,
     mut xml_budget: u64,
+    caps: Caps,
 ) -> Result<String, OfficeError> {
     let mut zip = ooxml::open_with_limits(bytes, max_entries)?;
     let xml = ooxml::read_xml_with_budget(&mut zip, "word/document.xml", &mut xml_budget)?;
-    render(&xml)
+    render(&xml, caps)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -33,6 +57,8 @@ struct RunState {
     italic: bool,
 }
 
+type Runs = Vec<(RunState, String)>;
+
 fn flag_on(e: &BytesStart<'_>) -> bool {
     !matches!(
         attr_value(e, b"val").as_deref(),
@@ -40,142 +66,254 @@ fn flag_on(e: &BytesStart<'_>) -> bool {
     )
 }
 
-fn render(xml: &str) -> Result<String, OfficeError> {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(false);
+/// One open `w:tbl`; nested tables stack.
+#[derive(Default)]
+struct TableState {
+    rows: Vec<Vec<String>>,
+    row: Vec<String>,
+    cell_runs: Runs,
+    in_cell: bool,
+    width: usize,
+}
 
-    let mut out = String::new();
-    let mut text = String::new();
-
-    let mut para_style: Option<String> = None;
-    let mut is_list_item = false;
-    let mut para_runs: Vec<(RunState, String)> = Vec::new();
-
-    let mut current_run = RunState::default();
-    let mut in_run_props = false;
-    let mut in_para_props = false;
-
-    let mut in_table = false;
-    let mut table_rows: Vec<Vec<String>> = Vec::new();
-    let mut current_row: Vec<String> = Vec::new();
-    let mut current_cell_runs: Vec<(RunState, String)> = Vec::new();
-    let mut in_cell = false;
-
-    loop {
-        let event = reader.read_event();
-        if let Ok(e @ (Event::Text(_) | Event::GeneralRef(_))) = &event {
-            append_text(e, &mut text);
-            continue;
-        }
-        if !text.is_empty() {
-            let runs = if in_cell {
-                &mut current_cell_runs
-            } else {
-                &mut para_runs
-            };
-            runs.push((current_run, std::mem::take(&mut text)));
-        }
-        match &event {
-            Ok(Event::Start(e)) => match e.local_name().as_ref() {
-                b"tbl" => {
-                    flush_paragraph(&mut out, &para_style, is_list_item, &para_runs);
-                    para_runs.clear();
-                    para_style = None;
-                    is_list_item = false;
-                    in_table = true;
-                    table_rows.clear();
-                }
-                b"tr" if in_table => {
-                    current_row.clear();
-                }
-                b"tc" if in_table => {
-                    in_cell = true;
-                    current_cell_runs.clear();
-                    current_row.push(String::new());
-                }
-                b"p" => {
-                    para_runs.clear();
-                    para_style = None;
-                    is_list_item = false;
-                }
-                b"pPr" => in_para_props = true,
-                b"rPr" => in_run_props = true,
-                b"pStyle" if in_para_props => {
-                    para_style = attr_value(e, b"val");
-                }
-                b"numPr" if in_para_props => {
-                    is_list_item = true;
-                }
-                b"b" if in_run_props => current_run.bold = flag_on(e),
-                b"i" if in_run_props => current_run.italic = flag_on(e),
-                _ => {}
-            },
-            Ok(Event::Empty(e)) => match e.local_name().as_ref() {
-                b"pStyle" if in_para_props => {
-                    para_style = attr_value(e, b"val");
-                }
-                b"numPr" if in_para_props => {
-                    is_list_item = true;
-                }
-                b"b" if in_run_props => current_run.bold = flag_on(e),
-                b"i" if in_run_props => current_run.italic = flag_on(e),
-                b"br" => {
-                    let target = if in_cell {
-                        &mut current_cell_runs
-                    } else {
-                        &mut para_runs
-                    };
-                    target.push((RunState::default(), "\n".into()));
-                }
-                _ => {}
-            },
-            Ok(Event::End(e)) => match e.local_name().as_ref() {
-                b"pPr" => in_para_props = false,
-                b"rPr" => in_run_props = false,
-                b"r" => {
-                    current_run = RunState::default();
-                }
-                b"p" => {
-                    if in_cell {
-                        let cell_text = collapse_runs(&current_cell_runs);
-                        current_cell_runs.clear();
-                        if let Some(cell) = current_row.last_mut()
-                            && !cell_text.is_empty()
-                        {
-                            if !cell.is_empty() {
-                                cell.push(' ');
-                            }
-                            cell.push_str(&cell_text);
-                        }
-                    } else {
-                        flush_paragraph(&mut out, &para_style, is_list_item, &para_runs);
-                    }
-                    para_runs.clear();
-                    para_style = None;
-                    is_list_item = false;
-                }
-                b"tc" if in_table => {
-                    in_cell = false;
-                }
-                b"tr" if in_table => {
-                    table_rows.push(std::mem::take(&mut current_row));
-                }
-                b"tbl" => {
-                    flush_table(&mut out, &table_rows);
-                    table_rows.clear();
-                    in_table = false;
-                }
-                _ => {}
-            },
-            Ok(Event::Eof) => break,
-            Err(_) => {
-                return Err(OfficeError::Malformed("invalid docx document XML".into()));
+impl TableState {
+    /// Append `text` to the cell being filled (space-separated from earlier content).
+    fn append_to_cell(&mut self, text: &str) {
+        if let Some(cell) = self.row.last_mut()
+            && !text.is_empty()
+        {
+            if !cell.is_empty() {
+                cell.push(' ');
             }
+            cell.push_str(text);
+        }
+    }
+
+    fn end_row(&mut self, max_cells: usize) -> Result<(), OfficeError> {
+        let row = std::mem::take(&mut self.row);
+        self.width = self.width.max(row.len());
+        self.rows.push(row);
+        check_table_size(self.rows.len(), self.width, max_cells)
+    }
+
+    /// Text of every non-empty cell, for embedding in the parent cell.
+    fn flattened(&self) -> String {
+        let cells: Vec<&str> = self
+            .rows
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|c| !c.is_empty())
+            .collect();
+        cells.join(" ")
+    }
+}
+
+fn check_table_size(rows: usize, cols: usize, max_cells: usize) -> Result<(), OfficeError> {
+    if rows.saturating_mul(cols) > max_cells {
+        return Err(OfficeError::Limit(format!(
+            "docx table exceeds {max_cells} cells ({rows} rows x {cols} columns)"
+        )));
+    }
+    Ok(())
+}
+
+struct Renderer {
+    caps: Caps,
+    out: String,
+    text: String,
+    in_text: bool,
+    /// Depth inside a skipped subtree (`w:del`, `w:moveFrom`, `mc:Fallback`); 0 = not skipping.
+    skip_depth: usize,
+    para_style: Option<String>,
+    is_list_item: bool,
+    para_runs: Runs,
+    current_run: RunState,
+    in_run_props: bool,
+    in_para_props: bool,
+    tables: Vec<TableState>,
+}
+
+impl Renderer {
+    fn new(caps: Caps) -> Self {
+        Self {
+            caps,
+            out: String::new(),
+            text: String::new(),
+            in_text: false,
+            skip_depth: 0,
+            para_style: None,
+            is_list_item: false,
+            para_runs: Vec::new(),
+            current_run: RunState::default(),
+            in_run_props: false,
+            in_para_props: false,
+            tables: Vec::new(),
+        }
+    }
+
+    fn push_run(&mut self, state: RunState, text: String) {
+        match self.tables.last_mut() {
+            Some(t) if t.in_cell => t.cell_runs.push((state, text)),
+            _ => self.para_runs.push((state, text)),
+        }
+    }
+
+    fn reset_paragraph(&mut self) {
+        self.para_runs.clear();
+        self.para_style = None;
+        self.is_list_item = false;
+    }
+
+    fn flush_paragraph(&mut self) -> Result<(), OfficeError> {
+        flush_paragraph(
+            &mut self.out,
+            &self.para_style,
+            self.is_list_item,
+            &self.para_runs,
+        );
+        ooxml::check_markdown_len(self.out.len(), self.caps.markdown_bytes)
+    }
+
+    fn handle(&mut self, event: &Event<'_>) -> Result<(), OfficeError> {
+        if self.skip_depth > 0 {
+            match event {
+                Event::Start(_) => self.skip_depth += 1,
+                Event::End(_) => self.skip_depth -= 1,
+                _ => {}
+            }
+            return Ok(());
+        }
+        if matches!(event, Event::Text(_) | Event::GeneralRef(_)) {
+            if self.in_text {
+                append_text(event, &mut self.text);
+            }
+            return Ok(());
+        }
+        if !self.text.is_empty() {
+            let text = std::mem::take(&mut self.text);
+            self.push_run(self.current_run, text);
+        }
+        match event {
+            Event::Start(e) => self.start(e)?,
+            Event::Empty(e) => self.empty(e),
+            Event::End(e) => self.end(e.local_name().as_ref())?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, e: &BytesStart<'_>) -> Result<(), OfficeError> {
+        match e.local_name().as_ref() {
+            b"del" | b"moveFrom" | b"Fallback" => self.skip_depth = 1,
+            b"t" => self.in_text = true,
+            b"tbl" => {
+                if self.tables.is_empty() {
+                    self.flush_paragraph()?;
+                    self.reset_paragraph();
+                }
+                self.tables.push(TableState::default());
+            }
+            b"tr" => {
+                if let Some(t) = self.tables.last_mut() {
+                    t.row.clear();
+                }
+            }
+            b"tc" => {
+                let max = self.caps.table_cells;
+                if let Some(t) = self.tables.last_mut() {
+                    t.in_cell = true;
+                    t.cell_runs.clear();
+                    t.row.push(String::new());
+                    check_table_size(1, t.row.len(), max)?;
+                }
+            }
+            b"p" => self.reset_paragraph(),
+            b"pPr" => self.in_para_props = true,
+            b"rPr" => self.in_run_props = true,
+            _ => self.props(e),
+        }
+        Ok(())
+    }
+
+    fn empty(&mut self, e: &BytesStart<'_>) {
+        if e.local_name().as_ref() == b"br" {
+            self.push_run(RunState::default(), "\n".into());
+        } else {
+            self.props(e);
+        }
+    }
+
+    /// Paragraph/run property elements (both `Start` and `Empty` forms).
+    fn props(&mut self, e: &BytesStart<'_>) {
+        match e.local_name().as_ref() {
+            b"pStyle" if self.in_para_props => self.para_style = attr_value(e, b"val"),
+            b"numPr" if self.in_para_props => self.is_list_item = true,
+            b"b" if self.in_run_props => self.current_run.bold = flag_on(e),
+            b"i" if self.in_run_props => self.current_run.italic = flag_on(e),
             _ => {}
         }
     }
 
-    let collapsed = collapse_newlines(out.trim());
+    fn end(&mut self, name: &[u8]) -> Result<(), OfficeError> {
+        match name {
+            b"t" => self.in_text = false,
+            b"pPr" => self.in_para_props = false,
+            b"rPr" => self.in_run_props = false,
+            b"r" => self.current_run = RunState::default(),
+            b"p" => {
+                match self.tables.last_mut() {
+                    Some(t) if t.in_cell => {
+                        let cell_text = collapse_runs(&t.cell_runs);
+                        t.cell_runs.clear();
+                        t.append_to_cell(&cell_text);
+                    }
+                    _ => self.flush_paragraph()?,
+                }
+                self.reset_paragraph();
+            }
+            b"tc" => {
+                if let Some(t) = self.tables.last_mut() {
+                    t.in_cell = false;
+                }
+            }
+            b"tr" => {
+                let max = self.caps.table_cells;
+                if let Some(t) = self.tables.last_mut() {
+                    t.end_row(max)?;
+                }
+            }
+            b"tbl" => {
+                if let Some(table) = self.tables.pop() {
+                    match self.tables.last_mut() {
+                        Some(parent) => parent.append_to_cell(&table.flattened()),
+                        None => {
+                            flush_table(&mut self.out, &table.rows);
+                            ooxml::check_markdown_len(self.out.len(), self.caps.markdown_bytes)?;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+fn render(xml: &str, caps: Caps) -> Result<String, OfficeError> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(false);
+    let mut renderer = Renderer::new(caps);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Eof) => break,
+            Ok(event) => renderer.handle(&event)?,
+            Err(_) => {
+                return Err(OfficeError::Malformed("invalid docx document XML".into()));
+            }
+        }
+    }
+    let collapsed = collapse_newlines(renderer.out.trim());
     Ok(format!("{collapsed}\n"))
 }
 

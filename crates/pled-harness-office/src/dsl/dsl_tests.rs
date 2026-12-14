@@ -118,3 +118,33 @@ fn workbook_is_strict_about_attributes_formulas_and_merges() {
     let hidden_merge = r#"<workbook><worksheet name="S"><row><cell colspan="2">A</cell><cell>B</cell></row></worksheet></workbook>"#;
     assert!(parse_dsl(hidden_merge).is_err());
 }
+
+#[test]
+fn invalid_toc_levels_is_an_error() {
+    for bad in ["x", "4", "12", ""] {
+        let src = format!(r#"<document><toc levels="{bad}"/></document>"#);
+        assert!(
+            matches!(
+                parse_dsl(&src),
+                Err(OfficeError::Parse {
+                    code: ParseErrorCode::Grammar,
+                    ..
+                })
+            ),
+            "levels={bad:?}"
+        );
+    }
+}
+
+#[test]
+fn blocking_diagnostics_fail_build_instead_of_dropping_content() {
+    let deck =
+        r#"<presentation><slide layout="content"><title>Hi</title><toc/></slide></presentation>"#;
+    let parsed = parse_dsl(deck).expect("deck parses with warnings");
+    let err = parsed.ensure_nothing_dropped().unwrap_err();
+    assert!(matches!(err, OfficeError::Validation(m) if m.contains("<toc>")));
+    assert!(crate::build_dsl(deck, crate::OutputFormat::Pptx).is_err());
+
+    let clean = parse_dsl(r#"<document bogus="1"><paragraph>ok</paragraph></document>"#).unwrap();
+    assert!(clean.ensure_nothing_dropped().is_ok());
+}
