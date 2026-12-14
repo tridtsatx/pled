@@ -179,10 +179,27 @@ async fn usage_is_published_after_every_step_not_only_at_the_turns_end() {
     assert_eq!(samples.requests_per_turn["mock/mock-model"], [2]);
 }
 
-/// `threshold` so low that the mock's 100 prompt tokens always cross it, and two
-/// kept messages so the second turn has something to fold.
+/// ~400 tokens: an automatic compaction only pays for a summary of a span bigger than
+/// the smallest valid one (256 tokens), so what the tests fold has to be that big.
+fn big(word: &str) -> String {
+    format!("{word} ").repeat(800)
+}
+
+/// Every reply reports a prompt over the ceiling below (1_600 tokens). The first
+/// turn is small ("a", its environment update), so its fold stays under the
+/// minimum worth a summary; the later turns carry `big` messages.
+fn over_the_ceiling(mock: &pled_harness_provider::mock::MockProvider) {
+    mock.set_usage(pled_harness_types::Usage {
+        input_tokens: 2_000,
+        output_tokens: 20,
+        ..Default::default()
+    });
+}
+
+/// A ceiling the replies of `over_the_ceiling` cross, and three kept messages so the
+/// second turn has something to fold.
 fn eager_compaction(config: &mut pled_harness_types::Config) {
-    config.context.compaction_threshold = Some(0.002);
+    config.context.compaction_threshold = Some(0.05);
     // The first turn's user message, its environment update and the answer.
     config.context.keep_recent_messages = 3;
 }
@@ -194,11 +211,12 @@ async fn the_final_step_without_tool_calls_is_checked_for_compaction_too() {
     let agent = session.main_agent().unwrap();
     let mut rx = core.subscribe(&id).unwrap();
 
-    mock.push(MockResponse::Text("one".into()));
+    over_the_ceiling(&mock);
+    mock.push(MockResponse::Text(big("one")));
     turn(&session, &mut rx, "a").await;
     assert!(
         agent.history.lock().unwrap().summary.is_none(),
-        "three messages are the kept tail: nothing to fold yet"
+        "the first turn is too small to be worth a summary"
     );
 
     // Turn b: the new input crosses the ceiling before the first request (a summary
@@ -206,7 +224,7 @@ async fn the_final_step_without_tool_calls_is_checked_for_compaction_too() {
     mock.push(MockResponse::Text(SUMMARY.into()));
     mock.push(MockResponse::Text("two".into()));
     mock.push(MockResponse::Text(SUMMARY.into()));
-    turn(&session, &mut rx, "b").await;
+    turn(&session, &mut rx, &big("b")).await;
     assert_eq!(mock.requests().len(), 4, "one, summary, two, summary");
 
     // Every step of this turn answered in plain text: no tool call, one step. The
@@ -229,12 +247,13 @@ async fn an_automatic_summary_is_asked_of_the_cached_prompt() {
     let session = core.session(&id).unwrap();
     let mut rx = core.subscribe(&id).unwrap();
 
-    mock.push(MockResponse::Text("one".into()));
+    over_the_ceiling(&mock);
+    mock.push(MockResponse::Text(big("one")));
     turn(&session, &mut rx, "a").await;
     mock.push(MockResponse::Text(SUMMARY.into()));
     mock.push(MockResponse::Text("two".into()));
     mock.push(MockResponse::Text(SUMMARY.into()));
-    turn(&session, &mut rx, "b").await;
+    turn(&session, &mut rx, &big("b")).await;
 
     let reqs = mock.requests();
     assert_eq!(
@@ -250,9 +269,9 @@ async fn an_automatic_summary_is_asked_of_the_cached_prompt() {
         turn_one.messages[..]
     );
     let (turn_two, summary) = (&reqs[2], &reqs[3]);
-    // Every summary call is paid for, once: four requests of the mock's 100 in, 20 out.
+    // Every summary call is paid for, once: four requests of the mock's 2_000 in, 20 out.
     let usage = session.usage.read().unwrap().clone();
-    assert_eq!((usage.input, usage.output), (400, 80));
+    assert_eq!((usage.input, usage.output), (8_000, 80));
     assert_eq!(usage.turns, 2, "the summaries are not turns");
     // The summary request is the last turn request: same system prompt, same tools,
     // the same messages (a cache read), then the answer it produced, then the ask.
@@ -283,12 +302,13 @@ async fn a_summary_for_another_model_keeps_the_rendered_transcript() {
     let session = core.session(&id).unwrap();
     let mut rx = core.subscribe(&id).unwrap();
 
-    mock.push(MockResponse::Text("one".into()));
+    over_the_ceiling(&mock);
+    mock.push(MockResponse::Text(big("one")));
     turn(&session, &mut rx, "a").await;
     mock.push(MockResponse::Text(SUMMARY.into()));
     mock.push(MockResponse::Text("two".into()));
     mock.push(MockResponse::Text(SUMMARY.into()));
-    turn(&session, &mut rx, "b").await;
+    turn(&session, &mut rx, &big("b")).await;
 
     let reqs = mock.requests();
     let summary = reqs.last().unwrap();

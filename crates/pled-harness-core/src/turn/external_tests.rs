@@ -1166,7 +1166,7 @@ async fn compaction_summarizes_silently_on_live_session_and_reseeds_next_turn() 
 
     // Turn 1 triggers auto-compaction on the live external session and resets it.
     session
-        .submit_user_message("explain alpha".to_string())
+        .submit_user_message(format!("explain alpha {}", "padding ".repeat(500)))
         .await
         .unwrap();
     let (stop1, _) = wait_for_turn_end(&mut events).await;
@@ -1275,7 +1275,7 @@ async fn silent_summary_uses_the_selected_model_even_on_the_same_transport() {
     let session = core.session(&sid).unwrap();
     let mut events = core.subscribe(&sid).unwrap();
     session
-        .submit_user_message("explain alpha".into())
+        .submit_user_message(format!("explain alpha {}", "padding ".repeat(500)))
         .await
         .unwrap();
     assert_eq!(wait_for_turn_end(&mut events).await.0, TurnStop::Completed);

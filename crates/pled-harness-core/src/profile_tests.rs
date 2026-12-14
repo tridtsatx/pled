@@ -216,7 +216,8 @@ async fn the_tier_ceiling_triggers_compaction() {
     let session = core.session(&id).unwrap();
     let agent = session.main_agent().unwrap();
     let mut rx = core.subscribe(&id).unwrap();
-    mock.push(MockResponse::Text("one".into()));
+    // The folded span must exceed the smallest valid summary to be worth paying for.
+    mock.push(MockResponse::Text("one ".repeat(800)));
     turn(&session, &mut rx, "a").await;
     mock.push(MockResponse::Text("two".into()));
     mock.push(MockResponse::Text(
