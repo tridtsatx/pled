@@ -249,11 +249,8 @@ fn pixels_to_dynamic_image(
                 return Err(PdfError::Extract("truncated CMYK image stream".to_string()));
             }
             let mut rgb = Vec::with_capacity(pixels.saturating_mul(3));
-            for chunk in raw[..need].chunks_exact(4) {
-                let c = u32::from(chunk[0]);
-                let m = u32::from(chunk[1]);
-                let y = u32::from(chunk[2]);
-                let k = u32::from(chunk[3]);
+            for &[c, m, y, k] in raw[..need].as_chunks::<4>().0 {
+                let (c, m, y, k) = (u32::from(c), u32::from(m), u32::from(y), u32::from(k));
                 rgb.push(((255 - c) * (255 - k) / 255) as u8);
                 rgb.push(((255 - m) * (255 - k) / 255) as u8);
                 rgb.push(((255 - y) * (255 - k) / 255) as u8);
