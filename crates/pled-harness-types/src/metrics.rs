@@ -160,79 +160,8 @@ pub fn bucket_upper_micros(index: usize) -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn buckets_are_log2_microseconds() {
-        assert_eq!(LatencyHist::bucket_of(1), 0);
-        assert_eq!(LatencyHist::bucket_of(2), 1);
-        assert_eq!(LatencyHist::bucket_of(3), 1);
-        assert_eq!(LatencyHist::bucket_of(4), 2);
-        assert_eq!(LatencyHist::bucket_of(1_000), 9);
-        assert_eq!(
-            LatencyHist::bucket_of(0),
-            0,
-            "zero clamps into the first bucket"
-        );
-    }
-
-    #[test]
-    fn a_huge_observation_lands_in_the_overflow_bucket() {
-        assert_eq!(
-            LatencyHist::bucket_of(u64::MAX),
-            HISTOGRAM_BUCKETS - 1,
-            "an absurd duration must not index out of bounds"
-        );
-        let hist = LatencyHist::new();
-        hist.record(u64::MAX);
-        assert_eq!(hist.snapshot().buckets[HISTOGRAM_BUCKETS - 1], 1);
-    }
-
-    #[test]
-    fn count_mean_and_max_track_the_observations() {
-        let hist = LatencyHist::new();
-        hist.record(10);
-        hist.record(20);
-        hist.record(30);
-        let snap = hist.snapshot();
-        assert_eq!(snap.count, 3);
-        assert_eq!(snap.total_micros, 60);
-        assert_eq!(snap.mean_micros(), 20);
-        assert_eq!(snap.max_micros, 30);
-    }
-
-    #[test]
-    fn quantiles_walk_the_buckets_in_order() {
-        let hist = LatencyHist::new();
-        for _ in 0..90 {
-            hist.record(1); // bucket 0
-        }
-        for _ in 0..10 {
-            hist.record(1_000_000); // bucket 19
-        }
-        let snap = hist.snapshot();
-        assert_eq!(snap.quantile_micros(0.5), bucket_upper_micros(0));
-        assert_eq!(snap.quantile_micros(0.95), bucket_upper_micros(19));
-        assert_eq!(snap.quantile_micros(1.0), bucket_upper_micros(19));
-    }
-
-    #[test]
-    fn an_empty_histogram_reports_zero_rather_than_garbage() {
-        let snap = LatencyHist::new().snapshot();
-        assert_eq!(snap.count, 0);
-        assert_eq!(snap.mean_micros(), 0);
-        assert_eq!(snap.quantile_micros(0.99), 0);
-    }
-
-    #[test]
-    fn durations_convert_to_microseconds() {
-        let hist = LatencyHist::new();
-        hist.record_duration(std::time::Duration::from_micros(1_500));
-        assert_eq!(hist.snapshot().count, 1);
-        assert_eq!(hist.snapshot().total_micros, 1_500);
-    }
-}
+#[path = "metrics_tests.rs"]
+mod metrics_tests;
 
 /// The single store writer behind every session: how much work it has done, how
 /// deep its queue got, and how long callers waited versus how long the work and
@@ -422,52 +351,5 @@ pub fn agent_launch_stats() -> AgentLaunchStats {
 }
 
 #[cfg(test)]
-mod overflow_quantile_tests {
-    use super::{HISTOGRAM_BUCKETS, LatencyHist};
-
-    /// A quantile that lands in the overflow bucket must report the observed
-    /// maximum. It used to report `u64::MAX`, which is not a duration — it
-    /// showed up in `pled stats` as `p99=18446744073709551615us` on a real
-    /// 128-subagent run, where p99 genuinely exceeded the top bucket.
-    #[test]
-    fn a_quantile_past_the_last_bucket_reports_the_observed_max() {
-        let hist = LatencyHist::new();
-        // Comfortably above the last real bound (2^23 µs ≈ 8.4s).
-        let huge = 20_000_000u64;
-        hist.record(huge);
-        let snapshot = hist.snapshot();
-
-        assert_eq!(
-            snapshot.quantile_micros(0.99),
-            huge,
-            "p99 in the overflow bucket must be the max, not u64::MAX"
-        );
-        assert!(
-            snapshot.quantile_micros(0.99) < u64::MAX,
-            "a duration anyone can read"
-        );
-    }
-
-    /// The fix must not move a quantile that fits in a real bucket.
-    #[test]
-    fn a_quantile_inside_a_real_bucket_is_unaffected() {
-        let hist = LatencyHist::new();
-        for _ in 0..100 {
-            hist.record(64);
-        }
-        let snapshot = hist.snapshot();
-        assert_eq!(snapshot.quantile_micros(0.50), 128);
-        assert_eq!(snapshot.quantile_micros(0.99), 128);
-    }
-
-    #[test]
-    fn the_last_bucket_index_is_the_overflow_one() {
-        // Pins where a huge value lands and that the recorded duration survives
-        // the trip — the assumption the quantile fix rests on.
-        let huge = u64::MAX / 2;
-        let hist = LatencyHist::new();
-        hist.record(huge);
-        assert_eq!(LatencyHist::bucket_of(huge), HISTOGRAM_BUCKETS - 1);
-        assert_eq!(hist.snapshot().max_micros, huge);
-    }
-}
+#[path = "metrics_overflow_quantile_tests.rs"]
+mod metrics_overflow_quantile_tests;
