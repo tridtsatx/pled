@@ -6,3 +6,4 @@
 !crates/pled-harness-telemetry-wire
 !crates/pled-harness-sys
 !crates/pled-harness-types
+!crates/pled-harness-workspace-hack
