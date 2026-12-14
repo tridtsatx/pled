@@ -297,7 +297,7 @@ pub async fn exchange_code_at_url(
 ) -> Result<Account> {
     let body = encode_exchange_request(code, verifier);
     let client = crate::flows::auth_client_for_provider("devin")?;
-    let resp = client
+    let mut resp = client
         .post(exchange_url)
         .header("content-type", "application/proto")
         .header("connect-protocol-version", "1")
@@ -309,14 +309,18 @@ pub async fn exchange_code_at_url(
 
     let status = resp.status();
     if !status.is_success() {
-        let raw_body = resp.text().await.unwrap_or_default();
+        let raw_body =
+            pled_harness_net::read_error_text(&mut resp, pled_harness_net::MAX_ERROR_BODY_BYTES)
+                .await;
         let summary = crate::flows::format_http_error_body(&raw_body);
         return Err(AuthError::Denied(format!(
             "Windsurf code exchange failed: {status} {summary}"
         )));
     }
 
-    let resp_bytes = resp.bytes().await.map_err(AuthError::Http)?;
+    let resp_bytes =
+        pled_harness_net::read_body_capped(&mut resp, pled_harness_net::MAX_JSON_BODY_BYTES)
+            .await?;
     let decoded = decode_exchange_response(&resp_bytes)?;
     response_to_account("devin-1", decoded)
 }
@@ -390,7 +394,7 @@ pub async fn exchange_devin_code_at_url(
     verifier: &str,
 ) -> Result<Account> {
     let client = crate::flows::auth_client_for_provider("devin")?;
-    let resp = client
+    let mut resp = client
         .post(token_url)
         .json(&serde_json::json!({ "code": code, "code_verifier": verifier }))
         .send()
@@ -398,7 +402,14 @@ pub async fn exchange_devin_code_at_url(
         .map_err(AuthError::Http)?;
 
     let status = resp.status();
-    let raw = resp.text().await.map_err(AuthError::Http)?;
+    let raw = if status.is_success() {
+        let bytes =
+            pled_harness_net::read_body_capped(&mut resp, pled_harness_net::MAX_JSON_BODY_BYTES)
+                .await?;
+        String::from_utf8_lossy(&bytes).into_owned()
+    } else {
+        pled_harness_net::read_error_text(&mut resp, pled_harness_net::MAX_ERROR_BODY_BYTES).await
+    };
     if !status.is_success() {
         let detail = serde_json::from_str::<serde_json::Value>(&raw)
             .ok()

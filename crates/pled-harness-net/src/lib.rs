@@ -16,6 +16,7 @@ use pled_harness_workspace_hack as _;
 use std::fmt;
 use std::str::FromStr;
 
+mod body;
 mod client;
 pub mod dns;
 pub mod http1_hosts;
@@ -23,6 +24,10 @@ pub mod runtime;
 mod state_file;
 mod tls;
 
+pub use body::{
+    MAX_CATALOG_BODY_BYTES, MAX_ERROR_BODY_BYTES, MAX_JSON_BODY_BYTES, read_body_capped,
+    read_error_text,
+};
 pub use client::{ClientError, HttpClient};
 pub use http1_hosts::StallWatch;
 pub use runtime::{NetworkPaths, note_network_error};

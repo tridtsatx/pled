@@ -26,6 +26,11 @@ pub enum ClientError {
     Proxy(#[from] ProxyError),
     #[error("failed to build HTTP client: {0}")]
     Build(#[source] reqwest::Error),
+    /// A response body went over the cap given to [`crate::read_body_capped`].
+    #[error("response body exceeds the {limit}-byte limit")]
+    BodyTooLarge { limit: usize },
+    #[error("failed to read the response body: {0}")]
+    BodyRead(#[source] reqwest::Error),
 }
 
 /// Cheap to clone (shares the pools).

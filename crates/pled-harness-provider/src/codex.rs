@@ -248,7 +248,7 @@ impl Codex {
             });
         }
 
-        let json_text = response.text().await.unwrap_or_default();
+        let json_text = crate::error_body::read_catalog_body(&mut response).await?;
         let json_val = match serde_json::from_str::<Value>(&json_text) {
             Ok(j) => j,
             Err(err) => {

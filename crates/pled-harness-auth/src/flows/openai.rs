@@ -119,6 +119,13 @@ struct TokenResponse {
     id_token: Option<String>,
 }
 
+/// The token endpoint's JSON, read within [`pled_harness_net::MAX_JSON_BODY_BYTES`].
+async fn read_token_response(resp: &mut reqwest::Response) -> Result<TokenResponse> {
+    let bytes =
+        pled_harness_net::read_body_capped(resp, pled_harness_net::MAX_JSON_BODY_BYTES).await?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
 /// Exchange authorization code for OpenAI tokens against a specific endpoint URL.
 pub async fn exchange_code_at_url(
     token_url: &str,
@@ -134,7 +141,7 @@ pub async fn exchange_code_at_url(
     );
 
     let client = crate::flows::auth_client_for_provider("openai")?;
-    let resp = client
+    let mut resp = client
         .post(token_url)
         .header("content-type", "application/x-www-form-urlencoded")
         .body(body)
@@ -144,14 +151,16 @@ pub async fn exchange_code_at_url(
 
     let status = resp.status();
     if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text =
+            pled_harness_net::read_error_text(&mut resp, pled_harness_net::MAX_ERROR_BODY_BYTES)
+                .await;
         let summary = crate::flows::format_http_error_body(&text);
         return Err(AuthError::Denied(format!(
             "token exchange failed (HTTP {status}): {summary}"
         )));
     }
 
-    let tokens: TokenResponse = resp.json().await.map_err(AuthError::Http)?;
+    let tokens = read_token_response(&mut resp).await?;
     parse_openai_tokens("openai-1", tokens)
 }
 
@@ -223,7 +232,7 @@ pub(crate) async fn refresh_tokens_at_url(
     );
 
     let client = crate::flows::auth_client_for_provider("openai")?;
-    let resp = client
+    let mut resp = client
         .post(token_url)
         .header("content-type", "application/x-www-form-urlencoded")
         .body(body)
@@ -233,14 +242,16 @@ pub(crate) async fn refresh_tokens_at_url(
 
     let status = resp.status();
     if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
+        let text =
+            pled_harness_net::read_error_text(&mut resp, pled_harness_net::MAX_ERROR_BODY_BYTES)
+                .await;
         let summary = crate::flows::format_http_error_body(&text);
         return Err(AuthError::Refresh(format!(
             "OpenAI token refresh failed (HTTP {status}): {summary}"
         )));
     }
 
-    let tokens: TokenResponse = resp.json().await.map_err(AuthError::Http)?;
+    let tokens = read_token_response(&mut resp).await?;
 
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

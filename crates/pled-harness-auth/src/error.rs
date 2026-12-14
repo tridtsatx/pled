@@ -13,6 +13,10 @@ pub enum AuthError {
     #[error("HTTP error: {0}")]
     Http(#[from] reqwest::Error),
 
+    /// A response body was too large or could not be read to the end.
+    #[error("{0}")]
+    Body(#[from] pled_harness_net::ClientError),
+
     /// Serialization or deserialization error.
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),

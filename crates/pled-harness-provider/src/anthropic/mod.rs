@@ -248,7 +248,7 @@ impl Anthropic {
             });
         }
 
-        let json_text = response.text().await.unwrap_or_default();
+        let json_text = crate::error_body::read_catalog_body(&mut response).await?;
         if log::log_enabled!(log::Level::Trace) {
             let redacted_json = redact(&json_text);
             log::trace!("models response body: {redacted_json}");

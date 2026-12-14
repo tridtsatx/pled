@@ -162,6 +162,28 @@ pub(crate) async fn read_error_body(response: &mut reqwest::Response) -> String 
     read_response_body_with_limits(response, MAX_ERROR_BODY_BYTES, ERROR_BODY_READ_TIMEOUT).await
 }
 
+/// A successful `/models` body as text, bounded by [`MAX_CATALOG_BODY_BYTES`]: the
+/// endpoint is the user's own, so an oversized or broken body is an error, not an
+/// empty catalog.
+///
+/// [`MAX_CATALOG_BODY_BYTES`]: pled_harness_net::MAX_CATALOG_BODY_BYTES
+pub(crate) async fn read_catalog_body(
+    response: &mut reqwest::Response,
+) -> Result<String, crate::ProviderError> {
+    use pled_harness_net::ClientError;
+    match pled_harness_net::read_body_capped(response, pled_harness_net::MAX_CATALOG_BODY_BYTES)
+        .await
+    {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(err @ ClientError::BodyTooLarge { .. }) => {
+            Err(crate::ProviderError::Malformed(err.to_string()))
+        }
+        Err(err @ (ClientError::BodyRead(_) | ClientError::Proxy(_) | ClientError::Build(_))) => {
+            Err(crate::ProviderError::Transport(err.to_string()))
+        }
+    }
+}
+
 pub(crate) async fn read_response_body_with_limits(
     response: &mut reqwest::Response,
     max_bytes: usize,
