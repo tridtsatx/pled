@@ -26,6 +26,7 @@ pub mod frames;
 pub mod ooxml;
 pub mod pptx;
 pub mod read;
+mod rels;
 pub mod theme;
 pub mod xlsx;
 
@@ -46,11 +47,14 @@ pub fn build_doc(doc: &ast::Doc, format: OutputFormat) -> Result<Vec<u8>, Office
 /// Parse an XML DSL source string and build an Office file in one step.
 ///
 /// Returns the generated file bytes together with any non-fatal parser diagnostics.
+/// Source content the output would drop (blocking diagnostics) is an error, never a
+/// silently partial file.
 pub fn build_dsl(
     source: &str,
     format: OutputFormat,
 ) -> Result<(Vec<u8>, Vec<ParseDiagnostic>), OfficeError> {
     let parsed = parse_dsl(source)?;
+    parsed.ensure_nothing_dropped()?;
     let bytes = build_doc(&parsed.doc, format)?;
     Ok((bytes, parsed.diagnostics))
 }

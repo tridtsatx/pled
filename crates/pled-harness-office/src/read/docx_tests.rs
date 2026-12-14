@@ -1,6 +1,6 @@
 use std::io::{Cursor, Write};
 
-use super::{collapse_newlines, to_markdown, to_markdown_with_limits};
+use super::{Caps, collapse_newlines, render, to_markdown, to_markdown_with_limits};
 use crate::error::OfficeError;
 use crate::ooxml;
 
@@ -84,10 +84,69 @@ fn xml_entities_stay_inside_formatted_run() {
 #[test]
 fn rejects_xml_budget_and_zip_entry_limits() {
     let bytes = docx(&p(None, false, &r(&"a".repeat(512))));
-    let err = to_markdown_with_limits(&bytes, ooxml::MAX_ZIP_ENTRIES, 128).unwrap_err();
+    let err =
+        to_markdown_with_limits(&bytes, ooxml::MAX_ZIP_ENTRIES, 128, Caps::default()).unwrap_err();
     assert!(matches!(err, OfficeError::Limit(_)), "{err}");
 
-    let err = to_markdown_with_limits(&bytes, 0, ooxml::MAX_TOTAL_XML_BYTES).unwrap_err();
+    let err = to_markdown_with_limits(&bytes, 0, ooxml::MAX_TOTAL_XML_BYTES, Caps::default())
+        .unwrap_err();
     assert!(matches!(err, OfficeError::Limit(_)), "{err}");
     assert_eq!(collapse_newlines("a\n\n\n\nb"), "a\n\nb");
+}
+
+fn body_markdown(body: &str) -> String {
+    to_markdown(&docx(body)).unwrap()
+}
+
+#[test]
+fn nested_table_keeps_outer_rows_and_cells() {
+    let inner = format!("<w:tbl><w:tr>{}{}</w:tr></w:tbl>", cell("in1"), cell("in2"));
+    let outer = format!(
+        "<w:tbl><w:tr>{}<w:tc><w:p>{}</w:p>{inner}</w:tc></w:tr><w:tr>{}{}</w:tr></w:tbl>",
+        cell("A"),
+        r("B"),
+        cell("C"),
+        cell("D"),
+    );
+    assert_eq!(
+        body_markdown(&outer),
+        "| A | B in1 in2 |\n| --- | --- |\n| C | D |\n"
+    );
+}
+
+#[test]
+fn deleted_text_field_codes_and_fallbacks_are_not_read() {
+    let body = p(
+        None,
+        false,
+        concat!(
+            r#"<w:r><w:t>kept </w:t></w:r>"#,
+            r#"<w:del w:id="1"><w:r><w:delText>gone</w:delText></w:r><w:r><w:t>also gone</w:t></w:r></w:del>"#,
+            r#"<w:r><w:instrText xml:space="preserve"> HYPERLINK "http://x" </w:instrText></w:r>"#,
+            r#"<mc:AlternateContent xmlns:mc="mc"><mc:Choice Requires="wps"><w:r><w:t>shape</w:t></w:r></mc:Choice>"#,
+            r#"<mc:Fallback><w:r><w:t>shape</w:t></w:r></mc:Fallback></mc:AlternateContent>"#,
+            r#"<w:r><w:t> end</w:t></w:r>"#,
+        ),
+    );
+    assert_eq!(body_markdown(&body), "kept shape end\n");
+}
+
+#[test]
+fn table_cell_and_markdown_caps_fail_with_limit() {
+    let row = format!("<w:tr>{}</w:tr>", cell("x").repeat(4));
+    let xml = |rows: usize| format!("<w:body><w:tbl>{}</w:tbl></w:body>", row.repeat(rows));
+    let caps = Caps {
+        table_cells: 12,
+        markdown_bytes: ooxml::MAX_MARKDOWN_BYTES,
+    };
+    assert!(render(&xml(3), caps).is_ok());
+    let err = render(&xml(4), caps).unwrap_err();
+    assert!(matches!(err, OfficeError::Limit(m) if m.contains("table")));
+
+    let caps = Caps {
+        table_cells: ooxml::MAX_TABLE_CELLS,
+        markdown_bytes: 64,
+    };
+    let big = format!("<w:body>{}</w:body>", p(None, false, &r(&"y".repeat(200))));
+    assert!(matches!(render(&big, caps), Err(OfficeError::Limit(_))));
 }

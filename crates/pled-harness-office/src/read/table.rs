@@ -152,11 +152,16 @@ pub fn to_markdown(
     options: &TableOptions,
 ) -> Result<String, OfficeError> {
     let tables = read_tables(raw, format, options)?;
-    Ok(tables_to_markdown(&tables))
+    tables_to_markdown(&tables)
 }
 
-/// Render parsed tables as compact GFM Markdown.
-pub fn tables_to_markdown(tables: &[Table]) -> String {
+/// Render parsed tables as compact GFM Markdown; fails with `Limit` past
+/// [`ooxml::MAX_MARKDOWN_BYTES`].
+pub fn tables_to_markdown(tables: &[Table]) -> Result<String, OfficeError> {
+    tables_to_markdown_capped(tables, ooxml::MAX_MARKDOWN_BYTES)
+}
+
+fn tables_to_markdown_capped(tables: &[Table], max_bytes: usize) -> Result<String, OfficeError> {
     let mut out = String::new();
     for (idx, table) in tables.iter().enumerate() {
         if idx > 0 {
@@ -184,9 +189,11 @@ pub fn tables_to_markdown(tables: &[Table]) -> String {
         out.push('\n');
         for row in table.rows.iter().skip(1) {
             push_md_row(&mut out, row, cols, table.date_system);
+            ooxml::check_markdown_len(out.len(), max_bytes)?;
         }
+        ooxml::check_markdown_len(out.len(), max_bytes)?;
     }
-    out
+    Ok(out)
 }
 
 fn push_md_row(out: &mut String, row: &[TableCell], cols: usize, date_system: &str) {

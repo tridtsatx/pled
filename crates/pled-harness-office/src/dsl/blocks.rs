@@ -3,7 +3,7 @@
 //! Ported from plexify `packages/docs-engine/src/parser.ts`.
 
 use crate::ast::{Block, Card, limits};
-use crate::error::{OfficeError, ParseDiagnosticCode, ParseErrorCode};
+use crate::error::{OfficeError, ParseErrorCode};
 
 use super::document::{is_valid_align, parse_runs};
 use super::dom::Element;
@@ -163,7 +163,7 @@ pub(crate) fn parse_block(
         "cards" => parse_cards(el, counters),
         "price" => parse_price(el),
         "cta" => parse_cta(el),
-        "toc" => parse_toc(el, counters),
+        "toc" => parse_toc(el),
         "figures" => parse_figures(el),
         "pagebreak" | "page-break" => Ok(Block::PageBreak),
         other => Err(OfficeError::parse(
@@ -215,28 +215,17 @@ fn parse_paragraph(el: &Element, counters: &mut Counters) -> Result<Block, Offic
     })
 }
 
-fn parse_toc(el: &Element, counters: &mut Counters) -> Result<Block, OfficeError> {
+fn parse_toc(el: &Element) -> Result<Block, OfficeError> {
     let raw = el.attr("levels").unwrap_or("3");
     let max_level = match raw.trim() {
         "1" => 1,
         "2" => 2,
         "3" => 3,
         _ => {
-            let best = raw
-                .chars()
-                .filter_map(|c| match c {
-                    '1' => Some(1u8),
-                    '2' => Some(2u8),
-                    '3' => Some(3u8),
-                    _ => None,
-                })
-                .max()
-                .unwrap_or(3);
-            counters.warn(
-                format!("<toc levels=\"{raw}\">: expected 1, 2, or 3; using {best}"),
-                ParseDiagnosticCode::Mended,
-            );
-            best
+            return Err(OfficeError::parse(
+                ParseErrorCode::Grammar,
+                format!("<toc levels=\"{raw}\">: expected 1, 2, or 3"),
+            ));
         }
     };
     let title = match el.attr("title") {

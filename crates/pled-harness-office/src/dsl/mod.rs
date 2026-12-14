@@ -33,6 +33,23 @@ impl ParseOutput {
     pub fn has_blocking_diagnostics(&self) -> bool {
         self.diagnostics.iter().any(|d| d.blocking)
     }
+
+    /// Fail when the source holds content the output would silently drop.
+    pub fn ensure_nothing_dropped(&self) -> Result<(), OfficeError> {
+        let dropped: Vec<&str> = self
+            .diagnostics
+            .iter()
+            .filter(|d| d.blocking)
+            .map(|d| d.message.as_str())
+            .collect();
+        if dropped.is_empty() {
+            return Ok(());
+        }
+        Err(OfficeError::Validation(format!(
+            "content would be dropped from the output: {}",
+            dropped.join("; ")
+        )))
+    }
 }
 
 /// Per-parse mutable counters and diagnostic sink.
