@@ -64,6 +64,17 @@ impl ToolHost for SessionHost {
             .unwrap_or(pled_harness_types::EditFormat::StrReplace)
     }
 
+    async fn supports_vision(&self) -> bool {
+        let route = self
+            .owner_agent()
+            .map(|agent| agent.info().model)
+            .unwrap_or_else(|| self.session.meta().model);
+        match self.session.providers.resolve(&route).await {
+            Ok(provider) => provider.model_info(&route.model).supports_vision,
+            Err(_) => false,
+        }
+    }
+
     async fn request_permission(&self, draft: PermissionDraft) -> PermissionOutcome {
         self.request_permission_inner(draft, false).await
     }

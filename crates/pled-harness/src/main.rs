@@ -44,12 +44,19 @@ fn main() {
     if let Some(cli::Command::ShellWorker { command }) = &cli.command {
         shell_worker::run(command);
     }
+    if matches!(cli.command, Some(cli::Command::PdfWorker)) {
+        std::process::exit(pled_harness_pdf::worker::run_stdio_worker());
+    }
     // Let `pled sessions list | head` end quietly. The worker above must instead see
     // EPIPE: a builtin writing to a closed pipeline is not the whole process.
     #[cfg(unix)]
     // SAFETY: resetting the SIGPIPE disposition before any thread exists is sound.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+    // Register this binary as the PDF worker so `read` re-executes `pled pdf-worker`.
+    if let Ok(exe) = std::env::current_exe() {
+        pled_harness_pdf::set_pdf_worker(exe);
     }
     // A Windows update renames the running exe aside instead of replacing it: remove
     // the leftover here, once, before anything else starts. Failed if the old daemon

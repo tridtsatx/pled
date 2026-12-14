@@ -316,6 +316,9 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
         }
         Some(Command::McpBridge { socket }) => mcp_bridge::run(&socket),
         Some(Command::ShellWorker { command }) => crate::shell_worker::run(&command),
+        Some(Command::PdfWorker) => {
+            std::process::exit(pled_harness_pdf::worker::run_stdio_worker())
+        }
         #[cfg(windows)]
         Some(Command::WindowsIntegration { action }) => win_integration::run(&action),
         Some(Command::OpenUrl { .. }) | None => {

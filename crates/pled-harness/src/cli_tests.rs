@@ -53,6 +53,19 @@ mod tests {
     }
 
     #[test]
+    fn pdf_worker_is_callable_but_hidden() {
+        let cli = Cli::try_parse_from(["pled", "pdf-worker"]).expect("pdf worker");
+        assert!(matches!(cli.command, Some(Command::PdfWorker)));
+        use clap::CommandFactory;
+        assert!(
+            !Cli::command()
+                .render_help()
+                .to_string()
+                .contains("pdf-worker")
+        );
+    }
+
+    #[test]
     fn calibrate_is_hidden_and_takes_a_route_with_its_switches() {
         let cli = Cli::try_parse_from([
             "pled",

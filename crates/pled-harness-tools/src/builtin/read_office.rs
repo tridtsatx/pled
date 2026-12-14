@@ -8,8 +8,8 @@ use std::io::Read;
 use std::path::Path;
 
 use super::helpers::preview_body;
+use super::read::InputMode;
 use super::read::{DEFAULT_LINE_LIMIT, Listing, ReadInput, continuation};
-use super::read_outline::ReadMode;
 use crate::{ToolError, ToolOutput};
 
 #[cfg(test)]
@@ -32,12 +32,15 @@ pub(super) async fn read_office(
     shown_path: &str,
     args: &ReadInput,
 ) -> Result<ToolOutput, ToolError> {
-    if args.mode.unwrap_or_default() != ReadMode::Auto
+    if args.mode.unwrap_or_default() != InputMode::Auto
         || args.symbol.is_some()
         || !args.expand.is_empty()
+        || args.pages.is_some()
+        || !args.images.is_empty()
     {
         return Err(ToolError::invalid(
-            "`mode`, `symbol` and `expand` are not supported for Office documents; use offset/limit",
+            "`mode`, `symbol`, `expand`, `pages` and `images` are not supported for Office \
+             documents; use offset/limit",
         ));
     }
 
