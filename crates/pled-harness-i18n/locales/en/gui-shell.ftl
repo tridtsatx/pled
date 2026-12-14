@@ -275,8 +275,12 @@ shell-rail-task-ack = Acknowledge
 shell-rail-task-no-output = No output lines.
 shell-rail-task-exit-code = exit { $code }
 shell-rail-diff-touched = Touched
-shell-rail-diff-ops = { $count } ops (+{ $added } -{ $removed })
-shell-rail-diff-empty = Loading worktree diff or no uncommitted changes.
+shell-rail-diff-ops = { $count ->
+    [one] { $count } op
+   *[other] { $count } ops
+} (+{ $added } -{ $removed })
+shell-rail-diff-loading = Loading the diff…
+shell-rail-diff-empty = No uncommitted changes.
 
 ## Shell root, actions, folders, embedded host, and key shortcut toasts.
 shell-rail-steer-placeholder = Steer subagent…

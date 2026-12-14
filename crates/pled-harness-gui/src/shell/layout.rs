@@ -1,5 +1,7 @@
 //! Width-driven docking breakpoints and rail card visibility rules for [`super::Shell`].
 
+use std::collections::HashSet;
+
 use pled_harness_app::state::{FilesState, RailState};
 use pled_harness_types::{AgentId, CallId, TaskId, UsageTotals};
 
@@ -155,6 +157,27 @@ pub fn clamp_rail_width(requested: f32, room: f32) -> f32 {
         .min(room)
         .max(RAIL_MIN_W_PX)
         .round()
+}
+
+/// The rail cards the user collapsed, by card id. A `Card` keeps its open flag in window
+/// state that is dropped once the card is not drawn, and a detail view replaces the
+/// overview: the flag would reset on every trip into a detail and back. The shell keeps
+/// this set for the life of the window instead.
+#[derive(Clone, Debug, Default)]
+pub struct RailCollapsed(HashSet<&'static str>);
+
+impl RailCollapsed {
+    pub fn is_open(&self, card: &'static str) -> bool {
+        !self.0.contains(card)
+    }
+
+    pub fn set_open(&mut self, card: &'static str, open: bool) {
+        if open {
+            self.0.remove(card);
+        } else {
+            self.0.insert(card);
+        }
+    }
 }
 
 /// Which activity rail cards have real protocol data to display.

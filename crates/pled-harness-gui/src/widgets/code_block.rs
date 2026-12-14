@@ -158,9 +158,19 @@ pub struct CodeBlock {
     show_copy_button: bool,
     start_line: usize,
     max_height: Option<Pixels>,
+    /// Layout tests read the block's horizontal offsets through their own handle.
+    #[cfg(test)]
+    x_scroll_probe: Option<ScrollHandle>,
 }
 
 impl CodeBlock {
+    /// Scrolls sideways through `handle`, so a test can read the overflow.
+    #[cfg(test)]
+    pub(crate) fn x_scroll_probe(mut self, handle: ScrollHandle) -> Self {
+        self.x_scroll_probe = Some(handle);
+        self
+    }
+
     /// Creates a code block displaying `code`.
     pub fn new(id: impl Into<ElementId>, code: impl Into<SharedString>) -> Self {
         Self {
@@ -174,6 +184,8 @@ impl CodeBlock {
             show_copy_button: true,
             start_line: 1,
             max_height: None,
+            #[cfg(test)]
+            x_scroll_probe: None,
         }
     }
 
@@ -245,6 +257,9 @@ impl RenderOnce for CodeBlock {
             )
         };
 
+        #[cfg(test)]
+        let x_scroll = self.x_scroll_probe.clone().unwrap_or(x_scroll);
+
         let theme = cx.theme();
         let style = &theme.components.code_block;
         let focus_shadow = theme.focus_ring_shadow();
@@ -313,14 +328,21 @@ impl RenderOnce for CodeBlock {
                 .child(StyledText::new(line_str.to_owned()).with_highlights(highlights))
         });
 
+        // A flex row, so the lines' column below keeps its own (full text) width. In a
+        // block viewport that column is as wide as the viewport and the long lines
+        // overflow it: the viewport's content is then no wider than itself and it
+        // never scrolls sideways.
         let code_viewport = div()
             .id((self.id.clone(), "x-scroll"))
             .relative()
+            .flex()
+            .flex_row()
             .flex_1()
             .min_w_0()
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&x_scroll)
+            .on_scroll(super::scrollbar::contain_scroll_x(x_scroll.clone()))
             .child(
                 div()
                     .flex()

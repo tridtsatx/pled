@@ -557,5 +557,19 @@ fn tool_title_truncates_long_args() {
     let long = "x".repeat(200);
     let input = serde_json::json!({"command": long});
     let title = tool_title("bash", &input, keys);
-    assert_eq!(title, format!("bash {}", "x".repeat(60)));
+    assert_eq!(title, format!("bash {}…", "x".repeat(160)));
+}
+
+/// A real project path (a dozen folders deep) keeps its file name in the title, and a
+/// cut one says so with an ellipsis. The title was cut at 60 characters, silently.
+#[test]
+fn tool_title_keeps_a_long_path_whole_and_marks_a_cut() {
+    let keys = crate::turn::tools::TITLE_KEYS;
+    let path = "crates/pled-harness-gui/src/transcript/tools/parsers/tool_inspection_parser.rs";
+    let input = serde_json::json!({"path": path});
+    assert_eq!(tool_title("write", &input, keys), format!("write {path}"));
+
+    let exact = "y".repeat(160);
+    let input = serde_json::json!({"path": exact});
+    assert_eq!(tool_title("read", &input, keys), format!("read {exact}"));
 }

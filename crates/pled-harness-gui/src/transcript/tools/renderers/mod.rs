@@ -9,7 +9,7 @@ use pled_harness_i18n::t;
 
 use crate::icons::{arrow_down_icon, arrow_up_icon, git_branch_icon};
 use crate::theme::ActiveTheme as _;
-use crate::widgets::{Chip, ChipTone, Diff};
+use crate::widgets::{Chip, ChipTone, Diff, path_label};
 
 use super::ansi::MAX_EXPANDED_LINES;
 use super::parsers::{
@@ -102,13 +102,6 @@ pub(super) fn truncated_notice(label: String, cx: &App) -> AnyElement {
         .text_color(theme.fg_faint)
         .child(label)
         .into_any_element()
-}
-
-fn split_dir_and_name(path: &str) -> (&str, &str) {
-    match path.rsplit_once('/') {
-        Some((dir, file)) => (dir, file),
-        None => ("", path),
-    }
 }
 
 fn render_git_status_view(v: &GitStatusView, cx: &App) -> AnyElement {
@@ -222,7 +215,6 @@ fn render_git_status_section(
             }
             GitPathStatus::Untracked => theme.fg_dim,
         };
-        let (dir, name) = split_dir_and_name(&entry.path);
         rows.push(
             div()
                 .flex()
@@ -240,18 +232,7 @@ fn render_git_status_section(
                         .text_color(st_color)
                         .child(entry.status.short_code()),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .when(!dir.is_empty(), |this| {
-                            this.child(div().text_color(theme.fg_dim).child(format!("{dir}/")))
-                        })
-                        .child(div().text_color(theme.fg_strong).child(name.to_owned())),
-                ),
+                .child(path_label(&entry.path, theme.fg_dim, theme.fg_strong).flex_1()),
         );
     }
 

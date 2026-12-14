@@ -210,8 +210,7 @@ fn render_body(page: &PathPage, actions: &RailDetailActions, cx: &App) -> AnyEle
                         div()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
+                            .truncate()
                             .text_size(theme.font_sizes.fs_12)
                             .text_color(theme.fg)
                             .child(entry.name.clone()),

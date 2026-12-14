@@ -23,10 +23,36 @@ use crate::widgets::activity::spinner_if;
 use crate::widgets::progress_bar::progress_bar;
 use crate::widgets::{Button, ButtonSize, ButtonVariant, Card, Chip, ChipTone, IconButton};
 
-use super::UiArgCallback;
-use super::layout::RailDetail;
+use super::layout::{RailCollapsed, RailDetail};
 use super::rail_task_meter::task_meter;
 use super::sidekick_card::{FUSION_TAG, card_title, ordered_agents, sidekick_line};
+use super::{UiArg2Callback, UiArgCallback};
+
+/// Makes the rail's cards remember being collapsed in the shell (see [`RailCollapsed`]):
+/// every card is built through it, controlled by the shell's set.
+pub(super) struct CardToggle<'a> {
+    collapsed: &'a RailCollapsed,
+    on_toggle: &'a UiArg2Callback<&'static str, bool>,
+}
+
+impl<'a> CardToggle<'a> {
+    pub(super) fn new(
+        collapsed: &'a RailCollapsed,
+        on_toggle: &'a UiArg2Callback<&'static str, bool>,
+    ) -> Self {
+        Self {
+            collapsed,
+            on_toggle,
+        }
+    }
+
+    pub(super) fn card(&self, id: &'static str, title: impl Into<SharedString>) -> Card {
+        let on_toggle = self.on_toggle.clone();
+        Card::new(id, title)
+            .open(self.collapsed.is_open(id))
+            .on_toggle(move |open, window, cx| on_toggle(id, open, window, cx))
+    }
+}
 
 /// A plan item spins only while it is active inside a live turn: one the model left
 /// "in progress" before the turn ended or was cancelled stays still.
@@ -37,11 +63,17 @@ pub(super) fn plan_item_animates(status: PlanStatus, turn_active: bool) -> bool 
 /// One line of plan text; the item's status icon is centered in a box this tall.
 const PLAN_LINE_H: Pixels = px(18.0);
 
-pub(super) fn render_plan_card(rail: &RailState, turn_active: bool, cx: &App) -> AnyElement {
+pub(super) fn render_plan_card(
+    rail: &RailState,
+    turn_active: bool,
+    toggle: &CardToggle<'_>,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let count = format!("{}/{}", rail.plan.done(), rail.plan.total());
 
-    Card::new("rail-card-plan", t!("shell-rail-card-plan"))
+    toggle
+        .card("rail-card-plan", t!("shell-rail-card-plan"))
         .count(count)
         .body_padding(theme.spacing.s8)
         .child(div().flex().flex_col().gap(theme.spacing.s4).children(
@@ -110,6 +142,7 @@ pub(super) fn render_plan_card(rail: &RailState, turn_active: bool, cx: &App) ->
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_agents_card(
+    toggle: &CardToggle<'_>,
     rail: &RailState,
     models: &[ModelInfo],
     provider_wait: Option<&PendingWait>,
@@ -132,7 +165,8 @@ pub(super) fn render_agents_card(
         format!("{}", rail.agents.len())
     };
 
-    Card::new("rail-card-agents", t!("shell-rail-card-agents"))
+    toggle
+        .card("rail-card-agents", t!("shell-rail-card-agents"))
         .count(count)
         .body_padding(theme.spacing.s6)
         .child(div().flex().flex_col().gap(theme.spacing.s4).children(
@@ -256,8 +290,7 @@ fn render_agent_row(
                         .child(
                             div()
                                 .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
+                                .truncate()
                                 .text_size(theme.font_sizes.fs_12)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.fg_strong)
@@ -327,8 +360,7 @@ fn render_agent_row(
                 this.child(
                     div()
                         .pl(px(18.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
+                        .truncate()
                         .font_family(theme.fonts.mono.clone())
                         .text_size(theme.font_sizes.fs_11)
                         .text_color(theme.fg_dim)
@@ -343,13 +375,15 @@ pub(super) fn render_background_card(
     rail: &RailState,
     active_detail: Option<&RailDetail>,
     on_open_detail: UiArgCallback<RailDetail>,
+    toggle: &CardToggle<'_>,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
     let tasks: Vec<&TaskInfo> = rail.tasks.iter().filter(|t| t.backgrounded).collect();
     let count = format!("{}", tasks.len());
 
-    Card::new("rail-card-background", t!("shell-rail-card-background"))
+    toggle
+        .card("rail-card-background", t!("shell-rail-card-background"))
         .count(count)
         .body_padding(theme.spacing.s6)
         .child(
@@ -426,8 +460,7 @@ fn render_task_row(
                         .child(
                             div()
                                 .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
+                                .truncate()
                                 .font_family(theme.fonts.mono.clone())
                                 .text_size(theme.font_sizes.fs_12)
                                 .text_color(theme.fg)
