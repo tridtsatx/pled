@@ -53,7 +53,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.2.0"
+version = "1.2.1"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 rust-version = "1.100"
@@ -66,50 +66,50 @@ categories = ["command-line-utilities", "development-tools"]
 # cargo-hakari feature unification (see .config/hakari.toml); the version points published crates
 # at the empty stub on crates.io.
 pled-harness-workspace-hack = { version = "0.1", path = "crates/pled-harness-workspace-hack" }
-pled-harness-types = { path = "crates/pled-harness-types", version = "1.2.0" }
-pled-harness-config = { path = "crates/pled-harness-config", version = "1.2.0" }
-pled-harness-risk = { path = "crates/pled-harness-risk", version = "1.2.0" }
-pled-harness-render = { path = "crates/pled-harness-render", version = "1.2.0" }
-pled-harness-exec = { path = "crates/pled-harness-exec", version = "1.2.0" }
-pled-harness-provider = { path = "crates/pled-harness-provider", version = "1.2.0" }
-pled-harness-mcp = { path = "crates/pled-harness-mcp", version = "1.2.0" }
-pled-harness-store = { path = "crates/pled-harness-store", version = "1.2.0" }
-pled-harness-symbols = { path = "crates/pled-harness-symbols", version = "1.2.0" }
-pled-harness-tools = { path = "crates/pled-harness-tools", version = "1.2.0" }
-pled-harness-core = { path = "crates/pled-harness-core", version = "1.2.0" }
-pled-harness-daemon = { path = "crates/pled-harness-daemon", version = "1.2.0" }
-pled-harness-client = { path = "crates/pled-harness-client", version = "1.2.0" }
-pled-harness-plugin = { path = "crates/pled-harness-plugin", version = "1.2.0" }
-pled-harness-import = { path = "crates/pled-harness-import", version = "1.2.0" }
-pled-harness-image = { path = "crates/pled-harness-image", version = "1.2.0" }
-pled-harness-skills = { path = "crates/pled-harness-skills", version = "1.2.0" }
-pled-harness-scan = { path = "crates/pled-harness-scan", version = "1.2.0" }
-pled-harness-acp = { path = "crates/pled-harness-acp", version = "1.2.0" }
-pled-harness-auth = { path = "crates/pled-harness-auth", version = "1.2.0" }
-pled-harness-net = { path = "crates/pled-harness-net", version = "1.2.0" }
-pled-harness-vcs = { path = "crates/pled-harness-vcs", version = "1.2.0" }
-pled-harness-coreutils = { path = "crates/pled-harness-coreutils", version = "1.2.0" }
-pled-harness-rules = { path = "crates/pled-harness-rules", version = "1.2.0" }
-pled-harness-memory = { path = "crates/pled-harness-memory", version = "1.2.0" }
-pled-harness-embed = { path = "crates/pled-harness-embed", version = "1.2.0" }
-pled-harness-outline = { path = "crates/pled-harness-outline", version = "1.2.0" }
-pled-harness-app = { path = "crates/pled-harness-app", version = "1.2.0" }
-pled-harness-gui = { path = "crates/pled-harness-gui", version = "1.2.0" }
-pled-harness-transport = { path = "crates/pled-harness-transport", version = "1.2.0" }
-pled-harness-setup = { path = "crates/pled-harness-setup", version = "1.2.0" }
-pled-harness-remote = { path = "crates/pled-harness-remote", version = "1.2.0" }
-pled-harness-remote-client = { path = "crates/pled-harness-remote-client", version = "1.2.0" }
-pled-harness-update = { path = "crates/pled-harness-update", version = "1.2.0" }
-pled-harness-disk = { path = "crates/pled-harness-disk", version = "1.2.0" }
-pled-harness-relay-wire = { path = "crates/pled-harness-relay-wire", version = "1.2.0" }
-pled-harness-telemetry-wire = { path = "crates/pled-harness-telemetry-wire", version = "1.2.0" }
-pled-harness-telemetry = { path = "crates/pled-harness-telemetry", version = "1.2.0" }
-pled-harness-i18n = { path = "crates/pled-harness-i18n", version = "1.2.0" }
-pled-harness-sys = { path = "crates/pled-harness-sys", version = "1.2.0" }
-pled-harness-shell = { path = "crates/pled-harness-shell", version = "1.2.0" }
-pled-harness-sandbox = { path = "crates/pled-harness-sandbox", version = "1.2.0" }
-pled-harness-ipc = { path = "crates/pled-harness-ipc", version = "1.2.0" }
-pled-harness-calibrate = { path = "crates/pled-harness-calibrate", version = "1.2.0" }
+pled-harness-types = { path = "crates/pled-harness-types", version = "1.2.1" }
+pled-harness-config = { path = "crates/pled-harness-config", version = "1.2.1" }
+pled-harness-risk = { path = "crates/pled-harness-risk", version = "1.2.1" }
+pled-harness-render = { path = "crates/pled-harness-render", version = "1.2.1" }
+pled-harness-exec = { path = "crates/pled-harness-exec", version = "1.2.1" }
+pled-harness-provider = { path = "crates/pled-harness-provider", version = "1.2.1" }
+pled-harness-mcp = { path = "crates/pled-harness-mcp", version = "1.2.1" }
+pled-harness-store = { path = "crates/pled-harness-store", version = "1.2.1" }
+pled-harness-symbols = { path = "crates/pled-harness-symbols", version = "1.2.1" }
+pled-harness-tools = { path = "crates/pled-harness-tools", version = "1.2.1" }
+pled-harness-core = { path = "crates/pled-harness-core", version = "1.2.1" }
+pled-harness-daemon = { path = "crates/pled-harness-daemon", version = "1.2.1" }
+pled-harness-client = { path = "crates/pled-harness-client", version = "1.2.1" }
+pled-harness-plugin = { path = "crates/pled-harness-plugin", version = "1.2.1" }
+pled-harness-import = { path = "crates/pled-harness-import", version = "1.2.1" }
+pled-harness-image = { path = "crates/pled-harness-image", version = "1.2.1" }
+pled-harness-skills = { path = "crates/pled-harness-skills", version = "1.2.1" }
+pled-harness-scan = { path = "crates/pled-harness-scan", version = "1.2.1" }
+pled-harness-acp = { path = "crates/pled-harness-acp", version = "1.2.1" }
+pled-harness-auth = { path = "crates/pled-harness-auth", version = "1.2.1" }
+pled-harness-net = { path = "crates/pled-harness-net", version = "1.2.1" }
+pled-harness-vcs = { path = "crates/pled-harness-vcs", version = "1.2.1" }
+pled-harness-coreutils = { path = "crates/pled-harness-coreutils", version = "1.2.1" }
+pled-harness-rules = { path = "crates/pled-harness-rules", version = "1.2.1" }
+pled-harness-memory = { path = "crates/pled-harness-memory", version = "1.2.1" }
+pled-harness-embed = { path = "crates/pled-harness-embed", version = "1.2.1" }
+pled-harness-outline = { path = "crates/pled-harness-outline", version = "1.2.1" }
+pled-harness-app = { path = "crates/pled-harness-app", version = "1.2.1" }
+pled-harness-gui = { path = "crates/pled-harness-gui", version = "1.2.1" }
+pled-harness-transport = { path = "crates/pled-harness-transport", version = "1.2.1" }
+pled-harness-setup = { path = "crates/pled-harness-setup", version = "1.2.1" }
+pled-harness-remote = { path = "crates/pled-harness-remote", version = "1.2.1" }
+pled-harness-remote-client = { path = "crates/pled-harness-remote-client", version = "1.2.1" }
+pled-harness-update = { path = "crates/pled-harness-update", version = "1.2.1" }
+pled-harness-disk = { path = "crates/pled-harness-disk", version = "1.2.1" }
+pled-harness-relay-wire = { path = "crates/pled-harness-relay-wire", version = "1.2.1" }
+pled-harness-telemetry-wire = { path = "crates/pled-harness-telemetry-wire", version = "1.2.1" }
+pled-harness-telemetry = { path = "crates/pled-harness-telemetry", version = "1.2.1" }
+pled-harness-i18n = { path = "crates/pled-harness-i18n", version = "1.2.1" }
+pled-harness-sys = { path = "crates/pled-harness-sys", version = "1.2.1" }
+pled-harness-shell = { path = "crates/pled-harness-shell", version = "1.2.1" }
+pled-harness-sandbox = { path = "crates/pled-harness-sandbox", version = "1.2.1" }
+pled-harness-ipc = { path = "crates/pled-harness-ipc", version = "1.2.1" }
+pled-harness-calibrate = { path = "crates/pled-harness-calibrate", version = "1.2.1" }
 
 # named pipes on Windows (pled-harness-ipc)
 interprocess = { version = "2.4.11", default-features = false }

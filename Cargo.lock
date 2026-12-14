@@ -6539,7 +6539,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pled-harness"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -6597,7 +6597,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-acp"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "agent-client-protocol",
  "base64 0.22.1",
@@ -6617,7 +6617,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-android"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "jni",
  "log",
@@ -6633,7 +6633,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-app"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "chrono",
  "ignore",
@@ -6657,7 +6657,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-auth"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
  "dirs",
@@ -6681,7 +6681,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-calibrate"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6701,7 +6701,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-client"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "log",
@@ -6719,7 +6719,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-config"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -6740,7 +6740,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-core"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -6796,7 +6796,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-coreutils"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6817,7 +6817,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-daemon"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "log",
@@ -6848,7 +6848,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-disk"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "pled-harness-config",
@@ -6863,7 +6863,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-embed"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "pled-harness-memory",
@@ -6884,7 +6884,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-exec"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "ctor",
  "libc",
@@ -6904,7 +6904,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-gui"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6937,7 +6937,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-i18n"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "arc-swap",
  "fluent-bundle",
@@ -6952,7 +6952,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-image"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -6964,7 +6964,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-import"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pled-harness-types",
  "pled-harness-workspace-hack",
@@ -6977,7 +6977,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-installer"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "dirs",
  "embed-resource",
@@ -6995,7 +6995,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-ipc"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "interprocess",
  "pled-harness-workspace-hack",
@@ -7007,7 +7007,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-mcp"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7032,7 +7032,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-memory"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "pled-harness-scan",
@@ -7044,7 +7044,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-net"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "futures",
  "hickory-resolver",
@@ -7064,7 +7064,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-outline"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pled-harness-workspace-hack",
  "pretty_assertions",
@@ -7092,7 +7092,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-plugin"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "async-trait",
  "dirs",
@@ -7116,7 +7116,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-provider"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7146,7 +7146,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-relay"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "axum",
  "bytes",
@@ -7170,7 +7170,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-relay-wire"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "bytes",
  "pled-harness-workspace-hack",
@@ -7179,7 +7179,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-remote"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
  "blake2",
@@ -7208,7 +7208,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-remote-client"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "log",
@@ -7224,7 +7224,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-render"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pled-harness-types",
  "pled-harness-workspace-hack",
@@ -7235,7 +7235,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-risk"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pled-harness-types",
  "pled-harness-workspace-hack",
@@ -7245,7 +7245,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-rules"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pled-harness-workspace-hack",
  "pretty_assertions",
@@ -7257,7 +7257,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-sandbox"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "dirs",
  "libc",
@@ -7276,14 +7276,14 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-scan"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pled-harness-workspace-hack",
 ]
 
 [[package]]
 name = "pled-harness-setup"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "age",
  "http",
@@ -7306,7 +7306,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-shell"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "pled-harness-coreutils",
@@ -7324,7 +7324,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-skills"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "pled-harness-scan",
@@ -7338,7 +7338,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-store"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "pled-harness-types",
@@ -7354,7 +7354,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-symbols"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "insta",
  "pled-harness-workspace-hack",
@@ -7381,7 +7381,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-sys"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "pled-harness-workspace-hack",
@@ -7392,7 +7392,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-telemetry"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "log",
@@ -7416,7 +7416,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-telemetry-wire"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pled-harness-workspace-hack",
  "serde",
@@ -7425,7 +7425,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-tools"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "async-trait",
  "dom_smoothie",
@@ -7476,7 +7476,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-transport"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -7495,7 +7495,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-types"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pled-harness-workspace-hack",
  "pretty_assertions",
@@ -7507,7 +7507,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-update"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "log",
  "pled-harness-net",
@@ -7525,7 +7525,7 @@ dependencies = [
 
 [[package]]
 name = "pled-harness-vcs"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "pled-harness-exec",
  "pled-harness-types",
