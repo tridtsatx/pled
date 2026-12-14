@@ -308,7 +308,16 @@ fn images_mode_extracts_requested_embedded_images_and_errors_on_unknown_id() {
     };
     let err = process_request_in_process(&missing).expect_err("missing id");
     assert!(err.to_string().contains("p9#1"), "{err}");
-    assert!(err.to_string().contains("p2#2"), "{err}");
+    assert!(err.to_string().contains("page 9 does not exist"), "{err}");
+    assert!(err.to_string().contains("3 pages"), "{err}");
+
+    let missing_index = WorkerRequest {
+        images: vec!["p2#9".to_string()],
+        ..missing
+    };
+    let err = process_request_in_process(&missing_index).expect_err("missing index");
+    assert!(err.to_string().contains("p2#9"), "{err}");
+    assert!(err.to_string().contains("p2#1, p2#2"), "{err}");
 }
 
 #[test]

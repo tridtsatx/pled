@@ -3,6 +3,9 @@
 use image::{ExtendedColorType, Rgb, RgbImage};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str};
 
+#[path = "test_fixtures_scan.rs"]
+pub mod scan;
+
 fn encode_jpeg(w: u32, h: u32, color: [u8; 3]) -> Vec<u8> {
     let mut img = RgbImage::from_pixel(w, h, Rgb(color));
     // Add a stripe so the JPEG isn't completely uniform.

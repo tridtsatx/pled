@@ -124,9 +124,13 @@ fn parse_page_marker(line: &str) -> Option<u32> {
     num.trim().parse().ok()
 }
 
+/// Resource name inside an image marker line: `![Image: Im0](image)` from the document
+/// markdown, or the bare `[Image: Im0]` that positioned-text markdown emits.
 fn parse_inspector_image_marker(line: &str) -> Option<&str> {
-    let rest = line.strip_prefix("![Image: ")?;
-    rest.strip_suffix("](image)")
+    if let Some(rest) = line.strip_prefix("![Image: ") {
+        return rest.strip_suffix("](image)");
+    }
+    line.strip_prefix("[Image: ")?.strip_suffix(']')
 }
 
 fn format_image_placeholder(

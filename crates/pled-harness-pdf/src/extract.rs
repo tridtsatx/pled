@@ -14,22 +14,27 @@ use std::path::Path;
 use lopdf::Document;
 use pdf_inspector::{
     DetectionConfig, MarkdownOptions, OCR_REASON_NO_TEXT, OCR_REASON_SCANNED, PdfOptions, PdfType,
-    PositionOptions, ScanStrategy,
+    ScanStrategy,
 };
 
 use crate::images;
-use crate::markdown::{
-    rewrite_page_markdown, split_by_page_markers, strip_image_markers, truncate_utf8_on_line,
-};
+use crate::markdown::{rewrite_page_markdown, split_by_page_markers, truncate_utf8_on_line};
 use crate::pages::{parse_image_id, resolve_pages};
 use crate::protocol::{
     ImagesResult, MarkdownResult, RenderResult, WorkerMode, WorkerRequest, WorkerResponse,
 };
 use crate::{PdfError, looks_like_pdf};
 
+#[path = "extract_text.rs"]
+mod text;
+
 #[cfg(test)]
 #[path = "extract_tests.rs"]
 mod extract_tests;
+
+#[cfg(test)]
+#[path = "extract_scan_tests.rs"]
+mod extract_scan_tests;
 
 /// Execute a [`WorkerRequest`] in the current process (called by `pled pdf-worker` and
 /// directly by unit tests for extraction logic).
@@ -88,7 +93,7 @@ fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult,
         req.limits.max_markdown_pages,
     )?;
 
-    let doc_images = images::index_document_images(&doc);
+    let doc_images = images::index_document_images(&doc, &lopdf_pages, &selection.pages)?;
 
     let md_options = MarkdownOptions {
         include_images: true,
@@ -110,41 +115,29 @@ fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult,
     let inspected = pdf_inspector::process_pdf_mem_with_options(bytes, opts)
         .map_err(|e| PdfError::Extract(e.to_string()))?;
 
-    let fallback_md = if inspected.markdown.is_none() && inspected.pdf_type == PdfType::ImageBased {
-        // `pdf-inspector` classifies short text pages containing images (< 10 text ops)
-        // as `ImageBased` and skips extraction. Extract positioned items directly so
-        // slides, title pages, and figure-heavy pages still keep their real text layer.
-        let page_set: HashSet<u32> = selection.pages.iter().copied().collect();
-        let fallback_opts = MarkdownOptions {
-            include_images: true,
-            include_page_numbers: true,
-            ..MarkdownOptions::default()
-        };
-        pdf_inspector::extract_text_with_positions_mem_with_options(
-            bytes,
-            Some(&page_set),
-            PositionOptions::default(),
-        )
-        .ok()
-        .map(|items| pdf_inspector::to_markdown_from_items(items, fallback_opts))
-        .filter(|md| !strip_image_markers(md).trim().is_empty())
-    } else {
-        None
-    };
-
-    let per_page_raw = match inspected.markdown.as_deref().or(fallback_md.as_deref()) {
-        Some(md) => split_by_page_markers(md, &selection.pages),
-        None => BTreeMap::new(),
-    };
+    let visual: BTreeMap<u32, bool> = selection
+        .pages
+        .iter()
+        .map(|&page| {
+            let drawn = lopdf_pages
+                .get(&page)
+                .is_some_and(|&page_id| images::page_has_visual_content(&doc, page_id));
+            (page, drawn)
+        })
+        .collect();
+    let (page_texts, recovered_pages) = collect_page_texts(
+        bytes,
+        inspected.markdown.as_deref(),
+        inspected.pdf_type,
+        &selection.pages,
+        &visual,
+    );
 
     let ocr_reasons: BTreeMap<u32, Vec<String>> = inspected
         .ocr_reasons_by_page
         .into_iter()
         .map(|entry| (entry.page, entry.reasons))
         .collect();
-    let recovered_from_image_based = fallback_md.is_some();
-    let whole_doc_scanned = inspected.pdf_type == PdfType::Scanned
-        || (inspected.pdf_type == PdfType::ImageBased && !recovered_from_image_based);
 
     let mut emitted_hashes: HashSet<[u8; 32]> = HashSet::new();
     let mut markdown = String::new();
@@ -157,21 +150,22 @@ fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult,
     let mut next_page = selection.next_page;
 
     for &page_num in &selection.pages {
-        let raw_md = per_page_raw
-            .get(&page_num)
-            .map(String::as_str)
-            .unwrap_or("");
-        let has_visual = lopdf_pages
-            .get(&page_num)
-            .is_some_and(|&page_id| images::page_has_visual_content(&doc, page_id));
-        let is_scanned = classify_page_scanned(
-            page_num,
-            raw_md,
-            whole_doc_scanned,
-            recovered_from_image_based,
-            &ocr_reasons,
-            has_visual,
+        let raw_md = page_texts.get(&page_num).map(String::as_str).unwrap_or("");
+        let need = raster_need(
+            visual.get(&page_num).copied().unwrap_or(false),
+            text::has_text(raw_md),
+            recovered_pages.contains(&page_num),
+            ocr_reasons.get(&page_num),
         );
+        let can_render =
+            req.render_scanned && pages_to_render.len() < req.limits.max_auto_render_scanned_pages;
+        // A page whose text layer exists is only replaced by a raster when the raster can
+        // actually be shown; otherwise (no vision, no render slot left) the text is kept.
+        let is_scanned = match need {
+            RasterNeed::No => false,
+            RasterNeed::NoText => true,
+            RasterNeed::PreferredOverText => can_render,
+        };
 
         let mut page_listed = 0usize;
         let mut page_hashes = Vec::new();
@@ -179,9 +173,7 @@ fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult,
         let mut would_unrendered = false;
 
         let body = if is_scanned {
-            if req.render_scanned
-                && pages_to_render.len() < req.limits.max_auto_render_scanned_pages
-            {
+            if can_render {
                 would_render = true;
                 format!("[scanned page {page_num}: rendered as image below]")
             } else if req.render_scanned {
@@ -282,36 +274,87 @@ fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult,
     })
 }
 
-fn classify_page_scanned(
-    page_num: u32,
-    raw_md: &str,
-    whole_doc_scanned: bool,
-    recovered_from_image_based: bool,
-    ocr_reasons: &BTreeMap<u32, Vec<String>>,
+/// Why a page may need a raster instead of (or beside) its markdown.
+#[derive(Debug, PartialEq, Eq)]
+enum RasterNeed {
+    /// Blank, or its text layer is trustworthy.
+    No,
+    /// Something is drawn but there is no text layer: the page is only a picture.
+    NoText,
+    /// A text layer exists but `pdf-inspector` flagged it unreliable (garbled, an invisible
+    /// OCR layer behind a scan, vector outlines, a template scan image).
+    PreferredOverText,
+}
+
+/// Classify one page on its own evidence: its drawn content, its text layer, and the
+/// reasons `pdf-inspector` gave for that page. `text_recovered` marks text read by
+/// [`collect_page_texts`] outside the document markdown; the document-wide `scanned` /
+/// `no_text` reasons say nothing about such a page.
+fn raster_need(
     has_visual: bool,
-) -> bool {
+    has_text: bool,
+    text_recovered: bool,
+    reasons: Option<&Vec<String>>,
+) -> RasterNeed {
     if !has_visual {
-        return false;
+        return RasterNeed::No;
     }
-    if whole_doc_scanned {
-        return true;
-    }
-    let has_text = !strip_image_markers(raw_md).trim().is_empty();
     if !has_text {
-        return true;
+        return RasterNeed::NoText;
     }
-    // When clean text was extracted, only override to scanned if `pdf-inspector` gave an
-    // explicit reason that the text layer is unreliable (garbled, invisible OCR layer,
-    // vector outlines, or template scan image).
-    ocr_reasons.get(&page_num).is_some_and(|reasons| {
-        reasons.iter().any(|r| {
-            if recovered_from_image_based {
-                r != OCR_REASON_SCANNED && r != OCR_REASON_NO_TEXT
-            } else {
-                r != OCR_REASON_NO_TEXT
-            }
+    let unreliable = reasons.is_some_and(|reasons| {
+        reasons
+            .iter()
+            .any(|r| r != OCR_REASON_NO_TEXT && !(text_recovered && r == OCR_REASON_SCANNED))
+    });
+    if unreliable {
+        RasterNeed::PreferredOverText
+    } else {
+        RasterNeed::No
+    }
+}
+
+/// Markdown per selected page, plus the pages whose text was recovered outside
+/// `pdf-inspector`'s document markdown.
+///
+/// `pdf-inspector` classifies the document as a whole and returns no markdown for
+/// `Scanned` / `ImageBased` ones; their visible text is read back page by page. A page that
+/// is drawn but still has no text is probed for an invisible OCR layer, so an OCR'd scan
+/// keeps its text.
+fn collect_page_texts(
+    bytes: &[u8],
+    inspector_markdown: Option<&str>,
+    pdf_type: PdfType,
+    pages: &[u32],
+    visual: &BTreeMap<u32, bool>,
+) -> (BTreeMap<u32, String>, HashSet<u32>) {
+    let mut texts = inspector_markdown
+        .map(|md| split_by_page_markers(md, pages))
+        .unwrap_or_default();
+    let mut recovered = HashSet::new();
+
+    if inspector_markdown.is_none() && matches!(pdf_type, PdfType::Scanned | PdfType::ImageBased) {
+        for (page, md) in text::visible_text_by_page(bytes, pages) {
+            recovered.insert(page);
+            texts.insert(page, md);
+        }
+    }
+
+    let without_text: Vec<u32> = pages
+        .iter()
+        .copied()
+        .filter(|page| {
+            visual.get(page).copied().unwrap_or(false)
+                && !texts.get(page).is_some_and(|md| text::has_text(md))
         })
-    })
+        .collect();
+    if !without_text.is_empty() {
+        for (page, md) in text::ocr_layer_by_page(bytes, &without_text) {
+            recovered.insert(page);
+            texts.insert(page, md);
+        }
+    }
+    (texts, recovered)
 }
 
 fn extract_images(bytes: &[u8], req: &WorkerRequest) -> Result<ImagesResult, PdfError> {
@@ -339,18 +382,31 @@ fn extract_images(bytes: &[u8], req: &WorkerRequest) -> Result<ImagesResult, Pdf
 
     let doc = Document::load_mem(bytes)
         .map_err(|e| PdfError::InvalidPdf(format!("failed to parse pdf structure: {e}")))?;
-    let total_pages = u32::try_from(doc.get_pages().len())
+    let lopdf_pages = doc.get_pages();
+    let total_pages = u32::try_from(lopdf_pages.len())
         .map_err(|_| PdfError::InvalidPdf("page count overflow".to_string()))?;
-    let doc_images = images::index_document_images(&doc);
+
+    // Ids name their page, so only the requested pages are read.
+    if let Some((raw_id, (page, _))) = requested
+        .iter()
+        .find(|(_, (page, _))| !lopdf_pages.contains_key(page))
+    {
+        return Err(PdfError::ImageNotFound {
+            id: raw_id.clone(),
+            hint: format!("; page {page} does not exist (document has {total_pages} pages)"),
+        });
+    }
+    let requested_pages: Vec<u32> = requested.iter().map(|(_, (page, _))| *page).collect();
+    let doc_images = images::index_document_images(&doc, &lopdf_pages, &requested_pages)?;
 
     let mut extracted = Vec::with_capacity(requested.len());
     for (raw_id, (page, index)) in requested {
         let occ = doc_images.find(page, index).ok_or_else(|| {
-            let available = doc_images.available_ids(12);
+            let available = doc_images.page_ids(page, 12);
             let hint = if available.is_empty() {
-                " (document has no extractable embedded images)".to_string()
+                format!("; page {page} has no extractable embedded images")
             } else {
-                format!("; available ids include: {}", available.join(", "))
+                format!("; page {page} has: {}", available.join(", "))
             };
             PdfError::ImageNotFound { id: raw_id, hint }
         })?;
