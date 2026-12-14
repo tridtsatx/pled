@@ -434,7 +434,7 @@ registry-tools-report-status-enabled-desc = Включить инструмен�
 
 # tools-memory-enabled
 registry-tools-memory-enabled-label = Инструмент: memory
-registry-tools-memory-enabled-desc = Включить инструмент `memory` (write, recall, list, forget)
+registry-tools-memory-enabled-desc = Включить инструмент `memory`
 
 # tools-skill-enabled
 registry-tools-skill-enabled-label = Инструмент: skill

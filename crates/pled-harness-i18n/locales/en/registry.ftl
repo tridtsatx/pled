@@ -435,7 +435,7 @@ registry-tools-report-status-enabled-desc = Enable the `report_status` tool
 
 # tools.memory.enabled
 registry-tools-memory-enabled-label = Tool: memory
-registry-tools-memory-enabled-desc = Enable the `memory` tool (write, recall, list, forget)
+registry-tools-memory-enabled-desc = Enable the `memory` tool
 
 # tools.skill.enabled
 registry-tools-skill-enabled-label = Tool: skill
