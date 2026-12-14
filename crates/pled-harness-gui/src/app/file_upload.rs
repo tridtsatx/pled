@@ -95,7 +95,7 @@ impl AppModel {
     pub(super) fn fold_uploads_done(
         &mut self,
         context: SessionContext,
-        request: Box<Request>,
+        request: Request,
         host: String,
         result: Result<Vec<FileAttachment>, UploadFailure>,
         now: Instant,
@@ -104,7 +104,6 @@ impl AppModel {
         if self.core.session_context() != context {
             return;
         }
-        let request = *request;
         match result {
             Ok(attached) => {
                 let Request::UserMessage {

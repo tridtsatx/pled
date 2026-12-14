@@ -1,7 +1,7 @@
 //! Per-page scan classification and page-scoped image indexing.
 
-use crate::limits::WorkerLimits;
-use crate::protocol::{MarkdownResult, WorkerMode, WorkerRequest, WorkerResponse};
+use crate::limits::PdfLimits;
+use crate::protocol::{MarkdownResult, PdfRequest, PdfResponse, WorkerMode};
 use crate::test_fixtures::scan::{PageKind, nested_forms_pdf, pages_pdf};
 
 use super::process_request_in_process;
@@ -16,17 +16,16 @@ fn read_markdown(
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("sample.pdf");
     std::fs::write(&path, pdf).expect("write pdf");
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path,
         mode: WorkerMode::Markdown,
         pages: pages.map(str::to_string),
         images: Vec::new(),
         render_scanned,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
     match process_request_in_process(&req)? {
-        WorkerResponse::Markdown(res) => Ok(res),
+        PdfResponse::Markdown(res) => Ok(res),
         other => panic!("expected markdown response, got {other:?}"),
     }
 }
@@ -127,14 +126,13 @@ fn images_mode_reads_only_the_page_named_by_the_id() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("sample.pdf");
     std::fs::write(&path, &pdf).expect("write pdf");
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path,
         mode: WorkerMode::Images,
         pages: None,
         images: vec!["p1#1".to_string()],
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
     let err = process_request_in_process(&req).expect_err("page 1 has no images");
     let message = err.to_string();

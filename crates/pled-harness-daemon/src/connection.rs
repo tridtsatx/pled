@@ -224,7 +224,7 @@ async fn serve_connection_inner<R, W>(
                     Err(request) => {
                         let job = RequestJob {
                             id,
-                            request,
+                            request: *request,
                             session: attached_session.clone(),
                             generation: attachment_generation.load(Ordering::Acquire),
                             caller: if origin.is_remote() {

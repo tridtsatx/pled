@@ -299,7 +299,7 @@ fn images_mode_extracts_requested_embedded_images_and_errors_on_unknown_id() {
     assert!(err.to_string().contains("page 9 does not exist"), "{err}");
     assert!(err.to_string().contains("3 pages"), "{err}");
 
-    let missing_index = WorkerRequest {
+    let missing_index = PdfRequest {
         images: vec!["p2#9".to_string()],
         ..missing
     };

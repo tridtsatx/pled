@@ -65,7 +65,8 @@ pub(super) enum ConnectionRequest {
     DiskChange(Request),
 }
 
-pub(super) fn into_connection_request(request: Request) -> Result<ConnectionRequest, Request> {
+/// `Err` hands back the request for core, boxed: `Request` is large and travels on.
+pub(super) fn into_connection_request(request: Request) -> Result<ConnectionRequest, Box<Request>> {
     match request {
         Request::Hello(_) => Ok(ConnectionRequest::Hello),
         Request::Attach(attach) => Ok(ConnectionRequest::Attach(attach)),
@@ -95,7 +96,7 @@ pub(super) fn into_connection_request(request: Request) -> Result<ConnectionRequ
         Request::RemoteRevokeDevice { device } => {
             Ok(ConnectionRequest::Remote(RemoteRequest::Revoke { device }))
         }
-        request => Err(request),
+        request => Err(Box::new(request)),
     }
 }
 

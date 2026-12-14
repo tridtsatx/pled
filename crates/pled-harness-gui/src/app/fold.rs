@@ -385,7 +385,7 @@ impl AppModel {
                 request,
                 host,
                 result,
-            } => self.fold_uploads_done(context, request, host, result, now, update),
+            } => self.fold_uploads_done(context, *request, host, result, now, update),
             GuiBgResponse::RemoteLatest { result } => {
                 self.open_remote_latest(result, now, update);
             }
