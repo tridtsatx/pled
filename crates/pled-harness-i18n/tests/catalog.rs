@@ -36,6 +36,8 @@ const SAME_AS_ENGLISH_OK: &[&str] = &[
     "composer-mode-plan",
     "composer-mode-bypass",
     "composer-menu-chip-skill",
+    // The `freehand` prompt profile: a feature name that is also its config value.
+    "registry-value-profiles-prompt-freehand",
     "overlay-models-tier-frontier",
     "overlay-models-tier-standard",
     "overlay-models-tier-flash",
