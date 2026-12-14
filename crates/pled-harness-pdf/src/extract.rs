@@ -17,13 +17,14 @@ use pdf_inspector::{
     PositionOptions, ScanStrategy,
 };
 
+use crate::budget::ImageBudget;
 use crate::images;
 use crate::markdown::{
-    rewrite_page_markdown, split_by_page_markers, strip_image_markers, truncate_utf8_on_line,
+    rewrite_page_markdown, split_by_page_markers, strip_image_markers, truncate_on_line,
 };
 use crate::pages::{parse_image_id, resolve_pages};
 use crate::protocol::{
-    ImagesResult, MarkdownResult, RenderResult, WorkerMode, WorkerRequest, WorkerResponse,
+    ImagesResult, MarkdownResult, PdfRequest, PdfResponse, RenderResult, WorkerMode,
 };
 use crate::{PdfError, looks_like_pdf};
 
@@ -31,14 +32,18 @@ use crate::{PdfError, looks_like_pdf};
 #[path = "extract_tests.rs"]
 mod extract_tests;
 
-/// Execute a [`WorkerRequest`] in the current process (called by `pled pdf-worker` and
+#[cfg(test)]
+#[path = "extract_budget_tests.rs"]
+mod extract_budget_tests;
+
+/// Execute a [`PdfRequest`] in the current process (called by the document worker and
 /// directly by unit tests for extraction logic).
-pub fn process_request_in_process(req: &WorkerRequest) -> Result<WorkerResponse, PdfError> {
+pub fn process_request_in_process(req: &PdfRequest) -> Result<PdfResponse, PdfError> {
     let bytes = read_bounded_pdf(&req.path, req.limits.max_input_bytes)?;
     match req.mode {
-        WorkerMode::Markdown => extract_markdown(&bytes, req).map(WorkerResponse::Markdown),
-        WorkerMode::Images => extract_images(&bytes, req).map(WorkerResponse::Images),
-        WorkerMode::Render => render_selected(&bytes, req).map(WorkerResponse::Render),
+        WorkerMode::Markdown => extract_markdown(&bytes, req).map(PdfResponse::Markdown),
+        WorkerMode::Images => extract_images(&bytes, req).map(PdfResponse::Images),
+        WorkerMode::Render => render_selected(&bytes, req).map(PdfResponse::Render),
     }
 }
 
@@ -75,7 +80,7 @@ fn read_bounded_pdf(path: &Path, max_bytes: u64) -> Result<Vec<u8>, PdfError> {
     Ok(bytes)
 }
 
-fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult, PdfError> {
+fn extract_markdown(bytes: &[u8], req: &PdfRequest) -> Result<MarkdownResult, PdfError> {
     let doc = Document::load_mem(bytes)
         .map_err(|e| PdfError::InvalidPdf(format!("failed to parse pdf structure: {e}")))?;
     let lopdf_pages = doc.get_pages();
@@ -153,7 +158,9 @@ fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult,
     let mut pages_to_render = Vec::new();
     let mut unrendered_scanned_pages = Vec::new();
     let mut listed_images = 0usize;
-    let mut truncated_bytes = false;
+    let mut markdown_chars = 0usize;
+    let mut truncated_chars = false;
+    let mut page_clipped = false;
     let mut next_page = selection.next_page;
 
     for &page_num in &selection.pages {
@@ -221,10 +228,12 @@ fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult,
         }
         section.push_str(&format!("<!-- Page {page_num} -->\n\n{body}"));
 
-        if markdown.len() + section.len() > req.limits.max_markdown_bytes {
-            truncated_bytes = true;
+        let section_chars = section.chars().count();
+        if markdown_chars + section_chars > req.limits.max_markdown_chars {
+            truncated_chars = true;
             if shown_pages.is_empty() {
-                let clipped = truncate_utf8_on_line(&section, req.limits.max_markdown_bytes);
+                page_clipped = true;
+                let clipped = truncate_on_line(&section, req.limits.max_markdown_chars);
                 markdown.push_str(clipped);
                 shown_pages.push(page_num);
                 listed_images += page_listed;
@@ -247,6 +256,7 @@ fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult,
         }
 
         markdown.push_str(&section);
+        markdown_chars += section_chars;
         shown_pages.push(page_num);
         listed_images += page_listed;
         for h in page_hashes {
@@ -262,17 +272,22 @@ fn extract_markdown(bytes: &[u8], req: &WorkerRequest) -> Result<MarkdownResult,
         }
     }
 
+    let mut budget = ImageBudget::new(req.limits.max_image_payload_bytes);
     let rendered_scanned_pages = if pages_to_render.is_empty() {
         Vec::new()
     } else {
-        crate::render::render_pages(bytes, &pages_to_render)?
+        let rendered = crate::render::render_pages(bytes, &pages_to_render, &mut budget)?;
+        // Pages the image budget turned away read as any other unrendered scan.
+        unrendered_scanned_pages.extend(rendered.omitted);
+        rendered.pages
     };
 
     Ok(MarkdownResult {
         total_pages,
         shown_pages,
         truncated_pages: selection.truncated,
-        truncated_bytes,
+        truncated_chars,
+        page_clipped,
         next_page,
         markdown,
         scanned_pages,
@@ -314,7 +329,7 @@ fn classify_page_scanned(
     })
 }
 
-fn extract_images(bytes: &[u8], req: &WorkerRequest) -> Result<ImagesResult, PdfError> {
+fn extract_images(bytes: &[u8], req: &PdfRequest) -> Result<ImagesResult, PdfError> {
     if req.images.is_empty() {
         return Err(PdfError::InvalidImageId(
             "mode=\"images\" requires at least one image id in `images` (e.g. [\"p3#2\"])"
@@ -343,8 +358,15 @@ fn extract_images(bytes: &[u8], req: &WorkerRequest) -> Result<ImagesResult, Pdf
         .map_err(|_| PdfError::InvalidPdf("page count overflow".to_string()))?;
     let doc_images = images::index_document_images(&doc);
 
+    let mut budget = ImageBudget::new(req.limits.max_image_payload_bytes);
     let mut extracted = Vec::with_capacity(requested.len());
+    let mut omitted = Vec::new();
     for (raw_id, (page, index)) in requested {
+        if !omitted.is_empty() {
+            // The budget ended: skip the decoding, report the rest.
+            omitted.push(raw_id);
+            continue;
+        }
         let occ = doc_images.find(page, index).ok_or_else(|| {
             let available = doc_images.available_ids(12);
             let hint = if available.is_empty() {
@@ -352,18 +374,27 @@ fn extract_images(bytes: &[u8], req: &WorkerRequest) -> Result<ImagesResult, Pdf
             } else {
                 format!("; available ids include: {}", available.join(", "))
             };
-            PdfError::ImageNotFound { id: raw_id, hint }
+            PdfError::ImageNotFound {
+                id: raw_id.clone(),
+                hint,
+            }
         })?;
-        extracted.push(images::extract_and_prepare(&doc, bytes, occ)?);
+        let prepared = images::extract_and_prepare(&doc, bytes, occ)?;
+        if budget.admit(&prepared) {
+            extracted.push(prepared);
+        } else {
+            omitted.push(raw_id);
+        }
     }
 
     Ok(ImagesResult {
         total_pages,
         images: extracted,
+        omitted,
     })
 }
 
-fn render_selected(bytes: &[u8], req: &WorkerRequest) -> Result<RenderResult, PdfError> {
+fn render_selected(bytes: &[u8], req: &PdfRequest) -> Result<RenderResult, PdfError> {
     let pdf = crate::render::open_hayro_pdf(bytes)?;
     let total_pages = u32::try_from(pdf.pages().len())
         .map_err(|_| PdfError::InvalidPdf("page count overflow".to_string()))?;
@@ -373,11 +404,13 @@ fn render_selected(bytes: &[u8], req: &WorkerRequest) -> Result<RenderResult, Pd
         req.limits.max_render_pages,
         req.limits.max_render_pages,
     )?;
-    let pages = crate::render::render_pages_from_pdf(&pdf, &selection.pages)?;
+    let mut budget = ImageBudget::new(req.limits.max_image_payload_bytes);
+    let rendered = crate::render::render_pages_from_pdf(&pdf, &selection.pages, &mut budget)?;
     Ok(RenderResult {
         total_pages,
-        pages,
+        pages: rendered.pages,
         truncated_pages: selection.truncated,
         next_page: selection.next_page,
+        omitted_pages: rendered.omitted,
     })
 }

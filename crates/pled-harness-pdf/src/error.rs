@@ -1,8 +1,8 @@
-//! Error types for PDF parsing, rendering, and worker isolation.
+//! Error types for PDF parsing and rendering.
 
 use serde::{Deserialize, Serialize};
 
-/// Lossless wire representation of errors returned by the `pled pdf-worker` child process.
+/// Lossless wire representation of the errors the document worker's PDF jobs return.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WireError {
@@ -33,14 +33,6 @@ pub enum PdfError {
     TooManyImages { requested: usize, limit: usize },
     #[error("image {id} not found{hint}")]
     ImageNotFound { id: String, hint: String },
-    #[error("pdf worker timed out after {seconds}s")]
-    Timeout { seconds: u64 },
-    #[error("pdf worker failed: {0}")]
-    WorkerCrashed(String),
-    #[error("pdf worker output exceeded the {limit} byte cap")]
-    OutputTooLarge { limit: usize },
-    #[error("pdf worker protocol error: {0}")]
-    Protocol(String),
     #[error("pdf extraction failed: {0}")]
     Extract(String),
     #[error("pdf rendering failed: {0}")]
@@ -59,7 +51,7 @@ impl PdfError {
         )
     }
 
-    pub(crate) fn to_wire(&self) -> WireError {
+    pub fn to_wire(&self) -> WireError {
         match self {
             Self::InputTooLarge { size, limit } => WireError::InputTooLarge {
                 size: *size,
@@ -89,16 +81,10 @@ impl PdfError {
             Self::Io(err) => WireError::Io {
                 message: err.to_string(),
             },
-            Self::Timeout { .. }
-            | Self::WorkerCrashed(_)
-            | Self::OutputTooLarge { .. }
-            | Self::Protocol(_) => WireError::Io {
-                message: self.to_string(),
-            },
         }
     }
 
-    pub(crate) fn from_wire(wire: WireError) -> Self {
+    pub fn from_wire(wire: WireError) -> Self {
         match wire {
             WireError::InputTooLarge { size, limit } => Self::InputTooLarge { size, limit },
             WireError::InvalidPdf { message } => Self::InvalidPdf(message),
@@ -110,7 +96,7 @@ impl PdfError {
             WireError::ImageNotFound { id, hint } => Self::ImageNotFound { id, hint },
             WireError::Extract { message } => Self::Extract(message),
             WireError::Render { message } => Self::Render(message),
-            WireError::Io { message } => Self::WorkerCrashed(message),
+            WireError::Io { message } => Self::Io(std::io::Error::other(message)),
         }
     }
 }

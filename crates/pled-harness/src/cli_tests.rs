@@ -53,15 +53,15 @@ mod tests {
     }
 
     #[test]
-    fn pdf_worker_is_callable_but_hidden() {
-        let cli = Cli::try_parse_from(["pled", "pdf-worker"]).expect("pdf worker");
-        assert!(matches!(cli.command, Some(Command::PdfWorker)));
+    fn doc_worker_is_callable_but_hidden() {
+        let cli = Cli::try_parse_from(["pled", "doc-worker"]).expect("doc worker");
+        assert!(matches!(cli.command, Some(Command::DocWorker)));
         use clap::CommandFactory;
         assert!(
             !Cli::command()
                 .render_help()
                 .to_string()
-                .contains("pdf-worker")
+                .contains("doc-worker")
         );
     }
 

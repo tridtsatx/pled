@@ -30,6 +30,7 @@ pled-harness-config = { workspace = true }
 pled-harness-image = { workspace = true }
 pled-harness-office = { workspace = true }
 pled-harness-pdf = { workspace = true }
+pled-harness-docworker = { workspace = true }
 pled-harness-skills = { workspace = true }
 pled-harness-scan = { workspace = true }
 pled-harness-exec = { workspace = true }

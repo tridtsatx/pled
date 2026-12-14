@@ -1,14 +1,15 @@
-//! JSON wire protocol between parent process and `pled pdf-worker` child process.
+//! Request and result types of the PDF jobs the document worker runs.
 //!
-//! One request JSON document on stdin (closed at EOF), one response JSON document on stdout.
+//! The wire envelope (one JSON document each way over the worker's stdio) lives in
+//! `pled-harness-docworker`; these are the PDF payloads it carries.
 
 use std::path::PathBuf;
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
-use crate::error::WireError;
-use crate::limits::WorkerLimits;
+use crate::PdfError;
+use crate::limits::{MAX_IMAGE_ID_CHARS, MAX_PAGES_SPEC_CHARS, PdfLimits};
 
 /// Requested operation mode for a PDF.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,24 +21,9 @@ pub enum WorkerMode {
     Render,
 }
 
-/// Test-only fault injection for exercising timeout, OOM, and panic isolation.
-/// Only honored by the worker when `PLED_PDF_TEST_HOOK=1` is present in its environment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum TestFault {
-    /// Sleep until killed by the parent timeout.
-    Hang,
-    /// Allocate and touch `mib` MiB to trigger the OS memory cap.
-    Oom { mib: usize },
-    /// Panic immediately inside the worker.
-    Panic,
-    /// Emit more stdout bytes than `max_output_bytes`.
-    FloodOutput { bytes: usize },
-}
-
-/// Request written by the parent to the worker's stdin.
+/// One PDF job.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct WorkerRequest {
+pub struct PdfRequest {
     pub path: PathBuf,
     pub mode: WorkerMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,14 +35,41 @@ pub struct WorkerRequest {
     #[serde(default = "default_true")]
     pub render_scanned: bool,
     #[serde(default)]
-    pub limits: WorkerLimits,
-    #[doc(hidden)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fault: Option<TestFault>,
+    pub limits: PdfLimits,
 }
 
 fn default_true() -> bool {
     true
+}
+
+impl PdfRequest {
+    /// Shape checks that need no file: bounded selector strings and image-id list. Run in the
+    /// parent before anything is spawned, so a hostile selector never reaches the worker.
+    pub fn validate(&self) -> Result<(), PdfError> {
+        if let Some(pages) = &self.pages
+            && pages.chars().count() > MAX_PAGES_SPEC_CHARS
+        {
+            return Err(PdfError::InvalidPageSpec(format!(
+                "`pages` is longer than {MAX_PAGES_SPEC_CHARS} characters"
+            )));
+        }
+        if self.images.len() > self.limits.max_images_per_call {
+            return Err(PdfError::TooManyImages {
+                requested: self.images.len(),
+                limit: self.limits.max_images_per_call,
+            });
+        }
+        if let Some(id) = self
+            .images
+            .iter()
+            .find(|id| id.chars().count() > MAX_IMAGE_ID_CHARS)
+        {
+            return Err(PdfError::InvalidImageId(
+                id.chars().take(MAX_IMAGE_ID_CHARS).collect(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// An image already decoded, downscaled (`<= 1568px`), and re-encoded inside the worker.
@@ -88,10 +101,8 @@ impl PreparedImagePayload {
         }
     }
 
-    pub fn decode_bytes(&self) -> Result<Vec<u8>, crate::PdfError> {
-        base64::engine::general_purpose::STANDARD
-            .decode(&self.data_base64)
-            .map_err(|e| crate::PdfError::Protocol(format!("invalid image base64: {e}")))
+    pub fn decode_bytes(&self) -> Result<Vec<u8>, base64::DecodeError> {
+        base64::engine::general_purpose::STANDARD.decode(&self.data_base64)
     }
 }
 
@@ -104,14 +115,19 @@ pub struct MarkdownResult {
     pub total_pages: u32,
     pub shown_pages: Vec<u32>,
     pub truncated_pages: bool,
-    pub truncated_bytes: bool,
+    /// The character cap cut the output: `next_page` is where to continue.
+    pub truncated_chars: bool,
+    /// The first page alone was over the cap and was cut mid-page.
+    #[serde(default)]
+    pub page_clipped: bool,
     pub next_page: Option<u32>,
     pub markdown: String,
     /// 1-based pages within `shown_pages` that had no usable text layer.
     pub scanned_pages: Vec<u32>,
     /// Automatically rasterized scanned pages (empty if `render_scanned` was false).
     pub rendered_scanned_pages: Vec<RenderedPage>,
-    /// Scanned pages within `shown_pages` not auto-rendered because of the per-call cap.
+    /// Scanned pages within `shown_pages` not auto-rendered because of a cap (the per-call
+    /// page cap or the response's image budget).
     pub unrendered_scanned_pages: Vec<u32>,
     /// Number of unique embedded image placeholders listed in `markdown`.
     pub listed_images: usize,
@@ -122,6 +138,9 @@ pub struct MarkdownResult {
 pub struct ImagesResult {
     pub total_pages: u32,
     pub images: Vec<PreparedImagePayload>,
+    /// Requested ids left out because the response's image budget ran out.
+    #[serde(default)]
+    pub omitted: Vec<String>,
 }
 
 /// Result of `WorkerMode::Render`.
@@ -131,14 +150,16 @@ pub struct RenderResult {
     pub pages: Vec<RenderedPage>,
     pub truncated_pages: bool,
     pub next_page: Option<u32>,
+    /// Selected pages left out because the response's image budget ran out.
+    #[serde(default)]
+    pub omitted_pages: Vec<u32>,
 }
 
-/// Response written by the worker to stdout.
+/// Successful outcome of a [`PdfRequest`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum WorkerResponse {
+#[serde(rename_all = "snake_case")]
+pub enum PdfResponse {
     Markdown(MarkdownResult),
     Images(ImagesResult),
     Render(RenderResult),
-    Error { error: WireError },
 }

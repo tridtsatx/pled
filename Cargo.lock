@@ -6987,6 +6987,7 @@ dependencies = [
  "pled-harness-client",
  "pled-harness-config",
  "pled-harness-daemon",
+ "pled-harness-docworker",
  "pled-harness-exec",
  "pled-harness-gui",
  "pled-harness-i18n",
@@ -6995,7 +6996,6 @@ dependencies = [
  "pled-harness-mcp",
  "pled-harness-office",
  "pled-harness-outline",
- "pled-harness-pdf",
  "pled-harness-plugin",
  "pled-harness-provider",
  "pled-harness-relay",
@@ -7285,6 +7285,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pled-harness-docworker"
+version = "1.2.1"
+dependencies = [
+ "ctor",
+ "libc",
+ "pdf-writer",
+ "pled-harness-office",
+ "pled-harness-pdf",
+ "pled-harness-workspace-hack",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.20",
+ "windows-sys 0.101.0",
+ "zip 9.9.0",
+]
+
+[[package]]
 name = "pled-harness-exec"
 version = "1.2.1"
 dependencies = [
@@ -7512,21 +7530,17 @@ name = "pled-harness-pdf"
 version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
- "ctor",
  "hayro",
  "image",
- "libc",
  "lopdf",
  "pdf-inspector",
  "pdf-writer",
  "pled-harness-image",
  "pled-harness-workspace-hack",
  "serde",
- "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.20",
- "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -7863,6 +7877,7 @@ dependencies = [
  "pdf-writer",
  "pled-harness-config",
  "pled-harness-coreutils",
+ "pled-harness-docworker",
  "pled-harness-exec",
  "pled-harness-image",
  "pled-harness-mcp",

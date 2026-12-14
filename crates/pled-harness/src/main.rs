@@ -44,19 +44,27 @@ fn main() {
     if let Some(cli::Command::ShellWorker { command }) = &cli.command {
         shell_worker::run(command);
     }
-    if matches!(cli.command, Some(cli::Command::PdfWorker)) {
-        std::process::exit(pled_harness_pdf::worker::run_stdio_worker());
+    if matches!(cli.command, Some(cli::Command::DocWorker)) {
+        std::process::exit(pled_harness_docworker::run_stdio_worker());
     }
-    // Let `pled sessions list | head` end quietly. The worker above must instead see
-    // EPIPE: a builtin writing to a closed pipeline is not the whole process.
+    // Let `pled sessions list | head` end quietly. The workers above must instead see
+    // EPIPE: a builtin writing to a closed pipeline is not the whole process. The daemon
+    // (`serve`) and the desktop app keep Rust's default of ignoring SIGPIPE: a closed
+    // socket or a document worker that exited early must never kill them. (The worker
+    // runner also blocks SIGPIPE on its own writer thread, whatever is set here.)
     #[cfg(unix)]
-    // SAFETY: resetting the SIGPIPE disposition before any thread exists is sound.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    if !matches!(
+        cli.command,
+        Some(cli::Command::Serve { .. } | cli::Command::OpenUrl { .. }) | None
+    ) {
+        // SAFETY: resetting the SIGPIPE disposition before any thread exists is sound.
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
     }
-    // Register this binary as the PDF worker so `read` re-executes `pled pdf-worker`.
+    // Register this binary as the document worker so `read` re-executes `pled doc-worker`.
     if let Ok(exe) = std::env::current_exe() {
-        pled_harness_pdf::set_pdf_worker(exe);
+        pled_harness_docworker::set_worker_exe(exe);
     }
     // A Windows update renames the running exe aside instead of replacing it: remove
     // the leftover here, once, before anything else starts. Failed if the old daemon

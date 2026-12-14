@@ -1,23 +1,17 @@
-//! Hard caps for PDF reading and worker process isolation.
+//! Hard caps for PDF reading.
 //!
 //! Every value that enters the model context or crosses the worker boundary has an
 //! explicit ceiling here so untrusted PDFs cannot OOM, hang, or flood the context.
-
-use std::time::Duration;
+//! Process-level caps (timeout, memory, output size) live in `pled-harness-docworker`.
 
 use serde::{Deserialize, Serialize};
 
 /// Largest PDF file read from disk (64 MiB).
 pub const MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Largest stdout payload accepted from the worker process (32 MiB).
-pub const MAX_WORKER_OUTPUT_BYTES: usize = 32 * 1024 * 1024;
-
-/// Largest stderr snippet retained from a crashed worker (8 KiB).
-pub const MAX_WORKER_STDERR_BYTES: usize = 8 * 1024;
-
-/// Cap on markdown text returned by a single `read` call (200 KiB).
-pub const MAX_MARKDOWN_BYTES: usize = 200 * 1024;
+/// Ceiling on markdown text (in chars) returned by a single `read` call. The tool lowers it
+/// to the room its own output cap leaves; this is only the ceiling for a very large cap.
+pub const MAX_MARKDOWN_CHARS: usize = 200 * 1024;
 
 /// Default number of pages returned when `pages` is omitted in `markdown` mode.
 pub const DEFAULT_MARKDOWN_PAGES: usize = 20;
@@ -34,6 +28,14 @@ pub const MAX_AUTO_RENDER_SCANNED_PAGES: usize = 4;
 /// Maximum embedded images returned in a single `images` call (matches `pled-harness-image`).
 pub const MAX_IMAGES_PER_CALL: usize = pled_harness_image::prepare::MAX_IMAGES;
 
+/// Largest prepared image a worker may return (`pled-harness-image`'s own cap, 5 MiB).
+pub const MAX_PREPARED_IMAGE_BYTES: usize = pled_harness_image::prepare::MAX_PREPARED_BYTES;
+
+/// Total base64 bytes of images one worker response may carry (24 MiB). A legitimate
+/// 8 x 5 MiB set would overrun the worker's 32 MiB output cap, so images are admitted
+/// against this running budget and the rest are reported as omitted.
+pub const MAX_IMAGE_PAYLOAD_BYTES: usize = 24 * 1024 * 1024;
+
 /// Target longest side (in pixels) when rasterizing PDF pages.
 pub const MAX_RENDER_LONG_SIDE: u32 = pled_harness_image::prepare::MAX_LONG_SIDE;
 
@@ -43,51 +45,38 @@ pub const MAX_EMBEDDED_IMAGE_PIXELS: u64 = pled_harness_image::prepare::MAX_INPU
 /// Maximum caption length included in an image placeholder (in chars).
 pub const MAX_CAPTION_CHARS: usize = 120;
 
-/// Default wall-clock deadline for one worker invocation.
-pub const DEFAULT_WORKER_TIMEOUT_SECS: u64 = 30;
+/// Longest `pages` selector accepted (chars); `"1-5,8,10-"` style specs are short.
+pub const MAX_PAGES_SPEC_CHARS: usize = 256;
 
-/// Default memory cap for the worker process (1.5 GiB).
-///
-/// On Unix (`RLIMIT_AS`) this caps virtual address space, which includes the binary,
-/// shared libraries, thread stacks (`RAYON_NUM_THREADS=1`), and allocator arenas.
-/// On Windows (`JOB_OBJECT_LIMIT_JOB_MEMORY`) this caps committed memory of the job.
-pub const DEFAULT_WORKER_MEMORY_BYTES: u64 = 1536 * 1024 * 1024;
+/// Longest image id accepted (chars); real ids look like `p3#2`.
+pub const MAX_IMAGE_ID_CHARS: usize = 32;
 
-/// Configurable per-invocation caps passed to the worker runner.
+/// Per-request content caps, passed to the worker with each [`crate::PdfRequest`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct WorkerLimits {
-    pub timeout_secs: u64,
-    pub memory_bytes: u64,
+pub struct PdfLimits {
     pub max_input_bytes: u64,
-    pub max_output_bytes: usize,
-    pub max_markdown_bytes: usize,
+    pub max_markdown_chars: usize,
     pub default_markdown_pages: usize,
     pub max_markdown_pages: usize,
     pub max_render_pages: usize,
     pub max_auto_render_scanned_pages: usize,
     pub max_images_per_call: usize,
+    /// Running base64 budget for every image the response carries.
+    pub max_image_payload_bytes: usize,
 }
 
-impl Default for WorkerLimits {
+impl Default for PdfLimits {
     fn default() -> Self {
         Self {
-            timeout_secs: DEFAULT_WORKER_TIMEOUT_SECS,
-            memory_bytes: DEFAULT_WORKER_MEMORY_BYTES,
             max_input_bytes: MAX_INPUT_BYTES,
-            max_output_bytes: MAX_WORKER_OUTPUT_BYTES,
-            max_markdown_bytes: MAX_MARKDOWN_BYTES,
+            max_markdown_chars: MAX_MARKDOWN_CHARS,
             default_markdown_pages: DEFAULT_MARKDOWN_PAGES,
             max_markdown_pages: MAX_MARKDOWN_PAGES,
             max_render_pages: MAX_RENDER_PAGES,
             max_auto_render_scanned_pages: MAX_AUTO_RENDER_SCANNED_PAGES,
             max_images_per_call: MAX_IMAGES_PER_CALL,
+            max_image_payload_bytes: MAX_IMAGE_PAYLOAD_BYTES,
         }
-    }
-}
-
-impl WorkerLimits {
-    pub fn timeout(&self) -> Duration {
-        Duration::from_secs(self.timeout_secs.max(1))
     }
 }

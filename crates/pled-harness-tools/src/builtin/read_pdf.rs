@@ -1,20 +1,38 @@
-//! `read` on a PDF file: runs extraction/rendering in the isolated `pled pdf-worker`
+//! `read` on a PDF file: runs extraction/rendering in the isolated `pled doc-worker`
 //! child process and attaches any rendered or extracted images through the existing
 //! content-addressed image store (`pled-harness-image`).
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use pled_harness_pdf::limits::WorkerLimits;
+use pled_harness_docworker::{DocError, WorkerLimits, run_pdf};
+use pled_harness_pdf::limits::{MAX_MARKDOWN_CHARS, PdfLimits};
 use pled_harness_pdf::pages::format_page_list;
-use pled_harness_pdf::{PdfError, PreparedImagePayload, WorkerMode, WorkerRequest, WorkerResponse};
+use pled_harness_pdf::{PdfRequest, PdfResponse, PreparedImagePayload, WorkerMode};
 use pled_harness_types::ImageRef;
 
+use crate::registry::MAX_TOOL_OUTPUT_BYTES;
 use crate::{ToolCtx, ToolError, ToolOutput};
 
 #[cfg(test)]
 #[path = "read_pdf_tests.rs"]
 mod read_pdf_tests;
+
+/// What the header line and the footers around the markdown may take of the output cap:
+/// the cap the model sees is on the whole result, not on the markdown alone.
+const RESULT_FRAME_CHARS: usize = 700;
+/// A markdown budget never shrinks below this, however small the cap.
+const MIN_MARKDOWN_CHARS: usize = 512;
+
+/// The markdown size that keeps the finished result inside the output cap. The turn loop
+/// cuts a result over the cap to its head and tail, which would drop middle pages while the
+/// footer still said "continue with pages=21-40"; sizing the markdown here makes the page
+/// the footer names the page the model actually got.
+pub(super) fn markdown_budget(output_cap_chars: usize, shown_path: &str) -> usize {
+    let cap = output_cap_chars.min(MAX_TOOL_OUTPUT_BYTES);
+    cap.saturating_sub(RESULT_FRAME_CHARS + shown_path.chars().count())
+        .clamp(MIN_MARKDOWN_CHARS, MAX_MARKDOWN_CHARS)
+}
 
 pub(super) async fn pdf_output(
     full_path: PathBuf,
@@ -38,32 +56,37 @@ pub(super) async fn pdf_output(
         )));
     }
 
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path: full_path,
         mode,
         pages,
         images,
         render_scanned: vision,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits {
+            max_markdown_chars: markdown_budget(ctx.output_cap_chars, shown_path),
+            ..PdfLimits::default()
+        },
     };
 
-    let response = tokio::task::spawn_blocking(move || pled_harness_pdf::worker::run_worker(&req))
+    // One blocking task for the whole read: waiting for the worker, decoding its base64
+    // images and writing them to the store are all blocking work.
+    let shown = shown_path.to_string();
+    tokio::task::spawn_blocking(move || read_blocking(req, &shown, vision))
         .await
         .map_err(|e| ToolError::failed(format!("pdf task failed: {e}")))?
-        .map_err(|err| map_pdf_error(err, shown_path))?;
+}
 
+fn read_blocking(req: PdfRequest, shown_path: &str, vision: bool) -> Result<ToolOutput, ToolError> {
+    let response =
+        run_pdf(req, WorkerLimits::default()).map_err(|err| map_doc_error(err, shown_path))?;
     match response {
-        WorkerResponse::Markdown(res) => format_markdown_output(res, shown_path, vision),
-        WorkerResponse::Images(res) => format_images_output(res, shown_path),
-        WorkerResponse::Render(res) => format_render_output(res, shown_path),
-        WorkerResponse::Error { error } => Err(ToolError::failed(format!(
-            "cannot read pdf {shown_path}: {error:?}"
-        ))),
+        PdfResponse::Markdown(res) => format_markdown_output(res, shown_path, vision),
+        PdfResponse::Images(res) => format_images_output(res, shown_path),
+        PdfResponse::Render(res) => format_render_output(res, shown_path),
     }
 }
 
-fn map_pdf_error(err: PdfError, shown_path: &str) -> ToolError {
+fn map_doc_error(err: DocError, shown_path: &str) -> ToolError {
     if err.is_invalid_input() {
         ToolError::invalid(err.to_string())
     } else {
@@ -142,7 +165,7 @@ fn format_markdown_output(
         let list = format_page_list(&res.unrendered_scanned_pages);
         let _ = write!(
             text,
-            "\n— scanned page(s) {list} omitted by auto-render cap; read with mode=\"render\", pages=\"{list}\""
+            "\n— scanned page(s) {list} omitted by the auto-render caps; read with mode=\"render\", pages=\"{list}\""
         );
     }
     if !vision && !res.scanned_pages.is_empty() {
@@ -152,7 +175,7 @@ fn format_markdown_output(
             "\n— scanned page(s) {list} have no text layer and were not rendered (current model lacks vision); switch to a vision model or OCR them"
         );
     }
-    if (res.truncated_pages || res.truncated_bytes)
+    if (res.truncated_pages || res.truncated_chars)
         && let Some(next) = res.next_page
     {
         let end = next
@@ -163,7 +186,9 @@ fn format_markdown_output(
         } else {
             format!("{next}-{end}")
         };
-        let reason = if res.truncated_bytes {
+        let reason = if res.page_clipped {
+            "the first page alone was over the output cap and was cut; the rest of it is not available here"
+        } else if res.truncated_chars {
             "output cap reached"
         } else {
             "page cap reached"
@@ -195,6 +220,14 @@ fn format_images_output(
             img.label, img.page, img.width, img.height, img.mime
         );
     }
+    if !res.omitted.is_empty() {
+        let _ = write!(
+            text,
+            "\n— {} omitted by the response size budget ({}); request them in a separate call",
+            res.omitted.len(),
+            res.omitted.join(", ")
+        );
+    }
     let preview = format!("pdf {} image(s)", res.images.len());
     Ok(ToolOutput::text(text)
         .with_title(format!("Read {shown_path}"))
@@ -218,6 +251,13 @@ fn format_render_output(
             text,
             "\n- page {} ({}×{}, {})",
             page.page, page.width, page.height, page.mime
+        );
+    }
+    if !res.omitted_pages.is_empty() {
+        let omitted = format_page_list(&res.omitted_pages);
+        let _ = write!(
+            text,
+            "\n— page(s) {omitted} not rendered: the response size budget ran out; read them with mode=\"render\", pages=\"{omitted}\""
         );
     }
     if res.truncated_pages

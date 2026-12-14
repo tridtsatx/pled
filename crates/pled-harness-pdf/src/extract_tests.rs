@@ -1,5 +1,5 @@
-use crate::limits::{MAX_RENDER_LONG_SIDE, WorkerLimits};
-use crate::protocol::{WorkerMode, WorkerRequest, WorkerResponse};
+use crate::limits::{MAX_RENDER_LONG_SIDE, PdfLimits};
+use crate::protocol::{PdfRequest, PdfResponse, WorkerMode};
 use crate::test_fixtures::{
     images_with_dedupe_and_caption_pdf, mixed_text_and_scan_pdf, multi_page_text_pdf,
     scanned_only_pdf, text_with_headings_pdf,
@@ -17,16 +17,15 @@ fn write_temp_pdf(bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf) {
 #[test]
 fn extracts_markdown_with_headings_and_page_markers() {
     let (_dir, path) = write_temp_pdf(&text_with_headings_pdf());
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path,
         mode: WorkerMode::Markdown,
         pages: None,
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Markdown(res) = process_request_in_process(&req).expect("markdown") else {
+    let PdfResponse::Markdown(res) = process_request_in_process(&req).expect("markdown") else {
         panic!("expected markdown response");
     };
     assert_eq!(res.total_pages, 3);
@@ -46,16 +45,15 @@ fn extracts_markdown_with_headings_and_page_markers() {
 #[test]
 fn respects_page_ranges() {
     let (_dir, path) = write_temp_pdf(&text_with_headings_pdf());
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path: path.clone(),
         mode: WorkerMode::Markdown,
         pages: Some("2-3".to_string()),
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Markdown(res) = process_request_in_process(&req).expect("markdown") else {
+    let PdfResponse::Markdown(res) = process_request_in_process(&req).expect("markdown") else {
         panic!("expected markdown");
     };
     assert_eq!(res.shown_pages, vec![2, 3]);
@@ -63,16 +61,15 @@ fn respects_page_ranges() {
     assert!(res.markdown.contains("Isolation Model"));
     assert!(res.markdown.contains("Final Notes"));
 
-    let single = WorkerRequest {
+    let single = PdfRequest {
         path,
         mode: WorkerMode::Markdown,
         pages: Some("2".to_string()),
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Markdown(single_res) =
+    let PdfResponse::Markdown(single_res) =
         process_request_in_process(&single).expect("single page")
     else {
         panic!("expected markdown");
@@ -86,16 +83,15 @@ fn respects_page_ranges() {
 
     // Also test a 2-page PDF where page 1 has an image and page 2 has 2 short text lines.
     let (_dir2, path2) = write_temp_pdf(&images_with_dedupe_and_caption_pdf());
-    let p2 = WorkerRequest {
+    let p2 = PdfRequest {
         path: path2,
         mode: WorkerMode::Markdown,
         pages: Some("3".to_string()),
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Markdown(p2_res) = process_request_in_process(&p2).expect("page 3") else {
+    let PdfResponse::Markdown(p2_res) = process_request_in_process(&p2).expect("page 3") else {
         panic!("expected markdown");
     };
     assert!(
@@ -152,16 +148,15 @@ fn short_two_line_second_page_extracts_as_text() {
     }
     let bytes = pdf.finish();
     let (_dir, path) = write_temp_pdf(&bytes);
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path,
         mode: WorkerMode::Markdown,
         pages: Some("2".to_string()),
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Markdown(res) = process_request_in_process(&req).expect("ok") else {
+    let PdfResponse::Markdown(res) = process_request_in_process(&req).expect("ok") else {
         panic!("expected markdown");
     };
     assert_eq!(res.shown_pages, vec![2]);
@@ -176,16 +171,15 @@ fn short_two_line_second_page_extracts_as_text() {
 #[test]
 fn emits_image_placeholders_captions_and_dedupes_repeated_logos() {
     let (_dir, path) = write_temp_pdf(&images_with_dedupe_and_caption_pdf());
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path,
         mode: WorkerMode::Markdown,
         pages: None,
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Markdown(res) = process_request_in_process(&req).expect("markdown") else {
+    let PdfResponse::Markdown(res) = process_request_in_process(&req).expect("markdown") else {
         panic!("expected markdown");
     };
     assert_eq!(res.listed_images, 2, "{}", res.markdown);
@@ -214,16 +208,15 @@ fn emits_image_placeholders_captions_and_dedupes_repeated_logos() {
 fn scanned_page_auto_renders_when_vision_enabled_and_skips_render_without_vision() {
     let (_dir, path) = write_temp_pdf(&scanned_only_pdf());
 
-    let vision_req = WorkerRequest {
+    let vision_req = PdfRequest {
         path: path.clone(),
         mode: WorkerMode::Markdown,
         pages: None,
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Markdown(res) = process_request_in_process(&vision_req).expect("vision")
+    let PdfResponse::Markdown(res) = process_request_in_process(&vision_req).expect("vision")
     else {
         panic!("expected markdown");
     };
@@ -233,17 +226,15 @@ fn scanned_page_auto_renders_when_vision_enabled_and_skips_render_without_vision
     assert!(img.width <= MAX_RENDER_LONG_SIDE && img.height <= MAX_RENDER_LONG_SIDE);
     assert!(img.width > 0 && img.height > 0);
 
-    let no_vision_req = WorkerRequest {
+    let no_vision_req = PdfRequest {
         path,
         mode: WorkerMode::Markdown,
         pages: None,
         images: Vec::new(),
         render_scanned: false,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Markdown(res) =
-        process_request_in_process(&no_vision_req).expect("no vision")
+    let PdfResponse::Markdown(res) = process_request_in_process(&no_vision_req).expect("no vision")
     else {
         panic!("expected markdown");
     };
@@ -254,16 +245,15 @@ fn scanned_page_auto_renders_when_vision_enabled_and_skips_render_without_vision
 #[test]
 fn mixed_pdf_extracts_text_page_and_renders_scanned_page() {
     let (_dir, path) = write_temp_pdf(&mixed_text_and_scan_pdf());
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path,
         mode: WorkerMode::Markdown,
         pages: None,
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Markdown(res) = process_request_in_process(&req).expect("mixed") else {
+    let PdfResponse::Markdown(res) = process_request_in_process(&req).expect("mixed") else {
         panic!("expected markdown");
     };
     assert_eq!(res.shown_pages, vec![1, 2]);
@@ -279,16 +269,15 @@ fn mixed_pdf_extracts_text_page_and_renders_scanned_page() {
 #[test]
 fn images_mode_extracts_requested_embedded_images_and_errors_on_unknown_id() {
     let (_dir, path) = write_temp_pdf(&images_with_dedupe_and_caption_pdf());
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path: path.clone(),
         mode: WorkerMode::Images,
         pages: None,
         images: vec!["p2#2".to_string(), "p1#1".to_string()],
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
-    let WorkerResponse::Images(res) = process_request_in_process(&req).expect("images") else {
+    let PdfResponse::Images(res) = process_request_in_process(&req).expect("images") else {
         panic!("expected images");
     };
     assert_eq!(res.images.len(), 2);
@@ -297,14 +286,13 @@ fn images_mode_extracts_requested_embedded_images_and_errors_on_unknown_id() {
     assert_eq!(res.images[1].label, "p1#1");
     assert_eq!((res.images[1].width, res.images[1].height), (32, 16));
 
-    let missing = WorkerRequest {
+    let missing = PdfRequest {
         path,
         mode: WorkerMode::Images,
         pages: None,
         images: vec!["p9#1".to_string()],
         render_scanned: true,
-        limits: WorkerLimits::default(),
-        fault: None,
+        limits: PdfLimits::default(),
     };
     let err = process_request_in_process(&missing).expect_err("missing id");
     assert!(err.to_string().contains("p9#1"), "{err}");
@@ -314,19 +302,18 @@ fn images_mode_extracts_requested_embedded_images_and_errors_on_unknown_id() {
 #[test]
 fn render_mode_rasterizes_pages_within_caps() {
     let (_dir, path) = write_temp_pdf(&multi_page_text_pdf(10, 4));
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path,
         mode: WorkerMode::Render,
         pages: Some("1-10".to_string()),
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits {
+        limits: PdfLimits {
             max_render_pages: 3,
-            ..WorkerLimits::default()
+            ..PdfLimits::default()
         },
-        fault: None,
     };
-    let WorkerResponse::Render(res) = process_request_in_process(&req).expect("render") else {
+    let PdfResponse::Render(res) = process_request_in_process(&req).expect("render") else {
         panic!("expected render");
     };
     assert_eq!(res.total_pages, 10);
@@ -342,22 +329,21 @@ fn render_mode_rasterizes_pages_within_caps() {
 #[test]
 fn enforces_markdown_byte_cap_and_returns_continuation() {
     let (_dir, path) = write_temp_pdf(&multi_page_text_pdf(5, 25));
-    let req = WorkerRequest {
+    let req = PdfRequest {
         path,
         mode: WorkerMode::Markdown,
         pages: None,
         images: Vec::new(),
         render_scanned: true,
-        limits: WorkerLimits {
-            max_markdown_bytes: 900,
-            ..WorkerLimits::default()
+        limits: PdfLimits {
+            max_markdown_chars: 900,
+            ..PdfLimits::default()
         },
-        fault: None,
     };
-    let WorkerResponse::Markdown(res) = process_request_in_process(&req).expect("capped") else {
+    let PdfResponse::Markdown(res) = process_request_in_process(&req).expect("capped") else {
         panic!("expected markdown");
     };
-    assert!(res.truncated_bytes);
+    assert!(res.truncated_chars);
     assert!(
         res.markdown.len() <= 900,
         "markdown len {} exceeded 900",
