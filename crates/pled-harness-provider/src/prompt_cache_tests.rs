@@ -125,7 +125,20 @@ fn providers_answer_through_the_trait() {
     assert!(compat("https://opencode.ai/zen/go/v1").resends_reasoning("deepseek-v4.1-flash"));
     assert!(anthropic.resends_reasoning("claude-sonnet-5-5"));
     assert!(!compat("https://api.openai.com/v1").resends_reasoning("gpt-5.6"));
-    assert!(!codex("https://api.openai.com/v1").resends_reasoning("gpt-5.6"));
+    // The Responses wire replays encrypted reasoning items: a cut can lose them there.
+    assert!(codex("https://api.openai.com/v1").resends_reasoning("gpt-5.6"));
+    // ...but not for a model it sends none for (`reasoning = false` pinned).
+    let mut off = config("https://api.openai.com/v1");
+    off.reasoning = Some(false);
+    let no_reasoning = crate::codex::Codex::from_api_key(
+        "openai",
+        off,
+        defaults.clone(),
+        Some("k".to_string()),
+        Default::default(),
+    )
+    .expect("valid provider");
+    assert!(!no_reasoning.resends_reasoning("gpt-5.6"));
 
     let mock = crate::MockProvider::new("mock");
     assert_eq!(mock.prompt_cache_ttl("m"), None);

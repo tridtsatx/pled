@@ -481,4 +481,10 @@ impl Provider for Codex {
             _ => None,
         }
     }
+
+    /// The Responses wire replays the encrypted reasoning items of the history whenever
+    /// reasoning is on for the model (`codex/request.rs`), so a cut can lose them.
+    fn resends_reasoning(&self, model: &str) -> bool {
+        reasoning_enabled_for(&self.cfg, model)
+    }
 }
