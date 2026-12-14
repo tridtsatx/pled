@@ -137,7 +137,9 @@ impl DialectFactory for CodexDialect {
                     ctx.pricing.clone(),
                 )?
             }
-            _ => crate::codex::Codex::from_api_key(
+            ResolvedCredential::ConfigApiKey(_)
+            | ResolvedCredential::EnvApiKey(_)
+            | ResolvedCredential::None => crate::codex::Codex::from_api_key(
                 id.to_string(),
                 cfg.clone(),
                 ctx.defaults.clone(),
@@ -171,7 +173,9 @@ impl DialectFactory for DevinDialect {
                     extra("api_server_url"),
                 )
             }
-            _ => (credential.api_key().map(String::from), None, None),
+            ResolvedCredential::ConfigApiKey(_)
+            | ResolvedCredential::EnvApiKey(_)
+            | ResolvedCredential::None => (credential.api_key().map(String::from), None, None),
         };
         let provider = crate::devin::Devin::new(
             id.to_string(),

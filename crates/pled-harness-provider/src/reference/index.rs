@@ -468,7 +468,7 @@ impl RawCost {
     fn steps(&self) -> Box<[PriceStep]> {
         let tiers = match &self.tiers {
             Some(Lenient::Value(tiers)) => tiers.as_slice(),
-            _ => &[],
+            Some(Lenient::Other(_)) | None => &[],
         };
         let mut steps: Vec<PriceStep> = tiers
             .iter()

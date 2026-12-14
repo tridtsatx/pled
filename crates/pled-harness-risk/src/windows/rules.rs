@@ -292,7 +292,7 @@ fn reg(args: &Args<'_>) -> Vec<Action> {
             "changes the machine-wide registry, which can break the system",
             key,
         ),
-        _ => fixed_at(
+        Some(Hive::User) | None => fixed_at(
             RiskLevel::Confirm,
             "changes the registry, which cannot be undone from here",
             key,

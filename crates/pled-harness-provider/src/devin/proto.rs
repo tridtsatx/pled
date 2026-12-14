@@ -168,7 +168,9 @@ impl<'a> WireValue<'a> {
     pub fn as_varint(&self) -> Result<u64, ProtoError> {
         match self {
             WireValue::Varint(v) => Ok(*v),
-            _ => Err(ProtoError::TypeMismatch("expected Varint")),
+            WireValue::Fixed64(_) | WireValue::LengthDelimited(_) | WireValue::Fixed32(_) => {
+                Err(ProtoError::TypeMismatch("expected Varint"))
+            }
         }
     }
 
@@ -177,35 +179,45 @@ impl<'a> WireValue<'a> {
             WireValue::LengthDelimited(bytes) => {
                 std::str::from_utf8(bytes).map_err(ProtoError::from)
             }
-            _ => Err(ProtoError::TypeMismatch("expected LengthDelimited string")),
+            WireValue::Varint(_) | WireValue::Fixed64(_) | WireValue::Fixed32(_) => {
+                Err(ProtoError::TypeMismatch("expected LengthDelimited string"))
+            }
         }
     }
 
     pub fn as_bytes(&self) -> Result<&'a [u8], ProtoError> {
         match self {
             WireValue::LengthDelimited(bytes) => Ok(bytes),
-            _ => Err(ProtoError::TypeMismatch("expected LengthDelimited bytes")),
+            WireValue::Varint(_) | WireValue::Fixed64(_) | WireValue::Fixed32(_) => {
+                Err(ProtoError::TypeMismatch("expected LengthDelimited bytes"))
+            }
         }
     }
 
     pub fn as_message(&self) -> Result<Reader<'a>, ProtoError> {
         match self {
             WireValue::LengthDelimited(bytes) => Ok(Reader::new(bytes)),
-            _ => Err(ProtoError::TypeMismatch("expected LengthDelimited message")),
+            WireValue::Varint(_) | WireValue::Fixed64(_) | WireValue::Fixed32(_) => {
+                Err(ProtoError::TypeMismatch("expected LengthDelimited message"))
+            }
         }
     }
 
     pub fn as_double(&self) -> Result<f64, ProtoError> {
         match self {
             WireValue::Fixed64(bytes) => Ok(f64::from_le_bytes(*bytes)),
-            _ => Err(ProtoError::TypeMismatch("expected Fixed64 double")),
+            WireValue::Varint(_) | WireValue::LengthDelimited(_) | WireValue::Fixed32(_) => {
+                Err(ProtoError::TypeMismatch("expected Fixed64 double"))
+            }
         }
     }
 
     pub fn as_float(&self) -> Result<f32, ProtoError> {
         match self {
             WireValue::Fixed32(bytes) => Ok(f32::from_le_bytes(*bytes)),
-            _ => Err(ProtoError::TypeMismatch("expected Fixed32 float")),
+            WireValue::Varint(_) | WireValue::Fixed64(_) | WireValue::LengthDelimited(_) => {
+                Err(ProtoError::TypeMismatch("expected Fixed32 float"))
+            }
         }
     }
 }

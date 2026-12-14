@@ -268,7 +268,7 @@ impl Interp<'_> {
                             maybe_arrays.push((i, *v));
                             Cell::Val(Value::Uninit)
                         }
-                        _ => Cell::Val(self.get_var(*v)?),
+                        Some(Cell::Val(_)) | None => Cell::Val(self.get_var(*v)?),
                     }
                 }
                 other => Cell::Val(self.eval(other)?),
@@ -288,7 +288,7 @@ impl Interp<'_> {
         }
         match outcome? {
             Flow::Return(v) => Ok(v),
-            _ => Ok(Value::Uninit),
+            Flow::Normal | Flow::Break | Flow::Continue => Ok(Value::Uninit),
         }
     }
 
