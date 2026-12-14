@@ -177,6 +177,7 @@ async fn the_gui_pairs_and_drives_a_remote_daemon_through_the_relay() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         })
         .await
         .unwrap();

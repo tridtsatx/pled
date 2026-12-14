@@ -15,9 +15,10 @@ use pled_harness_types::{
     QuestionAnswer, QuestionId, Request, ToastLevel,
 };
 
-use crate::composer::ComposerImage;
+use crate::composer::{ComposerFile, ComposerImage};
 use crate::overlays::models::ModelUseFor;
 
+use super::file_plan::{plan_files, ready_files};
 use super::{AppModel, AppUpdate};
 
 /// Per-image byte cap matching `pled_harness_image::prepare::MAX_INPUT_BYTES` (16 MiB).
@@ -106,6 +107,20 @@ impl AppModel {
         steer: bool,
         cx: &mut Context<Self>,
     ) {
+        self.submit_prompt_with_files(text, images, Vec::new(), steer, cx);
+    }
+
+    /// [`Self::submit_prompt`] for a message that also attaches files and folders. The daemon
+    /// gets a reference to each, never its content. In a remote window the files are uploaded
+    /// to the host first and the message goes out when it holds them all.
+    pub fn submit_prompt_with_files(
+        &mut self,
+        text: String,
+        images: Vec<ComposerImage>,
+        files: Vec<ComposerFile>,
+        steer: bool,
+        cx: &mut Context<Self>,
+    ) {
         let trimmed = text.trim();
         let images = super::remote::images_for_host(images, self.remote.is_some());
         let (image_sources, image_warnings) = convert_composer_images(images);
@@ -118,7 +133,7 @@ impl AppModel {
             self.core.push_toast(ToastLevel::Warn, warning, None, now);
             update.toasts = true;
         }
-        if trimmed.is_empty() && image_sources.is_empty() {
+        if trimmed.is_empty() && image_sources.is_empty() && files.is_empty() {
             if !update.is_empty() {
                 cx.emit(update);
                 cx.notify();
@@ -126,7 +141,8 @@ impl AppModel {
             return;
         }
 
-        if image_sources.is_empty() && trimmed.starts_with('/') {
+        let plain = image_sources.is_empty() && files.is_empty();
+        if plain && trimmed.starts_with('/') {
             let effects = execute_slash_command(&mut self.core, trimmed);
             for effect in effects {
                 match effect {
@@ -150,7 +166,7 @@ impl AppModel {
             return;
         }
 
-        if image_sources.is_empty()
+        if plain
             && let Some(cmd) = trimmed.strip_prefix('!')
             && !cmd.trim().is_empty()
         {
@@ -195,13 +211,23 @@ impl AppModel {
             cx.notify();
             return;
         }
-        let request = Request::UserMessage {
+        let slots = plan_files(files, self.remote.is_some());
+        let mut request = Request::UserMessage {
             text,
             images: image_sources,
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         };
-        self.dispatch_ui_action_into(Action::Send(request), &mut update);
+        match ready_files(&slots) {
+            Some(ready) => {
+                if let Request::UserMessage { files, .. } = &mut request {
+                    *files = ready;
+                }
+                self.dispatch_ui_action_into(Action::Send(request), &mut update);
+            }
+            None => self.send_after_uploads(request, slots, &mut update),
+        }
         update.transcript = true;
         update.chrome = true;
         cx.emit(update);

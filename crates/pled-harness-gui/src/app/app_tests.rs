@@ -671,6 +671,7 @@ fn clean_install_no_model_enters_onboarding_requests_auth_and_models_and_persist
             zdr: false,
             pinned: false,
             fusion: None,
+            attached: Vec::new(),
         },
         agents: Vec::new(),
         next_agent: None,

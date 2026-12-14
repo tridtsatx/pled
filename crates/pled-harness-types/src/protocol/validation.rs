@@ -10,6 +10,7 @@ use super::{
     SERVER_NAME_MAX_CHARS, SUBSCRIBE_MAX_AGENTS,
 };
 use crate::context_breakdown::MAX_CONTEXT_ITEMS;
+use crate::files::{FileAttachment, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BASE64_MAX};
 use crate::message::ImageSource;
 use crate::path_read::MAX_STAT_PATHS;
 use crate::question::FREE_TEXT_MAX_CHARS;
@@ -102,6 +103,7 @@ impl Request {
                 images,
                 message_id,
                 attachments,
+                files,
             } => {
                 check_bytes("prompt text", text, PROMPT_MAX_BYTES)?;
                 check_count("prompt images", images.len(), PROMPT_MAX_IMAGES)?;
@@ -126,11 +128,36 @@ impl Request {
                         PATH_MAX_BYTES,
                     )?;
                 }
+                check_count("prompt files", files.len(), crate::MAX_FILES_PER_MESSAGE)?;
+                for file in files {
+                    match file {
+                        FileAttachment::Path { path } => {
+                            check_bytes("attached path", path, PATH_MAX_BYTES)?;
+                        }
+                        FileAttachment::Upload { hash, name } => {
+                            check_sha256("attached upload hash", hash)?;
+                            check_bytes("attached upload name", name, PATH_MAX_BYTES)?;
+                        }
+                    }
+                }
                 check_chars(
                     "prompt message id",
                     message_id.as_deref().unwrap_or(""),
                     MESSAGE_ID_MAX_CHARS,
                 )
+            }
+            Self::UploadChunk {
+                sha256,
+                name,
+                size,
+                offset,
+                data,
+            } => {
+                check_sha256("upload hash", sha256)?;
+                check_bytes("upload name", name, PATH_MAX_BYTES)?;
+                check_size("upload size", *size, MAX_UPLOAD_BYTES)?;
+                check_size("upload offset", *offset, *size)?;
+                check_bytes("upload data", data, UPLOAD_CHUNK_BASE64_MAX)
             }
             Self::PermissionReply {
                 permission, reason, ..
@@ -384,6 +411,27 @@ fn check_mcp_cli(op: &crate::mcp_cli::McpCliOp) -> Result<(), LimitError> {
             )
         }
     }
+}
+
+/// A lowercase hex SHA-256: 64 characters, nothing else.
+fn check_sha256(field: &'static str, hash: &str) -> Result<(), LimitError> {
+    if hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Ok(());
+    }
+    Err(limit_error(field, hash.len(), 64, LimitUnit::Chars))
+}
+
+/// Hold a byte count to `max`.
+fn check_size(field: &'static str, value: u64, max: u64) -> Result<(), LimitError> {
+    if value > max {
+        return Err(limit_error(
+            field,
+            usize::try_from(value).unwrap_or(usize::MAX),
+            usize::try_from(max).unwrap_or(usize::MAX),
+            LimitUnit::Bytes,
+        ));
+    }
+    Ok(())
 }
 
 fn check_args(args: &BTreeMap<String, String>) -> Result<(), LimitError> {

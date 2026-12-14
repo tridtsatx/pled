@@ -56,7 +56,7 @@ pub fn estimate_image_tokens(width: Option<u32>, height: Option<u32>) -> u32 {
     }
 }
 
-/// Human size for chips and stubs: `812 B`, `1.2 KB`, `214 KB`, `3.4 MB` —
+/// Human size for chips, stubs and file references: `812 B`, `1.2 KB`, `214 KB`, `3.4 MB`, `1.5 GB` —
 /// one decimal below ten units, whole units from there.
 pub fn format_bytes(bytes: usize) -> String {
     const KB: f64 = 1024.0;
@@ -72,8 +72,10 @@ pub fn format_bytes(bytes: usize) -> String {
         format!("{bytes} B")
     } else if b < KB * KB {
         unit(b / KB, "KB")
-    } else {
+    } else if b < KB * KB * KB {
         unit(b / (KB * KB), "MB")
+    } else {
+        unit(b / (KB * KB * KB), "GB")
     }
 }
 

@@ -22,6 +22,7 @@ fn envelope_flattens_request() {
         req: Request::UserMessage {
             text: "hi".into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             images: Vec::new(),
             message_id: Some("msg-envelope".into()),
         },
@@ -232,6 +233,7 @@ fn user_message_with_images_round_trip() {
             ],
             message_id: Some("msg-images".into()),
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     };
     let json = serde_json::to_value(&env).unwrap();
@@ -255,6 +257,7 @@ fn user_message_with_images_round_trip() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         }
     );
     let json = serde_json::to_value(&env).unwrap();
@@ -561,6 +564,7 @@ fn requests_a_client_can_send_validate() {
             images: vec![ImageSource::Path(PathBuf::from("/tmp/p.png"))],
             message_id: Some("msg-1".into()),
             attachments: Vec::new(),
+            files: Vec::new(),
         },
         Request::GetHistory {
             agent: AgentId::main(),
@@ -694,6 +698,7 @@ fn a_request_past_a_cap_names_the_field() {
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
             "prompt text",
         ),
@@ -703,6 +708,7 @@ fn a_request_past_a_cap_names_the_field() {
                 images: vec![ImageSource::Path(PathBuf::from("/tmp/p.png")); PROMPT_MAX_IMAGES + 1],
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
             "prompt images",
         ),
@@ -712,6 +718,7 @@ fn a_request_past_a_cap_names_the_field() {
                 images: Vec::new(),
                 message_id: Some("m".repeat(MESSAGE_ID_MAX_CHARS + 1)),
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
             "prompt message id",
         ),

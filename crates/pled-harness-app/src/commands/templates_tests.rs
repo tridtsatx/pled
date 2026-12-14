@@ -113,6 +113,7 @@ fn a_typed_template_is_sent_as_the_message() {
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             })
         )]
     );

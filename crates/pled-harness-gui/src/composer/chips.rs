@@ -8,7 +8,11 @@ use std::sync::Arc;
 
 use pled_harness_i18n::t;
 
-use super::types::ComposerImage;
+use crate::files::attach_chip::{kind_of_path, meta_label};
+
+use pled_harness_types::MAX_UPLOAD_BYTES;
+
+use super::types::{AttachRejection, ComposerFile, ComposerImage};
 
 /// Maximum simultaneous attachment chips held in the composer.
 pub const MAX_ATTACHMENTS: usize = 16;
@@ -29,6 +33,13 @@ pub enum AttachmentKind {
         size_bytes: Option<u64>,
         is_dir: bool,
     },
+    /// A file that is already on the remote host (a queued message taken back into the draft):
+    /// it goes out as the upload it is, not from a path on this computer.
+    Uploaded {
+        name: String,
+        hash: String,
+        size_bytes: Option<u64>,
+    },
 }
 
 /// Pure metadata for one removable attachment chip.
@@ -45,8 +56,33 @@ impl AttachmentChip {
     pub fn as_image(&self) -> Option<&ComposerImage> {
         match &self.kind {
             AttachmentKind::Image(img) => Some(img),
-            AttachmentKind::File { .. } => None,
+            AttachmentKind::File { .. } | AttachmentKind::Uploaded { .. } => None,
         }
+    }
+}
+
+/// Why a window that drives a remote host cannot send `chip`, if it cannot: a file reaches the
+/// host as an upload (at most [`MAX_UPLOAD_BYTES`]), and a folder has no such form. Images
+/// travel as images, an uploaded file is on the host already.
+pub fn remote_rejection(chip: &AttachmentChip) -> Option<AttachRejection> {
+    let AttachmentKind::File {
+        name,
+        size_bytes,
+        is_dir,
+        ..
+    } = &chip.kind
+    else {
+        return None;
+    };
+    let name = name.clone();
+    if *is_dir {
+        Some(AttachRejection::Folder { name })
+    } else if size_bytes.is_none() {
+        Some(AttachRejection::Unreadable { name })
+    } else if size_bytes.is_some_and(|size| size > MAX_UPLOAD_BYTES) {
+        Some(AttachRejection::TooLarge { name })
+    } else {
+        None
     }
 }
 
@@ -127,7 +163,7 @@ impl AttachmentList {
             .and_then(|n| n.to_str())
             .filter(|n| !n.is_empty())
             .map_or_else(|| path.display().to_string(), ToOwned::to_owned);
-        let meta_label = format_file_meta(size_bytes, is_dir);
+        let meta_label = meta_label(size_bytes, kind_of_path(&path, is_dir));
         let id = self.alloc_id();
         self.chips.push(AttachmentChip {
             id,
@@ -137,6 +173,33 @@ impl AttachmentList {
                 name,
                 size_bytes,
                 is_dir,
+            },
+            dimensions: None,
+            meta_label,
+        });
+        Some(id)
+    }
+
+    /// Appends a chip for a file the remote host already holds under `hash`.
+    pub fn push_uploaded(
+        &mut self,
+        name: String,
+        hash: String,
+        size_bytes: Option<u64>,
+    ) -> Option<u64> {
+        if self.chips.len() >= MAX_ATTACHMENTS {
+            return None;
+        }
+        let kind = kind_of_path(Path::new(&name), false);
+        let meta_label = meta_label(size_bytes, kind);
+        let id = self.alloc_id();
+        self.chips.push(AttachmentChip {
+            id,
+            display_name: name.clone(),
+            kind: AttachmentKind::Uploaded {
+                name,
+                hash,
+                size_bytes,
             },
             dimensions: None,
             meta_label,
@@ -191,38 +254,44 @@ impl AttachmentList {
         std::mem::take(&mut self.chips)
     }
 
-    /// Composes the final `(text, images)` payload for `ComposerEvent::Submit`
-    /// without mutating `self` (non-image file chips become `@<path>` references).
-    pub fn compose_submit_payload(&self, raw_text: &str) -> (String, Vec<ComposerImage>) {
-        let trimmed = raw_text.trim();
+    /// Composes the final `(text, images, files)` payload for `ComposerEvent::Submit`
+    /// without mutating `self`. File chips stay out of the text: the message attaches them,
+    /// and the agent gets a reference to each, not a path to guess at.
+    pub fn compose_submit_payload(
+        &self,
+        raw_text: &str,
+    ) -> (String, Vec<ComposerImage>, Vec<ComposerFile>) {
         let mut images = Vec::new();
-        let mut file_refs = Vec::new();
-
+        let mut files = Vec::new();
         for chip in &self.chips {
             match &chip.kind {
                 AttachmentKind::Image(img) => images.push(img.clone()),
-                AttachmentKind::File { path, is_dir, .. } => {
-                    let mut display = path.display().to_string();
-                    if *is_dir && !display.ends_with('/') {
-                        display.push('/');
-                    }
-                    let token = format!("@{display}");
-                    if !trimmed.contains(&token) {
-                        file_refs.push(token);
-                    }
-                }
+                AttachmentKind::File {
+                    path,
+                    name,
+                    size_bytes,
+                    is_dir,
+                } => files.push(ComposerFile {
+                    path: Some(path.clone()),
+                    name: name.clone(),
+                    size_bytes: *size_bytes,
+                    is_dir: *is_dir,
+                    uploaded: None,
+                }),
+                AttachmentKind::Uploaded {
+                    name,
+                    hash,
+                    size_bytes,
+                } => files.push(ComposerFile {
+                    path: None,
+                    name: name.clone(),
+                    size_bytes: *size_bytes,
+                    is_dir: false,
+                    uploaded: Some(hash.clone()),
+                }),
             }
         }
-
-        let text = if file_refs.is_empty() {
-            trimmed.to_owned()
-        } else if trimmed.is_empty() {
-            file_refs.join(" ")
-        } else {
-            let prefix = file_refs.join(" ");
-            format!("{prefix} {trimmed}")
-        };
-        (text, images)
+        (raw_text.trim().to_owned(), images, files)
     }
 
     fn alloc_id(&mut self) -> u64 {
@@ -436,29 +505,26 @@ pub fn format_image_meta(dimensions: Option<(u32, u32)>, mime: &str, byte_len: u
     }
 }
 
-/// Formats non-image file chip metadata (`"14 KB · file"` or `"folder"`).
+/// Formats chip metadata of a file whose type is not known (`"14 KB · file"` or `"folder"`).
 pub fn format_file_meta(size_bytes: Option<u64>, is_dir: bool) -> String {
-    if is_dir {
-        return t!("composer-attach-folder");
-    }
-    match size_bytes {
-        Some(bytes) => {
-            let size = format_byte_size(bytes);
-            t!("composer-attach-file-sized", size = size)
-        }
-        None => t!("composer-attach-file"),
-    }
+    meta_label(
+        size_bytes,
+        is_dir.then_some(pled_harness_types::FileKind::Dir),
+    )
 }
 
-/// Formats a byte count into `B` / `KB` / `MB`.
+/// Formats a byte count into `B` / `KB` / `MB` / `GB`.
 pub fn format_byte_size(bytes: u64) -> String {
     if bytes < 1024 {
         t!("composer-size-bytes", value = bytes)
     } else if bytes < 1024 * 1024 {
         let kb = (bytes + 512) / 1024;
         t!("composer-size-kb", value = kb)
-    } else {
+    } else if bytes < 1024 * 1024 * 1024 {
         let mb = format!("{:.1}", bytes as f64 / (1024.0 * 1024.0));
         t!("composer-size-mb", value = mb)
+    } else {
+        let gb = format!("{:.1}", bytes as f64 / (1024.0 * 1024.0 * 1024.0));
+        t!("composer-size-gb", value = gb)
     }
 }

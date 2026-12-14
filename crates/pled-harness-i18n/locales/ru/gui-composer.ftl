@@ -18,12 +18,18 @@ composer-steer-images = { $count ->
     [many] { $count } изображений
    *[other] { $count } изображения
 }
+# { $count } — количество изображений и файлов в сообщении без текста.
+composer-steer-attachments = { $count ->
+    [one] { $count } вложение
+    [few] { $count } вложения
+    [many] { $count } вложений
+   *[other] { $count } вложения
+}
 # { $preview } — сокращённый текст сообщения в очереди.
 composer-steer-queued = в очереди: { $preview }
 composer-steer-delivered-hint = агент получит на следующем шаге
 # { $index } — порядковый номер вставленного изображения без имени.
 composer-attach-image-name = Изображение { $index }
-composer-attach-folder = папка
 composer-attach-file = файл
 # { $size } — отформатированный размер файла, например «14 КБ».
 composer-attach-file-sized = { $size } · файл
@@ -31,6 +37,21 @@ composer-attach-file-sized = { $size } · файл
 composer-size-bytes = { $value } Б
 composer-size-kb = { $value } КБ
 composer-size-mb = { $value } МБ
+composer-size-gb = { $value } ГБ
+
+## Прикреплённые файлы и папки (чипы над черновиком и в отправленном сообщении)
+# { $size } — отформатированный размер, например «2.1 МБ»; { $kind } — тип файла ниже.
+composer-attach-meta = { $size } · { $kind }
+composer-kind-text = текст
+composer-kind-image = изображение
+composer-kind-archive = архив
+composer-kind-binary = бинарный
+composer-kind-dir = папка
+# { $name } — имя файла или папки.
+composer-attach-rejected-folder = В окне удалённого host нельзя прикрепить папку: { $name }
+# { $mib } — лимит в МиБ.
+composer-attach-rejected-large = { $name } больше лимита в { $mib } МиБ для файлов, отправляемых на host
+composer-attach-rejected-missing = Не удалось прикрепить { $name }: файл не читается
 
 ## Подвал, режимы разрешений и подсказки. Названия режимов (Build, Auto, Plan, Bypass) не переводятся.
 composer-mode-shell-aria = Режим shell

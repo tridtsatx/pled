@@ -16,6 +16,12 @@ shell-image-default-label = image { $index }
 shell-image-warn-too-large = Skipped { $label }: exceeds { $mib } MiB image limit
 shell-image-warn-total-too-large = Skipped { $label }: exceeds { $mib } MiB total image limit
 shell-image-warn-empty = Skipped { $label }: image has no bytes or path
+# { $count } is the number of files being sent to the remote host before the message goes out.
+shell-upload-title = Sending { $count } file(s) to { $host }
+shell-upload-body = The message goes out when the host has them.
+# { $name } is the file that failed, { $host } the remote host.
+shell-upload-failed-title = Could not send { $name } to { $host }
+shell-upload-failed-body = The message was not sent: { $error }
 shell-toast-needs-terminal-title = needs a terminal
 # { $command } is a shell command.
 shell-toast-needs-terminal-body = `{ $command }` is interactive; run it in an external terminal

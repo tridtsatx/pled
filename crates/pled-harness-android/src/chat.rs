@@ -103,7 +103,8 @@ fn shown(kind: &TranscriptKind) -> bool {
         TranscriptKind::Question { answer, .. } => answer.is_some(),
         TranscriptKind::Reasoning { .. }
         | TranscriptKind::Permission(_)
-        | TranscriptKind::Images { .. } => false,
+        | TranscriptKind::Images { .. }
+        | TranscriptKind::Files { .. } => false,
     }
 }
 

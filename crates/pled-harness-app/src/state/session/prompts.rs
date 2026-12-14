@@ -93,10 +93,12 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
                 images,
                 message_id,
                 attachments,
+                files,
             } => Request::UserMessage {
                 text,
                 images,
                 attachments,
+                files,
                 message_id: message_id.or_else(|| Some(format!("gui-{}", ClientId::generate()))),
             },
             request => request,

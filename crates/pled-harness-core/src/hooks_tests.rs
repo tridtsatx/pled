@@ -99,6 +99,7 @@ fn test_session(config: Config) -> (tempfile::TempDir, Arc<Session>, Arc<Agent>)
         fusion_team: Default::default(),
         plan_write: Default::default(),
         meta_write: Default::default(),
+        uploads_root: None,
         store: pled_harness_store::Store::open_in_memory().unwrap(),
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),

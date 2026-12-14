@@ -378,6 +378,7 @@ impl PeekTranscriptCache {
             | pled_harness_types::TranscriptKind::Permission(_)
             | pled_harness_types::TranscriptKind::Question { .. }
             | pled_harness_types::TranscriptKind::Images { .. }
+            | pled_harness_types::TranscriptKind::Files { .. }
             | pled_harness_types::TranscriptKind::BashCommand { .. }
             | pled_harness_types::TranscriptKind::AgentMessage { .. } => false,
         }

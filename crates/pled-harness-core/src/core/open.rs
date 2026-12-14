@@ -279,6 +279,7 @@ async fn open_session_unlocked(
                 zdr: false,
                 pinned: false,
                 fusion: None,
+                attached: Vec::new(),
             };
             core.deps.store.upsert_session(&meta).await?;
 
@@ -344,6 +345,7 @@ async fn open_session_unlocked(
                 fusion_team: Default::default(),
                 plan_write: Default::default(),
                 meta_write: Default::default(),
+                uploads_root: Some(core.deps.paths.uploads_dir()),
                 store: core.deps.store.clone(),
                 submit_lock: tokio::sync::Mutex::new(()),
                 closed: std::sync::atomic::AtomicBool::new(false),

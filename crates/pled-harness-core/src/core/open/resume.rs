@@ -232,6 +232,7 @@ pub(super) async fn resume_session(
         fusion_team: Default::default(),
         plan_write: Default::default(),
         meta_write: Default::default(),
+        uploads_root: Some(core.deps.paths.uploads_dir()),
         store: core.deps.store.clone(),
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),

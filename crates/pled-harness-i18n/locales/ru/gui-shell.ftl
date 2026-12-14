@@ -16,6 +16,17 @@ shell-image-default-label = изображение { $index }
 shell-image-warn-too-large = { $label } пропущено: изображение больше { $mib } МиБ
 shell-image-warn-total-too-large = { $label } пропущено: изображения в сумме больше { $mib } МиБ
 shell-image-warn-empty = { $label } пропущено: у изображения нет ни данных, ни пути
+# { $count } — число файлов, которые уходят на удалённый host до отправки сообщения.
+shell-upload-title = { $count ->
+    [one] Отправляем { $count } файл на { $host }
+    [few] Отправляем { $count } файла на { $host }
+    [many] Отправляем { $count } файлов на { $host }
+   *[other] Отправляем { $count } файла на { $host }
+}
+shell-upload-body = Сообщение уйдёт, когда файлы будут на host.
+# { $name } — файл, который не ушёл, { $host } — удалённый host.
+shell-upload-failed-title = Не удалось отправить { $name } на { $host }
+shell-upload-failed-body = Сообщение не отправлено: { $error }
 shell-toast-needs-terminal-title = нужен терминал
 # { $command } — команда shell.
 shell-toast-needs-terminal-body = `{ $command }` — интерактивная команда, запустите её в отдельном терминале

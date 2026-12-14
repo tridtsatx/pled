@@ -128,6 +128,14 @@ fn item(md: &mut String, kind: &TranscriptKind) -> std::fmt::Result {
                 t!("app-export-images", count = images.len())
             )
         }
+        TranscriptKind::Files { files } => {
+            let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+            write!(
+                md,
+                "*{}*\n\n",
+                t!("app-export-files", names = names.join(", "))
+            )
+        }
         TranscriptKind::Assistant { text, .. } => {
             write!(md, "### {}\n\n{text}\n\n", t!("app-export-assistant"))
         }

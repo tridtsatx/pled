@@ -13,7 +13,7 @@ use pled_harness_types::ReadConfig;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::helpers::{ask_secret_read, parse_input, preview_body};
+use super::helpers::{ask_secret_read_unless_attached, parse_input, preview_body, upload_gone};
 use super::read_outline::{ReadMode, SmartArgs, smart_read};
 use crate::hashline::{MAX_DISPLAY_CHARS, annotated_line};
 use crate::read_delivery::{ReadSource, Rows};
@@ -144,7 +144,11 @@ impl ReadTool {
         // not surface `.env`/`.ssh`; `read` with an explicit path is the one
         // tool that otherwise reads a secret unprompted. Asked before the ledger
         // lock below, so a pending prompt never holds up writers of the path.
-        ask_secret_read(ctx, &args.path, &full_path).await?;
+        if let Some(gone) = upload_gone(ctx, &full_path, &args.path).await {
+            return Err(gone);
+        }
+        // A path the user attached is theirs to have read: no prompt, even for a secret.
+        ask_secret_read_unless_attached(ctx, &args.path, &full_path).await?;
         let _lock = ctx.host.ledger_lock(std::slice::from_ref(&full_path)).await;
         if super::read_office::is_office_path(&full_path) {
             return super::read_office::read_office(&full_path, &args.path, &args).await;

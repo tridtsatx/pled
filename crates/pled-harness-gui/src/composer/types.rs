@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use pled_harness_i18n::t;
+
 use pled_harness_app::at_complete::{AtCandidate, complete_at_path};
 use pled_harness_app::commands::{SlashCommand, all_commands, is_skill};
 use pled_harness_app::file_index::FileIndex;
@@ -51,14 +53,31 @@ impl ComposerImage {
     }
 }
 
+/// A file or folder attached to a submitted message: the daemon gets a reference to it, never
+/// its content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComposerFile {
+    /// Where it is on this computer; `None` for one that is only on the remote host (a queued
+    /// message taken back into the draft after its files were sent).
+    pub path: Option<PathBuf>,
+    pub name: String,
+    pub size_bytes: Option<u64>,
+    pub is_dir: bool,
+    /// The hash it was uploaded to the remote host under, when that already happened.
+    pub uploaded: Option<String>,
+}
+
 /// Events emitted by [`super::Composer`] via `gpui::EventEmitter`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComposerEvent {
     Submit {
         text: String,
         images: Vec<ComposerImage>,
+        files: Vec<ComposerFile>,
         steer: bool,
     },
+    /// A dropped or pasted path was not attached; the host says why.
+    AttachRejected(AttachRejection),
     Stop,
     /// Up on a blank draft: the host should take the newest not-yet-delivered
     /// queued message out of its prompt queue and hand it back through
@@ -76,6 +95,32 @@ pub enum ComposerEvent {
     MentionPopup {
         open: bool,
     },
+}
+
+/// Why a path did not become a chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AttachRejection {
+    /// A folder in a remote window: only files can be sent to a host.
+    Folder { name: String },
+    /// A file over what a host takes as an upload.
+    TooLarge { name: String },
+    /// Not readable here (gone, no permission, not a file).
+    Unreadable { name: String },
+}
+
+impl AttachRejection {
+    /// The sentence a toast says.
+    pub fn message(&self) -> String {
+        match self {
+            Self::Folder { name } => t!("composer-attach-rejected-folder", name = name),
+            Self::TooLarge { name } => t!(
+                "composer-attach-rejected-large",
+                name = name,
+                mib = pled_harness_types::MAX_UPLOAD_BYTES / (1024 * 1024)
+            ),
+            Self::Unreadable { name } => t!("composer-attach-rejected-missing", name = name),
+        }
+    }
 }
 
 /// A slash command or skill item displayed in the `/` popup.

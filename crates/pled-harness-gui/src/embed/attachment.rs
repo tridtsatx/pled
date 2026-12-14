@@ -3,8 +3,8 @@
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use crate::composer::ComposerImage;
 use crate::composer::chips::AttachmentList;
+use crate::composer::{ComposerFile, ComposerImage};
 
 /// Selected text longer than this is cut (it goes into the model's context).
 pub const MAX_SELECTION_BYTES: usize = 64 * 1024;
@@ -39,14 +39,14 @@ pub(crate) fn block_in(
     selection_block(shown, lines, text)
 }
 
-/// The message (and images) that sends `attachment` on its own, with `message` as the
-/// instruction: a path is an `@path` reference ahead of it (an image is attached as an image),
-/// a selection a fenced block after it. `Err` names a path that cannot be attached.
+/// The message, images and files that send `attachment` on its own, with `message` as the
+/// instruction: a path is attached as a file or folder (an image as an image), a selection
+/// is a fenced block after the message. `Err` names a path that cannot be attached.
 pub(crate) fn submission(
     attachment: &Attachment,
     message: &str,
     cwd: &Path,
-) -> Result<(String, Vec<ComposerImage>), PathBuf> {
+) -> Result<(String, Vec<ComposerImage>, Vec<ComposerFile>), PathBuf> {
     match attachment {
         Attachment::Path(path) => {
             let mut chips = AttachmentList::new();
@@ -56,7 +56,7 @@ pub(crate) fn submission(
         Attachment::Selection { path, lines, text } => {
             let block = block_in(cwd, path.as_deref(), lines.as_ref(), text);
             let text = format!("{}\n\n{block}", message.trim());
-            Ok((text.trim().to_owned(), Vec::new()))
+            Ok((text.trim().to_owned(), Vec::new(), Vec::new()))
         }
     }
 }

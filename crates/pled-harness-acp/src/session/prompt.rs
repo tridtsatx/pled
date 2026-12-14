@@ -28,6 +28,7 @@ impl SessionState {
             images,
             message_id: Some(message_id.clone()),
             attachments: Vec::new(),
+            files: Vec::new(),
         };
         let expected_turn = TurnId::new(format!("trn_{message_id}"));
 

@@ -129,6 +129,7 @@ impl ToolCallRow {
             | TranscriptKind::Permission(_)
             | TranscriptKind::Question { .. }
             | TranscriptKind::Images { .. }
+            | TranscriptKind::Files { .. }
             | TranscriptKind::AgentMessage { .. } => None,
         }
     }

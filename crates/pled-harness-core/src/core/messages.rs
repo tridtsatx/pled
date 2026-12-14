@@ -5,15 +5,24 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use pled_harness_store::Store;
-use pled_harness_types::{AgentId, Attachment, ImageSource, Reply, SessionId};
+use pled_harness_types::{
+    AgentId, Attachment, FileAttachment, FileRef, ImageSource, Reply, SessionId,
+};
 
 use super::Core;
+use crate::path_read::Caller;
 use crate::session::Session;
 
 type UserMessageIdSet = HashSet<(String, u64)>;
 pub(super) type SessionUserMessageIds = Arc<tokio::sync::Mutex<UserMessageIdSet>>;
 
 pub(crate) fn user_message_fingerprint(text: &str, images: &[ImageSource]) -> u64 {
+    fingerprint_with_files(text, images, &[])
+}
+
+/// [`user_message_fingerprint`] that also names the attached files. A message without any
+/// keeps the value it always had, so a stored admission still matches its retry.
+pub(crate) fn fingerprint_with_files(text: &str, images: &[ImageSource], files: &[FileRef]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     images.len().hash(&mut hasher);
@@ -34,6 +43,14 @@ pub(crate) fn user_message_fingerprint(text: &str, images: &[ImageSource]) -> u6
                 mime.hash(&mut hasher);
                 hash.hash(&mut hasher);
             }
+        }
+    }
+    if !files.is_empty() {
+        3u8.hash(&mut hasher);
+        files.len().hash(&mut hasher);
+        for file in files {
+            file.path.hash(&mut hasher);
+            file.size.hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -80,6 +97,8 @@ pub(super) async fn warm_message_admissions(
 }
 
 impl Core {
+    /// One argument per field of `Request::UserMessage`, plus who sent it.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn handle_user_message(
         &self,
         session: Arc<Session>,
@@ -87,20 +106,28 @@ impl Core {
         images: Vec<ImageSource>,
         message_id: Option<String>,
         attachments: Vec<Attachment>,
+        files: Vec<FileAttachment>,
+        caller: Caller,
     ) -> Reply {
         // Prompt images (paths, bytes) and base64 attachments are prepared
         // and stored first: the message keeps only `Stored` refs, so it
         // outlives the client's files, and a rejected image leaves the
-        // session untouched.
+        // session untouched. Attached files are only looked at: the message
+        // keeps a reference to each, and the session allows reading it.
         let prepared = async {
             let mut images = session.prepare_images(images).await?;
             images.extend(session.prepare_attachments(attachments).await?);
-            Ok::<_, crate::CoreError>(images)
+            let uploads = crate::uploads::UploadStore::new(self.deps.paths.uploads_dir());
+            let attached =
+                crate::attached::resolve(files, session.meta().cwd, uploads, caller).await?;
+            Ok::<_, crate::CoreError>((images, attached))
         }
         .await;
         match prepared {
-            Ok(images) => {
-                self.submit_client_user_message(&session, text, images, message_id)
+            Ok((images, attached)) => {
+                session.allow_attached(attached.iter().map(|a| a.root.clone()));
+                let files = attached.into_iter().map(|a| a.file).collect();
+                self.submit_client_user_message(&session, text, images, files, message_id)
                     .await
             }
             Err(e) => Reply::Error {
@@ -114,23 +141,16 @@ impl Core {
         session: &Arc<Session>,
         text: String,
         images: Vec<ImageSource>,
+        files: Vec<FileRef>,
         message_id: Option<String>,
     ) -> Reply {
-        let admission =
-            message_id.map(|message_id| (message_id, user_message_fingerprint(&text, &images)));
-        let result = match admission.as_ref() {
-            None => session.submit_user_message_with_images(text, images).await,
-            Some((message_id, fingerprint)) => {
-                session
-                    .submit_user_message_with_images_idempotent(
-                        text,
-                        images,
-                        message_id.clone(),
-                        *fingerprint,
-                    )
-                    .await
-            }
-        };
+        let admission = message_id.map(|message_id| {
+            let fingerprint = fingerprint_with_files(&text, &images, &files);
+            (message_id, fingerprint)
+        });
+        let result = session
+            .submit_user_message_inner(text, images, files, admission.clone())
+            .await;
 
         if let Some((message_id, fingerprint)) = admission
             && result.is_ok()

@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::helpers::{ask_secret_read, parse_input, preview_body};
+use super::helpers::{ask_secret_read_unless_attached, parse_input, preview_body};
 use crate::{DefinitionCache, Tool, ToolCtx, ToolError, ToolKind, ToolOutput};
 use lane::search_long_lines;
 
@@ -99,7 +99,7 @@ impl Tool for GrepTool {
         // A secret named outright asks as `read` does; a tree search skips the
         // secrets inside it (`search`).
         if let Some(shown) = args.path.as_deref() {
-            ask_secret_read(ctx, shown, &search_root).await?;
+            ask_secret_read_unless_attached(ctx, shown, &search_root).await?;
         }
         let max_results = args.max_results.unwrap_or(DEFAULT_MAX_RESULTS).max(1);
         let title = format!("Grep \"{}\"", args.pattern);

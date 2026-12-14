@@ -265,6 +265,7 @@ async fn a_paired_device_lists_sessions_and_streams_events_and_the_relay_sees_on
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     )
     .await;

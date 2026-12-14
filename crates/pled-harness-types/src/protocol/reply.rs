@@ -293,6 +293,8 @@ pub enum Reply {
     },
     /// Answer to `Request::ReadPath`.
     PathPage(Box<PathPage>),
+    /// Answer to `Request::UploadChunk`.
+    Upload(crate::files::UploadProgress),
     /// Answer to `Request::NetworkStatus` and `Request::NetworkRetest`.
     NetworkStatus(Box<crate::network::NetworkStatus>),
     /// Answer to `Request::RemoteStatus`, `RemoteCancelPairing`, `RemoteRenameDevice`

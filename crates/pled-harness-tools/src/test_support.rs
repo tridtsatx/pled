@@ -180,6 +180,10 @@ pub struct StubToolHost {
     pub delegated: Mutex<Vec<String>>,
     /// What `edit_format` answers.
     pub edit_format: pled_harness_types::EditFormat,
+    /// Paths the stub user "attached": `path_attached` holds for these and everything below.
+    pub attached: Vec<std::path::PathBuf>,
+    /// What `upload_root` answers.
+    pub upload_root: Option<std::path::PathBuf>,
 }
 
 impl Default for StubToolHost {
@@ -198,12 +202,22 @@ impl Default for StubToolHost {
             landed: Mutex::new(Vec::new()),
             delegated: Mutex::new(Vec::new()),
             edit_format: pled_harness_types::EditFormat::StrReplace,
+            attached: Vec::new(),
+            upload_root: None,
         }
     }
 }
 
 #[async_trait]
 impl ToolHost for StubToolHost {
+    fn path_attached(&self, path: &Path) -> bool {
+        self.attached.iter().any(|root| path.starts_with(root))
+    }
+
+    fn upload_root(&self) -> Option<std::path::PathBuf> {
+        self.upload_root.clone()
+    }
+
     async fn request_permission(&self, draft: PermissionDraft) -> crate::host::PermissionOutcome {
         self.drafts
             .lock()

@@ -1693,6 +1693,7 @@ async fn generic_session_request_is_rejected_during_switch() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
         Request::Interrupt,
         Request::GetSnapshot,
@@ -1826,12 +1827,14 @@ async fn stale_session_request_is_not_sent_after_attach_transition() {
                         images: Vec::new(),
                         message_id: None,
                         attachments: Vec::new(),
+                        files: Vec::new(),
                     },
                     Request::UserMessage {
                         text: "stale-2".into(),
                         images: Vec::new(),
                         message_id: None,
                         attachments: Vec::new(),
+                        files: Vec::new(),
                     },
                 ],
             )
@@ -1899,12 +1902,14 @@ async fn request_sequence_waits_for_each_reply() {
                         images: Vec::new(),
                         message_id: None,
                         attachments: Vec::new(),
+                        files: Vec::new(),
                     },
                     Request::UserMessage {
                         text: "second".into(),
                         images: Vec::new(),
                         message_id: None,
                         attachments: Vec::new(),
+                        files: Vec::new(),
                     },
                 ],
             )
@@ -1978,12 +1983,14 @@ async fn request_sequence_stops_after_timeout() {
                         images: Vec::new(),
                         message_id: None,
                         attachments: Vec::new(),
+                        files: Vec::new(),
                     },
                     Request::UserMessage {
                         text: "second".into(),
                         images: Vec::new(),
                         message_id: None,
                         attachments: Vec::new(),
+                        files: Vec::new(),
                     },
                 ],
             )
@@ -2056,12 +2063,14 @@ async fn request_sequence_stops_after_reply_error() {
                         images: Vec::new(),
                         message_id: None,
                         attachments: Vec::new(),
+                        files: Vec::new(),
                     },
                     Request::UserMessage {
                         text: "second".into(),
                         images: Vec::new(),
                         message_id: None,
                         attachments: Vec::new(),
+                        files: Vec::new(),
                     },
                 ],
             )
@@ -2192,6 +2201,7 @@ async fn test_attach_snapshot_and_events_order() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         })
         .await
         .unwrap();
@@ -4478,6 +4488,7 @@ async fn session_event_floor_tracks_only_session_events_and_snapshot() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         })
         .await
         .unwrap();

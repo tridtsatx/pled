@@ -7,6 +7,7 @@
 use super::*;
 use crate::config::{DnsMode, DnsProtocol};
 use crate::context_breakdown::ContextKind;
+use crate::files::{FileAttachment, FileKind};
 use crate::fusion::FusionRefusal;
 use crate::mcp_cli::McpCliOp;
 use crate::message::{ContentBlock, ImageSource, MessageKind, Role};
@@ -110,6 +111,8 @@ fn surface() -> String {
         McpCliOp => Internal("op"),
         ClientFrontend => External,
         UpdateSource => External,
+        FileKind => External,
+        FileAttachment => Internal("kind"),
     ];
     let mut out = String::new();
     for (kind, names) in enums {

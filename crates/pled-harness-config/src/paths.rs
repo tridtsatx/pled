@@ -243,6 +243,13 @@ impl Paths {
         self.data_dir.join("images")
     }
 
+    /// Files remote clients uploaded so a message can attach them
+    /// (`pled_harness_core::uploads`): `<sha256>/<name>` per file, capped and evicted
+    /// oldest-first by the daemon.
+    pub fn uploads_dir(&self) -> PathBuf {
+        self.data_dir.join("uploads")
+    }
+
     /// The Antigravity transport's workspace and state (`pled_harness_transport::antigravity`).
     pub fn antigravity_dir(&self) -> PathBuf {
         self.data_dir.join(ANTIGRAVITY_DIR_NAME)

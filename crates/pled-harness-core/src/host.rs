@@ -58,6 +58,14 @@ impl ToolHost for SessionHost {
         self.session.config.exec.intercept_commands
     }
 
+    fn path_attached(&self, path: &std::path::Path) -> bool {
+        self.session.path_attached(path)
+    }
+
+    fn upload_root(&self) -> Option<std::path::PathBuf> {
+        self.session.uploads_root.clone()
+    }
+
     fn edit_format(&self) -> pled_harness_types::EditFormat {
         self.owner_agent()
             .map(|agent| self.session.profile_pin(&agent).edit)

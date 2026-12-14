@@ -7,6 +7,7 @@ use gpui::{ClipboardItem, Context, Focusable, ModifiersChangedEvent, Window};
 use pled_harness_app::commands::{MenuTarget, UiCommand};
 use pled_harness_app::state::PanelTarget;
 use pled_harness_config::registry::SettingsTab;
+use pled_harness_i18n::t;
 use pled_harness_types::{AgentId, ModelRoute, SessionId};
 
 use crate::composer::ComposerEvent;
@@ -251,13 +252,23 @@ impl Shell {
             ComposerEvent::Submit {
                 text,
                 images,
+                files,
                 steer,
             } => {
                 self.double_esc.reset();
                 self.composer.update(cx, |c, cx| c.set_esc_armed(false, cx));
                 self.app.update(cx, |app, cx| {
-                    app.submit_prompt(text.clone(), images.clone(), *steer, cx);
+                    app.submit_prompt_with_files(
+                        text.clone(),
+                        images.clone(),
+                        files.clone(),
+                        *steer,
+                        cx,
+                    );
                 });
+            }
+            ComposerEvent::AttachRejected(rejection) => {
+                self.toast_error(&t!("shell-attach-failed"), Some(rejection.message()), cx);
             }
             ComposerEvent::Stop => {
                 self.app.update(cx, |app, cx| app.interrupt(cx));
@@ -270,7 +281,7 @@ impl Shell {
                     .update(cx, |app, _| app.core.session.input.queue_pop_back());
                 if let Some(prompt) = prompt {
                     self.composer.update(cx, |c, cx| {
-                        c.restore_queued_message(&prompt.text, prompt.images, cx)
+                        c.restore_queued_message(&prompt.text, prompt.images, prompt.files, cx)
                     });
                 }
                 self.sync_composer_chrome(cx);

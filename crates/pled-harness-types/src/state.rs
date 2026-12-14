@@ -124,7 +124,15 @@ pub struct SessionMeta {
     /// session's `model` is then the lead's route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fusion: Option<crate::fusion::FusionPick>,
+    /// Canonical paths the user attached to this session (a file, or a folder and everything
+    /// below it): the read-only tools take them without the secret-file prompt. The daemon's
+    /// own state — stored with the session (`meta_json`), never sent to a client.
+    #[serde(skip)]
+    pub attached: Vec<String>,
 }
+
+/// Attached paths a session keeps; past it the oldest are forgotten.
+pub const MAX_ATTACHED_PATHS: usize = 256;
 
 impl SessionMeta {
     /// A session header with everything optional left empty: no name, branch,
@@ -146,6 +154,7 @@ impl SessionMeta {
             zdr: false,
             pinned: false,
             fusion: None,
+            attached: Vec::new(),
         }
     }
 

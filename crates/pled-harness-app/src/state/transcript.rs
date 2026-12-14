@@ -205,16 +205,21 @@ impl<R: TranscriptRender> Transcript<R> {
         self.bytes
     }
 
-    /// An `Images` row landed at `seq`: the user message before it now draws
-    /// without its bottom row (the images close the band), so its version bumps.
-    pub(crate) fn link_images(&mut self, seq: u64) {
-        let Some(user_seq) = seq.checked_sub(1) else {
-            return;
-        };
-        if let Some(cell) = self.cells.iter_mut().find(|cell| {
-            cell.id == user_seq && matches!(cell.kind, CellKind::Item(TranscriptKind::User { .. }))
-        }) {
-            cell.version = cell.version.wrapping_add(1);
+    /// An `Images` or `Files` row landed at `seq`: the user message before it (one row back,
+    /// or two when the images sit between) now draws without its bottom row (the
+    /// attachments close the band), so its version bumps.
+    pub(crate) fn link_attachments(&mut self, seq: u64) {
+        for back in 1..=2 {
+            let Some(user_seq) = seq.checked_sub(back) else {
+                return;
+            };
+            if let Some(cell) = self.cells.iter_mut().find(|cell| {
+                cell.id == user_seq
+                    && matches!(cell.kind, CellKind::Item(TranscriptKind::User { .. }))
+            }) {
+                cell.version = cell.version.wrapping_add(1);
+                return;
+            }
         }
     }
 
@@ -338,10 +343,13 @@ impl<R: TranscriptRender> Transcript<R> {
                 self.live_cell = None;
             }
         }
-        let images = matches!(item.kind, TranscriptKind::Images { .. });
+        let attachment = matches!(
+            item.kind,
+            TranscriptKind::Images { .. } | TranscriptKind::Files { .. }
+        );
         self.insert_or_replace(seq, item.kind, item.ts_ms);
-        if images {
-            self.link_images(seq);
+        if attachment {
+            self.link_attachments(seq);
         }
         self.enforce_limits();
     }

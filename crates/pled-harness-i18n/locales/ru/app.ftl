@@ -145,6 +145,7 @@ app-export-images = { $count ->
     [many] { $count } изображений
    *[other] { $count } изображения
 }
+app-export-files = Вложения: { $names }
 app-export-assistant = Ассистент
 app-export-reasoning = Рассуждения
 app-export-tool = Инструмент: { $name } — { $title }

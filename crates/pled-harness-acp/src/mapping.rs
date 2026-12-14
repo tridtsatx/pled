@@ -156,6 +156,7 @@ fn tool_view(kind: &TranscriptKind) -> ToolView {
         | TranscriptKind::Question { .. }
         | TranscriptKind::BashCommand { .. }
         | TranscriptKind::Images { .. }
+        | TranscriptKind::Files { .. }
         | TranscriptKind::AgentMessage { .. } => ToolView::default(),
     }
 }
@@ -598,6 +599,7 @@ pub fn event_to_session_updates(event: &Event, state: &mut MappingState) -> Vec<
             }
             TranscriptKind::User { .. }
             | TranscriptKind::Images { .. }
+            | TranscriptKind::Files { .. }
             | TranscriptKind::Notice { .. }
             | TranscriptKind::Permission(_)
             | TranscriptKind::Question { .. }
@@ -614,6 +616,7 @@ pub fn event_to_session_updates(event: &Event, state: &mut MappingState) -> Vec<
             TranscriptKind::BashCommand { .. }
             | TranscriptKind::User { .. }
             | TranscriptKind::Images { .. }
+            | TranscriptKind::Files { .. }
             | TranscriptKind::Notice { .. }
             | TranscriptKind::Permission(_)
             | TranscriptKind::Question { .. }
@@ -791,6 +794,12 @@ pub fn transcript_item_to_session_updates(item: &TranscriptItem, cwd: &Path) -> 
                 )))
             })
             .collect(),
+        // An editor has no chips: it gets the lines the model read.
+        TranscriptKind::Files { files } => {
+            vec![SessionUpdate::UserMessageChunk(ContentChunk::new(
+                ContentBlock::Text(TextContent::new(pled_harness_types::reference_block(files))),
+            ))]
+        }
         TranscriptKind::Permission(_)
         | TranscriptKind::Question { .. }
         | TranscriptKind::AgentMessage { .. } => vec![],

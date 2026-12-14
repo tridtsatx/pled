@@ -28,6 +28,10 @@ fn replay_item_bytes(item: &pled_harness_types::TranscriptItem) -> usize {
         pled_harness_types::TranscriptKind::Images { images } => {
             std::mem::size_of_val(images.as_slice())
         }
+        pled_harness_types::TranscriptKind::Files { files } => files
+            .iter()
+            .map(|file| file.path.len() + file.name.len())
+            .sum(),
         pled_harness_types::TranscriptKind::BashCommand {
             command, output, ..
         } => command.len() + output.len(),

@@ -299,6 +299,7 @@ fn send_text(text: String) -> Vec<CommandEffect> {
         images: Vec::new(),
         message_id: None,
         attachments: Vec::new(),
+        files: Vec::new(),
     }))]
 }
 

@@ -23,6 +23,8 @@ const SAME_AS_ENGLISH_OK: &[&str] = &[
     "cli-remote-devices-col-id",
     // Placeables only: `{ $product }: { $line }`, the same in both languages.
     "shell-window-title",
+    // Placeables only: `{ $size } · { $kind }`, the same in both languages.
+    "composer-attach-meta",
     "shell-sidebar-daemon-version",
     // Developer jargon Russian developers write in English (daemon, skills, diff, commit,
     // worktree, tokens, prompt, vision), plus feature and mode names that are also config

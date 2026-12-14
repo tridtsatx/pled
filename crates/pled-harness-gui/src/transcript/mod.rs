@@ -17,6 +17,7 @@ mod thumbs;
 mod thumbs_render;
 pub mod tools;
 pub mod view;
+mod view_files;
 mod view_find_bar;
 mod view_images;
 mod view_render;

@@ -246,6 +246,7 @@ impl Net {
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             };
             let result = accepted(client.request(request).await);
             NetMsg::Sent { text, result }

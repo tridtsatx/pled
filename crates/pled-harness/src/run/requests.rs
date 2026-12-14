@@ -26,6 +26,7 @@ pub(super) async fn submit_prompt(
                 images: Vec::new(),
                 message_id: Some(message_id.to_string()),
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         )
         .await;

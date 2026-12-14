@@ -123,6 +123,7 @@ app-export-bg-agent-killed = Agent killed: { $label }
 app-export-warning = Warning: { $text }
 app-export-user = User
 app-export-images = { $count } image(s)
+app-export-files = Attached: { $names }
 app-export-assistant = Assistant
 app-export-reasoning = Reasoning
 app-export-tool = Tool: { $name } - { $title }

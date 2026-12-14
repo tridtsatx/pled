@@ -147,7 +147,9 @@ pub const SNAPSHOT_MAX_PENDING_PERMISSIONS: usize = 64;
 /// `FusionRejected` so each client can translate a refusal independently; v31 adds
 /// `UpdateStatus.source` for the daemon's installer or package manager; v32 pages
 /// agent cards via `SessionSnapshot.next_agent`, `GetAgents` and `Reply::Agents`;
-/// v33 removes the terminal frontend kind, `Analyze`, git-history RPCs and notice-lock RPCs.
+/// v33 removes the terminal frontend kind, `Analyze`, git-history RPCs and notice-lock RPCs, and
+/// adds file attachments: `UserMessage.files` (`FileAttachment`), `UploadChunk` with
+/// `Reply::Upload` (a remote client's file, sent in pieces) and `TranscriptKind::Files`.
 ///
 /// A client and a daemon of different builds that agree on this number trust
 /// each other's wire, so a forgotten bump turns into a request the daemon cannot
@@ -159,7 +161,7 @@ pub const PROTOCOL_VERSION: u32 = 33;
 /// every enum they carry)` as of the last bump. Changing a variant set fails
 /// `protocol_surface_tests`, whose message gives the new value; bump
 /// [`PROTOCOL_VERSION`] together with it. A new wire enum belongs in that test's list.
-pub const PROTOCOL_SURFACE: (u32, u64) = (33, 0x55b1_d738_729f_bab2);
+pub const PROTOCOL_SURFACE: (u32, u64) = (33, 0xaf4b_0bf6_5f1d_29d1);
 
 /// Message of the `Reply::Error` a daemon sends to a `Hello` with another protocol.
 /// Clients of later builds read `daemon requires N` out of it to talk to an older
@@ -229,6 +231,7 @@ impl Request {
             Request::Detach => "detach",
             Request::CloseSession => "close_session",
             Request::UserMessage { .. } => "user_message",
+            Request::UploadChunk { .. } => "upload_chunk",
             Request::Interrupt => "interrupt",
             Request::InterruptAll => "interrupt_all",
             Request::PermissionReply { .. } => "permission_reply",

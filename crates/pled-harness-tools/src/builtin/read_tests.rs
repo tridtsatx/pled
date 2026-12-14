@@ -265,6 +265,131 @@ async fn a_denied_secret_read_is_refused() {
     assert!(matches!(err, ToolError::Denied(_)), "{err:?}");
 }
 
+/// A session over `cwd` whose user attached `attached`, and the drafts it was asked.
+fn attached_ctx(
+    cwd: &std::path::Path,
+    attached: Vec<std::path::PathBuf>,
+) -> (ToolCtx, Arc<StubToolHost>) {
+    let host = Arc::new(StubToolHost {
+        attached,
+        ..StubToolHost::default()
+    });
+    let mut ctx = stub_ctx(host.clone());
+    ctx.cwd = cwd.to_path_buf();
+    (ctx, host)
+}
+
+fn asked(host: &StubToolHost) -> usize {
+    host.drafts.lock().unwrap_or_else(|p| p.into_inner()).len()
+}
+
+#[tokio::test]
+async fn an_attached_secret_is_read_unasked_even_outside_the_cwd() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    let outside = tempfile::tempdir().expect("outside");
+    let mine = outside.path().join("proj");
+    let sibling = outside.path().join("other");
+    tokio::fs::create_dir_all(&mine).await.expect("dir");
+    tokio::fs::create_dir_all(&sibling).await.expect("dir");
+    tokio::fs::write(mine.join(".env"), "TOKEN=abc\n")
+        .await
+        .expect("write");
+    tokio::fs::write(sibling.join(".env"), "TOKEN=def\n")
+        .await
+        .expect("write");
+    let (ctx, host) = attached_ctx(cwd.path(), vec![mine.join(".env")]);
+
+    let out = ReadTool
+        .call(json!({"path": mine.join(".env").to_string_lossy()}), &ctx)
+        .await
+        .expect("read the attached secret");
+    assert!(out.content.contains("TOKEN=abc"), "{}", out.content);
+    assert_eq!(asked(&host), 0, "attaching it was the consent");
+
+    // A secret next to it was not attached: the normal prompt applies.
+    ReadTool
+        .call(
+            json!({"path": sibling.join(".env").to_string_lossy()}),
+            &ctx,
+        )
+        .await
+        .expect("read the sibling");
+    assert_eq!(asked(&host), 1, "a sibling path still asks");
+}
+
+#[tokio::test]
+async fn everything_inside_an_attached_folder_is_read_unasked() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    let outside = tempfile::tempdir().expect("outside");
+    let folder = outside.path().join("inbox");
+    let beside = outside.path().join("inbox2");
+    for dir in [folder.join("deep"), beside.clone()] {
+        tokio::fs::create_dir_all(&dir).await.expect("dir");
+        tokio::fs::write(dir.join(".env"), "K=v\n")
+            .await
+            .expect("write");
+    }
+    let (ctx, host) = attached_ctx(cwd.path(), vec![folder.clone()]);
+
+    ReadTool
+        .call(
+            json!({"path": folder.join("deep/.env").to_string_lossy()}),
+            &ctx,
+        )
+        .await
+        .expect("read inside");
+    assert_eq!(asked(&host), 0);
+    ReadTool
+        .call(json!({"path": beside.join(".env").to_string_lossy()}), &ctx)
+        .await
+        .expect("read beside");
+    assert_eq!(asked(&host), 1, "`inbox2` is not inside `inbox`");
+}
+
+#[tokio::test]
+async fn a_denied_secret_stays_denied_for_an_unattached_path_only() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    tokio::fs::write(cwd.path().join(".env"), "K=v\n")
+        .await
+        .expect("write");
+    let (ctx, host) = attached_ctx(cwd.path(), vec![cwd.path().join("elsewhere")]);
+    *host.decision.lock().unwrap_or_else(|p| p.into_inner()) =
+        pled_harness_types::state::PermissionDecision::Deny;
+    let err = ReadTool
+        .call(json!({"path": ".env"}), &ctx)
+        .await
+        .expect_err("not attached, so the user's no stands");
+    assert!(matches!(err, ToolError::Denied(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn an_evicted_upload_says_it_is_no_longer_stored() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    let uploads = tempfile::tempdir().expect("uploads");
+    let host = Arc::new(StubToolHost {
+        upload_root: Some(uploads.path().to_path_buf()),
+        ..StubToolHost::default()
+    });
+    let mut ctx = stub_ctx(host);
+    ctx.cwd = cwd.path().to_path_buf();
+    let gone = uploads.path().join("ab".repeat(32)).join("report.docx");
+
+    let err = ReadTool
+        .call(json!({"path": gone.to_string_lossy()}), &ctx)
+        .await
+        .expect_err("the file is gone");
+    let text = err.to_string();
+    assert!(text.contains("no longer stored"), "{text}");
+    assert!(text.contains("attach it again"), "{text}");
+
+    // A missing file elsewhere keeps the plain error.
+    let err = ReadTool
+        .call(json!({"path": "missing.txt"}), &ctx)
+        .await
+        .expect_err("missing");
+    assert!(!err.to_string().contains("no longer stored"), "{err}");
+}
+
 /// A text file of `lines` lines, `line N` on line N (1-based).
 fn numbered_text(lines: usize) -> String {
     (1..=lines).map(|i| format!("line {i}\n")).collect()

@@ -380,6 +380,7 @@ async fn test_01_text_only_turn() {
         Request::UserMessage {
             text: "Hello assistant".into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             images: Vec::new(),
             message_id: None,
         },
@@ -461,6 +462,7 @@ async fn test_02_tool_turn_bypass_mode() {
         Request::UserMessage {
             text: "run bash".into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             images: Vec::new(),
             message_id: None,
         },
@@ -547,6 +549,7 @@ async fn user_steer_during_tool_call_commits_after_tool_result() {
                 images: Vec::new(),
                 message_id: Some("msg-tool-call".into()),
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         )
         .await,
@@ -578,6 +581,7 @@ async fn user_steer_during_tool_call_commits_after_tool_result() {
                 images: Vec::new(),
                 message_id: Some("msg-tool-steer".into()),
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         )
         .await,
@@ -709,6 +713,7 @@ async fn test_03_permission_ask_in_build_mode() {
         Request::UserMessage {
             text: "write out.txt".into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             images: Vec::new(),
             message_id: None,
         },
@@ -796,6 +801,7 @@ async fn test_04_injection_at_point_d() {
         Request::UserMessage {
             text: "start background task".into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             images: Vec::new(),
             message_id: None,
         },
@@ -873,6 +879,7 @@ async fn read_tool_output_pages_the_whole_output_of_a_capped_call() {
         Request::UserMessage {
             text: "print".into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             images: Vec::new(),
             message_id: None,
         },
@@ -1008,6 +1015,7 @@ async fn test_05_subagent_spawn_and_finish() {
         Request::UserMessage {
             text: "delegate work".into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             images: Vec::new(),
             message_id: None,
         },
@@ -1090,6 +1098,7 @@ async fn test_06_interrupt_mid_stream() {
         Request::UserMessage {
             text: "long request".into(),
             attachments: Vec::new(),
+            files: Vec::new(),
             images: Vec::new(),
             message_id: None,
         },
@@ -1174,6 +1183,7 @@ async fn interrupt_during_permission_wait_denies_and_unwinds() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     )
     .await;
@@ -1281,6 +1291,7 @@ async fn explain_permission_runs_detached_and_broadcasts() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     )
     .await;
@@ -1417,6 +1428,7 @@ async fn tool_call_args_stream_into_the_transcript_cell() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     )
     .await;
@@ -1552,6 +1564,7 @@ async fn session_status_marks_turn_working_then_done() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     )
     .await;
@@ -1588,6 +1601,7 @@ async fn session_status_needs_input_on_pending_permission() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     )
     .await;
@@ -1651,6 +1665,7 @@ async fn session_status_needs_input_on_pending_question() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     )
     .await;
@@ -1709,6 +1724,7 @@ async fn session_status_reports_other_sessions() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     )
     .await;

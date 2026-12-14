@@ -88,6 +88,7 @@ impl RequestBarrier {
             | Request::DiskUsage
             | Request::DiskClearCache
             | Request::DiskDeleteOldLogs
+            | Request::UploadChunk { .. }
             | Request::SetApiKey { .. }
             | Request::Logout { .. }
             | Request::SetAuthAccount { .. }

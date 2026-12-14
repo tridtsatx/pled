@@ -13,12 +13,13 @@ composer-fusion-tip-sidekick = Sidekick: { $model } (explores, implements, runs 
 ## Queued steers and attachments
 # { $count } is the number of images in an image-only queued steer message.
 composer-steer-images = { $count } image(s)
+# { $count } is the number of images and files in a queued steer message without text.
+composer-steer-attachments = { $count } attachment(s)
 # { $preview } is the truncated text of a queued steer message.
 composer-steer-queued = queued: { $preview }
 composer-steer-delivered-hint = delivered at the next step
 # { $index } is the 1-based sequence number of an unnamed pasted image.
 composer-attach-image-name = Image { $index }
-composer-attach-folder = folder
 composer-attach-file = file
 # { $size } is a formatted file size such as "14 KB".
 composer-attach-file-sized = { $size } · file
@@ -26,6 +27,21 @@ composer-attach-file-sized = { $size } · file
 composer-size-bytes = { $value } B
 composer-size-kb = { $value } KB
 composer-size-mb = { $value } MB
+composer-size-gb = { $value } GB
+
+## Attached files and folders (chips above the draft and in a sent message)
+# { $size } is a formatted size such as "2.1 MB"; { $kind } is the file type below.
+composer-attach-meta = { $size } · { $kind }
+composer-kind-text = text
+composer-kind-image = image
+composer-kind-archive = archive
+composer-kind-binary = binary
+composer-kind-dir = folder
+# { $name } is the name of the file or folder.
+composer-attach-rejected-folder = Folders cannot be attached in a remote window: { $name }
+# { $mib } is the limit in MiB.
+composer-attach-rejected-large = { $name } is over the { $mib } MiB limit for files sent to a host
+composer-attach-rejected-missing = Cannot attach { $name }: it cannot be read
 
 ## Footer controls, permission modes, and hints
 composer-mode-shell-aria = Shell mode

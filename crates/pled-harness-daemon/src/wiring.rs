@@ -184,6 +184,12 @@ pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> 
     {
         log::warn!("image store eviction failed: {err}");
     }
+    // Files remote clients uploaded for a message: trimmed to the cap once here, and again
+    // after every finished upload.
+    if let Err(err) = pled_harness_core::uploads::UploadStore::new(opts.paths.uploads_dir()).evict()
+    {
+        log::warn!("upload store eviction failed: {err}");
+    }
 
     // The provider governors take their ceiling from a process-wide atomic that
     // every request reads, so this is the one config limit the daemon applies

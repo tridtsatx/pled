@@ -11,6 +11,7 @@ fn user(cell: u64, turn: usize, text: &str) -> TimelineEntry {
             text: text.to_owned(),
             ts_ms: 0,
             images: Vec::new(),
+            files: Vec::new(),
         },
     )
 }

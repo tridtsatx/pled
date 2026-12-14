@@ -230,6 +230,8 @@ fn map_non_tool_item(item: &TranscriptItem) -> Option<PeekEntry> {
             kind: PeekMessageKind::Images,
             text: t!("overlay-peek-images", count = images.len()),
         }),
+        // A subagent never gets attachments; the user's chips are the main transcript's.
+        TranscriptKind::Files { .. } => None,
         TranscriptKind::AgentMessage {
             subagent_name,
             text,

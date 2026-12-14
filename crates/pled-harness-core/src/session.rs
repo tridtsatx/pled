@@ -106,6 +106,9 @@ pub struct Session {
     /// Ordered, coalescing persistence of the plan and the meta snapshot.
     pub(crate) plan_write: crate::latest_write::LatestWrite,
     pub(crate) meta_write: crate::latest_write::LatestWrite,
+    /// Where remote clients' uploads live (`crate::uploads`), for the tools' "no longer
+    /// stored" answer; `None` for a session built without a data directory.
+    pub(crate) uploads_root: Option<std::path::PathBuf>,
 }
 
 impl Session {

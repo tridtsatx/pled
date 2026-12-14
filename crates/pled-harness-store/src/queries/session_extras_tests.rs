@@ -31,6 +31,7 @@ fn nothing_to_store_is_sql_null() {
 fn the_pair_round_trips_through_the_document() {
     let extras = SessionExtras {
         fusion: Some(pick()),
+        ..SessionExtras::default()
     };
     let json = extras.to_json().expect("a pair is stored");
     assert_eq!(SessionExtras::from_json(Some(&json)).fusion, Some(pick()));
@@ -42,4 +43,51 @@ fn a_damaged_document_reads_as_empty_instead_of_losing_the_row() {
     // A pair with a missing half is damaged too, not half a pair.
     let half = r#"{"fusion":{"lead":{"provider":"devin","model":"m"}}}"#;
     assert!(SessionExtras::from_json(Some(half)).fusion.is_none());
+}
+
+#[test]
+fn attached_paths_are_stored_alone_and_beside_a_pair() {
+    let attached = SessionExtras {
+        attached: vec!["/srv/inbox".to_owned(), "/home/u/a.pdf".to_owned()],
+        ..SessionExtras::default()
+    };
+    let json = attached.to_json().expect("attached paths are stored");
+    let back = SessionExtras::from_json(Some(&json));
+    assert_eq!(back.attached, attached.attached);
+    assert!(back.fusion.is_none());
+
+    let both = SessionExtras {
+        fusion: Some(pick()),
+        attached: vec!["/x".to_owned()],
+    };
+    let back = SessionExtras::from_json(both.to_json().as_deref());
+    assert_eq!(back.fusion, Some(pick()));
+    assert_eq!(back.attached, vec!["/x".to_owned()]);
+    // A row from before the key existed has none.
+    assert!(SessionExtras::from_json(Some("{}")).attached.is_empty());
+}
+
+#[tokio::test]
+async fn a_stored_session_keeps_what_was_attached_to_it() {
+    use pled_harness_types::{SessionId, SessionMeta};
+
+    let store = crate::Store::open_in_memory().expect("store");
+    let mut meta = SessionMeta::new(
+        SessionId::new("ses_attached"),
+        std::path::PathBuf::from("/work"),
+        ModelRoute::new("mock", "m"),
+    );
+    meta.attached = vec!["/srv/inbox".to_owned()];
+    store.upsert_session(&meta).await.expect("save");
+
+    let loaded = store
+        .get_session(&meta.id)
+        .await
+        .expect("load")
+        .expect("there");
+    assert_eq!(loaded.attached, vec!["/srv/inbox".to_owned()]);
+
+    // Never sent to a client: the wire form leaves it out.
+    let wire = serde_json::to_value(&loaded).expect("json");
+    assert!(wire.get("attached").is_none(), "{wire}");
 }

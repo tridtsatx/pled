@@ -131,18 +131,24 @@ pub fn set_session_pinned(
 struct SessionExtras {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fusion: Option<pled_harness_types::FusionPick>,
+    /// Canonical paths the user attached (`SessionMeta::attached`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    attached: Vec<String>,
 }
 
 impl SessionExtras {
     fn of(meta: &SessionMeta) -> Self {
         Self {
             fusion: meta.fusion.clone(),
+            attached: meta.attached.clone(),
         }
     }
 
     /// `None` (SQL NULL) when there is nothing to store.
     fn to_json(&self) -> Option<String> {
-        self.fusion.as_ref()?;
+        if self.fusion.is_none() && self.attached.is_empty() {
+            return None;
+        }
         serde_json::to_string(self).ok()
     }
 
@@ -177,6 +183,7 @@ fn row_to_session_meta(row: &rusqlite::Row) -> Result<SessionMeta, rusqlite::Err
     let pinned: bool = row.get(11)?;
     let extras: Option<String> = row.get(12)?;
 
+    let extras = SessionExtras::from_json(extras.as_deref());
     let model = ModelRoute::parse_lossy(&model_str)
         .unwrap_or_else(|| ModelRoute::new("unknown", model_str));
     let effort = Effort::parse(&effort_str).unwrap_or_default();
@@ -196,7 +203,8 @@ fn row_to_session_meta(row: &rusqlite::Row) -> Result<SessionMeta, rusqlite::Err
         first_prompt,
         zdr,
         pinned,
-        fusion: SessionExtras::from_json(extras.as_deref()).fusion,
+        fusion: extras.fusion,
+        attached: extras.attached,
     })
 }
 

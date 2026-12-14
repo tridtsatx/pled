@@ -86,6 +86,14 @@ pub enum GuiBgResponse {
     RemoteLatest {
         result: Result<Vec<pled_harness_types::SessionMeta>, ClientError>,
     },
+    /// The files of a message for a remote host were uploaded (or one failed): `request` is
+    /// the message without them.
+    UploadsDone {
+        context: SessionContext,
+        request: Box<Request>,
+        host: String,
+        result: Result<Vec<pled_harness_types::FileAttachment>, super::file_upload::UploadFailure>,
+    },
 }
 
 /// Concrete background response type flowing over the daemon bridge channel.

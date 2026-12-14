@@ -19,6 +19,7 @@ fn format_bytes_units() {
     assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MB");
     assert_eq!(format_bytes(214 * 1024 + 300), "214 KB");
     assert_eq!(format_bytes(12 * 1024 * 1024), "12 MB");
+    assert_eq!(format_bytes(1536 * 1024 * 1024), "1.5 GB");
 }
 
 #[test]
@@ -85,6 +86,7 @@ fn attachments_roundtrip_through_protocol() {
             data: "AAAA".into(),
             name: Some("shot.png".into()),
         }],
+        files: Vec::new(),
     };
     let json = serde_json::to_string(&req).unwrap();
     let back: Request = serde_json::from_str(&json).unwrap();

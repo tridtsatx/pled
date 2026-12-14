@@ -70,9 +70,18 @@ impl Core {
                 images,
                 message_id,
                 attachments,
+                files,
             } => {
-                self.handle_user_message(session, text, images, message_id, attachments)
-                    .await
+                self.handle_user_message(
+                    session,
+                    text,
+                    images,
+                    message_id,
+                    attachments,
+                    files,
+                    caller,
+                )
+                .await
             }
             Request::Interrupt => {
                 session.interrupt();
@@ -422,6 +431,7 @@ impl Core {
             | Request::DiskUsage
             | Request::DiskClearCache
             | Request::DiskDeleteOldLogs
+            | Request::UploadChunk { .. }
             | Request::ListModels
             | Request::RefreshModels => {
                 self.handle_global(&req)

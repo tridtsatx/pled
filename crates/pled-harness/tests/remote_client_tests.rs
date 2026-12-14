@@ -139,6 +139,7 @@ async fn a_remote_client_runs_a_turn_and_reconnects_through_the_relay() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         })
         .await
         .unwrap();

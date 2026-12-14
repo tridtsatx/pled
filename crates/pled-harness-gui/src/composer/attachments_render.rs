@@ -2,13 +2,15 @@
 //! attachment chips with 40×40 thumbnails inside the composer card.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, MouseButton, ObjectFit, div, img, px};
 use pled_harness_i18n::t;
 
-use crate::icons::{file_text_icon, folder_icon, x_icon};
+use crate::files::attach_chip::{KindMark, kind_of_path, mark_of, render_mark};
+use crate::icons::x_icon;
 use crate::theme::Theme;
 use crate::widgets::{Chip, ChipTone, IconButton};
 
@@ -72,26 +74,17 @@ pub(super) fn render_attachment_row(
                 .flex_shrink_0()
                 .into_any_element()
         } else {
-            let icon: AnyElement = match &chip.kind {
-                AttachmentKind::File { is_dir: true, .. } => {
-                    folder_icon(theme.fg_dim, px(18.0)).into_any_element()
+            // A type the name does not settle is drawn as a plain document.
+            let mark = match &chip.kind {
+                AttachmentKind::File { path, is_dir, .. } => {
+                    kind_of_path(path, *is_dir).map_or(KindMark::Text, mark_of)
                 }
-                AttachmentKind::File { is_dir: false, .. } | AttachmentKind::Image(_) => {
-                    file_text_icon(theme.fg_dim, px(18.0)).into_any_element()
+                AttachmentKind::Uploaded { name, .. } => {
+                    kind_of_path(Path::new(name), false).map_or(KindMark::Text, mark_of)
                 }
+                AttachmentKind::Image(_) => KindMark::Image,
             };
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .flex_shrink_0()
-                .size(px(THUMB_EDGE))
-                .rounded(theme.radii.xs)
-                .bg(theme.surface_2)
-                .border(theme.borders.thin)
-                .border_color(theme.line)
-                .child(icon)
-                .into_any_element()
+            render_mark(mark, theme)
         };
 
         let body = div()

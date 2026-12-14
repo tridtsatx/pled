@@ -428,6 +428,7 @@ async fn prompt(writer: &mut ClientWriter, lines: &mut ClientLines, id: u64) -> 
         images: vec![],
         message_id: None,
         attachments: vec![],
+        files: vec![],
     };
     send_env(writer, &Envelope { id, req }).await;
     let mut answer = Answer::default();

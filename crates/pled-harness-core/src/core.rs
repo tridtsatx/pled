@@ -22,6 +22,7 @@ pub(crate) mod stats;
 pub(crate) mod telemetry;
 pub(crate) mod transport_status;
 pub(crate) mod update;
+mod upload;
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -40,8 +41,8 @@ use crate::CoreError;
 use crate::session::Session;
 use leases::SessionLeases;
 pub use leases::{IdleWatch, LeaseKind, SessionLease};
-pub(crate) use messages::user_message_fingerprint;
 use messages::{SessionUserMessageIds, warm_message_admissions};
+pub(crate) use messages::{fingerprint_with_files, user_message_fingerprint};
 
 /// Everything the core needs, built by the daemon.
 pub struct CoreDeps {

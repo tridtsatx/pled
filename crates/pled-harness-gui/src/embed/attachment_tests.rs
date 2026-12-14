@@ -44,30 +44,36 @@ fn a_selection_submission_is_the_message_then_the_block() {
         lines: Some(1..=2),
         text: "a\nb".to_owned(),
     };
-    let (text, images) = submission(&selection, "  review this  ", cwd).expect("selection");
+    let (text, images, files) = submission(&selection, "  review this  ", cwd).expect("selection");
     assert_eq!(text, "review this\n\nsrc/lib.rs:1-2\n```rs\na\nb\n```");
     assert!(images.is_empty());
+    assert!(files.is_empty());
 
     let bare = Attachment::Selection {
         path: None,
         lines: None,
         text: "x".to_owned(),
     };
-    let (text, _) = submission(&bare, "", cwd).expect("selection");
+    let (text, _, _) = submission(&bare, "", cwd).expect("selection");
     assert_eq!(text, "```\nx\n```");
 }
 
 #[test]
-fn a_path_submission_is_an_at_reference_ahead_of_the_message() {
+fn a_path_submission_attaches_the_file_and_leaves_the_message_alone() {
     let dir = tempfile::tempdir().expect("scratch dir");
     let file = dir.path().join("notes.txt");
     std::fs::write(&file, "hi").expect("file");
-    let (text, images) =
+    let (text, images, files) =
         submission(&Attachment::Path(file.clone()), "summarise", dir.path()).expect("path");
-    assert_eq!(text, format!("@{} summarise", file.display()));
+    assert_eq!(text, "summarise");
     assert!(images.is_empty());
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path.as_deref(), Some(file.as_path()));
+    assert_eq!(files[0].name, "notes.txt");
+    assert!(!files[0].is_dir);
 
-    let (text, _) =
+    let (text, _, files) =
         submission(&Attachment::Path(dir.path().to_path_buf()), "", dir.path()).expect("folder");
-    assert_eq!(text, format!("@{}/", dir.path().display()));
+    assert_eq!(text, "");
+    assert!(files[0].is_dir);
 }
