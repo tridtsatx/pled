@@ -257,3 +257,111 @@ async fn rejects_mismatched_text_and_pdf_parameters() {
         );
     }
 }
+
+fn long_text_pdf(pages: u32, lines_per_page: usize) -> Vec<u8> {
+    let mut pdf = Pdf::new();
+    let page_refs: Vec<Ref> = (0..pages).map(|i| Ref::new(10 + 2 * i as i32)).collect();
+    pdf.catalog(Ref::new(1)).pages(Ref::new(2));
+    pdf.pages(Ref::new(2))
+        .kids(page_refs.iter().copied())
+        .count(pages as i32);
+    pdf.type1_font(Ref::new(3)).base_font(Name(b"Helvetica"));
+    for (i, page_ref) in page_refs.iter().enumerate() {
+        let content_ref = Ref::new(11 + 2 * i as i32);
+        let mut page = pdf.page(*page_ref);
+        page.parent(Ref::new(2));
+        page.media_box(Rect::new(0.0, 0.0, 612.0, 792.0));
+        page.contents(content_ref);
+        page.resources().fonts().pair(Name(b"F1"), Ref::new(3));
+        page.finish();
+
+        let mut c = Content::new();
+        // Varied sentences: the extractor drops repeated boilerplate and classifies a page
+        // of near-identical lines as a scan.
+        let topics = [
+            "compiler",
+            "scheduler",
+            "allocator",
+            "transport",
+            "protocol",
+        ];
+        let topic = topics[i % topics.len()];
+        for line in 0..lines_per_page {
+            c.begin_text();
+            c.set_font(Name(b"F1"), 10.0);
+            c.next_line(50.0, 740.0 - 14.0 * line as f32);
+            c.show(Str(format!(
+                "Section {topic} entry {} discusses unique details for chapter {} in depth.",
+                line + 1 + i * 37,
+                i + 1
+            )
+            .as_bytes()));
+            c.end_text();
+        }
+        pdf.stream(content_ref, &c.finish());
+    }
+    pdf.finish()
+}
+
+fn shown_pages(content: &str) -> Vec<u32> {
+    content
+        .lines()
+        .filter_map(|l| {
+            l.strip_prefix("<!-- Page ")?
+                .strip_suffix(" -->")?
+                .parse()
+                .ok()
+        })
+        .collect()
+}
+
+#[test]
+fn markdown_budget_leaves_room_for_the_frame_and_stays_in_bounds() {
+    use super::markdown_budget;
+    assert_eq!(markdown_budget(16_000, "a.pdf"), 16_000 - 700 - 5);
+    assert_eq!(markdown_budget(100, "x"), 512, "tiny caps still read");
+    assert_eq!(
+        markdown_budget(usize::MAX, "x"),
+        pled_harness_pdf::limits::MAX_MARKDOWN_CHARS
+    );
+}
+
+#[tokio::test]
+async fn pdf_paging_hint_names_the_page_after_the_last_one_the_model_gets() {
+    let (_dir, mut ctx) = setup_pdf("long.pdf", &long_text_pdf(8, 6), true);
+    ctx.output_cap_chars = 2_000;
+
+    let out = ReadTool
+        .call(json!({"path": "long.pdf"}), &ctx)
+        .await
+        .expect("read long pdf");
+    // The result fits the cap whole, so the turn loop never cuts its middle.
+    assert!(out.content.chars().count() <= 2_000, "{}", out.content);
+
+    let shown = shown_pages(&out.content);
+    assert!(
+        !shown.is_empty() && shown.len() < 8,
+        "a small cap must page: {shown:?}\n{}",
+        out.content
+    );
+    let last = *shown.last().expect("a page");
+    assert_eq!(shown, (1..=last).collect::<Vec<_>>(), "no page skipped");
+    let hint = format!("continue with pages=\"{}-8\"", last + 1);
+    let single = format!("continue with pages=\"{}\"", last + 1);
+    assert!(
+        out.content.contains(&hint) || out.content.contains(&single),
+        "footer must name page {}:\n{}",
+        last + 1,
+        out.content
+    );
+
+    // Following the hint delivers exactly the next page first.
+    let next = ReadTool
+        .call(
+            json!({"path": "long.pdf", "pages": format!("{}-8", last + 1)}),
+            &ctx,
+        )
+        .await
+        .expect("next page");
+    assert_eq!(shown_pages(&next.content).first(), Some(&(last + 1)));
+}

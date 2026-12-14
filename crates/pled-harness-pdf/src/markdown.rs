@@ -1,6 +1,6 @@
 //! Markdown post-processing helpers: splitting `pdf-inspector` output by page markers,
 //! rewriting `![Image: Im0](image)` markers into `[image pN#K W×H, ...]` placeholders
-//! with cross-page deduplication and nearby caption detection, and UTF-8 line truncation.
+//! with cross-page deduplication and nearby caption detection, and line-aware truncation by characters.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -103,14 +103,12 @@ pub(crate) fn rewrite_page_markdown(
     collapse_blank_lines(&out_lines)
 }
 
-pub(crate) fn truncate_utf8_on_line(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
+/// The longest prefix of `text` within `max_chars` characters, cut back to the last line
+/// break when it ends mid-line.
+pub(crate) fn truncate_on_line(text: &str, max_chars: usize) -> &str {
+    let Some((end, _)) = text.char_indices().nth(max_chars) else {
         return text;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    };
     let prefix = &text[..end];
     match prefix.rfind('\n') {
         Some(nl) if nl > 0 => &prefix[..nl],

@@ -21,6 +21,7 @@ members = [
     "crates/pled-harness-image",
     "crates/pled-harness-office",
     "crates/pled-harness-pdf",
+    "crates/pled-harness-docworker",
     "crates/pled-harness-skills",
     "crates/pled-harness-scan",
     "crates/pled-harness-acp",
@@ -84,6 +85,7 @@ pled-harness-import = { path = "crates/pled-harness-import", version = "1.2.1" }
 pled-harness-image = { path = "crates/pled-harness-image", version = "1.2.1" }
 pled-harness-office = { path = "crates/pled-harness-office", version = "1.2.1" }
 pled-harness-pdf = { path = "crates/pled-harness-pdf", version = "1.2.1" }
+pled-harness-docworker = { path = "crates/pled-harness-docworker", version = "1.2.1" }
 pled-harness-skills = { path = "crates/pled-harness-skills", version = "1.2.1" }
 pled-harness-scan = { path = "crates/pled-harness-scan", version = "1.2.1" }
 pled-harness-acp = { path = "crates/pled-harness-acp", version = "1.2.1" }

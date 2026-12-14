@@ -193,9 +193,11 @@ impl ReadTool {
         // tool that otherwise reads a secret unprompted. Asked before the ledger
         // lock below, so a pending prompt never holds up writers of the path.
         ask_secret_read(ctx, &args.path, &full_path).await?;
-        let _lock = ctx.host.ledger_lock(std::slice::from_ref(&full_path)).await;
+        let lock = ctx.host.ledger_lock(std::slice::from_ref(&full_path)).await;
         if super::read_office::is_office_path(&full_path) {
-            return super::read_office::read_office(&full_path, &args.path, &args).await;
+            // No ledger entry, and a conversion can take 30 s: writers of the path must not wait for it.
+            drop(lock);
+            return super::read_office::read_office(&full_path, &args.path, &args, ctx).await;
         }
         let (args, full_path, loaded) = tokio::task::spawn_blocking(move || {
             if !std::fs::metadata(&full_path)?.is_file() {
@@ -211,6 +213,8 @@ impl ReadTool {
         .map_err(|e| ToolError::failed(format!("read task failed: {e}")))??;
 
         if matches!(loaded, Loaded::Pdf) {
+            // The header check is done; a PDF read creates no ledger entry.
+            drop(lock);
             if args.offset.is_some() || args.limit.is_some() {
                 return Err(ToolError::invalid(
                     "`offset`/`limit` are for text files; for PDFs use `pages` (e.g. \"1-5,8\")",

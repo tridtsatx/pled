@@ -1,10 +1,12 @@
-//! Windows worker isolation: one Job Object per PDF worker process with
+//! Windows worker isolation: one Job Object per document worker process with
 //! `JOB_OBJECT_LIMIT_JOB_MEMORY` (committed memory cap),
-//! `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (no orphaned worker if the parent drops it), and
-//! `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` (no modal crash dialog).
+//! `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (no orphaned worker if the parent dies or drops it),
+//! and `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` (no modal crash dialog). A write to a
+//! closed pipe is an error here, never a signal, and the job's commit cap replaces the
+//! resident-memory poll.
 //!
 //! Mirrors the Job Object setup in `crates/pled-harness-exec/src/job.rs` without pulling
-//! `tokio` or the task manager into `pled-harness-pdf`.
+//! `tokio` or the task manager into `pled-harness-docworker`.
 
 use std::io;
 use std::os::windows::io::{AsRawHandle, HandleOrInvalid, HandleOrNull, OwnedHandle};
@@ -25,7 +27,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
 };
 
-/// Owns the Windows Job Object for a single PDF worker child.
+/// Owns the Windows Job Object for a single document worker child.
 /// Dropping it closes the handle, which kills any surviving process via
 /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
 pub(crate) struct WorkerJob {

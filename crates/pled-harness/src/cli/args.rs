@@ -330,9 +330,9 @@ pub enum Command {
         command: String,
     },
 
-    /// Sandboxed PDF extraction/rendering worker invoked by the `read` tool over stdin/stdout.
-    #[command(hide = true, name = "pdf-worker")]
-    PdfWorker,
+    /// Sandboxed PDF and Office reader invoked by the `read` tool over stdin/stdout.
+    #[command(hide = true, name = "doc-worker")]
+    DocWorker,
 
     /// Register this pled.exe with Windows or remove it (PATH, Start menu, `pled://`,
     /// "Installed apps"): what install.ps1 and the "Installed apps" entry run.

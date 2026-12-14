@@ -18,7 +18,7 @@ pub mod threads;
 pub mod walk;
 
 #[cfg(test)]
-mod test_pdf_worker;
+mod test_doc_worker;
 
 pub use builtin::helpers::canonicalize_best_effort;
 pub use builtin::helpers::{

@@ -10,6 +10,7 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use image::ImageFormat;
 
 use crate::PdfError;
+use crate::budget::ImageBudget;
 use crate::limits::MAX_RENDER_LONG_SIDE;
 use crate::protocol::RenderedPage;
 
@@ -22,28 +23,50 @@ pub(crate) fn open_hayro_pdf(pdf_bytes: &[u8]) -> Result<Pdf, PdfError> {
         .map_err(|e| PdfError::Render(format!("hayro failed to parse pdf: {e:?}")))
 }
 
-/// Rasterize the specified 1-based `pages` from `pdf_bytes` and prepare each via
-/// `pled-harness-image` (resized to `<= 1568px` long side and capped to 5 MiB).
-pub fn render_pages(pdf_bytes: &[u8], pages_1based: &[u32]) -> Result<Vec<RenderedPage>, PdfError> {
-    if pages_1based.is_empty() {
-        return Ok(Vec::new());
-    }
-    let pdf = open_hayro_pdf(pdf_bytes)?;
-    render_pages_from_pdf(&pdf, pages_1based)
+/// Pages rasterized within an image budget, and the ones the budget left out.
+#[derive(Debug, Default)]
+pub struct Rendered {
+    pub pages: Vec<RenderedPage>,
+    /// 1-based pages not rendered (or rendered but over budget), in request order.
+    pub omitted: Vec<u32>,
 }
 
-/// Rasterize the specified 1-based `pages` from an already-parsed `hayro` [`Pdf`].
+/// Rasterize the specified 1-based `pages` from `pdf_bytes` and prepare each via
+/// `pled-harness-image` (resized to `<= 1568px` long side and capped to 5 MiB), admitting
+/// them against `budget`.
+pub fn render_pages(
+    pdf_bytes: &[u8],
+    pages_1based: &[u32],
+    budget: &mut ImageBudget,
+) -> Result<Rendered, PdfError> {
+    if pages_1based.is_empty() {
+        return Ok(Rendered::default());
+    }
+    let pdf = open_hayro_pdf(pdf_bytes)?;
+    render_pages_from_pdf(&pdf, pages_1based, budget)
+}
+
+/// Rasterize the specified 1-based `pages` from an already-parsed `hayro` [`Pdf`]. Once the
+/// budget refuses a page the rest are listed as omitted without being rendered.
 pub(crate) fn render_pages_from_pdf(
     pdf: &Pdf,
     pages_1based: &[u32],
-) -> Result<Vec<RenderedPage>, PdfError> {
+    budget: &mut ImageBudget,
+) -> Result<Rendered, PdfError> {
     let cache = RenderCache::new();
     let interp = InterpreterSettings::default();
     let render_settings = RenderSettings::default();
     let all_pages = pdf.pages();
 
-    let mut out = Vec::with_capacity(pages_1based.len());
+    let mut out = Rendered {
+        pages: Vec::with_capacity(pages_1based.len()),
+        omitted: Vec::new(),
+    };
     for &page_num in pages_1based {
+        if !out.omitted.is_empty() {
+            out.omitted.push(page_num);
+            continue;
+        }
         let idx = page_num
             .checked_sub(1)
             .ok_or_else(|| PdfError::InvalidPageSpec("page numbers are 1-based".to_string()))?
@@ -58,11 +81,12 @@ pub(crate) fn render_pages_from_pdf(
         let png = render_single_page_png(page, &cache, &interp, &render_settings)?;
         let prepared = pled_harness_image::prepare(&png)
             .map_err(|e| PdfError::Render(format!("prepare rendered page {page_num}: {e}")))?;
-        out.push(RenderedPage::from_prepared(
-            format!("page {page_num}"),
-            page_num,
-            &prepared,
-        ));
+        let rendered = RenderedPage::from_prepared(format!("page {page_num}"), page_num, &prepared);
+        if budget.admit(&rendered) {
+            out.pages.push(rendered);
+        } else {
+            out.omitted.push(page_num);
+        }
     }
     Ok(out)
 }
