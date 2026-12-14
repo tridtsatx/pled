@@ -79,7 +79,7 @@ fn test_read_bounded_matches_whole_file_truncation() {
         bytes.extend_from_slice(
             format!("line {i} \u{43f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{1f600} x\n").as_bytes(),
         );
-        if i % 997 == 0 {
+        if i.is_multiple_of(997) {
             bytes.extend_from_slice(&[0xFF, 0xE2, 0x82]);
         }
         i += 1;
