@@ -11,7 +11,9 @@ use crate::theme::ActiveTheme as _;
 use crate::widgets::activity::spinner_if;
 
 use super::model::ToolGroup;
+use super::model::ToolRowStatus;
 use super::tool_row::ToolRow;
+use super::tool_row_extras::ToolExtras;
 
 /// Maximum nested tool rows rendered inside a single expanded group.
 pub const MAX_GROUP_DISPLAY_ITEMS: usize = 64;
@@ -31,6 +33,7 @@ pub struct GroupRow {
     live: bool,
     on_toggle: Option<BoolHandler>,
     on_show_all: Option<IdHandler>,
+    extras: Option<ToolExtras>,
 }
 
 impl GroupRow {
@@ -44,6 +47,7 @@ impl GroupRow {
             live: false,
             on_toggle: None,
             on_show_all: None,
+            extras: None,
         }
     }
 
@@ -75,6 +79,12 @@ impl GroupRow {
     /// Forwarded to each nested [`ToolRow`] for `"Show full output"`.
     pub fn on_show_all(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_show_all = Some(Rc::new(handler));
+        self
+    }
+
+    /// Forwarded to each nested [`ToolRow`]; an expanded member asks for its details.
+    pub fn extras(mut self, extras: ToolExtras) -> Self {
+        self.extras = Some(extras);
         self
     }
 }
@@ -181,6 +191,7 @@ impl RenderOnce for GroupRow {
             let omitted = total.saturating_sub(shown);
             let row_live = self.live;
             let on_show_all = self.on_show_all;
+            let extras = self.extras;
             let parent_id = self.id.clone();
 
             let nested_rows =
@@ -190,6 +201,8 @@ impl RenderOnce for GroupRow {
                     .take(shown)
                     .enumerate()
                     .map(|(ix, item)| {
+                        let item_id = item.id.clone();
+                        let running = item.status == ToolRowStatus::Running;
                         let mut row_el =
                             ToolRow::new((parent_id.clone(), format!("item-{ix}")), item)
                                 .nested(true)
@@ -197,6 +210,19 @@ impl RenderOnce for GroupRow {
                         if let Some(cb) = &on_show_all {
                             let cb = cb.clone();
                             row_el = row_el.on_show_all(move |id, win, cx| cb(id, win, cx));
+                        }
+                        if let Some(extras) = &extras {
+                            // A grouped call has no row of its own to fetch its details.
+                            let id = item_id.clone();
+                            let on_expand = extras.on_expand.clone();
+                            row_el =
+                                row_el
+                                    .extras(extras.clone())
+                                    .on_toggle(move |open, win, cx| {
+                                        if open && !running {
+                                            on_expand(&id, win, cx);
+                                        }
+                                    });
                         }
                         row_el
                     });

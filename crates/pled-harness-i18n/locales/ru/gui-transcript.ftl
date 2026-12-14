@@ -100,6 +100,8 @@ transcript-tool-exit-label = код
 transcript-tool-cwd = папка { $path }
 transcript-tool-view-structured = Структурированный
 transcript-tool-view-raw = Исходный
+transcript-tool-open-file = Открыть
+transcript-tool-images-more = ещё { $count }
 transcript-chip-truncated = обрезано
 
 ## Фоновые задачи

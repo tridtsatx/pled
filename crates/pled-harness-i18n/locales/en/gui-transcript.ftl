@@ -89,6 +89,8 @@ transcript-tool-exit-label = exit
 transcript-tool-cwd = cwd { $path }
 transcript-tool-view-structured = Structured
 transcript-tool-view-raw = Raw
+transcript-tool-open-file = Open
+transcript-tool-images-more = +{ $count } more
 transcript-chip-truncated = truncated
 
 ## Background tasks

@@ -20,6 +20,7 @@ pub mod view;
 mod view_find_bar;
 mod view_images;
 mod view_render;
+mod view_tool_extras;
 pub mod web_previews;
 
 #[cfg(test)]

@@ -16,6 +16,7 @@ use super::bash_view::{bash_text, render_bash_text};
 use super::model::{ToolCallRow, ToolKind, ToolRowStatus, format_duration_ms, short_cwd};
 use super::tool_row_background::background_chip;
 use super::tool_row_body::{render_diff_skeleton, render_expanded_body};
+use super::tool_row_extras::ToolExtras;
 use super::tool_row_kinds::tool_kind_icon;
 use super::tool_row_preview::render_stream_preview;
 
@@ -43,6 +44,7 @@ pub struct ToolRow {
     pub(super) on_raw_toggle: Option<BoolHandler>,
     pub(super) on_show_all: Option<IdHandler>,
     pub(super) on_open_task: Option<IdHandler>,
+    pub(super) extras: Option<ToolExtras>,
 }
 
 impl ToolRow {
@@ -61,6 +63,7 @@ impl ToolRow {
             on_raw_toggle: None,
             on_show_all: None,
             on_open_task: None,
+            extras: None,
         }
     }
 
@@ -125,6 +128,12 @@ impl ToolRow {
     /// Called with the background task id when the user clicks `"Open log"`.
     pub fn on_open_task(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.on_open_task = Some(Rc::new(handler));
+        self
+    }
+
+    /// Thumbnails of the call's images and `Open` for its source file (PDF and Office reads).
+    pub fn extras(mut self, extras: ToolExtras) -> Self {
+        self.extras = Some(extras);
         self
     }
 }
