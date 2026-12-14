@@ -362,6 +362,17 @@ pub const PREVIEW_CAP_CHARS: usize = 16_000;
 /// of the budget is worse than a silent cut at that size.
 const TRUNCATION_MARKER_MIN_CAP: usize = 64;
 
+/// The marker line [`truncate_head_tail`] puts between head and tail (empty when
+/// `cap` is too small for it). For callers that cut head and tail without
+/// holding the whole text in memory.
+pub fn truncation_marker(dropped: usize, cap: usize) -> String {
+    if cap >= TRUNCATION_MARKER_MIN_CAP {
+        format!("\n\n[... {dropped} characters truncated ...]\n\n")
+    } else {
+        String::new()
+    }
+}
+
 /// Cut `text` to `cap` characters of payload, keeping head and tail.
 ///
 /// The result is `cap` characters of useful text **plus** the marker line
@@ -409,11 +420,7 @@ pub fn truncate_head_tail_with(
         .map_or(0, |(i, _)| i);
     let mut out = String::with_capacity(head_end + text.len() - tail_start + 48);
     out.push_str(&text[..head_end]);
-    if cap >= TRUNCATION_MARKER_MIN_CAP {
-        use std::fmt::Write as _;
-        let dropped = total - cap;
-        let _ = write!(out, "\n\n[... {dropped} characters truncated ...]\n\n");
-    }
+    out.push_str(&truncation_marker(total - cap, cap));
     cut(head_end..tail_start, out.len() - head_end);
     out.push_str(&text[tail_start..]);
     out

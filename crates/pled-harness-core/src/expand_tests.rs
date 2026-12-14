@@ -70,6 +70,64 @@ fn test_expand_path_traversal_outside_cwd_left_plain() {
 }
 
 #[test]
+fn test_read_bounded_matches_whole_file_truncation() {
+    let dir = tempdir().unwrap();
+    // Multi-byte chars and stray invalid bytes, a few MiB, so cuts land mid-char.
+    let mut bytes = Vec::new();
+    let mut i = 0u32;
+    while bytes.len() < 3 * 1024 * 1024 {
+        bytes.extend_from_slice(
+            format!("line {i} \u{43f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{1f600} x\n").as_bytes(),
+        );
+        if i % 997 == 0 {
+            bytes.extend_from_slice(&[0xFF, 0xE2, 0x82]);
+        }
+        i += 1;
+    }
+    let path = dir.path().join("big.log");
+    fs::write(&path, &bytes).unwrap();
+    let whole = String::from_utf8_lossy(&bytes);
+    for cap in [0, 1, 10, 63, 64, 1000, 16_000, 70_001] {
+        let expected = pled_harness_types::truncate_head_tail(&whole, cap);
+        assert_eq!(
+            read_bounded(&path, cap).unwrap().unwrap(),
+            expected,
+            "cap {cap}"
+        );
+    }
+}
+
+#[test]
+fn test_read_bounded_small_file_unchanged() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("s.txt");
+    fs::write(&path, "tiny \u{43f}").unwrap();
+    assert_eq!(read_bounded(&path, 100).unwrap().unwrap(), "tiny \u{43f}");
+}
+
+#[test]
+fn test_read_bounded_large_binary_is_none() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("b.bin");
+    let mut bytes = vec![b'a'; 1024 * 1024];
+    bytes[100] = 0;
+    fs::write(&path, &bytes).unwrap();
+    assert!(read_bounded(&path, 500).unwrap().is_none());
+}
+
+#[test]
+fn test_expand_escapes_path_attribute() {
+    assert_eq!(escape_attr("a&b\"<c>"), "a&amp;b&quot;&lt;c&gt;");
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("a&b.txt"), "hi").unwrap();
+    let expanded = expand_user_message("see @a&b.txt", dir.path(), 100);
+    assert!(
+        expanded.contains("<attachment path=\"a&amp;b.txt\">"),
+        "{expanded}"
+    );
+}
+
+#[test]
 fn test_expand_binary_file_left_plain() {
     let dir = tempdir().unwrap();
     let file_path = dir.path().join("binary.dat");
