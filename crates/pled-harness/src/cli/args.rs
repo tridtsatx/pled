@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{Parser, Subcommand};
 
-use super::{I18nAction, ServiceAction, SetupAction};
+use super::{DocAction, I18nAction, ServiceAction, SetupAction};
 
 pub const HELP_TEMPLATE: &str = "\x20▄▄▄▄▄
 █ ▀ ██
@@ -194,6 +194,13 @@ pub enum Command {
         /// What to do (defaults to listing the languages).
         #[command(subcommand)]
         action: Option<I18nAction>,
+    },
+
+    /// Build or validate Office documents (.docx, .pptx, .xlsx) from Pled's XML DSL.
+    Doc {
+        /// Action to perform (`build` or `check`).
+        #[command(subcommand)]
+        action: DocAction,
     },
 
     /// Sign in to a model provider.

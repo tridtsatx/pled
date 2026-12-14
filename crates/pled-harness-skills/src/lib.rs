@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+mod bundled;
 mod listing;
 mod overlay;
 mod project;
@@ -60,6 +61,15 @@ pub struct Skill {
     pub path: PathBuf,
     /// The body's headings (capped), searched next to name and description.
     pub headings: Vec<String>,
+    /// Present for built-in skills embedded in the binary (`SkillRegistry::bundled`).
+    pub(crate) embedded: Option<&'static str>,
+}
+
+impl Skill {
+    /// Whether this skill ships embedded in the binary rather than on disk.
+    pub fn is_bundled(&self) -> bool {
+        self.embedded.is_some()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -196,6 +206,7 @@ impl SkillRegistry {
                     dir,
                     path: skill_path,
                     headings,
+                    embedded: None,
                 });
             }
         }

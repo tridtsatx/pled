@@ -75,6 +75,9 @@ impl SkillRegistry {
                 available,
             }
         })?;
+        if let Some(content) = skill.embedded {
+            return Ok(content.to_owned());
+        }
         crate::read_skill(&skill.path).map_err(|source| SkillError::Io {
             name: name.to_string(),
             path: skill.path.clone(),

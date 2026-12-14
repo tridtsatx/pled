@@ -12,6 +12,9 @@ use pled_harness_i18n::t;
 
 #[path = "daemon.rs"]
 mod daemon;
+#[path = "doc_cmd.rs"]
+mod doc_cmd;
+pub use doc_cmd::DocAction;
 #[path = "i18n_cmd.rs"]
 mod i18n_cmd;
 pub use i18n_cmd::I18nAction;
@@ -116,6 +119,9 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
         let dir_display = dir.display().to_string();
         std::env::set_current_dir(dir)
             .with_context(|| t!("cli-interactive-chdir-failed", dir = dir_display))?;
+    }
+    if let Some(Command::Doc { action }) = cli.command {
+        return doc_cmd::run(action);
     }
 
     let paths = Paths::discover();
@@ -251,6 +257,7 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Remote { action }) => remote_host_cmd::run(action, Some(socket), paths),
         Some(Command::Service { action }) => service_cmd::run(action, socket, paths),
         Some(Command::I18n { action }) => i18n_cmd::run(action, &config.ui.language, &paths),
+        Some(Command::Doc { action }) => doc_cmd::run(action),
         Some(Command::Mcp { action }) => mcp_cmd::run(action, &paths),
         Some(Command::Plugins { action }) => plugins_cmd::run(action, &config),
         Some(Command::Import {

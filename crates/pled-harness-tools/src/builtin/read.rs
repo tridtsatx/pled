@@ -21,7 +21,7 @@ use crate::{Tool, ToolCtx, ToolError, ToolKind, ToolOutput};
 
 pub const NAME: &str = "read";
 
-const DEFAULT_LINE_LIMIT: usize = 2000;
+pub(super) const DEFAULT_LINE_LIMIT: usize = 2000;
 
 /// Text files above this size are never loaded whole: only a window of lines is
 /// streamed from disk (the first [`DEFAULT_LINE_LIMIT`] without `offset`/`limit`, else
@@ -39,18 +39,18 @@ pub struct ReadTool;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct ReadInput {
-    path: String,
-    offset: Option<usize>,
-    limit: Option<usize>,
+pub(super) struct ReadInput {
+    pub(super) path: String,
+    pub(super) offset: Option<usize>,
+    pub(super) limit: Option<usize>,
     /// `false` opts out of anchors and gives plain `{:>6}\t{line}` numbering.
-    anchors: Option<bool>,
+    pub(super) anchors: Option<bool>,
     /// `auto` (default) / `full` / `outline`, see `read_outline`.
-    mode: Option<ReadMode>,
+    pub(super) mode: Option<ReadMode>,
     /// Show this declaration in full (`bar`, `Foo::bar`).
-    symbol: Option<String>,
+    pub(super) symbol: Option<String>,
     /// Show these 1-based line ranges in full (`"44-80"`).
-    expand: Vec<String>,
+    pub(super) expand: Vec<String>,
 }
 
 impl ReadInput {
@@ -146,6 +146,9 @@ impl ReadTool {
         // lock below, so a pending prompt never holds up writers of the path.
         ask_secret_read(ctx, &args.path, &full_path).await?;
         let _lock = ctx.host.ledger_lock(std::slice::from_ref(&full_path)).await;
+        if super::read_office::is_office_path(&full_path) {
+            return super::read_office::read_office(&full_path, &args.path, &args).await;
+        }
         let (args, full_path, loaded) = tokio::task::spawn_blocking(move || {
             if !std::fs::metadata(&full_path)?.is_file() {
                 return Err(ToolError::failed(format!(
@@ -241,7 +244,7 @@ impl ReadTool {
 /// When a listing stopped short, a footer names the remainder and the `offset`
 /// that continues it, so the model can page on its own. The char cap needs no
 /// hint — the turn loop's cap reports its own cut.
-fn continuation(total_lines: usize, offset: usize, shown: usize) -> Option<String> {
+pub(super) fn continuation(total_lines: usize, offset: usize, shown: usize) -> Option<String> {
     let next_offset = offset.saturating_add(shown);
     let remaining = total_lines.saturating_sub(next_offset.saturating_sub(1));
     (remaining > 0).then(|| {
@@ -310,7 +313,7 @@ impl Listing {
         }
     }
 
-    fn fits(&self, line: &str) -> bool {
+    pub(super) fn fits(&self, line: &str) -> bool {
         self.count < MAX_WINDOW_LINES
             && line.len() <= MAX_LINE_BYTES
             && self.bytes + line.len() <= MAX_WINDOW_BYTES

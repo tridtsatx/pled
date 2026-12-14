@@ -1,0 +1,28 @@
+[package]
+name = "pled-harness-office"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Office document reader (DOCX/PPTX/XLSX/XLS/ODS/CSV to markdown), XML DSL parser, and DOCX/PPTX/XLSX writer"
+
+[dependencies]
+base64 = { workspace = true }
+calamine = { workspace = true }
+docx-rs = { workspace = true }
+encoding_rs = { workspace = true }
+image = { workspace = true }
+plotters = { workspace = true }
+quick-xml = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+zip = { workspace = true }
+pled-harness-workspace-hack.workspace = true
+
+[dev-dependencies]
+tempfile = { workspace = true }
