@@ -65,21 +65,16 @@ fn tariff(session: &Session, route: &ModelRoute) -> Option<Tariff> {
     }
 }
 
-/// The cache lifetime of `route`: the user's `context.idle.ttl`, else what the provider
-/// documents, else the cache profile.
+/// The cache lifetime of `route`, the one value the economist and the idle planner both
+/// read: the user's `context.idle.ttl`, else the cache profile's, which is what the
+/// provider documents (`Session::cache_prior`) corrected by what this route's traffic
+/// showed (a documented 5 minutes a gateway was seen to cut short is not trusted).
 pub(crate) fn cache_ttl_secs(session: &Session, route: &ModelRoute) -> Option<u64> {
     session
         .config
         .context
         .idle
         .ttl_secs()
-        .or_else(|| {
-            session
-                .providers
-                .get(&route.provider)
-                .and_then(|p| p.prompt_cache_ttl(&route.model))
-                .map(|ttl| ttl.as_secs())
-        })
         .or_else(|| session.cache_profile(route).ttl_secs.map(u64::from))
         .filter(|ttl| *ttl > 0)
 }
@@ -164,6 +159,21 @@ pub(crate) fn prompt_now(
         overhead,
         density,
     ))
+}
+
+/// What the next request would carry, in provider tokens, for a caller that has no plan
+/// at hand (the idle compaction): the measured prompt's scale applied to the history now
+/// plus the system prompt and tools. Until a request has been measured, the raw estimate.
+pub(crate) fn context_now(agent: &Agent, prefix: &CompletionRequest) -> u32 {
+    let history = agent
+        .history
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .estimated_tokens;
+    prompt_now(agent, history).map_or_else(
+        || history.saturating_add(prefix.estimate_input_tokens()),
+        |(context, _, _)| context,
+    )
 }
 
 /// Turn loop hook, once the provider reported a request's usage.

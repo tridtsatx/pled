@@ -183,10 +183,13 @@ async fn run_compaction(
         .providers
         .get(&agent_info.model.provider)
         .is_some_and(|p| p.loop_transport().is_some());
-    let mut cfg = selection::config(session, near, overhead_tokens);
-    cfg.threshold = trigger
+    let threshold = trigger
         .threshold()
         .unwrap_or_else(|| crate::economy::ceiling(session, near).fraction);
+    let mut cfg = selection::config(session, near, overhead_tokens, threshold);
+    // The economy's own compactions never pay for a summary of a span too small to
+    // shrink. `/compact`, the idle floor the user set and an overflow retry are asked for.
+    cfg.require_gain = matches!(trigger, Trigger::Auto { .. });
     let tokens_before = density.prompt(overhead_tokens, history_estimate, 0);
     let transport_should_summarize = agent_is_transport
         && (trigger.force() || needs_compaction(tokens_before, cfg.context_window, cfg.threshold));

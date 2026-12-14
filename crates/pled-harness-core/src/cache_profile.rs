@@ -33,11 +33,19 @@ impl Session {
     /// documented layer matters where the table leaves a field unknown: Anthropic's
     /// `mid_edit = Rejected` is what makes the request drop the thinking after a cut.
     pub fn cache_prior(&self, route: &ModelRoute) -> CacheProfile {
-        let documented = self
-            .providers
-            .get(&route.provider)
+        let provider = self.providers.get(&route.provider);
+        let mut documented = provider
+            .as_ref()
             .and_then(|p| p.cache_profile_hint(&route.model))
             .unwrap_or_default();
+        // A lifetime the vendor documents for a wire whose hint names none belongs to the
+        // same layer, so the evidence below corrects it too: the economist and the idle
+        // planner read the profile's one TTL (`economy::cache_ttl_secs`).
+        if documented.ttl_secs.is_none() {
+            documented.ttl_secs = provider
+                .and_then(|p| p.prompt_cache_ttl(&route.model))
+                .and_then(|ttl| u32::try_from(ttl.as_secs()).ok());
+        }
         CachePriors::builtin().profile_over(&route.provider, &route.model, documented)
     }
 }

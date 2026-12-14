@@ -78,6 +78,7 @@ fn cfg(window: u32) -> PipelineConfig {
         keep_recent_messages: 4,
         overhead_tokens: 0,
         force: false,
+        require_gain: false,
     }
 }
 
@@ -130,10 +131,12 @@ async fn summary_stage_folds_older_part_and_attaches_pinned() {
     assert_eq!(out.method, Some(CompactionMethod::Summary));
     assert_eq!(s.calls(), 1);
     assert!(!out.summary_failed);
-    // The cut stops at the oldest recent mutating result inside the lookback
-    // (every `bash` call counts) and moves back to its tool call.
-    assert_eq!(out.folded, 19);
-    assert_eq!(out.messages.len(), 17);
+    // Six unshaken 2,000-token results are over the 10,000-token ceiling on their own,
+    // so the kept messages halve down to one. The cut then stops at the oldest recent
+    // mutating result inside the lookback (every `bash` call counts: five results) and
+    // moves back to its tool call.
+    assert_eq!(out.folded, 22);
+    assert_eq!(out.messages.len(), 14);
     assert_eq!(out.messages[0].role, Role::Assistant);
     assert!(out.messages[0].has_tool_uses());
     assert_eq!(out.messages[1].role, Role::Tool);
@@ -229,6 +232,57 @@ async fn a_tail_too_big_to_send_is_folded_too() {
     assert_eq!(out.folded, 5, "{out:?}");
     assert_eq!(s.calls(), 1);
     assert!(out.tokens_after < out.tokens_before);
+}
+
+/// The review's other case: the six large messages fit the window (so the fold above
+/// does not apply) but sit over the ceiling. The summary alone cannot bring the prompt
+/// under it while the kept tail is that big: the fold goes into the tail until the
+/// compacted prompt fits, instead of paying for an empty prefix every step.
+#[tokio::test]
+async fn a_kept_tail_over_the_ceiling_is_folded_into() {
+    let s = MockSummarizer::ok(SUMMARY);
+    let mut cfg = cfg(20_000);
+    cfg.threshold = 0.5;
+    cfg.keep_recent_messages = 6;
+    let messages: Vec<Arc<Message>> = (0..6)
+        .map(|i| {
+            Arc::new(if i % 2 == 0 {
+                Message::user("u".repeat(8_000))
+            } else {
+                Message::assistant_text("a".repeat(8_000))
+            })
+        })
+        .collect();
+    // 6 x 2,000 tokens = 12,000: under the window less its reply room, over 10,000.
+    let out = run(input(messages, None), &cfg, &s).await;
+    assert_eq!(s.calls(), 1);
+    assert_eq!(out.method, Some(CompactionMethod::Summary));
+    assert!(out.folded >= 3, "{out:?}");
+    assert!(out.tokens_after <= 10_000, "{out:?}");
+}
+
+/// An automatic compaction does not pay for a summary of a span smaller than any
+/// summary: nothing is asked and nothing is rewritten. `/compact` still folds.
+#[tokio::test]
+async fn a_span_smaller_than_any_summary_is_not_folded_unless_asked() {
+    let s = MockSummarizer::ok(SUMMARY);
+    let mut cfg = cfg(1_000_000);
+    cfg.force = true;
+    cfg.keep_recent_messages = 1;
+    let messages: Vec<Arc<Message>> = vec![
+        Arc::new(Message::user("hi")),
+        Arc::new(Message::assistant_text("hello")),
+        Arc::new(Message::user("go on")),
+    ];
+    cfg.require_gain = true;
+    let out = run(input(messages.clone(), None), &cfg, &s).await;
+    assert_eq!((out.method, out.folded, s.calls()), (None, 0, 0));
+    cfg.require_gain = false;
+    let out = run(input(messages, None), &cfg, &s).await;
+    assert_eq!(
+        (out.method, out.folded, s.calls()),
+        (Some(CompactionMethod::Summary), 2, 1)
+    );
 }
 
 #[test]

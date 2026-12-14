@@ -43,6 +43,13 @@ impl Layout<'_> {
             .fold(self.overhead, |sum, t| sum.saturating_add(*t))
     }
 
+    /// Tokens of the last request's prompt before wire message `first`, in provider
+    /// tokens: the most any cache can reuse after the history changed from there, which
+    /// is what the next response is compared against (`cache_profile::observe`).
+    pub(crate) fn kept(&self, first: usize) -> u32 {
+        self.before(first).min(self.shared)
+    }
+
     /// Expected tokens of the prompt read from the cache after the history changed from
     /// wire message `first` on: what the granularity allows, and no more than the share
     /// of the prefix that cuts on this route are seen to read back (`cut_reuse`).

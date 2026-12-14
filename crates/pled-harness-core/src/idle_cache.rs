@@ -1,8 +1,9 @@
 //! Idle prompt-cache keep-warm and pre-expiry compaction (`[context.idle]`, spec §8).
 //!
 //! Providers keep a prompt prefix cached for a TTL after its last write or reuse
-//! (resolved as the economy does, `economy::cache_ttl_secs`: the `ttl` override, the
-//! provider's documented lifetime, the measured profile); after a longer break the next turn re-sends the
+//! (resolved as the economy does, `economy::cache_ttl_secs`: the `ttl` override, else
+//! the cache profile's lifetime: what the provider documents, corrected by what the
+//! route's traffic showed); after a longer break the next turn re-sends the
 //! whole context uncached. When the main agent goes idle this arms ONE one-shot
 //! deadline at `last request + ttl − margin`. On fire, if the agent is still idle:
 //!
@@ -62,8 +63,8 @@ struct Seed {
     /// The agent's own model then: a model switch while idle makes the cache moot.
     agent_model: ModelRoute,
     /// The route's cache lifetime as the economy resolves it (`economy::cache_ttl_secs`:
-    /// the `ttl` override, the provider's documented one, the measured profile), read
-    /// at the request so arming needs no lookup. One source for both.
+    /// the `ttl` override, else the corrected profile's), read at the request so
+    /// arming needs no lookup. One source for both.
     ttl: Option<Duration>,
     sent_at: Instant,
     generation: u64,
@@ -383,7 +384,9 @@ async fn compact(
     // A turn may have run (and disarmed this task) between the fire and the lock,
     // or a message may have queued: the snapshot this deadline was for is gone.
     if !token.is_cancelled() && quiet(session, agent, seed) {
-        let tokens = context_tokens(agent, &seed.request);
+        // In the provider's tokens, like the floor the user set and the prices the
+        // summary route is chosen by.
+        let tokens = crate::economy::context_now(agent, &seed.request);
         // Its summary calls are accounted where every compaction accounts them.
         if tokens >= floor
             && let Err(error) =
@@ -419,14 +422,4 @@ async fn economize(
             .await;
     }
     crate::turn::lifecycle::unwind_unclaimed_turn(session.clone(), agent.clone(), turn_guard).await;
-}
-
-/// What the next request would carry: history plus the system prompt and tools.
-fn context_tokens(agent: &Agent, prefix: &CompletionRequest) -> u32 {
-    agent
-        .history
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .estimated_tokens
-        .saturating_add(prefix.estimate_input_tokens())
 }

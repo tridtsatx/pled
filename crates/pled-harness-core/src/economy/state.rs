@@ -69,6 +69,9 @@ pub(crate) struct State {
     pub density: Option<f64>,
     /// The next tool-result handle; `None` until read from the history.
     pub next_handle: Option<u32>,
+    /// A forced compaction found nothing it could fold or shake, and said so: once per
+    /// generation, not on every step the prompt stays over its ceiling.
+    pub ceiling_stuck: bool,
 }
 
 impl Default for State {
@@ -90,6 +93,7 @@ impl Default for State {
             last_hit_pct: None,
             density: None,
             next_handle: None,
+            ceiling_stuck: false,
         }
     }
 }
@@ -105,6 +109,7 @@ impl State {
             self.marks.clear();
             self.milestones.clear();
             self.first_cut = None;
+            self.ceiling_stuck = false;
             if let Some(last) = &mut self.last {
                 last.messages = 0;
                 last.reusable =

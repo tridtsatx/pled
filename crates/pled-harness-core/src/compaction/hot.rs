@@ -25,7 +25,7 @@ use crate::CoreError;
 
 /// Output cap of the in-place summary: the 16 000-char body cap plus room for
 /// reasoning, which counts against the same limit on reasoning models.
-const HOT_SUMMARY_MAX_OUTPUT_TOKENS: u32 = 8_192;
+pub(super) const HOT_SUMMARY_MAX_OUTPUT_TOKENS: u32 = 8_192;
 
 pub(super) struct HotSummarizer<'a> {
     /// The cached request without its messages (model, system, tools, effort).
