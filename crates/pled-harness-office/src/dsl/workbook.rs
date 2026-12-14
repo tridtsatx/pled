@@ -450,23 +450,21 @@ pub(crate) fn validate_workbook(doc: &Doc) -> Result<(), OfficeError> {
         if sheet.rows.len() > limits::WORKBOOK_MAX_ROWS {
             return Err(grammar("worksheet exceeds 10000 rows"));
         }
-        if let Some(widths) = &sheet.column_widths {
-            if widths.len() > limits::WORKBOOK_MAX_COLS
+        if let Some(widths) = &sheet.column_widths
+            && (widths.len() > limits::WORKBOOK_MAX_COLS
                 || widths
                     .iter()
-                    .any(|v| !v.is_finite() || *v < 0.01 || *v > 255.0)
-            {
-                return Err(grammar("invalid column widths"));
-            }
+                    .any(|v| !v.is_finite() || *v < 0.01 || *v > 255.0))
+        {
+            return Err(grammar("invalid column widths"));
         }
-        if let Some(heights) = &sheet.row_heights {
-            if heights.len() > limits::WORKBOOK_MAX_ROWS
+        if let Some(heights) = &sheet.row_heights
+            && (heights.len() > limits::WORKBOOK_MAX_ROWS
                 || heights
                     .iter()
-                    .any(|v| !v.is_finite() || *v < 0.01 || *v > 409.0)
-            {
-                return Err(grammar("invalid row heights"));
-            }
+                    .any(|v| !v.is_finite() || *v < 0.01 || *v > 409.0))
+        {
+            return Err(grammar("invalid row heights"));
         }
         let width = sheet
             .rows
