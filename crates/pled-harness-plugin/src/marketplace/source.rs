@@ -253,7 +253,7 @@ impl MarketplaceFetcher for HttpFetcher {
             request = request.header("Authorization", format!("Bearer {token}"));
         }
 
-        let response = request
+        let mut response = request
             .send()
             .await
             .map_err(|e| FetchError::Network(e.to_string()))?;
@@ -265,26 +265,17 @@ impl MarketplaceFetcher for HttpFetcher {
             });
         }
 
-        // A declared length past the cap is refused before a byte is read.
-        if let Some(len) = response.content_length()
-            && len as usize > limit
-        {
-            return Err(FetchError::TooLarge {
-                url: url.to_string(),
-                limit,
-            });
-        }
-
-        let bytes = response
-            .bytes()
+        // The cap holds as the body streams, with or without a declared length.
+        pled_harness_net::read_body_capped(&mut response, limit)
             .await
-            .map_err(|e| FetchError::Network(e.to_string()))?;
-        if bytes.len() > limit {
-            return Err(FetchError::TooLarge {
-                url: url.to_string(),
-                limit,
-            });
-        }
-        Ok(bytes.to_vec())
+            .map_err(|e| match e {
+                pled_harness_net::ClientError::BodyTooLarge { .. } => FetchError::TooLarge {
+                    url: url.to_string(),
+                    limit,
+                },
+                pled_harness_net::ClientError::BodyRead(_)
+                | pled_harness_net::ClientError::Proxy(_)
+                | pled_harness_net::ClientError::Build(_) => FetchError::Network(e.to_string()),
+            })
     }
 }

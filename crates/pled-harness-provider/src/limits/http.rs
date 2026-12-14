@@ -38,9 +38,11 @@ pub(super) async fn get_json(
             _ => ProviderError::Http { status, message },
         });
     }
-    response
-        .json()
-        .await
+    let body =
+        pled_harness_net::read_body_capped(&mut response, pled_harness_net::MAX_JSON_BODY_BYTES)
+            .await
+            .map_err(|e| ProviderError::Malformed(format!("{label} body: {e}")))?;
+    serde_json::from_slice(&body)
         .map_err(|e| ProviderError::Malformed(format!("{label} body: {e}")))
 }
 

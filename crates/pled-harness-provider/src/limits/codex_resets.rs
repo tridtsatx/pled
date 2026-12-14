@@ -102,13 +102,18 @@ pub async fn consume(
     for (name, value) in auth.headers() {
         request = request.header(name, value);
     }
-    let response = request
+    let mut response = request
         .send()
         .await
         .map_err(|e| ProviderError::Transport(format!("codex reset consume: {e}")))?;
     let status = response.status();
-    // A refusal answers with a body too; one that does not parse is judged by its status.
-    let reply: Option<Value> = response.json().await.ok();
+    // A refusal answers with a body too; one that is oversized, unreadable or does not
+    // parse is judged by its status.
+    let reply: Option<Value> =
+        pled_harness_net::read_body_capped(&mut response, pled_harness_net::MAX_JSON_BODY_BYTES)
+            .await
+            .ok()
+            .and_then(|body| serde_json::from_slice(&body).ok());
     Ok(consumed_from(status.as_u16(), status.is_success(), reply))
 }
 

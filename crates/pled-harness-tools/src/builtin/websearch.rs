@@ -90,6 +90,8 @@ pub trait SearchBackend: Send + Sync {
 
 /// DuckDuckGo HTML endpoint. Overridable for tests and DDG-compatible mirrors.
 const DDG_ENDPOINT: &str = "https://html.duckduckgo.com/html/";
+/// A DuckDuckGo results page is ~100 KiB; 2 MiB keeps a misbehaving mirror from filling memory.
+const MAX_SEARCH_PAGE_BYTES: usize = 2 * 1024 * 1024;
 
 /// DuckDuckGo HTML form POST search backend.
 pub struct DuckDuckGoBackend {
@@ -136,7 +138,7 @@ impl SearchBackend for DuckDuckGoBackend {
         num_results: usize,
         timeout: Duration,
     ) -> Result<SearchResponse, WebSearchError> {
-        let response = self
+        let mut response = self
             .client
             .post(self.endpoint.as_str())
             .header(
@@ -172,10 +174,10 @@ impl SearchBackend for DuckDuckGoBackend {
             )));
         }
 
-        let body = response
-            .text()
+        let body = pled_harness_net::read_body_capped(&mut response, MAX_SEARCH_PAGE_BYTES)
             .await
             .map_err(|e| WebSearchError::Network(format!("failed reading response: {e}")))?;
+        let body = String::from_utf8_lossy(&body);
 
         if body.trim().is_empty() {
             return Err(WebSearchError::Challenge("empty response body".to_string()));
