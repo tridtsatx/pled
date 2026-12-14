@@ -348,6 +348,7 @@ fn paths_under_layout() {
     assert_eq!(paths.mcp_cache_dir(), root.join("cache/mcp"));
     assert_eq!(paths.socket_path(), root.join("run/daemon.sock"));
     assert_eq!(paths.pid_file(), root.join("run/daemon.pid"));
+    assert_eq!(paths.lock_file(), root.join("run/daemon.lock"));
     assert_eq!(paths.memory_file(), root.join("memory.md"));
     assert_eq!(paths.skills_dir(), root.join("skills"));
     assert_eq!(paths.agents_dir(), root.join("agents"));

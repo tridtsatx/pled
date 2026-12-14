@@ -59,6 +59,7 @@ fn windows_layout_uses_roaming_for_config_and_local_for_the_rest() {
     assert_eq!(paths.cache_dir, local.join("Pled").join("cache"));
     assert_eq!(paths.runtime_dir, local.join("Pled").join("run"));
     assert_eq!(paths.pid_file(), local.join("Pled/run/daemon.pid"));
+    assert_eq!(paths.lock_file(), local.join("Pled/run/daemon.lock"));
     assert_eq!(paths.memory_file(), roaming.join("Pled").join("memory.md"));
 }
 
