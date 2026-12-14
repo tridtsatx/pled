@@ -110,7 +110,8 @@ fn xlsx_build_and_read_roundtrip() {
     assert!(md.contains("| Service | USD |"), "{md}");
     assert!(md.contains("| Compute | 420.5 |"), "{md}");
     assert!(md.contains("| Storage | 79.5 |"), "{md}");
-    assert!(md.contains("| Total |"), "{md}");
+    // Saved without a cached result: the formula is what the model can see.
+    assert!(md.contains("| Total | =SUM(B2:B3) |"), "{md}");
 }
 
 #[test]

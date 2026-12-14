@@ -341,15 +341,17 @@ fn xlsx_workbook(
     for (name, hidden) in sheets {
         let mut reader = wb.worksheet_cells_reader(&name).map_err(wb_err)?;
         let mut sparse: Sparse = Vec::new();
-        while let Some(cell) = reader.next_cell().map_err(wb_err)? {
-            let (r, c) = cell.get_position();
-            push_cell(
-                &mut sparse,
-                r + 1,
-                c,
-                cell_of(&Data::from(cell.get_value().clone())),
-                budget,
-            )?;
+        while let Some(cell) = reader.next_cell_with_formula().map_err(wb_err)? {
+            let (r, c) = cell.pos;
+            let mut value = cell_of(&Data::from(cell.value));
+            // A formula saved without its cached result (as `pled doc build` writes
+            // them; Excel computes on open) would read as an empty cell.
+            if value.is_blank()
+                && let Some(formula) = cell.formula
+            {
+                value = TableCell::of("formula", format!("={formula}"));
+            }
+            push_cell(&mut sparse, r + 1, c, value, budget)?;
         }
         tables.push(densify(name, hidden, date_system, sparse, budget)?);
     }
