@@ -151,8 +151,7 @@ fn drawn_subagent_rows(cx: &mut TestAppContext, collapsed: RailCollapsed) -> usi
     });
     cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
-    let rows = anchors.borrow().len();
-    rows
+    anchors.borrow().len()
 }
 
 /// A card the user collapsed stays collapsed when the overview is drawn again from

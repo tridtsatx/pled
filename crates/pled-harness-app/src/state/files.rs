@@ -156,14 +156,13 @@ impl FilesState {
         }
     }
 
-    /// Observe a tool item call and update tracked files.
-    /// MCP tools (containing `__`) are ignored.
-    /// Tool names:
+    /// Observe a tool item call and update tracked files. Repeated announcements
+    /// of one call (same `call_id`) count once. MCP tools (containing `__`) are
+    /// ignored. Tool names:
     /// - `read_file` / `read` -> R
     /// - `write_file` / `write` -> W
     /// - `edit_file` / `edit` / `apply_patch` / `multi_edit` -> E
     /// - `grep` / `glob` / `search` / `ls` -> S
-    /// Repeated announcements of one call (same `call_id`) count once.
     pub fn observe_tool_item(
         &mut self,
         tool_name: &str,
