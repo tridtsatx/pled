@@ -12,6 +12,8 @@ fn budget(variant: PromptVariant) -> usize {
         // 550: the economy rule (grep first, read narrowly, stop when the check passes;
         // 2026-12-11) pays for itself in fewer and smaller tool results.
         PromptVariant::Minimal => 550,
+        // Outside `ALL` (not a rung of the ladder); the same cap its own test asserts.
+        PromptVariant::Freehand => 1_700,
     }
 }
 
@@ -102,4 +104,50 @@ fn the_minimal_prompt_names_no_edit_tool() {
     let text = system_static(PromptVariant::Minimal);
     assert!(!text.contains("`edit`"));
     assert!(!text.contains("multi_edit"));
+}
+
+/// Freehand is a way of working, not one more rung of the ladder: it sits outside `ALL`
+/// (longer than `minimal`, no rule list) and has its own checks.
+#[test]
+fn the_freehand_prompt_is_short_descriptive_and_byte_stable() {
+    let text = system_static(PromptVariant::Freehand);
+    assert_eq!(
+        text.as_ptr(),
+        system_static(PromptVariant::Freehand).as_ptr()
+    );
+    let words = text.split_whitespace().count();
+    assert!((150..=260).contains(&words), "{words} words");
+    assert!(text.len() <= 1_700, "{} bytes", text.len());
+    assert!(text.contains("harness, not the user"));
+    assert!(text.contains("`build`"));
+    assert!(text.contains("`bash`") && text.contains("`context`"));
+    assert!(text.contains("[pled #cN] ctx"));
+    assert!(text.contains("Only an overflowing window"));
+    assert!(text.contains("pled://file/<path>"));
+    // Descriptive: no rule list and no tool it does not have.
+    assert!(!text.contains("\n- "));
+    for missing in [
+        "`read`",
+        "`grep`",
+        "`edit`",
+        "`write`",
+        "`plan`",
+        "`monitor`",
+    ] {
+        assert!(!text.contains(missing), "{missing}");
+    }
+}
+
+#[test]
+fn only_freehand_is_freehand_and_it_has_no_lazy_tools() {
+    for variant in ALL {
+        assert!(!variant.is_freehand(), "{variant:?}");
+    }
+    assert!(PromptVariant::Freehand.is_freehand());
+    assert_eq!(super::lazy_tools(PromptVariant::Freehand).count(), 0);
+    assert_eq!(PromptVariant::OPTIONS.last(), Some(&"freehand"));
+    assert_eq!(
+        PromptVariant::parse("freehand"),
+        Some(PromptVariant::Freehand)
+    );
 }

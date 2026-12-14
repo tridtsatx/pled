@@ -14,9 +14,9 @@ use pled_harness_types::{
 use crate::session::Session;
 use crate::session::session_tests::setup_test_session_with;
 
-type Events = tokio::sync::broadcast::Receiver<(u64, Event)>;
+pub(super) type Events = tokio::sync::broadcast::Receiver<(u64, Event)>;
 
-async fn turn(session: &Arc<Session>, rx: &mut Events, text: &str) {
+pub(super) async fn turn(session: &Arc<Session>, rx: &mut Events, text: &str) {
     session.submit_user_message(text.into()).await.unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -51,7 +51,7 @@ fn mock_route() -> ModelRoute {
 }
 
 /// The same override on every tier: the tests hold whatever tier the mock is rated into.
-fn every_tier(config: &mut Config, set: impl Fn(&mut ProfileOverride)) {
+pub(super) fn every_tier(config: &mut Config, set: impl Fn(&mut ProfileOverride)) {
     for tier in ModelTier::ALL {
         set(config.profiles.tier_mut(tier));
     }

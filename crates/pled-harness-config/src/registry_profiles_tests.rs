@@ -60,6 +60,49 @@ fn rows_write_the_tier_override_and_reset_drops_it() {
 }
 
 #[test]
+fn the_prompt_row_offers_freehand_and_shows_what_it_implies() {
+    let entry = find_entry("profiles.frontier.prompt").expect("row");
+    assert!(
+        matches!(entry.kind, SettingKind::Enum { options } if options.contains(&"freehand")),
+        "{:?}",
+        entry.kind
+    );
+    assert!(entry.description.contains("freehand"));
+    assert!(entry.description.contains("Changes panel"));
+    assert_eq!(entry.default_value, "full", "the default does not change");
+
+    let mut config = Config::default();
+    let value = validate("profiles.frontier.prompt", "freehand").expect("valid");
+    crate::registry::apply_to_config(&mut config, "profiles.frontier.prompt", &value);
+    assert_eq!(
+        config.profiles.frontier.prompt,
+        Some(PromptVariant::Freehand)
+    );
+    assert_eq!(
+        read_value(&config, "profiles.frontier.prompt").as_deref(),
+        Some("freehand")
+    );
+    // The other rows of the tier read the freehand values now in effect.
+    assert_eq!(
+        read_value(&config, "profiles.frontier.pruning").as_deref(),
+        Some("model_marks")
+    );
+    validate_config(&config).expect("valid");
+    // The file form: `[frontier] prompt = "freehand"`, read back to the same config.
+    let file = toml::to_string(&config.profiles).expect("toml");
+    assert!(file.contains("[frontier]") && file.contains("prompt = \"freehand\""));
+    assert_eq!(
+        toml::from_str::<pled_harness_types::ProfilesConfig>(&file).expect("parse"),
+        config.profiles
+    );
+    reset_in_config(&mut config, "profiles.frontier.prompt");
+    assert_eq!(
+        read_value(&config, "profiles.frontier.prompt").as_deref(),
+        Some("full")
+    );
+}
+
+#[test]
 fn the_ceiling_stays_between_a_tenth_and_ninety_five_percent() {
     assert!(validate("profiles.nano.compact_ceiling", "0.05").is_err());
     assert!(validate("profiles.nano.compact_ceiling", "0.96").is_err());

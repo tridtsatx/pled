@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::{Effort, ModelTier};
 
 /// Which system prompt a model gets: shorter variants drop examples and long guidance.
+/// `Freehand` is not a shorter rule list but another way of working (see
+/// [`PromptVariant::is_freehand`]): opt-in, never a built-in default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptVariant {
@@ -14,11 +16,22 @@ pub enum PromptVariant {
     Standard,
     Compact,
     Minimal,
+    /// `bash` and `context` only, a short descriptive prompt, the model manages its own
+    /// context and the harness compacts only when the window overflows.
+    Freehand,
 }
 
 impl PromptVariant {
-    /// Every variant, longest first; the config and settings spellings.
-    pub const OPTIONS: &'static [&'static str] = &["full", "standard", "compact", "minimal"];
+    /// Every variant, longest rule list first and `freehand` last; the config and
+    /// settings spellings.
+    pub const OPTIONS: &'static [&'static str] =
+        &["full", "standard", "compact", "minimal", "freehand"];
+
+    /// The freehand way of working: the tool set, the prompt and the compaction policy
+    /// all follow from this one value.
+    pub fn is_freehand(self) -> bool {
+        self == Self::Freehand
+    }
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -26,6 +39,7 @@ impl PromptVariant {
             Self::Standard => "standard",
             Self::Compact => "compact",
             Self::Minimal => "minimal",
+            Self::Freehand => "freehand",
         }
     }
 
@@ -35,6 +49,7 @@ impl PromptVariant {
             "standard" => Some(Self::Standard),
             "compact" => Some(Self::Compact),
             "minimal" => Some(Self::Minimal),
+            "freehand" => Some(Self::Freehand),
             _ => None,
         }
     }

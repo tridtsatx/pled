@@ -9,6 +9,8 @@
 //!   breakpoints for providers that cache at breakpoints only.
 //! - [`state`], [`handles`], [`counter`], [`hints`]: per-agent marks and hints, result
 //!   handles (`c17`) and the counter line, the `context` tool's host side.
+//! - [`directed`]: the freehand profile's replacement of all of the above: the model's
+//!   marks and compaction requests are carried out as they come, nothing is priced.
 //! - [`evaluate`]: gathers the inputs at a moment (after a step, at a turn start, while
 //!   waiting for subagents) and applies the decision through the existing stub and
 //!   compaction machinery.
@@ -30,6 +32,7 @@ use crate::session::Session;
 pub(crate) mod cost;
 mod counter;
 mod cuts;
+mod directed;
 pub(crate) mod evaluate;
 mod handles;
 mod hints;
@@ -115,6 +118,15 @@ pub(crate) fn ceiling(session: &Session, route: &ModelRoute) -> Ceiling {
 /// pinned with its tool set (`Session::offered_tools`).
 pub(crate) fn takes_hints(session: &Session, agent: &Agent) -> bool {
     session.profile_pin(agent).hints
+}
+
+/// Whether `agent` runs the freehand profile, as pinned with its tool set: the model
+/// decides what leaves its context ([`directed`]) and the economy's cost formula, its
+/// hard ceilings and its idle and delegation moments do not run. Only the overflow path
+/// (`compaction::compact_overflow`, the provider refused the request) and `/compact`
+/// still compact on the harness's own.
+pub(crate) fn is_freehand(session: &Session, agent: &Agent) -> bool {
+    session.profile_pin(agent).prompt.is_freehand()
 }
 
 /// Turn loop hook, as `req` goes out to `route`.

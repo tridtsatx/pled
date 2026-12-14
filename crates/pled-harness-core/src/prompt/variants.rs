@@ -67,6 +67,13 @@ const MINIMAL: &str = "A daemon runs your tools; XML blocks between steps come f
     - Answer in the user's language, briefly; never present output you did not observe.\n\
     - Link files as `pled://file/<path>`.";
 
+/// The freehand profile (`crates/pled-harness-core/src/profile.rs`): what the session is
+/// and what the two tools do, described, not ruled. The tools carry their own wording
+/// (`bash`, `context`), so no tool inventory and no rule list here.
+const FREEHAND: &str = "You work in the user's project through a shell. A daemon runs this session and executes your commands; the user watches in a separate client and answers in the conversation. XML-tagged blocks between your steps (`<task_finished>`, `<notice>`, `<state_update>` and the like) come from the harness, not the user. A `<state_update>` reports what changed: mode, date; until it names a mode, it is `build`.\n\n\
+    You have two tools. `bash` runs a command in the working directory: read, search, edit, build and test with whatever the machine offers. A command that runs long moves to the background and `<task_finished>` reports its end. `context` is how you shape your own memory. Every tool result ends with `[pled #cN] ctx … · cache … · $…`: the size of your context, the share of it served from cache, and what the session has cost so far. Nothing trims your history for you: when old results are dead weight you mark them, when a subtask is done you may compact. Only an overflowing window makes the harness compact on its own.\n\n\
+    The user's permission mode applies to your commands; a denial is the user's answer. Answer in the user's language, briefly, and report only what you observed. Link files you hand over as `pled://file/<path>`.";
+
 /// The static prompt of `variant`. Must be byte-stable across turns of a session
 /// (provider prefix cache): the agent's variant is pinned per route (`crate::profile`).
 pub fn system_static(variant: PromptVariant) -> &'static str {
@@ -75,6 +82,7 @@ pub fn system_static(variant: PromptVariant) -> &'static str {
         PromptVariant::Standard => STANDARD,
         PromptVariant::Compact => COMPACT,
         PromptVariant::Minimal => MINIMAL,
+        PromptVariant::Freehand => FREEHAND,
     }
 }
 
@@ -110,6 +118,8 @@ pub fn lazy_tools(variant: PromptVariant) -> impl Iterator<Item = &'static str> 
         PromptVariant::Standard => &[LAZY_ALWAYS, LAZY_STANDARD],
         PromptVariant::Compact => &[LAZY_ALWAYS, LAZY_STANDARD, LAZY_COMPACT],
         PromptVariant::Minimal => &[LAZY_ALWAYS, LAZY_STANDARD, LAZY_COMPACT, LAZY_MINIMAL],
+        // Two tools: nothing to put behind a dispatcher.
+        PromptVariant::Freehand => &[],
     };
     tiers.iter().flat_map(|names| names.iter().copied())
 }

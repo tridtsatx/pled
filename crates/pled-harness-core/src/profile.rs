@@ -8,6 +8,10 @@
 //! a running agent's prefix. A model switch (another route) resolves them again; that
 //! request misses the cache anyway. The rest (ceiling, effort, pruning) follows the live
 //! profile.
+//!
+//! `prompt = "freehand"` is the opt-in minimal profile (`docs/freehand-profile.md`): the
+//! tool set is a whitelist (`bash`, `context`), the prompt is the short descriptive one,
+//! and compaction is the model's own plus the overflow path (`economy::directed`).
 
 use pled_harness_provider::registry::ProviderRegistry;
 use pled_harness_tools::ToolRegistry;
@@ -75,7 +79,7 @@ impl Session {
             route,
             prompt: profile.prompt,
             edit: profile.edit,
-            hints: takes_hints(profile.pruning),
+            hints: profile.prompt.is_freehand() || takes_hints(profile.pruning),
         };
         *slot = Some(pin.clone());
         pin
@@ -124,6 +128,11 @@ fn narrow(
     hints: bool,
     prompt: PromptVariant,
 ) -> ToolRegistry {
+    // The freehand profile is a whitelist, not a subtraction.
+    if prompt.is_freehand() {
+        return pled_harness_tools::builtin::freehand_tools(&tools)
+            .with_lazy(crate::prompt::lazy_tools(prompt));
+    }
     let tools = match edit_format {
         EditFormat::WholeFile => tools.without(edit::NAME).without(multi_edit::NAME),
         EditFormat::StrReplace
@@ -141,3 +150,7 @@ fn narrow(
 #[cfg(test)]
 #[path = "profile_tests.rs"]
 mod profile_tests;
+
+#[cfg(test)]
+#[path = "profile_freehand_tests.rs"]
+mod profile_freehand_tests;

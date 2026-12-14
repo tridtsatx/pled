@@ -1,6 +1,8 @@
 //! `context`: the model's hints to the harness's context economy (spec
 //! `2026-12-11-context-economy-design.md` §3). The host decides what to do with them.
 
+use std::sync::{Arc, LazyLock};
+
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,9 +19,30 @@ const DESCRIPTION: &str = include_str!("../prompts/context.md");
 /// Handles one `mark` may name; a longer list is a sign of marking one by one.
 const MAX_HANDLES: usize = 64;
 
+/// The freehand profile's description and schema: the model's marks and compaction
+/// requests apply as soon as the step ends, so `remaining` and `boundary` (inputs of the
+/// economy's cost formula, which that profile does not run) are not offered.
+const FREEHAND_DESCRIPTION: &str = include_str!("../prompts/context_freehand.md");
+
 #[derive(Default)]
 pub struct ContextTool {
     definition: DefinitionCache,
+    /// Offer the freehand form (profile `freehand`).
+    freehand: bool,
+}
+
+impl ContextTool {
+    /// The shared `context` of the freehand profile: one instance, so its definition is
+    /// built once and stays byte-stable for the prefix cache.
+    pub fn freehand() -> Arc<dyn Tool> {
+        static TOOL: LazyLock<Arc<ContextTool>> = LazyLock::new(|| {
+            Arc::new(ContextTool {
+                freehand: true,
+                ..ContextTool::default()
+            })
+        });
+        TOOL.clone()
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -62,7 +85,11 @@ impl Tool for ContextTool {
     }
 
     fn description(&self) -> &str {
-        DESCRIPTION.trim()
+        if self.freehand {
+            FREEHAND_DESCRIPTION.trim()
+        } else {
+            DESCRIPTION.trim()
+        }
     }
 
     fn definition_cache(&self) -> Option<&DefinitionCache> {
@@ -70,6 +97,16 @@ impl Tool for ContextTool {
     }
 
     fn schema(&self) -> Value {
+        if self.freehand {
+            return json!({
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                    "action": {"type": "string", "enum": ["mark", "compact"]},
+                    "handles": {"type": "array", "items": {"type": "string"}}
+                }
+            });
+        }
         json!({
             "type": "object",
             "required": ["action"],

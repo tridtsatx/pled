@@ -114,3 +114,48 @@ fn every_spelling_round_trips() {
         table
     );
 }
+
+#[test]
+fn freehand_is_opt_in_and_round_trips_through_the_config() {
+    // No built-in tier runs it.
+    for tier in ModelTier::ALL {
+        assert!(
+            !ModelProfile::builtin(tier).prompt.is_freehand(),
+            "{tier:?}"
+        );
+    }
+    let cfg = config(json!({ "profiles": { "frontier": { "prompt": "freehand" } } }));
+    assert_eq!(
+        cfg.model_profile(ModelTier::Frontier).prompt,
+        PromptVariant::Freehand
+    );
+    // Only the tier that named it changes.
+    for tier in [ModelTier::Standard, ModelTier::Flash, ModelTier::Nano] {
+        assert_eq!(cfg.model_profile(tier), ModelProfile::builtin(tier));
+    }
+    let written = serde_json::to_value(&cfg.profiles).unwrap();
+    assert_eq!(written["frontier"], json!({ "prompt": "freehand" }));
+    let back: ProfilesConfig = serde_json::from_value(written).unwrap();
+    assert_eq!(back, cfg.profiles);
+}
+
+#[test]
+fn freehand_fills_what_the_table_leaves_out_with_its_own_defaults() {
+    // A flash tier has no hints, no counter and rewrites whole files: freehand takes
+    // exact edits, model marks and the counter line instead, and keeps the rest.
+    let cfg = config(json!({ "profiles": { "flash": { "prompt": "freehand" } } }));
+    let flash = cfg.model_profile(ModelTier::Flash);
+    let builtin = ModelProfile::builtin(ModelTier::Flash);
+    assert_eq!(flash.edit, EditFormat::StrReplace);
+    assert_eq!(flash.pruning, PruningMode::ModelMarks);
+    assert!(flash.counter_line);
+    assert_eq!(flash.compact_ceiling, builtin.compact_ceiling);
+    assert_eq!(flash.default_effort, builtin.default_effort);
+    // What the table does name still wins.
+    let cfg = config(json!({
+        "profiles": { "flash": { "prompt": "freehand", "counter_line": false, "default_effort": "high" } }
+    }));
+    let flash = cfg.model_profile(ModelTier::Flash);
+    assert!(!flash.counter_line);
+    assert_eq!(flash.default_effort, Effort::High);
+}

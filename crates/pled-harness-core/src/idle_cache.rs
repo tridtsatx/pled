@@ -384,8 +384,10 @@ async fn compact(
     // or a message may have queued: the snapshot this deadline was for is gone.
     if !token.is_cancelled() && quiet(session, agent, seed) {
         let tokens = context_tokens(agent, &seed.request);
-        // Its summary calls are accounted where every compaction accounts them.
+        // Its summary calls are accounted where every compaction accounts them. The
+        // freehand profile compacts only on overflow or when the model asks.
         if tokens >= floor
+            && !crate::economy::is_freehand(session, agent)
             && let Err(error) =
                 crate::compaction::compact_idle(session, agent, tokens, &seed.request, &seed.route)
                     .await

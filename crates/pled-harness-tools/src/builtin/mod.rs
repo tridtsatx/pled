@@ -118,6 +118,22 @@ pub const SUBAGENT_ONLY: &[&str] = &[report_status::NAME, ask_parent::NAME];
 /// schema list, since each tool schema is re-sent on every step.
 pub const FUSION_ONLY: &[&str] = &[delegate::NAME];
 
+/// What the freehand profile offers out of `all` (the agent's own registry, so a subagent
+/// kind that was denied `bash` stays without it): `bash` and `context`, each in its
+/// freehand wording, plus the subagent's channel back to its orchestrator
+/// ([`SUBAGENT_ONLY`], which `all` holds only for a subagent). Everything else — file
+/// tools, `agent`, `plan`, `ask_question`, MCP and plugin tools — is left out; the
+/// model reaches files and MCP servers through `bash`.
+pub fn freehand_tools(all: &ToolRegistry) -> ToolRegistry {
+    let mut out = all.subset(SUBAGENT_ONLY.iter().copied());
+    for tool in [bash::BashTool::freehand(), context::ContextTool::freehand()] {
+        if all.get(tool.name()).is_some() {
+            out.register(tool);
+        }
+    }
+    out
+}
+
 /// Tool names a subagent gets by default: everything except `agent` (depth 1) and
 /// the lead's own [`FUSION_ONLY`] tools.
 pub fn subagent_tool_names(all: &ToolRegistry) -> Vec<String> {

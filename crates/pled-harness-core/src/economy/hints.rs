@@ -80,7 +80,12 @@ pub(crate) fn hint(
                 .economy
                 .lock(generation)
                 .mark(hits.into_iter().map(|(_, id)| id));
-            let mut reply = format!("Marked {added} result(s); cut when it pays off.");
+            let when = if super::is_freehand(session, agent) {
+                "they become stubs when the step ends."
+            } else {
+                "cut when it pays off."
+            };
+            let mut reply = format!("Marked {added} result(s); {when}");
             if !missing.is_empty() {
                 let _ = write!(
                     reply,
@@ -111,7 +116,12 @@ pub(crate) fn hint(
         }
         ContextHint::Compact => {
             agent.economy.lock(generation).phase = Phase::Requested;
-            Ok("Noted: the history is compacted when it pays off.".to_string())
+            Ok(if super::is_freehand(session, agent) {
+                "Noted: the history is compacted when the step ends."
+            } else {
+                "Noted: the history is compacted when it pays off."
+            }
+            .to_string())
         }
         ContextHint::Boundary => {
             boundary(agent);
