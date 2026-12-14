@@ -20,9 +20,10 @@ use crate::overlays::peek::{PeekEntry, agent_status_label, agent_works, build_pe
 use crate::prompts::InlineInput;
 use crate::theme::ActiveTheme as _;
 use crate::transcript::tools::{GroupRow, ToolRow, format_duration_ms};
-use crate::widgets::{Button, ButtonSize, ButtonVariant, IconButton, Scrollbar};
+use crate::widgets::{Button, ButtonSize, ButtonVariant, IconButton};
 
 use super::layout::RailDetail;
+use super::rail::rail_scroll_view;
 use super::rail_file::render_file_detail;
 use super::rail_output::render_output_detail;
 use super::rail_task_diff::{render_file_diff_detail, render_task_detail};
@@ -199,96 +200,81 @@ fn render_agent_detail(
         .min_h_0()
         .flex()
         .flex_col()
-        .child(
+        .child(rail_scroll_view(
+            "rail-agent-detail-scroll",
+            "rail-agent-detail-vbar",
+            &model.scroll_handle,
             div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("rail-agent-detail-scroll")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&model.scroll_handle)
-                        .p(theme.spacing.s12)
-                        .flex()
-                        .flex_col()
-                        .gap(theme.spacing.s8)
-                        .when_some(info, |this, agent| {
-                            this.child(
-                                div()
-                                    .p(theme.spacing.s8)
-                                    .rounded(theme.radii.md)
-                                    .border(theme.borders.thin)
-                                    .border_color(theme.line)
-                                    .bg(theme.surface)
-                                    .flex()
-                                    .flex_col()
-                                    .gap(theme.spacing.s4)
-                                    .child(detail_kv(
-                                        t!("shell-rail-kv-status"),
-                                        agent_status_label(agent.status).to_owned(),
-                                        cx,
-                                    ))
-                                    .child(detail_kv(
-                                        t!("shell-rail-kv-model"),
-                                        format_composer_model_label(
-                                            Some(&agent.model),
-                                            model.models,
-                                        ),
-                                        cx,
-                                    ))
-                                    .child(detail_kv(
-                                        t!("shell-rail-kv-effort"),
-                                        format_composer_effort_label(agent.effort).to_owned(),
-                                        cx,
-                                    ))
-                                    .child(detail_kv(
-                                        t!("shell-rail-kv-tokens"),
-                                        t!(
-                                            "shell-rail-tokens-in-out",
-                                            input = format_tokens_compact(agent.tokens_in),
-                                            output = format_tokens_compact(agent.tokens_out),
-                                        ),
-                                        cx,
-                                    ))
-                                    .child(detail_kv(
-                                        t!("shell-rail-kv-duration"),
-                                        format_duration_ms(agent.duration_ms(now)),
-                                        cx,
-                                    )),
-                            )
-                        })
-                        .when(omitted > 0, |this| {
-                            this.child(
-                                div()
-                                    .font_family(theme.fonts.mono.clone())
-                                    .text_size(theme.font_sizes.fs_11)
-                                    .text_color(theme.fg_faint)
-                                    .child(t!("shell-rail-earlier-items", count = omitted)),
-                            )
-                        })
-                        .when(peek_entries.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .text_size(theme.font_sizes.fs_12)
-                                    .text_color(theme.fg_faint)
-                                    .child(t!("shell-rail-no-transcript-items")),
-                            )
-                        })
-                        .children(
-                            peek_entries
-                                .into_iter()
-                                .enumerate()
-                                .map(|(i, entry)| render_peek_entry(i, entry, rows_live, cx)),
-                        ),
-                )
-                .child(Scrollbar::vertical(
-                    "rail-agent-detail-vbar",
-                    model.scroll_handle.clone(),
-                )),
-        )
+                .p(theme.spacing.s12)
+                .flex()
+                .flex_col()
+                .gap(theme.spacing.s8)
+                .when_some(info, |this, agent| {
+                    this.child(
+                        div()
+                            .p(theme.spacing.s8)
+                            .rounded(theme.radii.md)
+                            .border(theme.borders.thin)
+                            .border_color(theme.line)
+                            .bg(theme.surface)
+                            .flex()
+                            .flex_col()
+                            .gap(theme.spacing.s4)
+                            .child(detail_kv(
+                                t!("shell-rail-kv-status"),
+                                agent_status_label(agent.status).to_owned(),
+                                cx,
+                            ))
+                            .child(detail_kv(
+                                t!("shell-rail-kv-model"),
+                                format_composer_model_label(Some(&agent.model), model.models),
+                                cx,
+                            ))
+                            .child(detail_kv(
+                                t!("shell-rail-kv-effort"),
+                                format_composer_effort_label(agent.effort).to_owned(),
+                                cx,
+                            ))
+                            .child(detail_kv(
+                                t!("shell-rail-kv-tokens"),
+                                t!(
+                                    "shell-rail-tokens-in-out",
+                                    input = format_tokens_compact(agent.tokens_in),
+                                    output = format_tokens_compact(agent.tokens_out),
+                                ),
+                                cx,
+                            ))
+                            .child(detail_kv(
+                                t!("shell-rail-kv-duration"),
+                                format_duration_ms(agent.duration_ms(now)),
+                                cx,
+                            )),
+                    )
+                })
+                .when(omitted > 0, |this| {
+                    this.child(
+                        div()
+                            .font_family(theme.fonts.mono.clone())
+                            .text_size(theme.font_sizes.fs_11)
+                            .text_color(theme.fg_faint)
+                            .child(t!("shell-rail-earlier-items", count = omitted)),
+                    )
+                })
+                .when(peek_entries.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .text_size(theme.font_sizes.fs_12)
+                            .text_color(theme.fg_faint)
+                            .child(t!("shell-rail-no-transcript-items")),
+                    )
+                })
+                .children(
+                    peek_entries
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, entry)| render_peek_entry(i, entry, rows_live, cx)),
+                ),
+        ))
         .when(live, |this| {
             let steer_entity = steer_input.clone();
             this.child(

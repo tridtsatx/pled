@@ -132,3 +132,65 @@ fn header_line_is_one_line() {
     assert_eq!(header_line("\n\n  only\n\n"), "only");
     assert_eq!(header_line(""), "");
 }
+
+/// Regression: an Edit deep in a ~435-line file (modeled on a real `tool_inspections` record:
+/// `413,414c413,420`, `418a425,427`, `421a431`, `425a436`) rendered `+0 -0` with only identical
+/// context, because each side was line-capped to `MAX_EXPANDED_LINES` before diffing.
+#[test]
+fn patch_diff_covers_changes_past_the_expanded_line_cap() {
+    use super::model::ToolPatch;
+    use super::tool_row_kinds::patch_diff_texts;
+    use crate::widgets::{DiffBlock, DiffDocument, DiffRowKind};
+
+    let before_lines: Vec<String> = (1..=435)
+        .map(|n| format!("    let line_{n} = compute({n});"))
+        .collect();
+    let mut after_lines = Vec::new();
+    for (ix, line) in before_lines.iter().enumerate() {
+        let n = ix + 1;
+        match n {
+            413 => {
+                for k in 0..8 {
+                    after_lines.push(format!("    let replaced_{k} = rework({k});"));
+                }
+            }
+            414 => {}
+            _ => after_lines.push(line.clone()),
+        }
+        let extra = match n {
+            418 => 3,
+            421 | 425 => 1,
+            _ => 0,
+        };
+        for k in 0..extra {
+            after_lines.push(format!("    inserted_after_{n}_{k}();"));
+        }
+    }
+    let before = before_lines.join("\n") + "\n";
+    let after = after_lines.join("\n") + "\n";
+    assert!(before.lines().count() > MAX_EXPANDED_LINES);
+
+    let patch = ToolPatch {
+        path: "crates/pled-harness-core/src/turn/external.rs".into(),
+        before: Some(before.clone()),
+        after: Some(after.clone()),
+        diff_stats: None,
+        truncated: false,
+        binary: false,
+    };
+    let (old, new) = patch_diff_texts(&patch);
+    assert_eq!((old, new), (before.as_str(), after.as_str()));
+
+    let doc = DiffDocument::from_texts(old, new, None, Some(&patch.path));
+    assert_eq!((doc.stats.additions, doc.stats.deletions), (13, 2));
+    let first_change = doc
+        .blocks
+        .iter()
+        .flat_map(|block| match block {
+            DiffBlock::Rows(rows) => rows.as_slice(),
+            DiffBlock::Collapsed { .. } => &[],
+        })
+        .find(|row| row.kind != DiffRowKind::Context)
+        .expect("changed rows are visible");
+    assert_eq!(first_change.old_line, Some(413));
+}

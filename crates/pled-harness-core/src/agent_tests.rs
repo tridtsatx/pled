@@ -50,6 +50,60 @@ fn test_agent_id_accessor_and_swap() {
     assert!(agent.with_id(|id| !id.is_main()));
 }
 
+/// A stream relabels only a working agent, and reports a change once: the
+/// external turn emits `AgentUpdated` per change, not per delta.
+#[test]
+fn stream_activity_relabels_working_agents_once_and_spares_waits() {
+    let id = AgentId::main();
+    let agent = Agent::new(
+        id.clone(),
+        dummy_agent_info(id),
+        History::default(),
+        ToolRegistry::new(),
+        50,
+        None,
+    );
+    let state = |agent: &Agent| {
+        let info = agent.info();
+        (info.status, info.activity)
+    };
+
+    assert!(
+        !agent.set_stream_activity("writing"),
+        "an idle agent keeps Idle"
+    );
+    assert_eq!(state(&agent), (AgentStatus::Idle, None));
+
+    agent.set_status(AgentStatus::Thinking, Some("thinking".into()));
+    assert!(agent.set_stream_activity("writing"));
+    assert!(
+        !agent.set_stream_activity("writing"),
+        "same label: no change"
+    );
+    assert_eq!(
+        state(&agent),
+        (AgentStatus::Thinking, Some("writing".into()))
+    );
+
+    agent.set_status(AgentStatus::RunningTool, Some("bash ls".into()));
+    assert!(agent.set_stream_activity("writing"));
+    assert_eq!(
+        state(&agent),
+        (AgentStatus::Thinking, Some("writing".into()))
+    );
+
+    for status in [
+        AgentStatus::WaitingApproval,
+        AgentStatus::WaitingParent,
+        AgentStatus::Stopped,
+        AgentStatus::Finished,
+    ] {
+        agent.set_status(status, Some("held".into()));
+        assert!(!agent.set_stream_activity("writing"), "{status:?}");
+        assert_eq!(state(&agent), (status, Some("held".into())));
+    }
+}
+
 #[test]
 fn test_agent_concurrent_id_read() {
     let agent = Arc::new(Agent::new(

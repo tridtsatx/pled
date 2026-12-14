@@ -449,8 +449,8 @@ impl Shell {
             .input
             .prompt_queue
             .iter()
-            .map(|text| {
-                let trimmed = text.trim();
+            .map(|prompt| {
+                let trimmed = prompt.text.trim();
                 if trimmed.is_empty() {
                     SharedString::from(t!("shell-queued-image-attachment"))
                 } else {

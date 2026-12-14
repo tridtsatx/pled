@@ -15,8 +15,9 @@ use crate::icons::{file_text_icon, folder_icon};
 use crate::theme::ActiveTheme as _;
 use crate::transcript::link_strip::render_shot;
 use crate::transcript::shot_size::shot_size;
-use crate::widgets::{Button, CodeBlock, Scrollbar};
+use crate::widgets::{Button, CodeBlock};
 
+use super::rail::rail_scroll_view;
 use super::rail_detail::{RailDetailActions, RailDetailModel};
 use super::rail_output::nav_buttons;
 
@@ -111,29 +112,17 @@ pub(super) fn render_file_detail(
                     ))
                 }),
         )
-        .child(
+        .child(rail_scroll_view(
+            "rail-file-scroll",
+            "rail-file-vbar",
+            &model.scroll_handle,
             div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("rail-file-scroll")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&model.scroll_handle)
-                        .p(theme.spacing.s8)
-                        .flex()
-                        .flex_col()
-                        .gap(theme.spacing.s2)
-                        .children(page.map(|page| render_body(page, actions, cx))),
-                )
-                .child(Scrollbar::vertical(
-                    "rail-file-vbar",
-                    model.scroll_handle.clone(),
-                )),
-        )
+                .p(theme.spacing.s8)
+                .flex()
+                .flex_col()
+                .gap(theme.spacing.s2)
+                .children(page.map(|page| render_body(page, actions, cx))),
+        ))
         .into_any_element()
 }
 

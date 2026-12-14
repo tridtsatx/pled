@@ -55,6 +55,20 @@ impl ActiveTurn {
         })
     }
 
+    /// Labels the agent with what the CLI's model is streaming, emitting only on a
+    /// change. Skipped while an MCP call runs: that call's title (set by
+    /// `precheck`) is the activity until [`InFlightGuard`] hands back `thinking`.
+    pub(crate) fn note_stream_activity(&self, activity: &str) {
+        if self.in_flight.load(Ordering::Acquire) > 0 || self.cancel.is_cancelled() {
+            return;
+        }
+        if self.agent.set_stream_activity(activity) {
+            self.session
+                .events
+                .emit(Event::AgentUpdated(self.agent.info()));
+        }
+    }
+
     pub(crate) fn next_flush_deadline(&self) -> Option<Instant> {
         let step = self.step.lock().unwrap_or_else(|p| p.into_inner());
         let mut min_dl = [
@@ -342,12 +356,11 @@ impl ActiveTurn {
     pub(crate) async fn finish_interrupted(&self) {
         self.cancel.cancel();
         let _guard = self.commit_lock.lock().await;
-        let partial = {
+        let (partial, building) = {
             let mut step = self.step.lock().unwrap_or_else(|p| p.into_inner());
             let text_cells = [step.reasoning_item_seq, step.assistant_item_seq];
             flush_and_close_text_cells(&self.session, &self.agent, &mut step);
-            fail_building_tools(&self.session, &self.agent, &step.building_tools);
-            step.building_tools.clear();
+            let building = std::mem::take(&mut step.building_tools);
             step.unmatched_calls.clear();
             step.synthesized_calls.clear();
             step.tentative_adoptions.clear();
@@ -355,7 +368,7 @@ impl ActiveTurn {
             let text = std::mem::take(&mut step.text_acc);
             let reasoning = std::mem::take(&mut step.reasoning_acc);
             let signature = step.reasoning_signature.take();
-            if text.is_empty() && reasoning.is_empty() && signature.is_none() {
+            let partial = if text.is_empty() && reasoning.is_empty() && signature.is_none() {
                 None
             } else {
                 let mut blocks = Vec::new();
@@ -373,8 +386,10 @@ impl ActiveTurn {
                     text_cells,
                     std::mem::take(&mut step.items),
                 ))
-            }
+            };
+            (partial, building)
         };
+        fail_building_tools(&self.session, &self.agent, building).await;
         if let Some((msg, cells, items)) = partial
             && let Err(error) = items
                 .persist(&self.session, &self.agent, msg, cells, std::iter::empty())
@@ -385,15 +400,17 @@ impl ActiveTurn {
     }
 
     /// Fail any still-building tool cells on stream/transport error.
-    pub(crate) fn finish_failed(&self) {
+    pub(crate) async fn finish_failed(&self) {
         self.cancel.cancel();
-        let mut step = self.step.lock().unwrap_or_else(|p| p.into_inner());
-        flush_and_close_text_cells(&self.session, &self.agent, &mut step);
-        fail_building_tools(&self.session, &self.agent, &step.building_tools);
-        step.building_tools.clear();
-        step.unmatched_calls.clear();
-        step.synthesized_calls.clear();
-        step.tentative_adoptions.clear();
+        let building = {
+            let mut step = self.step.lock().unwrap_or_else(|p| p.into_inner());
+            flush_and_close_text_cells(&self.session, &self.agent, &mut step);
+            step.unmatched_calls.clear();
+            step.synthesized_calls.clear();
+            step.tentative_adoptions.clear();
+            std::mem::take(&mut step.building_tools)
+        };
+        fail_building_tools(&self.session, &self.agent, building).await;
     }
 
     /// Cancel any in-flight MCP calls and wait for their handlers to unwind

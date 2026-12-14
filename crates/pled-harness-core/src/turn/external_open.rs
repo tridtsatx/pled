@@ -179,7 +179,7 @@ pub(super) async fn ensure_external_session(
         messages_to_user_input(current_rows)
     };
 
-    let mcp = match TransportMcpEndpoint::start(transport.id(), Arc::downgrade(agent)) {
+    let mcp = match TransportMcpEndpoint::start(transport.id(), tools_def.to_vec()) {
         Ok(mcp) => mcp,
         Err(err) => return EnsureOutcome::Failed(format!("failed to start MCP endpoint: {err}")),
     };

@@ -131,6 +131,44 @@ pub(crate) async fn record_tool_call(
     Ok(())
 }
 
+/// Record for a call whose cell ends without the call having run here (a loop
+/// transport's CLI refused it, the stream broke mid-arguments, the turn ended
+/// before dispatch), so opening the cell finds a row instead of `unknown tool
+/// call`. A row already there is kept: the call may have run and recorded its
+/// real result before its result message was lost.
+pub(crate) async fn record_unrun_call(
+    session: &Arc<Session>,
+    agent: &AgentId,
+    call_id: &CallId,
+    name: &str,
+    arguments: &Value,
+    result: &str,
+) {
+    if let Ok(Some(_)) = session
+        .store
+        .load_tool_inspection(&session.id, agent, call_id)
+        .await
+    {
+        return;
+    }
+    if let Err(error) = record_tool_call(
+        session,
+        agent,
+        call_id,
+        name,
+        arguments,
+        Some(result),
+        true,
+        &[],
+        &[],
+        None,
+    )
+    .await
+    {
+        log::warn!("{error}");
+    }
+}
+
 /// Arguments whole when they fit; otherwise an explicit preview object.
 /// Always valid JSON, always flagged.
 fn truncate_args(value: &Value) -> (Value, bool) {

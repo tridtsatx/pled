@@ -16,7 +16,7 @@ mod server;
 mod step;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use pled_harness_ipc::{self as ipc, Endpoint};
 use pled_harness_mcp::server::{ServerInfo, ToolServer};
@@ -31,7 +31,7 @@ pub(crate) use server::load_image_b64;
 use server::TransportToolServer;
 
 use crate::CoreError;
-use crate::agent::Agent;
+use pled_harness_types::ToolDefinition;
 
 /// Maximum concurrent bridge connections accepted on one agent's MCP socket.
 /// Owner: [`TransportMcpEndpoint`]'s accept task; released when connections close.
@@ -49,14 +49,17 @@ pub(crate) struct TransportMcpEndpoint {
 }
 
 impl TransportMcpEndpoint {
-    pub(crate) fn start(transport_id: &str, agent: Weak<Agent>) -> Result<Arc<Self>, CoreError> {
+    pub(crate) fn start(
+        transport_id: &str,
+        tools: Vec<ToolDefinition>,
+    ) -> Result<Arc<Self>, CoreError> {
         let socket_path = create_mcp_socket_path()?;
         let listener = ipc::bind(&Endpoint::new(&socket_path)).map_err(CoreError::Io)?;
 
         let bridge = TurnBridge::new();
         let server: Arc<dyn ToolServer> = Arc::new(TransportToolServer {
             transport_id: transport_id.to_string(),
-            agent,
+            tools,
             bridge: Arc::clone(&bridge),
         });
         let shutdown = CancellationToken::new();

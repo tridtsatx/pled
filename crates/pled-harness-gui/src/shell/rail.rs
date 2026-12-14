@@ -23,6 +23,10 @@ use super::layout::{RailCardVisibility, RailDetail};
 use super::rail_cards::{render_agents_card, render_background_card, render_plan_card};
 use super::{UiArgCallback, UiCallback};
 
+#[cfg(test)]
+#[path = "rail_tests.rs"]
+mod rail_tests;
+
 /// Callbacks wired from [`super::Shell`] into the rail overview.
 pub struct RailActions {
     pub on_open_detail: UiArgCallback<RailDetail>,
@@ -89,82 +93,100 @@ pub fn render_rail_overview(model: RailModel<'_>, actions: RailActions, cx: &App
                         .child(t!("shell-rail-title")),
                 ),
         )
+        .child(rail_scroll_view(
+            "rail-overview-scroll",
+            "rail-overview-vbar",
+            &model.scroll_handle,
+            div()
+                .p(theme.spacing.s12)
+                .flex()
+                .flex_col()
+                .gap(theme.spacing.s12)
+                .when(!any_visible, |this| {
+                    this.child(
+                        div()
+                            .p(theme.spacing.s12)
+                            .text_size(theme.font_sizes.fs_12)
+                            .text_color(theme.fg_faint)
+                            .child(t!("shell-rail-empty")),
+                    )
+                })
+                .when(vis.plan, |this| {
+                    this.child(render_plan_card(model.rail, model.turn_active, cx))
+                })
+                .when(vis.agents, |this| {
+                    this.child(render_agents_card(
+                        model.rail,
+                        model.models,
+                        model.provider_wait,
+                        model.phase_elapsed_ms,
+                        model.turn_elapsed_ms,
+                        model.turn_active,
+                        now,
+                        model.active_detail,
+                        model.peek_anchors.clone(),
+                        actions.on_open_detail.clone(),
+                        actions.on_peek_agent.clone(),
+                        actions.on_load_agents.clone(),
+                        cx,
+                    ))
+                })
+                .when(vis.background, |this| {
+                    this.child(render_background_card(
+                        model.rail,
+                        model.active_detail,
+                        actions.on_open_detail.clone(),
+                        cx,
+                    ))
+                })
+                .when(vis.changes, |this| {
+                    this.child(render_changes_card(
+                        model.files,
+                        model.active_detail,
+                        actions.on_open_detail.clone(),
+                        cx,
+                    ))
+                })
+                .when(show_context_card, |this| {
+                    this.child(render_context_mini_card(
+                        &model.usage,
+                        model.rate_limits,
+                        actions.on_open_context.clone(),
+                        cx,
+                    ))
+                }),
+        ))
+        .into_any_element()
+}
+
+/// A rail column's scrolling part: fills the height left (`flex_1`), scrolls `body`
+/// vertically and draws the bar. The overview and every detail view use it.
+///
+/// `body` sits in a block viewport, so it keeps its content height and overflows.
+/// Laid out as flex items of the viewport itself, clipping children (`Card`,
+/// `CodeBlock`: `overflow_hidden` drops their automatic minimum height to zero)
+/// shrank to fit instead: cut-off rows, squeezed collapsed headers, and nothing
+/// left to scroll.
+pub(super) fn rail_scroll_view(
+    id: &'static str,
+    bar_id: &'static str,
+    handle: &ScrollHandle,
+    body: gpui::Div,
+) -> gpui::Div {
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
         .child(
             div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("rail-overview-scroll")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&model.scroll_handle)
-                        .p(theme.spacing.s12)
-                        .flex()
-                        .flex_col()
-                        .gap(theme.spacing.s12)
-                        .when(!any_visible, |this| {
-                            this.child(
-                                div()
-                                    .p(theme.spacing.s12)
-                                    .text_size(theme.font_sizes.fs_12)
-                                    .text_color(theme.fg_faint)
-                                    .child(t!("shell-rail-empty")),
-                            )
-                        })
-                        .when(vis.plan, |this| {
-                            this.child(render_plan_card(model.rail, model.turn_active, cx))
-                        })
-                        .when(vis.agents, |this| {
-                            this.child(render_agents_card(
-                                model.rail,
-                                model.models,
-                                model.provider_wait,
-                                model.phase_elapsed_ms,
-                                model.turn_elapsed_ms,
-                                model.turn_active,
-                                now,
-                                model.active_detail,
-                                model.peek_anchors.clone(),
-                                actions.on_open_detail.clone(),
-                                actions.on_peek_agent.clone(),
-                                actions.on_load_agents.clone(),
-                                cx,
-                            ))
-                        })
-                        .when(vis.background, |this| {
-                            this.child(render_background_card(
-                                model.rail,
-                                model.active_detail,
-                                actions.on_open_detail.clone(),
-                                cx,
-                            ))
-                        })
-                        .when(vis.changes, |this| {
-                            this.child(render_changes_card(
-                                model.files,
-                                model.active_detail,
-                                actions.on_open_detail.clone(),
-                                cx,
-                            ))
-                        })
-                        .when(show_context_card, |this| {
-                            this.child(render_context_mini_card(
-                                &model.usage,
-                                model.rate_limits,
-                                actions.on_open_context.clone(),
-                                cx,
-                            ))
-                        }),
-                )
-                .child(Scrollbar::vertical(
-                    "rail-overview-vbar",
-                    model.scroll_handle,
-                )),
+                .id(id)
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(handle)
+                .child(body.w_full()),
         )
-        .into_any_element()
+        .child(Scrollbar::vertical(bar_id, handle.clone()))
 }
 
 fn render_changes_card(

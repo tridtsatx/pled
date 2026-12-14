@@ -1640,7 +1640,12 @@ fn a_session_switch_stashes_the_queue() {
     state.leave_session();
     assert!(state.apply_snapshot(snapshot(1, PathBuf::from("/tmp")), Instant::now()));
     assert_eq!(
-        state.input.prompt_queue.iter().collect::<Vec<_>>(),
+        state
+            .input
+            .prompt_queue
+            .iter()
+            .map(|prompt| prompt.text.as_str())
+            .collect::<Vec<_>>(),
         vec!["queued"]
     );
 }

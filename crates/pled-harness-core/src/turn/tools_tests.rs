@@ -259,13 +259,28 @@ async fn interrupted_lazy_call_replaces_the_provisional_dispatcher_title() {
                 task: None,
             },
         });
+    // The inspection row needs its session row (foreign key).
+    session
+        .store
+        .upsert_session(&session.meta())
+        .await
+        .expect("session row");
     super::stub_dangling_tool_calls(&session, &agent).await;
-    let transcript = agent.transcript.lock().unwrap();
-    assert!(matches!(
-        &transcript.tool_item(&id).unwrap().kind,
-        TranscriptKind::ToolCall { name, title, intent: Some(intent), status: ToolStatus::Error, .. }
-            if name == "multi_edit" && title == "multi_edit lib.rs" && intent == "fix imports"
-    ));
+    {
+        let transcript = agent.transcript.lock().unwrap();
+        assert!(matches!(
+            &transcript.tool_item(&id).unwrap().kind,
+            TranscriptKind::ToolCall { name, title, intent: Some(intent), status: ToolStatus::Error, .. }
+                if name == "multi_edit" && title == "multi_edit lib.rs" && intent == "fix imports"
+        ));
+    }
+    // The stubbed cell still opens: `GetToolCall` must not answer `unknown tool call`.
+    let details = crate::tool_inspection::get_tool_call_details(&session, &agent.id(), &id)
+        .await
+        .expect("stubbed call has an inspection record");
+    assert_eq!(details.name, "multi_edit");
+    assert!(details.is_error);
+    assert_eq!(details.arguments["path"], "lib.rs");
 }
 
 #[tokio::test(flavor = "multi_thread")]

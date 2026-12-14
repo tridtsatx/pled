@@ -358,3 +358,45 @@ fn a_late_clear_reply_spares_prompts_queued_after_the_event() {
         Some(user("for the new conversation"))
     );
 }
+
+/// A prompt sent while a turn runs waits in the queue; it must go out with
+/// its images, not as bare text.
+#[test]
+fn a_queued_prompt_keeps_its_images() {
+    let mut state = ready();
+    state.turn_active = true;
+    assert!(!prompt_gate_open(&state), "a send queues instead");
+    let sent = Request::UserMessage {
+        text: "look at this".into(),
+        images: vec![
+            pled_harness_types::ImageSource::Path(PathBuf::from("/tmp/shot.png")),
+            pled_harness_types::ImageSource::Bytes {
+                mime: "image/png".into(),
+                data: vec![1, 2, 3],
+            },
+        ],
+        message_id: Some("msg-queued".into()),
+        attachments: vec![pled_harness_types::Attachment {
+            mime: "image/png".into(),
+            data: "AAAA".into(),
+            name: Some("pasted.png".into()),
+        }],
+    };
+    super::queue_user_message_request(&mut state, sent.clone(), &mut ());
+    assert_eq!(state.drain_prompt_queue(), None, "held while the turn runs");
+
+    // Recalled into the composer, it still carries them.
+    let recalled = state.input.queue_pop_back().expect("queued");
+    assert_eq!(recalled.images.len(), 2);
+    assert!(state.input.queue_push(recalled));
+
+    // Across a session switch and back.
+    state.leave_session();
+    state.restore_stashed_queue(&SessionId::new("ses_test"));
+    state.meta = Some(meta());
+    state.awaiting_snapshot = false;
+    state.connection = crate::state::Connection::Connected;
+
+    state.turn_active = false;
+    assert_eq!(state.drain_prompt_queue(), Some(sent));
+}

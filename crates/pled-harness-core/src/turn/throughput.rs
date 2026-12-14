@@ -22,14 +22,7 @@ pub(crate) fn after_request(
     output_ms: Option<u64>,
 ) {
     if let Some(stream_ms) = output_ms {
-        session.events.emit(Event::RequestThroughput {
-            agent: agent.id(),
-            output_tokens,
-            stream_ms,
-        });
-        if let Some(tps) = tokens_per_sec(output_tokens, stream_ms) {
-            record(session, route, tps);
-        }
+        report(session, agent, route, output_tokens, stream_ms);
     }
     let events = session.events.clone();
     crate::limits::spawn_refresh(
@@ -42,9 +35,28 @@ pub(crate) fn after_request(
     );
 }
 
+/// One request's speed: sent to clients (`Event::RequestThroughput`) and, when
+/// long enough to time, folded into the model's persisted mean.
+pub(crate) fn report(
+    session: &Session,
+    agent: &Agent,
+    route: &ModelRoute,
+    output_tokens: u64,
+    stream_ms: u64,
+) {
+    session.events.emit(Event::RequestThroughput {
+        agent: agent.id(),
+        output_tokens,
+        stream_ms,
+    });
+    if let Some(tps) = tokens_per_sec(output_tokens, stream_ms) {
+        record(session, route, tps);
+    }
+}
+
 /// Folds the sample into the store's per-model mean and mirrors the new mean
 /// into the registry, off the turn's path.
-fn record(session: &Arc<Session>, route: &ModelRoute, tps: f32) {
+fn record(session: &Session, route: &ModelRoute, tps: f32) {
     let store = session.store.clone();
     let providers = Arc::clone(&session.providers);
     let route = route.clone();

@@ -1,7 +1,7 @@
 //! Kind-specific expanded body views (file patches, background tasks, search matches, lists).
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ElementId, Hsla, Pixels, div, px};
+use gpui::{AnyElement, App, ElementId, Hsla, Pixels, StyledText, div, px};
 use pled_harness_i18n::t;
 
 use crate::icons::{
@@ -9,11 +9,23 @@ use crate::icons::{
     plug_icon, search_icon, terminal_icon,
 };
 use crate::theme::ActiveTheme as _;
+use crate::widgets::code_block::line_syntax_highlights;
 use crate::widgets::{Chip, ChipTone, Diff};
 
-use super::ansi::{MAX_EXPANDED_BYTES, MAX_EXPANDED_LINES, cap_output};
+use super::ansi::MAX_EXPANDED_LINES;
 use super::model::{ToolKind, ToolPatch};
-use super::parsers::search::SearchFileGroup;
+use super::parsers::search::{SearchResults, lex_search_group};
+
+/// The texts a patch's diff is computed from: always the whole snapshots, never a line-capped
+/// prefix. Capping each side (as plain output is) drops every change past the cap and leaves
+/// identical prefixes, i.e. a `+0 -0` diff. The daemon already bounds each side
+/// (`PATCH_SIDE_CAP_BYTES`) and the diff widget folds unchanged context, so this stays bounded.
+pub(super) fn patch_diff_texts(patch: &ToolPatch) -> (&str, &str) {
+    (
+        patch.before.as_deref().unwrap_or(""),
+        patch.after.as_deref().unwrap_or(""),
+    )
+}
 
 pub(super) fn render_patches_view(id: &ElementId, patches: &[ToolPatch], cx: &App) -> AnyElement {
     let theme = cx.theme();
@@ -40,20 +52,11 @@ pub(super) fn render_patches_view(id: &ElementId, patches: &[ToolPatch], cx: &Ap
                 .child(Chip::new(t!("transcript-tool-binary-file")).tone(ChipTone::Neutral))
                 .into_any_element();
         }
-        let before = cap_output(
-            patch.before.as_deref().unwrap_or(""),
-            MAX_EXPANDED_LINES,
-            MAX_EXPANDED_BYTES,
-        );
-        let after = cap_output(
-            patch.after.as_deref().unwrap_or(""),
-            MAX_EXPANDED_LINES,
-            MAX_EXPANDED_BYTES,
-        );
+        let (before, after) = patch_diff_texts(patch);
         Diff::from_texts(
             (id.clone(), format!("patch-{ix}")),
-            before.text.to_owned(),
-            after.text.to_owned(),
+            before.to_owned(),
+            after.to_owned(),
         )
         .file_path(patch.path.clone())
         .max_height(px(320.0))
@@ -69,21 +72,43 @@ pub(super) fn render_patches_view(id: &ElementId, patches: &[ToolPatch], cx: &Ap
         .into_any_element()
 }
 
-pub(super) fn render_search_groups(groups: Vec<SearchFileGroup>, cx: &App) -> AnyElement {
+/// Search hits grouped by file: the path heading plain, line numbers dimmed (context rows
+/// fainter than hits), and each row's code highlighted by the language of its file.
+pub(super) fn render_search_groups(results: SearchResults, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let mut budget = MAX_EXPANDED_LINES;
     let mut file_els = Vec::new();
 
-    for group in groups {
+    for group in results.groups {
         if budget == 0 {
             break;
         }
+        let tokens = lex_search_group(&group);
         let mut match_els = Vec::new();
-        for m in group.matches {
+        for (m, tokens) in group.matches.into_iter().zip(tokens) {
             if budget == 0 {
                 break;
             }
             budget = budget.saturating_sub(1);
+            if m.gap_before {
+                match_els.push(
+                    div()
+                        .w(px(32.0))
+                        .flex()
+                        .justify_end()
+                        .font_family(theme.fonts.mono.clone())
+                        .text_size(theme.font_sizes.fs_11)
+                        .text_color(theme.fg_faint)
+                        .child("⋯"),
+                );
+            }
+            let highlights = line_syntax_highlights(m.text.len(), &tokens, theme);
+            // An empty StyledText lays out zero-height; a blank context row keeps its line.
+            let text = if m.text.is_empty() {
+                " ".to_owned()
+            } else {
+                m.text
+            };
             match_els.push(
                 div()
                     .flex()
@@ -98,7 +123,11 @@ pub(super) fn render_search_groups(groups: Vec<SearchFileGroup>, cx: &App) -> An
                             .flex_shrink_0()
                             .flex()
                             .justify_end()
-                            .text_color(theme.fg_faint)
+                            .text_color(if m.is_match {
+                                theme.fg_dim
+                            } else {
+                                theme.fg_faint
+                            })
                             .child(m.line_number.to_string()),
                     )
                     .child(
@@ -107,7 +136,7 @@ pub(super) fn render_search_groups(groups: Vec<SearchFileGroup>, cx: &App) -> An
                             .flex_1()
                             .text_color(theme.fg)
                             .truncate()
-                            .child(m.text),
+                            .child(StyledText::new(text).with_highlights(highlights)),
                     ),
             );
         }
@@ -127,6 +156,16 @@ pub(super) fn render_search_groups(groups: Vec<SearchFileGroup>, cx: &App) -> An
         );
     }
 
+    let notes = (!results.notes.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .font_family(theme.fonts.mono.clone())
+            .text_size(theme.font_sizes.fs_11)
+            .text_color(theme.fg_faint)
+            .children(results.notes)
+    });
+
     div()
         .flex()
         .flex_col()
@@ -134,6 +173,7 @@ pub(super) fn render_search_groups(groups: Vec<SearchFileGroup>, cx: &App) -> An
         .px(theme.spacing.s12)
         .py(theme.spacing.s8)
         .children(file_els)
+        .children(notes)
         .into_any_element()
 }
 

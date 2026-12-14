@@ -53,7 +53,7 @@ pub use fusion::{
     route_display_name, set_fusion_action,
 };
 pub use fusion_selectors::{FusionHalf, FusionSelectors};
-pub use input::InputState;
+pub use input::{InputState, QueuedPrompt};
 pub use instructions::{INSTRUCTION_HINTS_CAP, found_notice, instructions_status, large_notice};
 pub use new_session::inherited_attach;
 pub use notices::{
@@ -232,7 +232,8 @@ pub struct ClientState<T: TranscriptRender = (), D = ()> {
     /// (`dispatch_deferred`), and the result comes back as a notice.
     pub config_check_want: bool,
     /// Queued prompts restored when returning to a session; bounded in `input`.
-    pub(crate) stashed_queues: VecDeque<(pled_harness_types::SessionId, VecDeque<String>)>,
+    pub(crate) stashed_queues:
+        VecDeque<(pled_harness_types::SessionId, VecDeque<input::QueuedPrompt>)>,
     /// Default changes (`prefs.toml`) waiting for the event loop to write
     /// them on a blocking thread; coalesced, so it is at most one record.
     pub(crate) pending_prefs: PrefsDelta,
@@ -456,13 +457,10 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 attachments: Vec::new(),
             });
         }
-        let text = self.input.prompt_queue.pop_front()?;
-        Some(pled_harness_types::Request::UserMessage {
-            text,
-            images: Vec::new(),
-            message_id: None,
-            attachments: Vec::new(),
-        })
+        self.input
+            .prompt_queue
+            .pop_front()
+            .map(QueuedPrompt::into_request)
     }
 
     pub fn cwd(&self) -> PathBuf {

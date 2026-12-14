@@ -38,13 +38,13 @@ pub fn queue_user_message_request<T: TranscriptRender, D>(
     request: Request,
     hooks: &mut impl OrchestrationHooks,
 ) {
-    let Request::UserMessage { text, .. } = request else {
+    let Some(prompt) = crate::state::QueuedPrompt::from_request(request) else {
         return;
     };
     if state.input.prompt_queue.len() < crate::state::input::PROMPT_QUEUE_CAP {
-        state.input.prompt_queue.push_back(text);
+        state.input.prompt_queue.push_back(prompt);
     } else {
-        queue_full(state, text, hooks);
+        queue_full(state, prompt.text, hooks);
     }
 }
 

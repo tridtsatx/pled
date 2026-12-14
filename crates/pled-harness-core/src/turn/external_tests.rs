@@ -2560,7 +2560,8 @@ async fn dropping_agent_without_close_external_session_releases_endpoint_and_ses
         None,
     ));
 
-    let mcp = crate::transport_mcp::TransportMcpEndpoint::start(CLAUDE_ID, Arc::downgrade(&agent))
+    let defs = agent.tools.read().unwrap().definitions();
+    let mcp = crate::transport_mcp::TransportMcpEndpoint::start(CLAUDE_ID, defs)
         .expect("start MCP endpoint");
     let socket_path = mcp.socket_path().to_path_buf();
     assert!(socket_path.exists());
@@ -2693,4 +2694,275 @@ async fn cancelled_transport_open_closes_created_session_without_leak() {
     // Cleanup task must close the returned session so nothing leaks.
     transport.wait_for_close().await;
     assert_eq!(transport.closes(), 1);
+}
+
+/// Runs one scripted turn on `transport_id` and returns its `RequestThroughput` events.
+async fn throughput_of_turn<F, Fut>(transport_id: &'static str, script: F) -> Vec<(u64, u64)>
+where
+    F: FnOnce(
+            SessionSpec,
+            UserInput,
+            mpsc::UnboundedSender<Result<TransportEvent, TransportError>>,
+        ) -> Fut
+        + Send
+        + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::new(transport_id, 200_000, true);
+    transport.push_turn(script);
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(
+        Paths::under(temp.path()),
+        Config::default(),
+        reg,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(transport_id, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let mut events = core.subscribe(&sid).unwrap();
+    let session = core.session(&sid).unwrap();
+    session.submit_user_message("hi".to_string()).await.unwrap();
+    let (stop, collected) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+    collected
+        .into_iter()
+        .filter_map(|ev| match ev {
+            Event::RequestThroughput {
+                output_tokens,
+                stream_ms,
+                ..
+            } => Some((output_tokens, stream_ms)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn text(text: &str) -> Result<TransportEvent, TransportError> {
+    Ok(TransportEvent::Stream(StreamEvent::TextDelta {
+        text: text.to_string(),
+    }))
+}
+
+/// A transport with message bounds is timed per message, from its first output
+/// to its end; the wait before the first output is latency, not speed.
+#[tokio::test]
+async fn message_bounded_transport_reports_speed_per_message() {
+    let samples = throughput_of_turn(CLAUDE_ID, |_spec, _input, tx| async move {
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::MessageStart {
+            model: None,
+        })));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let _ = tx.send(text("Hello "));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let _ = tx.send(text("world."));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::Usage(Usage {
+            input_tokens: 100,
+            output_tokens: 30,
+            ..Usage::default()
+        }))));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::MessageEnd {
+            stop: StopReason::EndTurn,
+        })));
+        let _ = tx.send(Ok(TransportEvent::TurnEnd {
+            stop: StopReason::EndTurn,
+            usage: Usage {
+                input_tokens: 100,
+                output_tokens: 30,
+                ..Usage::default()
+            },
+        }));
+    })
+    .await;
+    assert_eq!(samples.len(), 1, "one message, one sample: {samples:?}");
+    let (tokens, ms) = samples[0];
+    assert_eq!(tokens, 30);
+    assert!((180..450).contains(&ms), "streaming time only, got {ms} ms");
+}
+
+/// A transport that reports only the send's total (Antigravity) is timed over its
+/// output spans: the time between a tool call and the next output is left out.
+#[tokio::test]
+async fn total_only_transport_times_output_spans_without_tool_gaps() {
+    let samples = throughput_of_turn(ANTIGRAVITY_ID, |_spec, _input, tx| async move {
+        let _ = tx.send(text("Looking "));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::ToolCallStart {
+            index: 0,
+            id: CallId::new("call_span"),
+            name: "echo".to_string(),
+        })));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::ToolCallArgsDelta {
+            index: 0,
+            delta: r#"{"msg":"x"}"#.to_string(),
+        })));
+        // The tool runs and the next request waits for its first token.
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let _ = tx.send(text("Done "));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let _ = tx.send(text("now."));
+        let _ = tx.send(Ok(TransportEvent::TurnEnd {
+            stop: StopReason::EndTurn,
+            usage: Usage {
+                input_tokens: 100,
+                output_tokens: 40,
+                ..Usage::default()
+            },
+        }));
+    })
+    .await;
+    assert_eq!(
+        samples.len(),
+        1,
+        "the send's total, one sample: {samples:?}"
+    );
+    let (tokens, ms) = samples[0];
+    assert_eq!(tokens, 40);
+    assert!(
+        (360..750).contains(&ms),
+        "two spans without the gap, got {ms} ms"
+    );
+}
+
+/// Waits on `rx` for the main agent's `AgentUpdated` carrying `activity`.
+async fn wait_for_activity(
+    rx: &mut tokio::sync::broadcast::Receiver<(u64, Event)>,
+    activity: &str,
+) {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok((_, Event::AgentUpdated(info))) = rx.recv().await
+                && info.id.is_main()
+                && info.activity.as_deref() == Some(activity)
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for activity {activity:?}"));
+}
+
+/// The rail's status line follows what a loop-transport agent does: `writing` while
+/// its model streams prose, `preparing <tool>` while it streams a call, the call's
+/// title while the MCP call runs, `thinking` while the CLI waits on its model again.
+/// It used to read `thinking` for the whole turn except the instant a tool ran.
+#[tokio::test]
+async fn loop_transport_activity_follows_stream_and_mcp_calls() {
+    use pled_harness_types::AgentStatus;
+
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::new(CLAUDE_ID, 200_000, true);
+    type Probe = Arc<Mutex<Option<tokio::sync::broadcast::Receiver<(u64, Event)>>>>;
+    let probe: Probe = Arc::new(Mutex::new(None));
+    let probe_in_turn = Arc::clone(&probe);
+
+    transport.push_turn(move |spec, _input, tx| async move {
+        let mut rx = probe_in_turn.lock().unwrap().take().expect("probe set");
+        let sock = socket_path_from_spec(&spec);
+        let send = |event| {
+            let _ = tx.send(Ok(TransportEvent::Stream(event)));
+        };
+        send(StreamEvent::ReasoningDelta {
+            text: "hmm".to_string(),
+        });
+        send(StreamEvent::TextDelta {
+            text: "Running ".to_string(),
+        });
+        send(StreamEvent::TextDelta {
+            text: "echo...".to_string(),
+        });
+        wait_for_activity(&mut rx, "writing").await;
+        send(StreamEvent::ToolCallStart {
+            index: 0,
+            id: CallId::new("call_activity_1"),
+            name: "echo".to_string(),
+        });
+        send(StreamEvent::ToolCallArgsDelta {
+            index: 0,
+            delta: r#"{"msg":"hi"}"#.to_string(),
+        });
+        send(StreamEvent::MessageEnd {
+            stop: StopReason::ToolUse,
+        });
+        // The MCP call must not race the stream loop's view of the call.
+        wait_for_activity(&mut rx, "preparing echo").await;
+
+        let mut mcp = McpSocketClient::connect(&sock).await;
+        let result = mcp.call_tool("echo", json!({ "msg": "hi" })).await;
+        assert_eq!(result["isError"], Value::Bool(false));
+
+        send(StreamEvent::TextDelta {
+            text: "Done.".to_string(),
+        });
+        send(StreamEvent::MessageEnd {
+            stop: StopReason::EndTurn,
+        });
+        let _ = tx.send(Ok(TransportEvent::TurnEnd {
+            stop: StopReason::EndTurn,
+            usage: Usage::default(),
+        }));
+    });
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(EchoTool));
+    let core = build_core(Paths::under(temp.path()), Config::default(), reg, tools).await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(CLAUDE_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let mut events = core.subscribe(&sid).unwrap();
+    *probe.lock().unwrap() = Some(core.subscribe(&sid).unwrap());
+    let session = core.session(&sid).unwrap();
+    session
+        .submit_user_message("run echo".to_string())
+        .await
+        .unwrap();
+
+    let (stop, collected) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+
+    let updates: Vec<(AgentStatus, Option<String>)> = collected
+        .iter()
+        .filter_map(|event| match event {
+            Event::AgentUpdated(info) if info.id.is_main() => {
+                Some((info.status, info.activity.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    // Usage updates re-send the current state; only the changes matter here.
+    let mut changes = updates.clone();
+    changes.dedup();
+    let live = |s: &str| (AgentStatus::Thinking, Some(s.to_string()));
+    assert_eq!(
+        changes,
+        vec![
+            live("thinking"),
+            live("writing"),
+            live("preparing echo"),
+            (AgentStatus::RunningTool, Some("echo hi".to_string())),
+            live("thinking"),
+            live("writing"),
+            (AgentStatus::Idle, None),
+        ],
+        "all updates: {updates:?}"
+    );
+    core.close_session(&sid).await;
 }

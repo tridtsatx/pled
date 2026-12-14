@@ -132,6 +132,15 @@ pub(super) async fn stub_stale_unmatched(
         let _ = session
             .append_agent_message(agent.as_ref(), seq, &arc_stub)
             .await;
+        crate::tool_inspection::record_unrun_call(
+            session,
+            &agent.id(),
+            &tool.call_id,
+            &tool.name,
+            &tool.input,
+            crate::agent::INTERRUPTED_TOOL_RESULT,
+        )
+        .await;
 
         let item = TranscriptItem {
             seq: tool.item_seq,

@@ -394,6 +394,32 @@ impl Agent {
         true
     }
 
+    /// Labels a working agent with what its model is streaming (`thinking`,
+    /// `writing`, `preparing edit`): `Thinking` with `activity`, under one write
+    /// lock. Only a `Thinking`/`RunningTool` agent is relabelled, so an approval
+    /// or `ask_parent` wait, a stop or a finished turn keep their status. Returns
+    /// whether anything changed: per-delta callers emit `AgentUpdated` only then.
+    pub fn set_stream_activity(&self, activity: &str) -> bool {
+        let unchanged = |info: &AgentInfo| {
+            !matches!(
+                info.status,
+                AgentStatus::Thinking | AgentStatus::RunningTool
+            ) || (info.status == AgentStatus::Thinking
+                && info.activity.as_deref() == Some(activity))
+        };
+        // Read first: almost every delta finds the label already set.
+        if unchanged(&self.info.read().unwrap_or_else(|p| p.into_inner())) {
+            return false;
+        }
+        let mut info = self.info.write().unwrap_or_else(|p| p.into_inner());
+        if unchanged(&info) {
+            return false;
+        }
+        info.status = AgentStatus::Thinking;
+        info.activity = Some(activity.to_owned());
+        true
+    }
+
     /// Terminal `Failed` status: records the error text and stamps the finish
     /// time in one write. Poison-tolerant — this runs on panic-recovery paths
     /// where the lock may already be poisoned. The caller emits `AgentUpdated`.

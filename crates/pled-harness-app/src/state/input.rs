@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use pled_harness_i18n::t;
-use pled_harness_types::{SessionId, ToastLevel};
+use pled_harness_types::{Attachment, ImageSource, Request, SessionId, ToastLevel};
 
 use super::{ClientState, Connection, TranscriptRender};
 
@@ -11,21 +11,81 @@ pub const PROMPT_QUEUE_CAP: usize = 16;
 pub const HISTORY_CAP: usize = 500;
 const STASHED_QUEUE_CAP: usize = 9;
 
+/// A user message the prompt gate held back. It keeps everything the
+/// `Request::UserMessage` carried, not just the text, so pasted images
+/// survive the wait.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QueuedPrompt {
+    pub text: String,
+    pub images: Vec<ImageSource>,
+    pub message_id: Option<String>,
+    pub attachments: Vec<Attachment>,
+}
+
+impl QueuedPrompt {
+    /// `None` for anything but a `Request::UserMessage`.
+    pub fn from_request(request: Request) -> Option<Self> {
+        let Request::UserMessage {
+            text,
+            images,
+            message_id,
+            attachments,
+        } = request
+        else {
+            return None;
+        };
+        Some(Self {
+            text,
+            images,
+            message_id,
+            attachments,
+        })
+    }
+
+    pub fn into_request(self) -> Request {
+        Request::UserMessage {
+            text: self.text,
+            images: self.images,
+            message_id: self.message_id,
+            attachments: self.attachments,
+        }
+    }
+
+    pub fn has_images(&self) -> bool {
+        !self.images.is_empty() || !self.attachments.is_empty()
+    }
+}
+
+impl From<String> for QueuedPrompt {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<&str> for QueuedPrompt {
+    fn from(text: &str) -> Self {
+        Self::from(text.to_owned())
+    }
+}
+
 #[derive(Default)]
 pub struct InputState {
-    pub prompt_queue: VecDeque<String>,
+    pub prompt_queue: VecDeque<QueuedPrompt>,
 }
 
 impl InputState {
-    pub fn queue_push(&mut self, text: String) -> bool {
+    pub fn queue_push(&mut self, prompt: QueuedPrompt) -> bool {
         if self.prompt_queue.len() >= PROMPT_QUEUE_CAP {
             return false;
         }
-        self.prompt_queue.push_back(text);
+        self.prompt_queue.push_back(prompt);
         true
     }
 
-    pub fn queue_pop_back(&mut self) -> Option<String> {
+    pub fn queue_pop_back(&mut self) -> Option<QueuedPrompt> {
         self.prompt_queue.pop_back()
     }
 }
@@ -67,8 +127,8 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             && let Some((_, queue)) = self.stashed_queues.remove(index)
         {
             let later = std::mem::replace(&mut self.session.input.prompt_queue, queue);
-            for text in later {
-                if !self.session.input.queue_push(text) {
+            for prompt in later {
+                if !self.session.input.queue_push(prompt) {
                     self.push_toast(
                         ToastLevel::Warn,
                         t!("app-slots-queue-full"),

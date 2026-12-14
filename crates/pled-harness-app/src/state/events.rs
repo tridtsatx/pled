@@ -153,6 +153,9 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             if let TranscriptKind::ToolCall { name, title, .. } = &item.kind {
                 let input = crate::state::files::title_input(name, title);
                 state.files.observe_tool_item(name, &input, item.ts_ms);
+                if item.agent.is_main() {
+                    state.throughput.output_paused();
+                }
             }
             let agent = item.agent.clone();
             let focused = hooks.focused_panel_target();

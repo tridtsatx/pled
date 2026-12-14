@@ -58,6 +58,14 @@ impl ThroughputMeter {
         self.live_chars = 0;
     }
 
+    /// The main agent started a tool call: its text output for this request is
+    /// over. A loop transport reports its figures only at the end of the turn, so
+    /// without this the estimate would run on through tool runs and waits.
+    pub fn output_paused(&mut self) {
+        self.live_since = None;
+        self.live_chars = 0;
+    }
+
     pub fn live_tps(&self, now: Instant) -> Option<f32> {
         let since = self.live_since?;
         let elapsed = now.saturating_duration_since(since).as_millis() as u64;

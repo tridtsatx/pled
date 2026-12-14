@@ -7,10 +7,11 @@ use pled_harness_i18n::{key, t};
 
 use crate::app::{OutputViewer, PageNav, Pager};
 use crate::theme::ActiveTheme as _;
+use crate::widgets::Button;
 use crate::widgets::log_view::{log_elements, split_json_blocks};
-use crate::widgets::{Button, Scrollbar};
 
 use super::UiArgCallback;
+use super::rail::rail_scroll_view;
 use super::rail_detail::{RailDetailActions, RailDetailModel};
 
 const NAVIGATION: [(PageNav, &str); 4] = [
@@ -106,38 +107,26 @@ pub(super) fn render_output_detail(
                         ),
                 ),
         )
-        .child(
+        .child(rail_scroll_view(
+            "rail-output-scroll",
+            "rail-output-vbar",
+            &model.scroll_handle,
             div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("rail-output-scroll")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&model.scroll_handle)
-                        .p(theme.spacing.s8)
-                        .flex()
-                        .flex_col()
-                        .gap(theme.spacing.s2)
-                        .when(lines.is_empty() && !viewer.is_loading(), |this| {
-                            this.child(
-                                div()
-                                    .p(theme.spacing.s6)
-                                    .text_size(theme.font_sizes.fs_12)
-                                    .text_color(theme.fg_faint)
-                                    .child(t!("shell-rail-output-empty")),
-                            )
-                        })
-                        .children(log_elements(&"rail-output".into(), lines, segments, cx)),
-                )
-                .child(Scrollbar::vertical(
-                    "rail-output-vbar",
-                    model.scroll_handle.clone(),
-                )),
-        )
+                .p(theme.spacing.s8)
+                .flex()
+                .flex_col()
+                .gap(theme.spacing.s2)
+                .when(lines.is_empty() && !viewer.is_loading(), |this| {
+                    this.child(
+                        div()
+                            .p(theme.spacing.s6)
+                            .text_size(theme.font_sizes.fs_12)
+                            .text_color(theme.fg_faint)
+                            .child(t!("shell-rail-output-empty")),
+                    )
+                })
+                .children(log_elements(&"rail-output".into(), lines, segments, cx)),
+        ))
         .into_any_element()
 }
 

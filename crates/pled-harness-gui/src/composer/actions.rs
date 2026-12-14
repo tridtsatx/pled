@@ -130,9 +130,46 @@ impl Composer {
 
     /// Puts a queued message the host pulled out of its prompt queue (after
     /// [`ComposerEvent::RecallQueued`]) back into the input with the caret at the end.
-    pub fn restore_queued_message(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub fn restore_queued_message(
+        &mut self,
+        text: &str,
+        images: Vec<pled_harness_types::ImageSource>,
+        cx: &mut Context<Self>,
+    ) {
+        for image in images {
+            self.restore_queued_image(image);
+        }
         let merged = merge_recalled_text(text, self.input.text());
         self.set_text(merged, cx);
+    }
+
+    /// Puts a queued image back as a chip. The GUI only queues `Path` and `Bytes`
+    /// sources (`convert_composer_images`); a daemon-side `Stored` one has no bytes here.
+    fn restore_queued_image(&mut self, image: pled_harness_types::ImageSource) {
+        match image {
+            pled_harness_types::ImageSource::Path(path) => {
+                self.attach_path(&path);
+            }
+            pled_harness_types::ImageSource::Bytes { mime, data } => {
+                let Some(id) = self.attachments.push_image(ComposerImage {
+                    bytes: Arc::from(data),
+                    mime,
+                    name: None,
+                    path: None,
+                }) else {
+                    return;
+                };
+                let preview = self
+                    .attachments
+                    .get(id)
+                    .and_then(AttachmentChip::as_image)
+                    .and_then(ComposerImage::to_gpui_image);
+                if let Some(handle) = preview {
+                    self.image_previews.insert(id, handle);
+                }
+            }
+            pled_harness_types::ImageSource::Stored { .. } => {}
+        }
     }
 
     /// Up on a blank draft: drops the newest queued chip locally (the host

@@ -157,7 +157,7 @@ pub(crate) async fn run_external_turn(
             Err(err) => {
                 mcp.bridge().clear_active();
                 active.cancel_and_drain_inflight().await;
-                active.finish_failed();
+                active.finish_failed().await;
                 crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
                 finalize_pending_provider_switch(&session, &agent, transport.id()).await;
                 mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed)
@@ -263,7 +263,7 @@ pub(crate) async fn run_external_turn(
         if let Some(message) = stream_err {
             mcp.bridge().clear_active();
             active.cancel_and_drain_inflight().await;
-            active.finish_failed();
+            active.finish_failed().await;
             crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
             finalize_pending_provider_switch(&session, &agent, transport.id()).await;
             mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed).await;
@@ -276,7 +276,7 @@ pub(crate) async fn run_external_turn(
         if let Err(err) = active.commit_step().await {
             mcp.bridge().clear_active();
             active.cancel_and_drain_inflight().await;
-            active.finish_failed();
+            active.finish_failed().await;
             crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
             finalize_pending_provider_switch(&session, &agent, transport.id()).await;
             mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed).await;
@@ -402,6 +402,11 @@ pub(crate) async fn run_external_turn(
     }
 }
 
+/// The agent's activity while its CLI streams prose or reasoning; a streamed
+/// tool call reads `preparing <tool>`, a running one its title (`precheck`).
+const STREAMING_TEXT: &str = "writing";
+const STREAMING_REASONING: &str = "thinking";
+
 async fn handle_stream_event(
     active: &ActiveTurn,
     event: StreamEvent,
@@ -410,19 +415,33 @@ async fn handle_stream_event(
 ) -> Result<(), CoreError> {
     match event {
         StreamEvent::MessageStart { model } => billing.start(model, now).await,
-        StreamEvent::TextDelta { text } => active.on_text_delta(&text, now),
-        StreamEvent::ReasoningDelta { text } => active.on_reasoning_delta(&text, now),
+        StreamEvent::TextDelta { text } => {
+            billing.note_output(now);
+            active.note_stream_activity(STREAMING_TEXT);
+            active.on_text_delta(&text, now);
+        }
+        StreamEvent::ReasoningDelta { text } => {
+            billing.note_output(now);
+            active.note_stream_activity(STREAMING_REASONING);
+            active.on_reasoning_delta(&text, now);
+        }
         StreamEvent::ReasoningSignature { signature, kind: _ } => {
             active.on_reasoning_signature(signature)
         }
         StreamEvent::ToolCallStart { index, id, name } => {
+            billing.note_output(now);
+            // Without message bounds this is where the request's output ends.
+            billing.close_span();
+            active.note_stream_activity(&format!("preparing {name}"));
             active.on_tool_call_start(index, id, name)
         }
         StreamEvent::ToolCallArgsDelta { index, delta } => {
+            billing.note_args(now);
             active.on_tool_call_args_delta(index, &delta, now)
         }
         StreamEvent::Usage(u) => billing.observe(u),
         StreamEvent::MessageEnd { .. } => {
+            billing.close_span();
             billing.end(now).await;
             active.commit_step().await?;
         }

@@ -7,10 +7,9 @@ use pled_harness_i18n::t;
 use pled_harness_types::{TaskId, TaskStatus};
 
 use crate::theme::ActiveTheme as _;
-use crate::widgets::{
-    Button, ButtonSize, ButtonVariant, Diff, Scrollbar, SegmentedControl, SegmentedOption,
-};
+use crate::widgets::{Button, ButtonSize, ButtonVariant, Diff, SegmentedControl, SegmentedOption};
 
+use super::rail::rail_scroll_view;
 use super::rail_detail::{RailDetailActions, RailDetailModel, TaskLogFilter, detail_kv};
 use super::rail_task_meter::task_meter;
 use crate::widgets::log_view::{LogSegment, is_problem_line, log_elements, split_json_blocks};
@@ -143,43 +142,31 @@ pub(super) fn render_task_detail(
                     )
                 }),
         )
-        .child(
+        .child(rail_scroll_view(
+            "rail-task-log-scroll",
+            "rail-task-log-vbar",
+            &model.scroll_handle,
             div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .child(
-                    div()
-                        .id("rail-task-log-scroll")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&model.scroll_handle)
-                        .p(theme.spacing.s8)
-                        .flex()
-                        .flex_col()
-                        .gap(theme.spacing.s2)
-                        .when(segments.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .p(theme.spacing.s6)
-                                    .text_size(theme.font_sizes.fs_12)
-                                    .text_color(theme.fg_faint)
-                                    .child(t!("shell-rail-task-no-output")),
-                            )
-                        })
-                        .children(log_elements(
-                            &"rail-task-log".into(),
-                            all_lines,
-                            segments,
-                            cx,
-                        )),
-                )
-                .child(Scrollbar::vertical(
-                    "rail-task-log-vbar",
-                    model.scroll_handle.clone(),
+                .p(theme.spacing.s8)
+                .flex()
+                .flex_col()
+                .gap(theme.spacing.s2)
+                .when(segments.is_empty(), |this| {
+                    this.child(
+                        div()
+                            .p(theme.spacing.s6)
+                            .text_size(theme.font_sizes.fs_12)
+                            .text_color(theme.fg_faint)
+                            .child(t!("shell-rail-task-no-output")),
+                    )
+                })
+                .children(log_elements(
+                    &"rail-task-log".into(),
+                    all_lines,
+                    segments,
+                    cx,
                 )),
-        )
+        ))
         .into_any_element()
 }
 
@@ -203,62 +190,52 @@ pub(super) fn render_file_diff_detail(
         .filter(|d| d.path == path)
         .and_then(|d| d.note.as_deref());
 
-    div()
-        .relative()
-        .flex_1()
-        .min_h_0()
-        .overflow_hidden()
-        .child(
-            div()
-                .id("rail-file-diff-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .track_scroll(&model.scroll_handle)
-                .p(theme.spacing.s12)
-                .flex()
-                .flex_col()
-                .gap(theme.spacing.s8)
-                .when_some(row, |this, file| {
-                    this.child(detail_kv(
-                        t!("shell-rail-diff-touched"),
-                        t!(
-                            "shell-rail-diff-ops",
-                            count = file.count,
-                            added = file.added,
-                            removed = file.removed
+    rail_scroll_view(
+        "rail-file-diff-scroll",
+        "rail-file-diff-vbar",
+        &model.scroll_handle,
+        div()
+            .p(theme.spacing.s12)
+            .flex()
+            .flex_col()
+            .gap(theme.spacing.s8)
+            .when_some(row, |this, file| {
+                this.child(detail_kv(
+                    t!("shell-rail-diff-touched"),
+                    t!(
+                        "shell-rail-diff-ops",
+                        count = file.count,
+                        added = file.added,
+                        removed = file.removed
+                    ),
+                    cx,
+                ))
+            })
+            .when_some(patch, |this, unified| {
+                this.child(
+                    Diff::from_unified(
+                        SharedString::from(format!("rail-diff-{path}")),
+                        unified.to_owned(),
+                    )
+                    .lang_hint(SharedString::from(path.to_owned())),
+                )
+            })
+            .when(patch.is_none(), |this| {
+                this.child(
+                    div()
+                        .p(theme.spacing.s8)
+                        .rounded(theme.radii.sm)
+                        .border(theme.borders.thin)
+                        .border_color(theme.line)
+                        .bg(theme.surface)
+                        .text_size(theme.font_sizes.fs_12)
+                        .text_color(theme.fg_dim)
+                        .child(
+                            note.map(str::to_owned)
+                                .unwrap_or_else(|| t!("shell-rail-diff-empty")),
                         ),
-                        cx,
-                    ))
-                })
-                .when_some(patch, |this, unified| {
-                    this.child(
-                        Diff::from_unified(
-                            SharedString::from(format!("rail-diff-{path}")),
-                            unified.to_owned(),
-                        )
-                        .lang_hint(SharedString::from(path.to_owned())),
-                    )
-                })
-                .when(patch.is_none(), |this| {
-                    this.child(
-                        div()
-                            .p(theme.spacing.s8)
-                            .rounded(theme.radii.sm)
-                            .border(theme.borders.thin)
-                            .border_color(theme.line)
-                            .bg(theme.surface)
-                            .text_size(theme.font_sizes.fs_12)
-                            .text_color(theme.fg_dim)
-                            .child(
-                                note.map(str::to_owned)
-                                    .unwrap_or_else(|| t!("shell-rail-diff-empty")),
-                            ),
-                    )
-                }),
-        )
-        .child(Scrollbar::vertical(
-            "rail-file-diff-vbar",
-            model.scroll_handle.clone(),
-        ))
-        .into_any_element()
+                )
+            }),
+    )
+    .into_any_element()
 }

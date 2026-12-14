@@ -1,42 +1,38 @@
 //! `ToolServer` implementation and MCP result/image encoding for loop transports.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use pled_harness_mcp::server::{CancelSignal, Content, ServedTool, ToolCallOutcome, ToolServer};
-use pled_harness_types::{ContentBlock, ImageSource, Message};
+use pled_harness_types::{ContentBlock, ImageSource, Message, ToolDefinition};
 use serde_json::Value;
 
 use super::bridge::{InFlightGuard, TurnBridge};
-use crate::agent::Agent;
 
-/// Holds a [`Weak<Agent>`] so the accept loop does not form a reference cycle
-/// with `Agent -> ExternalState -> TransportMcpEndpoint`.
+/// Lists the tools the external session was opened with (`--allowedTools` and the
+/// stable-prompt hash are built from the same list), not the agent's whole registry:
+/// a tool the CLI lists but does not allow is refused by the CLI itself and never
+/// reaches Pled, and lazy tools must stay behind the lazy-tool dispatcher.
+/// Holds no `Agent`, so the accept loop forms no cycle with
+/// `Agent -> ExternalState -> TransportMcpEndpoint`.
 pub(super) struct TransportToolServer {
     pub(super) transport_id: String,
-    pub(super) agent: Weak<Agent>,
+    pub(super) tools: Vec<ToolDefinition>,
     pub(super) bridge: Arc<TurnBridge>,
 }
 
 #[async_trait]
 impl ToolServer for TransportToolServer {
     fn tools(&self) -> Vec<ServedTool> {
-        let Some(agent) = self.agent.upgrade() else {
-            return Vec::new();
-        };
         let always_load = self.transport_id == pled_harness_transport::ANTIGRAVITY_ID;
         let meta = always_load.then(|| serde_json::json!({ "antigravity/alwaysLoad": true }));
-        let defs = agent
-            .tools
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .definitions();
-        defs.into_iter()
+        self.tools
+            .iter()
             .map(|def| ServedTool {
-                name: def.name,
-                description: def.description,
-                input_schema: def.input_schema,
+                name: def.name.clone(),
+                description: def.description.clone(),
+                input_schema: def.input_schema.clone(),
                 meta: meta.clone(),
             })
             .collect()

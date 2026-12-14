@@ -265,12 +265,13 @@ impl Shell {
             ComposerEvent::RecallQueued => {
                 // Queued prompts wait client-side until the turn ends, so the
                 // newest one can be taken back before it reaches the daemon.
-                let text = self
+                let prompt = self
                     .app
                     .update(cx, |app, _| app.core.session.input.queue_pop_back());
-                if let Some(text) = text {
-                    self.composer
-                        .update(cx, |c, cx| c.restore_queued_message(&text, cx));
+                if let Some(prompt) = prompt {
+                    self.composer.update(cx, |c, cx| {
+                        c.restore_queued_message(&prompt.text, prompt.images, cx)
+                    });
                 }
                 self.sync_composer_chrome(cx);
             }

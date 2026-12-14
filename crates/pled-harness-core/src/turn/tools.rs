@@ -363,6 +363,16 @@ pub(crate) async fn stub_dangling_tool_calls(session: &Arc<Session>, agent: &Arc
         let _ = session
             .append_agent_message(agent.as_ref(), seq, &arc_stub)
             .await;
+        let (name, input) = crate::compaction::history_call(raw_name, input);
+        crate::tool_inspection::record_unrun_call(
+            session,
+            &agent.id(),
+            call_id,
+            name,
+            &input,
+            crate::agent::INTERRUPTED_TOOL_RESULT,
+        )
+        .await;
         // The cell allocated at `ToolCallStart` must not stay `Running`.
         let prev = agent
             .transcript
@@ -379,7 +389,6 @@ pub(crate) async fn stub_dangling_tool_calls(session: &Arc<Session>, agent: &Arc
                 ..
             } = prev.kind
         {
-            let (name, input) = crate::compaction::history_call(raw_name, input);
             // A cancellation before dispatch leaves the stream's provisional `tool` title.
             let (title, intent) = if name != raw_name {
                 (

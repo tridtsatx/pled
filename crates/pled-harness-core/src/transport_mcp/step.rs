@@ -237,20 +237,37 @@ pub(super) fn flush_and_close_text_cells(
     }
 }
 
-pub(super) fn fail_building_tools(
+/// Ends cells whose calls were still streaming arguments. Takes them by value:
+/// the caller drops the step lock first, the inspection write awaits.
+pub(super) async fn fail_building_tools(
     session: &Arc<Session>,
     agent: &Arc<Agent>,
-    building_tools: &BTreeMap<u32, BuildingTool>,
+    building_tools: BTreeMap<u32, BuildingTool>,
 ) {
-    for building in building_tools.values() {
+    for building in building_tools.into_values() {
+        let input = if building.args.trim().is_empty() {
+            Value::Object(serde_json::Map::new())
+        } else {
+            serde_json::from_str(&building.args)
+                .unwrap_or_else(|_| Value::String(building.args.clone()))
+        };
+        crate::tool_inspection::record_unrun_call(
+            session,
+            &agent.id(),
+            &building.call_id,
+            &building.name,
+            &input,
+            "cancelled",
+        )
+        .await;
         let item = TranscriptItem {
             seq: building.item_seq,
             agent: agent.id(),
             ts_ms: pled_harness_types::now_ms(),
             kind: TranscriptKind::ToolCall {
-                call_id: building.call_id.clone(),
+                call_id: building.call_id,
                 name: building.name.clone(),
-                title: building.name.clone(),
+                title: building.name,
                 intent: None,
                 status: ToolStatus::Error,
                 preview: "cancelled".to_string(),
