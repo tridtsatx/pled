@@ -161,11 +161,11 @@ qrcode = { version = "0.15", default-features = false }
 # gui: pgpui, our fork of GPUI, checked out next to this repo (~/Documents/zed/pgpui). Its packages
 # are named pgpui-*; the library names (`use gpui::...`) are the dependency keys here.
 # The version is what crates.io resolves once published (the path wins locally).
-gpui = { path = "../pgpui/crates/gpui", package = "pgpui", version = "=0.3.0-pled.1", default-features = false }
+gpui = { path = "../pgpui/crates/gpui", package = "pgpui", version = "=0.3.0-pled.2", default-features = false }
 # platform features live in crates/pled-harness-gui/Cargo.toml (per target)
-gpui_platform = { path = "../pgpui/crates/gpui_platform", package = "pgpui-platform", version = "=0.3.0-pled.1", default-features = false }
+gpui_platform = { path = "../pgpui/crates/gpui_platform", package = "pgpui-platform", version = "=0.3.0-pled.2", default-features = false }
 # the Android platform (pled-harness-android only, behind cfg(target_os = "android"))
-gpui_android = { path = "../pgpui/crates/gpui_platform_android", package = "pgpui-platform-android", version = "=0.3.0-pled.1" }
+gpui_android = { path = "../pgpui/crates/gpui_platform_android", package = "pgpui-platform-android", version = "=0.3.0-pled.2" }
 
 # shell: rush-p, our fork of brush, checked out next to this repo (~/Documents/zed/rush-p). Its
 # packages are named rush-p-*; the library names (`use brush_core::...`) are the dependency keys.
@@ -306,10 +306,9 @@ opt-level = "s"
 debug = 0
 incremental = true
 
-# The optional dependency patches from pgpui's README that apply to the targets Pled ships:
-# calloop (Linux: idle callbacks get a time budget per dispatch, so a flood of them cannot starve
-# input and display events) and khronos-egl (an EGL call that fails but reports EGL_SUCCESS is an
-# error, not a panic). The Windows screen-capture and web patches are for features Pled does not use.
+# The optional dependency patch from pgpui's README that applies to the targets Pled ships:
+# khronos-egl (an EGL call that fails but reports EGL_SUCCESS is an error, not a panic). pgpui
+# 0.3.0-pled.2 bounds foreground work per dispatch itself, so the calloop fork is no longer needed.
+# The Windows screen-capture and web patches are for features Pled does not use.
 [patch.crates-io]
-calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
 khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
