@@ -9,6 +9,7 @@ Tell the user which GUI controls or slash commands to use; you cannot run them.
 - `pled run "<prompt>"` — headless, one turn; no display required. Takes `-s`, `-c`, `--model`, `--effort`, `--mode`, `-C`; `--json` prints events as NDJSON. With `-` or no prompt it reads stdin: `git diff | pled run -c`.
 - `pled login [--list | --provider <id>]` — list providers or sign in.
 - `pled import` — MCP servers and skills from other agents (`--from`, `--mcp`, `--skills`); a dry run unless `--apply`; `--force` overwrites.
+- `pled doc check <in.xml>` / `pled doc build <in.xml> -o out.docx|pptx|xlsx` — make Office files from an XML description (skill `office-documents`).
 - `pled mcp list|add|remove`, `pled plugins list`, `pled sessions list|delete <id>`.
 - `pled daemon status|stop [--force]`, `pled stats [--json]`, `pled serve [--detach]`.
 - `pled remote pair|devices|revoke`: pair a phone without a GUI. `pled service install|uninstall|status`: systemd user service on Linux, logon task on Windows.
