@@ -127,26 +127,20 @@ pub(crate) fn is_freehand(session: &Session, agent: &Agent) -> bool {
 /// Turn loop hook, as `req` goes out to `route`.
 pub(crate) fn note_request(agent: &Agent, route: &ModelRoute, req: &CompletionRequest) {
     let estimate = req.estimate_input_tokens();
-    let history = req
-        .messages
-        .iter()
-        .fold(0u32, |sum, m| sum.saturating_add(m.estimate_tokens()));
     let mut state = agent.economy.lock(agent.compaction_generation());
     if state.last.as_ref().is_some_and(|last| last.route != *route) {
         state.mixed_turn = state.mixed_turn || state.turn_requests != 0;
         state.turn_requests = 0;
-        state.remaining = None;
-        state.last_prompt = 0;
-        state.last_output = 0;
-        state.density = None;
-        state.growth = state::DEFAULT_GROWTH;
+        state.switch_to(route);
     }
+    // The request itself carries the overhead from here on.
+    state.prospect = None;
     state.requests = state.requests.saturating_add(1);
     state.turn_requests = state.turn_requests.saturating_add(1);
     state.last = Some(state::LastRequest {
         route: route.clone(),
         messages: req.messages.len(),
-        overhead_estimate: estimate.saturating_sub(history),
+        overhead_estimate: overhead_estimate(req),
         estimate,
         reusable: (f64::from(estimate) * state.density.unwrap_or(1.0)) as u32,
     });
@@ -156,36 +150,55 @@ pub(crate) fn note_request(agent: &Agent, route: &ModelRoute, req: &CompletionRe
 /// outside this band is a gateway's own accounting, not the tokenizer.
 const DENSITY_BOUNDS: (f64, f64) = (0.25, 4.0);
 
-/// Next prompt in provider tokens (including the step's reply and results), raw
-/// system/tool prefix and measured density. `None` before a send. Keep the prefix
-/// raw so a different history can be sized with the same single rounding.
+/// The next request to `route` in provider tokens (including the step's reply and
+/// results), its raw system/tool prefix and the density they were scaled by: the one
+/// source of C for every economy decision ([`state::State::basis`]). The prefix stays
+/// raw so a different history can be sized with the same single rounding. A route this
+/// agent has not sent to is sized by the overhead the turn start estimated for it
+/// ([`state::State::prospect`]) and the density known of it, never by another route's
+/// last request; with nothing known the prefix is 0 and the density the default.
 pub(crate) fn prompt_now(
     agent: &Agent,
+    route: &ModelRoute,
     history_estimate: u32,
-) -> Option<(u32, u32, crate::compaction::Density)> {
-    let state = agent.economy.lock(agent.compaction_generation());
-    let density = crate::compaction::Density(state.density.unwrap_or(1.0));
-    let overhead = state.last.as_ref()?.overhead_estimate;
-    Some((
+) -> (u32, u32, crate::compaction::Density) {
+    let basis = agent
+        .economy
+        .lock(agent.compaction_generation())
+        .basis(route);
+    let density = crate::compaction::Density(basis.density);
+    let overhead = basis.overhead.unwrap_or(0);
+    (
         density.prompt(overhead, history_estimate, 0),
         overhead,
         density,
-    ))
+    )
 }
 
 /// What the next request would carry, in provider tokens, for a caller that has no plan
 /// at hand (the idle compaction): the measured prompt's scale applied to the history now
-/// plus the system prompt and tools. Until a request has been measured, the raw estimate.
-pub(crate) fn context_now(agent: &Agent, prefix: &CompletionRequest) -> u32 {
+/// plus the system prompt and tools. The request it re-sends names the overhead.
+pub(crate) fn context_now(agent: &Agent, route: &ModelRoute, prefix: &CompletionRequest) -> u32 {
     let history = agent
         .history
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .estimated_tokens;
-    prompt_now(agent, history).map_or_else(
-        || history.saturating_add(prefix.estimate_input_tokens()),
-        |(context, _, _)| context,
-    )
+    let basis = agent
+        .economy
+        .lock(agent.compaction_generation())
+        .basis(route);
+    let overhead = basis.overhead.unwrap_or_else(|| overhead_estimate(prefix));
+    crate::compaction::Density(basis.density).prompt(overhead, history, 0)
+}
+
+/// Estimated tokens `req` carries besides its history: system prompt and tools.
+pub(crate) fn overhead_estimate(req: &CompletionRequest) -> u32 {
+    let history = req
+        .messages
+        .iter()
+        .fold(0u32, |sum, m| sum.saturating_add(m.estimate_tokens()));
+    req.estimate_input_tokens().saturating_sub(history)
 }
 
 /// Turn loop hook, once the provider reported a request's usage.
@@ -203,6 +216,8 @@ pub(crate) fn note_usage(agent: &Agent, usage: &Usage) {
         state.density = Some(density);
         if let Some(last) = &mut state.last {
             last.reusable = prompt.min((f64::from(estimate) * density).round() as u32);
+            let route = last.route.clone();
+            state.remember_density(&route, density);
         }
     }
     if state.last_prompt > 0 && prompt > state.last_prompt {

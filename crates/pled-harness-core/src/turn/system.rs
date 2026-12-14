@@ -70,6 +70,27 @@ pub(super) async fn frozen_prompt(
     frozen
 }
 
+/// Estimated tokens of what a request to `route` carries besides the history (system
+/// prompt and tool definitions), built as the turn builds it and sized by the request's
+/// own estimate. For the economy before a turn's first request to a route; `None` when
+/// the route cannot be resolved (the turn fails on it itself).
+pub(crate) async fn request_overhead(
+    session: &Session,
+    agent: &Agent,
+    route: &pled_harness_types::ModelRoute,
+) -> Option<u32> {
+    let provider = session.resolve_model(route).await.ok()?;
+    let frozen = frozen_prompt(session, agent, &session.meta().cwd).await;
+    let tools = session.offered_tools(agent).definitions();
+    let req = pled_harness_provider::CompletionRequest {
+        system_static: crate::prompt::system_static(session.profile_pin(agent).prompt).to_string(),
+        system_dynamic: render_dynamic(session, agent, &frozen, &tools, provider.as_ref()),
+        tools,
+        ..Default::default()
+    };
+    Some(req.estimate_input_tokens())
+}
+
 /// The pinned part of the session's skills, under the configured budget.
 fn skill_listing(session: &Session) -> pled_harness_skills::SkillListing {
     let skills = &session.config.skills;

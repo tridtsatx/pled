@@ -167,18 +167,17 @@ async fn run_compaction(
     // Keep the prefix raw until the whole prompt is sized.
     let history_estimate = history_tokens(None, &messages)
         .saturating_add(pipeline::summary_tokens(prev_summary.as_deref()));
-    let (overhead_tokens, density) = {
-        let state = agent.economy.lock(agent.compaction_generation());
-        match (&state.last, state.density) {
-            (Some(last), Some(density)) => (last.overhead_estimate, pipeline::Density(density)),
-            _ => (
-                observed_tokens
-                    .unwrap_or(0)
-                    .saturating_sub(history_estimate),
-                pipeline::Density(1.0),
-            ),
-        }
-    };
+    // The economy's one source of sizes for the route being compacted for.
+    let basis = agent
+        .economy
+        .lock(agent.compaction_generation())
+        .basis(near);
+    let overhead_tokens = basis.overhead.unwrap_or_else(|| {
+        observed_tokens
+            .unwrap_or(0)
+            .saturating_sub(history_estimate)
+    });
+    let density = pipeline::Density(basis.density);
     let agent_is_transport = session
         .providers
         .get(&agent_info.model.provider)

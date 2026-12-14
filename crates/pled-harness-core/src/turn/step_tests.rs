@@ -114,7 +114,13 @@ async fn cancellation_before_dispatch_preserves_the_previous_sent_prefix() {
         )
         .await;
     assert!(matches!(attempt, super::request::Attempt::Interrupted));
-    assert_eq!(crate::economy::prompt_now(&agent, 0), None);
+    assert!(
+        agent
+            .economy
+            .lock(agent.compaction_generation())
+            .last
+            .is_none()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

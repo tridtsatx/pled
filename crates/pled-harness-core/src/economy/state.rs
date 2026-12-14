@@ -65,8 +65,16 @@ pub(crate) struct State {
     /// Cache-read share of the last request's prompt, in percent.
     pub last_hit_pct: Option<u8>,
     /// Provider tokens per estimated token, from the last request whose usage came
-    /// back: how far `chars/4` is off for this agent's language and code.
+    /// back: how far `chars/4` is off for this agent's language and code. Belongs to
+    /// `last`'s route (read it through [`State::basis`]).
     pub density: Option<f64>,
+    /// The density each route showed in this agent's requests, newest last: what a
+    /// switch back to a route starts from instead of another model's tokenizer.
+    densities: VecDeque<(ModelRoute, f64)>,
+    /// What the turn about to start will send to `route` besides the history (system
+    /// prompt and tool definitions, estimated): the overhead of a route this agent has
+    /// not sent a request to yet (a resumed session, a model switch).
+    pub prospect: Option<(ModelRoute, u32)>,
     /// The next tool-result handle; `None` until read from the history.
     pub next_handle: Option<u32>,
     /// A forced compaction found nothing it could fold or shake, and said so: once per
@@ -92,6 +100,8 @@ impl Default for State {
             growth: DEFAULT_GROWTH,
             last_hit_pct: None,
             density: None,
+            densities: VecDeque::new(),
+            prospect: None,
             next_handle: None,
             ceiling_stuck: false,
         }
@@ -100,6 +110,23 @@ impl Default for State {
 
 /// Tokens a request adds before anything was measured.
 pub(crate) const DEFAULT_GROWTH: u32 = 2_000;
+/// Routes whose density one agent remembers; the oldest goes first.
+pub(crate) const MAX_DENSITIES: usize = 8;
+/// Provider tokens per estimated token on a route nothing is known about: the estimate
+/// as it stands (the one scale every cache, price and window check starts from).
+pub(crate) const DEFAULT_DENSITY: f64 = 1.0;
+
+/// What sizes the next request to one route: measured on that route when this agent has
+/// sent to it, else what is known of it, else defaults. Never another route's
+/// measurement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Basis {
+    /// Estimated tokens of the system prompt and tools; `None` when nothing says.
+    pub overhead: Option<u32>,
+    pub density: f64,
+    pub growth: u32,
+    pub last_output: u32,
+}
 
 impl State {
     /// Drop what a compaction made moot.
@@ -117,6 +144,58 @@ impl State {
             }
             self.phase = Phase::MidWork;
         }
+    }
+
+    /// The sizing inputs for a request to `route` ([`Basis`]). All of the economy's
+    /// readers go through here, so a route the last request did not go to is not sized by
+    /// that request's tokenizer, prompt or reply.
+    pub fn basis(&self, route: &ModelRoute) -> Basis {
+        match &self.last {
+            Some(last) if last.route == *route => Basis {
+                overhead: Some(last.overhead_estimate),
+                density: self.density.unwrap_or(DEFAULT_DENSITY),
+                growth: self.growth,
+                last_output: self.last_output,
+            },
+            other => Basis {
+                // The other route's system prompt is the nearest stand-in when the
+                // turn start could not estimate this one's.
+                overhead: self
+                    .prospect
+                    .as_ref()
+                    .filter(|(prospect, _)| prospect == route)
+                    .map(|(_, overhead)| *overhead)
+                    .or_else(|| other.as_ref().map(|last| last.overhead_estimate)),
+                density: self.known_density(route).unwrap_or(DEFAULT_DENSITY),
+                growth: DEFAULT_GROWTH,
+                last_output: 0,
+            },
+        }
+    }
+
+    pub fn known_density(&self, route: &ModelRoute) -> Option<f64> {
+        self.densities
+            .iter()
+            .find_map(|(known, density)| (known == route).then_some(*density))
+    }
+
+    /// `route` showed `density` in the request just answered.
+    pub fn remember_density(&mut self, route: &ModelRoute, density: f64) {
+        self.densities.retain(|(known, _)| known != route);
+        if self.densities.len() == MAX_DENSITIES {
+            self.densities.pop_front();
+        }
+        self.densities.push_back((route.clone(), density));
+    }
+
+    /// The agent's requests move to `route`: what the previous route measured goes, what
+    /// is known of `route` stays. Counts of the turn are the caller's.
+    pub fn switch_to(&mut self, route: &ModelRoute) {
+        self.remaining = None;
+        self.last_prompt = 0;
+        self.last_output = 0;
+        self.density = self.known_density(route);
+        self.growth = DEFAULT_GROWTH;
     }
 
     pub fn mark(&mut self, calls: impl IntoIterator<Item = CallId>) -> usize {
