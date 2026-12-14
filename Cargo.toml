@@ -19,6 +19,7 @@ members = [
     "crates/pled-harness-plugin",
     "crates/pled-harness-import",
     "crates/pled-harness-image",
+    "crates/pled-harness-office",
     "crates/pled-harness-skills",
     "crates/pled-harness-scan",
     "crates/pled-harness-acp",
@@ -80,6 +81,7 @@ pled-harness-client = { path = "crates/pled-harness-client", version = "1.2.1" }
 pled-harness-plugin = { path = "crates/pled-harness-plugin", version = "1.2.1" }
 pled-harness-import = { path = "crates/pled-harness-import", version = "1.2.1" }
 pled-harness-image = { path = "crates/pled-harness-image", version = "1.2.1" }
+pled-harness-office = { path = "crates/pled-harness-office", version = "1.2.1" }
 pled-harness-skills = { path = "crates/pled-harness-skills", version = "1.2.1" }
 pled-harness-scan = { path = "crates/pled-harness-scan", version = "1.2.1" }
 pled-harness-acp = { path = "crates/pled-harness-acp", version = "1.2.1" }
@@ -207,6 +209,14 @@ sha2 = "0.10"
 # passphrase encryption of shared setup bundles (scrypt recipient, ASCII armor)
 age = { version = "0.13", default-features = false, features = ["armor"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+
+# office documents (pure Rust, musl-safe; ported from plexify)
+calamine = { version = "0.40", default-features = false }
+docx-rs = "0.4"
+encoding_rs = "0.8"
+plotters = { version = "0.3.7", default-features = false, features = ["bitmap_backend", "ab_glyph", "area_series", "line_series"] }
+quick-xml = "0.41"
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
 
 # dev
 tempfile = "3"
