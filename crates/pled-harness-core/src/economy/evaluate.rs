@@ -160,14 +160,13 @@ fn plan(
     let ceiling = super::ceiling(session, route);
     let window = crate::compaction::context_window(session, route);
     let generation = agent.compaction_generation();
-    let (phase, remaining, turn_requests, growth, last_output, marks, milestone_seqs, sent) = {
+    let (phase, remaining, turn_requests, basis, marks, milestone_seqs, sent) = {
         let s = agent.economy.lock(generation);
         (
             s.phase,
             s.remaining_hint(),
             s.turn_requests,
-            s.growth,
-            s.last_output,
+            s.basis(route),
             s.marks.iter().cloned().collect::<Vec<_>>(),
             s.milestones.iter().copied().collect::<Vec<_>>(),
             s.last
@@ -178,19 +177,9 @@ fn plan(
     };
     let snap = snapshot(agent, &milestone_seqs);
     // In provider tokens, as of now (the step's reply and results included).
-    let (context, raw_overhead, density) =
-        super::prompt_now(agent, snap.estimated).unwrap_or_else(|| {
-            let context = crate::turn::compaction_input_tokens(
-                agent.observed_prompt_tokens(),
-                snap.estimated,
-            );
-            (
-                context,
-                context.saturating_sub(snap.estimated),
-                compaction::Density(1.0),
-            )
-        });
+    let (context, raw_overhead, density) = super::prompt_now(agent, route, snap.estimated);
     let overhead = density.scale(raw_overhead);
+    let (growth, last_output) = (basis.growth, basis.last_output);
     // The next reply needs its room in the window too, at least as much as the last one.
     let reply_reserve = last_output.max(crate::compaction::REPLY_RESERVE_TOKENS);
     let hard_cap = ceiling.tokens.min(window.saturating_sub(reply_reserve));
@@ -446,6 +435,20 @@ pub(crate) async fn at_turn_start(session: &Arc<Session>, agent: &Arc<Agent>, ro
     if super::is_freehand(session, agent) {
         return;
     }
+    // No request of this agent went to `route` (a resumed session, a model switch):
+    // nothing measured says what the system prompt and tools weigh there, so size what
+    // the turn is about to send, with the same estimate a request gets.
+    let unmeasured = !agent
+        .economy
+        .lock(agent.compaction_generation())
+        .last
+        .as_ref()
+        .is_some_and(|last| last.route == *route);
+    if unmeasured {
+        let overhead = crate::turn::system::request_overhead(session, agent, route).await;
+        agent.economy.lock(agent.compaction_generation()).prospect =
+            overhead.map(|tokens| (route.clone(), tokens));
+    }
     let stats = stats::load(session).await;
     let Some(plan) = plan(
         session,
@@ -667,3 +670,6 @@ async fn apply_cut(
 #[cfg(test)]
 #[path = "evaluate_tests.rs"]
 mod evaluate_tests;
+#[cfg(test)]
+#[path = "turn_start_tests.rs"]
+mod turn_start_tests;

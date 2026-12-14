@@ -497,8 +497,7 @@ async fn the_ceiling_sees_the_steps_results_in_provider_tokens() {
         .iter()
         .map(|m| m.estimate_tokens())
         .sum();
-    let (context, raw_overhead, density) =
-        crate::economy::prompt_now(&agent, wire).expect("measured");
+    let (context, raw_overhead, density) = crate::economy::prompt_now(&agent, &route, wire);
     assert_eq!(
         density.scale(raw_overhead),
         2_000,
