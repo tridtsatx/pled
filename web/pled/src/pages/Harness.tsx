@@ -75,6 +75,14 @@ export default function Harness() {
           title: "Light on your machine",
           text: "One Rust binary, no runtime. The daemon and the desktop app take about 150 MB of their own memory and run no timers while you are away.",
         },
+        {
+          title: "PDFs and Office files",
+          text: "The agent reads PDFs, Word, PowerPoint and Excel files as text, with page images where a figure or a scan needs one, and can build .docx, .pptx and .xlsx files from a short XML description.",
+        },
+        {
+          title: "Freehand mode",
+          text: "An opt-in profile for strong models: a shell, a short prompt and the model managing its own context. Edits through the shell skip the edit tool's conflict checks and the Changes panel.",
+        },
       ]}
       closing={
         <>

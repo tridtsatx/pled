@@ -58,6 +58,8 @@ In the app, `/login` signs in to a provider and `/model` picks a model. Free mod
 - **Parallel subagents** with a plan, background tasks, `cron` and `monitor`; nothing blocks a turn.
 - **Hashline edits** and **outline reads**: the model edits by line anchors and reads big files as a
   tree-sitter outline.
+- **Documents**: `read` takes PDFs and Word, PowerPoint and Excel files; `pled doc build` writes
+  `.docx`, `.pptx` and `.xlsx` from an XML description.
 - **Permission modes** (build, auto, plan, bypass), diffs before every edit, resource limits for
   spawned commands.
 - **[Providers](crates/pled-harness-tools/src/docs/providers.md)**: ChatGPT and coding plans, OpenAI,
@@ -65,6 +67,8 @@ In the app, `/login` signs in to a provider and `/model` picks a model. Free mod
   OpenAI-compatible server.
 - **Extensible**: MCP, Claude Code plugins, [skills](crates/pled-harness-tools/src/docs/skills.md),
   memory, `pled import` from other agents, ACP for editors.
+- **[Freehand profile](docs/freehand-profile.md)** (opt-in): a shell, a short prompt, the model
+  manages its own context.
 - **Light**: one binary, no timers while idle.
 
 Usage reports are off by default; an anonymous daily install count is on and can be switched off.

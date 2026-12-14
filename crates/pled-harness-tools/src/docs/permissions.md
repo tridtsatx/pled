@@ -51,7 +51,7 @@ never had the value, and writing the label would replace the secret.
 - `bash:cargo test` exactly this command; `bash:cargo test *` this prefix plus
   any arguments. Words are literal, `*` only last. Also covers `monitor`
   commands and (deny only) `batch` bash ops.
-- `edit:GLOB` (every file-edit tool), `write:GLOB`, `multi_edit:GLOB`; relative
+- `edit:GLOB` (every file-edit tool), `write:GLOB`; relative
   globs match inside the project, `**` crosses directories.
 - `TOOL` alone: every call of it (`bash`, `github__create_issue`).
 

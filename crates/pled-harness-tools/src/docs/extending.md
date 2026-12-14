@@ -6,7 +6,7 @@ Hooks, style-guard rules, plugins.
 Shell commands in `config.toml`, one table per rule:
 ```toml
 [[hooks.pre_tool_use]]
-matcher = "^(edit|write|multi_edit)$"  # regex on the tool name; empty or .* = all
+matcher = "^(edit|write)$"  # regex on the tool name; empty or .* = all
 command = "./scripts/guard.sh"         # Unix example; runs in the session cwd
 timeout_secs = 10                      # default 10
 ```
@@ -31,7 +31,7 @@ and `forget` actions that were separate tools (`memory_write`, `memory_recall`,
 for those names still sees the call under its old name.
 
 ## Style-guard rules
-Checked on the lines `write`, `edit` and `multi_edit` add. A hit appends a
+Checked on the lines `write` and `edit` add. A hit appends a
 `<style-guard>` block with the fix to the tool result: the file is already
 written, so fix it. Severity `block` also marks the result as an error. A
 `stream` rule can cut a call short while it streams; then nothing is written and

@@ -15,6 +15,7 @@ The list is a snapshot per agent, refreshed after compaction or `/clear`, not af
 - `skills.listing_budget_tokens` (default 600) estimates characters / 4, including the omitted-count footer; `skills.max_listed` also applies. A tiny budget can suppress even the footer.
 - The section appears only when `skill` is offered (directly or lazily); the search footer also needs `skill_search`.
 - `skill_search` finds live matches by name, description and headings (lexical, with reasons); load one with `skill`.
+- Bundled skills (e.g. `office-documents`) are not listed unless pinned; `skill_search` finds them.
 - `skills.disabled` hides a skill everywhere, even a project's skill of that name.
 - `.pled/skills.toml` accepts `pin`/`disable` lists for this project; it cannot undo global disables, raise budgets or add dirs. Unknown keys or over 16 KiB reject it with a warning.
 
