@@ -8,6 +8,7 @@ use pled_harness_types::{AgentId, AgentInfo};
 
 use super::{Session, fork};
 use crate::CoreError;
+use crate::admission_stop::AdmissionStop;
 use crate::agent::Agent;
 
 impl Session {
@@ -357,7 +358,7 @@ impl Session {
         for admission in &admissions {
             agent.cancel_admission(admission);
         }
-        self.mark_admissions_terminal(admissions, "interrupted")
+        self.mark_admissions_terminal(admissions, AdmissionStop::Interrupted)
             .await;
         agent.injections.clear();
         agent.set_status(pled_harness_types::AgentStatus::Stopped, None);
@@ -372,12 +373,11 @@ impl Session {
         self.cancel_questions_for(&expected_id);
         self.cancel_permissions_for(&expected_id);
         agent.close_external_session().await;
-        for admission in self.take_recovery_admissions(&expected_id) {
-            let _ = self
-                .store
-                .mark_message_admission_terminal(&self.id, &admission, Some("interrupted"))
-                .await;
-        }
+        self.mark_admissions_terminal(
+            self.take_recovery_admissions(&expected_id),
+            AdmissionStop::Interrupted,
+        )
+        .await;
         let info = agent.info();
         let _ = self
             .store

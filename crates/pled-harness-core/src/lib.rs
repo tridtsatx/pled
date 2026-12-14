@@ -28,6 +28,7 @@
 // Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
 use pled_harness_workspace_hack as _;
 
+pub(crate) mod admission_stop;
 pub mod agent;
 mod attach;
 pub mod auth;
@@ -46,6 +47,7 @@ pub mod hooks;
 pub mod host;
 pub(crate) mod idle_cache;
 pub mod inject;
+pub(crate) mod latest_write;
 pub mod ledger;
 pub(crate) mod limits;
 mod measurements;

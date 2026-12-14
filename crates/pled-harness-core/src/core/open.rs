@@ -342,6 +342,8 @@ async fn open_session_unlocked(
                 tasks: core.deps.tasks.clone(),
                 git_mark: Default::default(),
                 fusion_team: Default::default(),
+                plan_write: Default::default(),
+                meta_write: Default::default(),
                 store: core.deps.store.clone(),
                 submit_lock: tokio::sync::Mutex::new(()),
                 closed: std::sync::atomic::AtomicBool::new(false),

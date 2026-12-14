@@ -11,6 +11,7 @@ use std::sync::Arc;
 use pled_harness_types::{AgentStatus, Event, Role, TurnId, TurnStop};
 use tokio_util::sync::CancellationToken;
 
+use crate::admission_stop::AdmissionStop;
 use crate::agent::{Agent, TurnGuard};
 use crate::session::Session;
 #[cfg(test)]
@@ -118,7 +119,7 @@ pub(crate) fn request_turn(session: Arc<Session>, agent: Arc<Agent>) {
         });
         tokio::spawn(async move {
             session
-                .mark_admissions_terminal(interrupted, "interrupted")
+                .mark_admissions_terminal(interrupted, AdmissionStop::Interrupted)
                 .await;
             agent.injections.restore(remaining);
             drop(turn_guard);
@@ -133,7 +134,7 @@ pub(crate) fn request_turn(session: Arc<Session>, agent: Arc<Agent>) {
         if !cancelled.is_empty() {
             tokio::spawn(async move {
                 session
-                    .mark_admissions_terminal(cancelled, "interrupted")
+                    .mark_admissions_terminal(cancelled, AdmissionStop::Interrupted)
                     .await;
                 drop(turn_guard);
                 session.emit_session_status();
@@ -141,7 +142,7 @@ pub(crate) fn request_turn(session: Arc<Session>, agent: Arc<Agent>) {
         }
         return;
     }
-    spawn_mark_admissions_terminal(&session, cancelled, "interrupted");
+    spawn_mark_admissions_terminal(&session, cancelled, AdmissionStop::Interrupted);
     start_claimed_turn(session, agent, turn_guard, generation, admission);
 }
 
@@ -154,14 +155,14 @@ pub(crate) async fn start_turn_or_steer(
         && agent.admission_is_cancelled(admission)
     {
         session
-            .mark_admissions_terminal([admission.to_owned()], "interrupted")
+            .mark_admissions_terminal([admission.to_owned()], AdmissionStop::Interrupted)
             .await;
         return Ok(());
     }
     if agent.stop_requested() {
         if let Some(admission) = admission {
             session
-                .mark_admissions_terminal([admission.to_owned()], "interrupted")
+                .mark_admissions_terminal([admission.to_owned()], AdmissionStop::Interrupted)
                 .await;
         }
         return Ok(());
@@ -174,7 +175,7 @@ pub(crate) async fn start_turn_or_steer(
         {
             if let Some(admission) = admission {
                 session
-                    .mark_admissions_terminal([admission.to_owned()], "interrupted")
+                    .mark_admissions_terminal([admission.to_owned()], AdmissionStop::Interrupted)
                     .await;
             }
             return Ok(());
@@ -198,7 +199,7 @@ pub(crate) async fn start_turn_or_steer(
         });
     } else if let Some(admission) = admission {
         session
-            .mark_admissions_terminal([admission.to_owned()], "interrupted")
+            .mark_admissions_terminal([admission.to_owned()], AdmissionStop::Interrupted)
             .await;
     }
     Ok(())
@@ -420,7 +421,11 @@ pub(crate) fn start_claimed_turn(
             if agent.stop_requested() || agent.admission_is_cancelled(&admission) {
                 if let Err(error) = session
                     .store
-                    .mark_message_admission_terminal(&session.id, &admission, Some("interrupted"))
+                    .mark_message_admission_terminal(
+                        &session.id,
+                        &admission,
+                        Some(AdmissionStop::Interrupted.as_str()),
+                    )
                     .await
                 {
                     log::warn!("failed to persist admission {admission}: {error}");
@@ -433,7 +438,11 @@ pub(crate) fn start_claimed_turn(
                     }]);
             } else if let Err(error) = session
                 .store
-                .mark_message_admission_terminal(&session.id, &admission, Some("failed"))
+                .mark_message_admission_terminal(
+                    &session.id,
+                    &admission,
+                    Some(AdmissionStop::Failed.as_str()),
+                )
                 .await
             {
                 log::warn!("failed to persist admission {admission}: {error}");
@@ -491,7 +500,11 @@ pub(crate) fn start_claimed_turn(
                 remove_user_admission(&agent, &admission);
                 if let Err(error) = session
                     .store
-                    .mark_message_admission_terminal(&session.id, &admission, Some("interrupted"))
+                    .mark_message_admission_terminal(
+                        &session.id,
+                        &admission,
+                        Some(AdmissionStop::Interrupted.as_str()),
+                    )
                     .await
                 {
                     log::warn!("failed to persist admission {admission}: {error}");

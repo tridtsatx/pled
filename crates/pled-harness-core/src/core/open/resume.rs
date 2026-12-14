@@ -230,6 +230,8 @@ pub(super) async fn resume_session(
         tasks: core.deps.tasks.clone(),
         git_mark: Default::default(),
         fusion_team: Default::default(),
+        plan_write: Default::default(),
+        meta_write: Default::default(),
         store: core.deps.store.clone(),
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),
@@ -317,11 +319,23 @@ async fn commit_resume_statuses(
     if !inserted {
         return false;
     }
+    // The session is already resident and the in-memory state is correct, so a
+    // failed write is logged, not propagated: the next close rewrites the rows.
     for task in tasks {
-        let _ = store.upsert_task(&task).await;
+        if let Err(error) = store.upsert_task(&task).await {
+            log::warn!(
+                "failed to persist stale task {} of session {session_id} on resume: {error}",
+                task.id
+            );
+        }
     }
     for info in subagents {
-        let _ = store.upsert_agent(session_id, &info, None).await;
+        if let Err(error) = store.upsert_agent(session_id, &info, None).await {
+            log::warn!(
+                "failed to persist stale subagent {} of session {session_id} on resume: {error}",
+                info.id
+            );
+        }
     }
     true
 }

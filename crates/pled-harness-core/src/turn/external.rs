@@ -25,6 +25,7 @@ use super::external_helpers::{
 use super::external_open::{EnsureOutcome, ReadyExternal, ensure_external_session};
 use super::{TurnEnd, compaction_input_tokens, lifecycle};
 use crate::CoreError;
+use crate::admission_stop::AdmissionStop;
 use crate::agent::Agent;
 use crate::session::Session;
 use crate::transport_mcp::ActiveTurn;
@@ -86,7 +87,8 @@ pub(crate) async fn run_external_turn(
     loop {
         if cancel.is_cancelled() {
             finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            mark_consumed_admissions(&session, &consumed_admissions, "interrupted").await;
+            mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Interrupted)
+                .await;
             return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
         }
 
@@ -112,12 +114,18 @@ pub(crate) async fn run_external_turn(
             EnsureOutcome::Ready(ready) => ready,
             EnsureOutcome::Interrupted => {
                 finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(&session, &consumed_admissions, "interrupted").await;
+                mark_consumed_admissions(
+                    &session,
+                    &consumed_admissions,
+                    AdmissionStop::Interrupted,
+                )
+                .await;
                 return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
             }
             EnsureOutcome::Failed(message) => {
                 finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(&session, &consumed_admissions, "failed").await;
+                mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed)
+                    .await;
                 return TurnEnd::new(
                     lifecycle::finish_failed_turn(&session, &agent, message),
                     turn_usage,
@@ -138,7 +146,7 @@ pub(crate) async fn run_external_turn(
                 crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
                 active.finish_interrupted().await;
                 finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(&session, &consumed_admissions, "interrupted").await;
+                mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Interrupted).await;
                 return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
             }
             res = ext_session.send(input) => res,
@@ -152,7 +160,8 @@ pub(crate) async fn run_external_turn(
                 active.finish_failed();
                 crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
                 finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(&session, &consumed_admissions, "failed").await;
+                mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed)
+                    .await;
                 return TurnEnd::new(
                     lifecycle::finish_failed_turn(&session, &agent, err.to_string()),
                     turn_usage,
@@ -246,7 +255,8 @@ pub(crate) async fn run_external_turn(
             crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
             active.finish_interrupted().await;
             finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            mark_consumed_admissions(&session, &consumed_admissions, "interrupted").await;
+            mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Interrupted)
+                .await;
             return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
         }
 
@@ -256,7 +266,7 @@ pub(crate) async fn run_external_turn(
             active.finish_failed();
             crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
             finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            mark_consumed_admissions(&session, &consumed_admissions, "failed").await;
+            mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed).await;
             return TurnEnd::new(
                 lifecycle::finish_failed_turn(&session, &agent, message),
                 turn_usage,
@@ -269,7 +279,7 @@ pub(crate) async fn run_external_turn(
             active.finish_failed();
             crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
             finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            mark_consumed_admissions(&session, &consumed_admissions, "failed").await;
+            mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed).await;
             return TurnEnd::new(
                 lifecycle::finish_failed_turn(&session, &agent, err.to_string()),
                 turn_usage,
@@ -367,7 +377,8 @@ pub(crate) async fn run_external_turn(
             Ok(false) => break,
             Err(err) => {
                 finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(&session, &consumed_admissions, "failed").await;
+                mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed)
+                    .await;
                 return TurnEnd::new(
                     lifecycle::finish_failed_turn(&session, &agent, err.to_string()),
                     turn_usage,
@@ -377,7 +388,7 @@ pub(crate) async fn run_external_turn(
     }
 
     finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-    mark_consumed_admissions(&session, &consumed_admissions, "completed").await;
+    mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Completed).await;
     agent.clear_error();
     if agent.id().is_main() {
         agent.set_status(AgentStatus::Idle, None);

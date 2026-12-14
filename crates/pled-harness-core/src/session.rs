@@ -103,6 +103,9 @@ pub struct Session {
     pub(crate) git_mark: crate::git_mark::GitMark,
     /// What the Fusion switching rules track (`crate::fusion`); idle outside Fusion mode.
     pub(crate) fusion_team: crate::fusion::Team,
+    /// Ordered, coalescing persistence of the plan and the meta snapshot.
+    pub(crate) plan_write: crate::latest_write::LatestWrite,
+    pub(crate) meta_write: crate::latest_write::LatestWrite,
 }
 
 impl Session {
@@ -293,9 +296,9 @@ impl Session {
         }
         let store = self.store.clone();
         let session_id = self.id.clone();
-        let plan_clone = plan.clone();
-        tokio::spawn(async move {
-            let _ = store.save_plan(&session_id, &plan_clone).await;
+        let saved = plan.clone();
+        self.plan_write.put("plan", &self.id, async move {
+            store.save_plan(&session_id, &saved).await
         });
         self.events
             .emit(pled_harness_types::Event::PlanUpdated(plan));
@@ -423,9 +426,9 @@ impl Session {
             m.clone()
         };
         let store = self.store.clone();
-        let m_clone = meta.clone();
-        tokio::spawn(async move {
-            let _ = store.upsert_session(&m_clone).await;
+        let saved = meta.clone();
+        self.meta_write.put("meta", &self.id, async move {
+            store.upsert_session(&saved).await
         });
         self.events
             .emit(pled_harness_types::Event::SessionUpdated(meta));

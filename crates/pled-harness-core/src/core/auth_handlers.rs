@@ -342,7 +342,11 @@ impl Core {
                 extra: serde_json::Map::new(),
             },
         );
-        let _ = store.set_active(&canonical, &label);
+        if let Err(e) = store.set_active(&canonical, &label) {
+            return Reply::Error {
+                message: format!("failed to activate account '{label}': {e}"),
+            };
+        }
         if let Err(e) = store.save() {
             return Reply::Error {
                 message: format!("failed to save credentials: {e}"),
