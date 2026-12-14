@@ -42,6 +42,7 @@ pub mod plan;
 pub mod plugin;
 pub mod read;
 mod read_image;
+mod read_office;
 pub mod read_outline;
 pub mod report_status;
 pub mod schedule;

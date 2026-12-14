@@ -28,6 +28,7 @@ pled-harness-gui = { workspace = true, optional = true }
 pled-harness-plugin = { workspace = true }
 pled-harness-import = { workspace = true }
 pled-harness-outline = { workspace = true }
+pled-harness-office = { workspace = true }
 # Direct dep only to forward the `lang-extra` feature below.
 pled-harness-symbols = { workspace = true }
 pled-harness-setup = { workspace = true }

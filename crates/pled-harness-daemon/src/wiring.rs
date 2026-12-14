@@ -234,11 +234,12 @@ pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> 
             log::warn!("{warning}");
         }
         Arc::new(
-            reg.with_policy(
-                opts.config.skills.pinned.clone(),
-                opts.config.skills.disabled.clone(),
-            )
-            .with_usage_path(opts.paths.skill_usage_file()),
+            reg.layered_over(&pled_harness_skills::SkillRegistry::bundled())
+                .with_policy(
+                    opts.config.skills.pinned.clone(),
+                    opts.config.skills.disabled.clone(),
+                )
+                .with_usage_path(opts.paths.skill_usage_file()),
         )
     } else {
         Arc::new(pled_harness_skills::SkillRegistry::default())
