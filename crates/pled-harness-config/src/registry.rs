@@ -332,7 +332,6 @@ pub static SETTINGS: &[SettingEntry] = &[
     tool_toggle!("read"),
     tool_toggle!("write"),
     tool_toggle!("edit"),
-    tool_toggle!("multi_edit"),
     tool_toggle!("bash"),
     tool_toggle!("batch"),
     tool_toggle!("ask_question"),
@@ -347,8 +346,7 @@ pub static SETTINGS: &[SettingEntry] = &[
     tool_toggle!("webfetch"),
     tool_toggle!("websearch"),
     tool_toggle!("report_status"),
-    tool_toggle!("memory_write"),
-    tool_toggle!("memory_read"),
+    tool_toggle!("memory"),
     tool_toggle!("skill"),
     tool_toggle!("skill_search"),
 

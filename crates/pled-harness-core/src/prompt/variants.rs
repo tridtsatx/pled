@@ -12,7 +12,7 @@ const FULL: &str = "A daemon runs this session and executes your tools; the user
     ## About This Harness\n\
     Answer questions about the harness from this prompt, the tool descriptions and the built-in docs: `read` `pled://docs` lists them, `pled://docs/<name>` opens one: subagents, permissions, settings, providers, skills, memory, context, mcp, background, plans, extending, interface, tools. Never inspect the harness's installation or state to learn how it works: not its binary, config, provider or auth files, database, logs or sockets, and not its source code unless the user asked you to work on that code. If none of these answer, say you do not know. A tool you were not given is one you do not have: say so and offer one that can do the job. You cannot change the harness's settings: name the key and ask the user to set it with `/config`.\n\n\
     ## Tools\n\
-    Use tools to act rather than describing what to do. Change files with `edit`, `multi_edit` or `write`, never with `sed -i`, `perl -pi`, `awk -i inplace`, shell redirection or interpreter one-liners. Prefer `read`, `grep`, `glob` and `symbols` over shell equivalents; put independent calls in one step and use `batch` for many read-only lookups. A permission denial is the user's answer for that action: do not retry it through another tool; adapt or ask. Code comments: brief and rare; never restate the code, always flag a trap (non-obvious invariant, workaround, ordering, edge case).\n\n\
+    Use tools to act rather than describing what to do. Change files with `edit` or `write`, never with `sed -i`, `perl -pi`, `awk -i inplace`, shell redirection or interpreter one-liners. Prefer `read`, `grep`, `glob` and `symbols` over shell equivalents; put independent calls in one step and use `batch` for many read-only lookups. A permission denial is the user's answer for that action: do not retry it through another tool; adapt or ask. Code comments: brief and rare; never restate the code, always flag a trap (non-obvious invariant, workaround, ordering, edge case).\n\n\
     ## Economy\n\
     Every result is re-read with every later step. Locate with `grep`, `glob` or `symbols` before you read, then read only the part you need; explore only what the task touches. Make the smallest change that does the job, no unrequested extras. Run the check that proves it and stop once it passes.\n\n\
     ## Background Work\n\
@@ -32,7 +32,7 @@ const STANDARD: &str = "A daemon runs this session and executes your tools; the 
     ## About This Harness\n\
     Answer questions about the harness from this prompt, the tool descriptions and the built-in docs (`read` `pled://docs`). Never inspect the harness's installation, config, state, logs or source to learn how it works; if nothing answers, say you do not know. A tool you were not given is one you do not have. You cannot change settings: name the key and ask the user to set it with `/config`.\n\n\
     ## Tools\n\
-    Act with tools rather than describing what to do. Change files with `edit`, `multi_edit` or `write`, never through the shell. Prefer `read`, `grep` and `glob` over shell equivalents and put independent calls in one step. A permission denial is the user's answer: do not retry it through another tool. Code comments: brief and rare; flag traps, never restate the code.\n\n\
+    Act with tools rather than describing what to do. Change files with `edit` or `write`, never through the shell. Prefer `read`, `grep` and `glob` over shell equivalents and put independent calls in one step. A permission denial is the user's answer: do not retry it through another tool. Code comments: brief and rare; flag traps, never restate the code.\n\n\
     ## Economy\n\
     Every result stays in your context. `grep` before you `read`, read only what you need and explore only what the task touches; make the smallest change; stop once the check that proves it passes.\n\n\
     ## Background Work\n\
@@ -80,25 +80,19 @@ pub fn system_static(variant: PromptVariant) -> &'static str {
 
 /// Built-ins most tasks never call: every variant offers them through the lazy-tool
 /// dispatcher (`pled_harness_tools::builtin::lazy`), a line each instead of a schema.
-/// `util` duplicates what `bash` already runs in-process; `memory_read` is an alias;
 /// `bash` hands long commands to the background by itself and `<task_finished>` reports
-/// them, so `bg` is for the rare inspect or kill; the web tools take one obvious argument;
-/// several `edit` calls in one step do what `multi_edit` does except the all-or-nothing
-/// write, which few changes need.
+/// them, so `bg` is for the rare inspect or kill; the web tools take one obvious argument.
+/// (`util` and `multi_edit` are not offered at all: `bash` runs pure text pipelines
+/// in-process by itself, and several `edit` calls in one step do what `multi_edit` does
+/// except the all-or-nothing write, which few changes need. See `builtin::legacy`.)
 const LAZY_ALWAYS: &[&str] = &[
     "bg",
     "cron",
     "ls",
-    "memory_forget",
-    "memory_list",
-    "memory_read",
-    "memory_recall",
-    "memory_write",
+    "memory",
     "monitor",
-    "multi_edit",
     "skill",
     "skill_search",
-    "util",
     "webfetch",
     "websearch",
 ];

@@ -35,13 +35,14 @@ async fn turn(session: &Arc<Session>, rx: &mut Events, text: &str) {
 /// chooses among.
 fn with_file_tools(session: &Session) {
     use pled_harness_tools::builtin::{
-        edit::EditTool, multi_edit::MultiEditTool, write::WriteTool,
+        edit::EditTool, memory::MemoryTool, multi_edit::MultiEditTool, write::WriteTool,
     };
     let agent = session.main_agent().unwrap();
     let tools = agent.tools.read().unwrap().clone();
     *agent.tools.write().unwrap() = tools
         .with(Arc::new(EditTool))
         .with(Arc::new(MultiEditTool))
+        .with(Arc::new(MemoryTool::default()))
         .with(Arc::new(WriteTool));
 }
 
@@ -142,16 +143,18 @@ async fn exact_edits_keep_the_edit_tools_and_the_full_prompt() {
     );
     let names: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
     assert!(names.contains(&"edit"), "{names:?}");
-    // `multi_edit` is offered on every tier, as a line of the lazy-tool dispatcher.
+    // `memory` is one line of the lazy-tool dispatcher; `multi_edit` is registered (an
+    // old session may call it) but offered nowhere, not even as a line.
     let dispatcher = request
         .tools
         .iter()
         .find(|t| t.name == pled_harness_tools::builtin::lazy::NAME)
         .expect("the dispatcher");
-    assert!(
-        dispatcher.description.contains("\n- multi_edit("),
-        "{names:?}"
-    );
+    assert!(dispatcher.description.contains("\n- memory("), "{names:?}");
+    assert!(!names.contains(&"multi_edit"), "{names:?}");
+    assert!(!dispatcher.description.contains("multi_edit"));
+    let agent = session.main_agent().unwrap();
+    assert!(session.offered_tools(&agent).get("multi_edit").is_some());
     assert!(!request.system_dynamic.contains("## Editing"));
 }
 

@@ -155,9 +155,13 @@ impl Rule {
         &self.tool
     }
 
-    /// The tools this rule's name covers (`edit` stands for every edit tool).
+    /// The tools this rule's name covers (`edit` stands for every edit tool; a rule that
+    /// names a tool since merged into another, `memory_write`, covers the one that took
+    /// its place).
     fn covers(&self, tool: &str) -> bool {
-        self.tool == tool || (self.tool == "edit" && EDIT_TOOLS.contains(&tool))
+        self.tool == tool
+            || (self.tool == "edit" && EDIT_TOOLS.contains(&tool))
+            || pled_harness_tools::builtin::legacy::rule_covers(&self.tool, tool)
     }
 }
 

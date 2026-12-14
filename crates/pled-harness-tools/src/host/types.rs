@@ -42,15 +42,13 @@ pub struct ToolCtx {
 }
 
 impl ToolCtx {
-    /// Whether the caller can change a file by hashline anchors: it has `edit` or
-    /// `multi_edit` and is not in Plan mode. `read` adds anchors by default only then:
-    /// they cost ~3 tokens a line that a read-only caller never uses. An empty registry
-    /// is a call outside any agent's tool set, with nothing to judge by: anchors stay.
+    /// Whether the caller can change a file by hashline anchors: it has `edit` and is not
+    /// in Plan mode. `read` adds anchors by default only then: they cost ~3 tokens a line
+    /// that a read-only caller (a Plan-mode agent, an `explore` subagent) never uses. An
+    /// empty registry is a call outside any agent's tool set, with nothing to judge by:
+    /// anchors stay. (`multi_edit`, hidden from the model, is not a reason to anchor.)
     pub fn edits_by_anchor(&self) -> bool {
-        self.mode != Mode::Plan
-            && (self.tools.is_empty()
-                || self.tools.get("edit").is_some()
-                || self.tools.get("multi_edit").is_some())
+        self.mode != Mode::Plan && (self.tools.is_empty() || self.tools.get("edit").is_some())
     }
 
     /// Attach explicit tool identity to this context.

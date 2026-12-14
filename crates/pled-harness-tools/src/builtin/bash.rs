@@ -189,9 +189,9 @@ impl Tool for BashTool {
         // A pure pipeline of supported text utilities (`wc -l f | sort -n`) runs in-process:
         // no fork, same output shape. Anything else, or any failure, takes the normal path.
         if !args.background
-            && let Some(out) = super::utils::try_in_process(&args.command, &ctx.cwd).await
+            && let Some(out) = super::in_process::try_in_process(&args.command, &ctx.cwd).await
         {
-            let (mut content, preview) = super::utils::render_for_bash(&out);
+            let (mut content, preview) = super::in_process::render_for_bash(&out);
             if let Some(hint) = &hint {
                 content.push('\n');
                 content.push_str(hint);
@@ -227,7 +227,7 @@ impl Tool for BashTool {
 /// edited files in place; nothing is blocked.
 pub(crate) const IN_PLACE_HINT: &str = "Hint: this command rewrote a file in place, outside \
      the diff review. Prefer `edit` (line anchors; `old_string` with `regex`, or `files` for a \
-     replace across many files) or `multi_edit` for several files at once.";
+     replace across many files).";
 
 /// Spawn/wait/output — everything `call` does after classification and the
 /// permission gate. `batch` reaches this for ops it has already checked with

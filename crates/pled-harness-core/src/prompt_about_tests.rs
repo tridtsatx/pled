@@ -23,7 +23,7 @@ fn static_prompt_fits_its_budget_and_is_byte_stable() {
 #[test]
 fn static_prompt_steers_file_changes_away_from_shell_rewrites() {
     let s = system_static(pled_harness_types::PromptVariant::Full);
-    assert!(s.contains("Change files with `edit`, `multi_edit` or `write`, never with `sed -i`"));
+    assert!(s.contains("Change files with `edit` or `write`, never with `sed -i`"));
     for escape in [
         "`perl -pi`",
         "`awk -i inplace`",

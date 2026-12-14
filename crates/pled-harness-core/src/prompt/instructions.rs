@@ -13,7 +13,7 @@ pub const DEFAULT_MEMORY_CAP_CHARS: usize = 8000;
 /// Memory section of the system prompt, built from the global (`<config dir>/memory.db`)
 /// and project (`<cwd>/.pled/memory.db`) stores: every pinned entry (20 per scope), a
 /// one-line index (title + id) of the 10 most recently updated others per scope, and a
-/// sentence pointing the model at `memory_recall` / `memory_write`. Capped at
+/// sentence pointing the model at the `memory` tool. Capped at
 /// `memory_cap_chars` (index lines are dropped first). Output is deterministic for an
 /// unchanged store, which keeps the prompt prefix cache-friendly. Scopes without a
 /// database (or a legacy `memory.md`, imported on first open) are skipped and nothing

@@ -376,10 +376,6 @@ registry-tools-write-enabled-desc = Включить инструмент `write
 registry-tools-edit-enabled-label = Инструмент: edit
 registry-tools-edit-enabled-desc = Включить инструмент `edit`
 
-# tools-multi-edit-enabled
-registry-tools-multi-edit-enabled-label = Инструмент: multi_edit
-registry-tools-multi-edit-enabled-desc = Включить инструмент `multi_edit`
-
 # tools-bash-enabled
 registry-tools-bash-enabled-label = Инструмент: bash
 registry-tools-bash-enabled-desc = Включить инструмент `bash`
@@ -436,13 +432,9 @@ registry-tools-websearch-enabled-desc = Включить инструмент `w
 registry-tools-report-status-enabled-label = Инструмент: report_status
 registry-tools-report-status-enabled-desc = Включить инструмент `report_status`
 
-# tools-memory-write-enabled
-registry-tools-memory-write-enabled-label = Инструмент: memory_write
-registry-tools-memory-write-enabled-desc = Включить инструмент `memory_write`
-
-# tools-memory-read-enabled
-registry-tools-memory-read-enabled-label = Инструмент: memory_read
-registry-tools-memory-read-enabled-desc = Включить инструмент `memory_read`
+# tools-memory-enabled
+registry-tools-memory-enabled-label = Инструмент: memory
+registry-tools-memory-enabled-desc = Включить инструмент `memory` (write, recall, list, forget)
 
 # tools-skill-enabled
 registry-tools-skill-enabled-label = Инструмент: skill

@@ -114,6 +114,14 @@ const MUTATING_TOOLS: &[&str] = &[
     "memory_write",
 ];
 
+/// Whether the call `name` / `input` (a dispatcher envelope already opened) is one of
+/// [`MUTATING_TOOLS`]: `memory` mutates by its `write` action, as `memory_write` did.
+fn mutates(name: &str, input: &serde_json::Value) -> bool {
+    MUTATING_TOOLS.contains(&name)
+        || (name == pled_harness_tools::builtin::memory::NAME
+            && input.get("action").and_then(serde_json::Value::as_str) == Some("write"))
+}
+
 /// The index of the newest user message — the request currently being executed. A
 /// harness message (an injection, a `<state_update>`) is not a request.
 pub(super) fn newest_user_index(rows: &[(u64, Arc<Message>)]) -> Option<usize> {
@@ -133,7 +141,8 @@ fn mutating_call_ids(rows: &[(u64, Arc<Message>)]) -> std::collections::HashSet<
     let mut ids = std::collections::HashSet::new();
     for (_, message) in rows {
         for (id, name, input) in message.tool_uses() {
-            if MUTATING_TOOLS.contains(&history_call(name, input).0) {
+            let (name, input) = history_call(name, input);
+            if mutates(name, &input) {
                 ids.insert(id.clone());
             }
         }

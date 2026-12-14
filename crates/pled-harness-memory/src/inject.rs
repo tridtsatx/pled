@@ -13,8 +13,8 @@ pub const RECENT_CAP: usize = 10;
 const PINNED_LINE_CHARS: usize = 300;
 
 pub const GUIDANCE: &str = "Entries marked with an id are stored memories; the Recent list is an index \
-(title + id) only. Call memory_recall(query) for details, memory_write when you learn durable \
-facts or user preferences, and memory_forget(id) for stale ones.";
+(title + id) only. Use the `memory` tool: `recall` (query) for details, `write` when you learn \
+durable facts or user preferences, and `forget` (id) for stale ones.";
 
 #[derive(Clone, Debug, Default)]
 pub struct ScopeSnapshot {
@@ -84,7 +84,7 @@ fn compose(lines: &[Line], keep: &[bool], omitted: usize) -> String {
     }
     if omitted > 0 {
         blocks.push(format!(
-            "[... {omitted} more memories omitted; use memory_recall ...]"
+            "[... {omitted} more memories omitted; use memory recall ...]"
         ));
     }
     blocks.push(GUIDANCE.to_string());

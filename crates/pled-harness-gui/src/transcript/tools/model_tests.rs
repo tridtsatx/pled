@@ -225,3 +225,17 @@ fn streamed_content_decodes_unicode_escapes_and_waits_on_cut_ones() {
         "\u{FFFD}x"
     );
 }
+
+/// Rows restored from a session that used the tools since merged into `memory` and `bash`
+/// (or hidden, `multi_edit`) keep the kind they were drawn with.
+#[test]
+fn rows_of_old_merged_tool_names_keep_their_kind() {
+    for name in ["memory_read", "memory_recall", "memory_list"] {
+        assert_eq!(ToolKind::from_tool_name(name), ToolKind::Read, "{name}");
+    }
+    for name in ["memory_write", "memory_forget", "multi_edit"] {
+        assert_eq!(ToolKind::from_tool_name(name), ToolKind::Edit, "{name}");
+    }
+    assert_eq!(ToolKind::from_tool_name("util"), ToolKind::Other);
+    assert_eq!(ToolKind::from_tool_name("memory"), ToolKind::Other);
+}

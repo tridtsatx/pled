@@ -80,12 +80,25 @@ enum HookRun {
 
 /// Rules of `rules` whose matcher accepts `tool`. `None` — lifecycle events
 /// carry no tool name — only satisfies catch-all matchers, matched against the
-/// empty string.
-fn matching<'a>(rules: &'a [HookRule], tool: Option<&str>) -> Vec<&'a HookRule> {
+/// empty string. A matcher written for a name the call had before its tool was merged
+/// into another (`memory_write` is now `memory` with `action` `write`, see
+/// `pled_harness_tools::builtin::legacy`) still matches: pass the call's `input`.
+fn matching<'a>(
+    rules: &'a [HookRule],
+    tool: Option<&str>,
+    input: Option<&serde_json::Value>,
+) -> Vec<&'a HookRule> {
+    let old = match (tool, input) {
+        (Some(tool), Some(input)) => pled_harness_tools::builtin::legacy::old_names(tool, input),
+        _ => Vec::new(),
+    };
     let subject = tool.unwrap_or("");
     rules
         .iter()
-        .filter(|rule| matcher_matches(&rule.matcher, subject))
+        .filter(|rule| {
+            matcher_matches(&rule.matcher, subject)
+                || old.iter().any(|name| matcher_matches(&rule.matcher, name))
+        })
         .collect()
 }
 
@@ -222,7 +235,7 @@ fn warn_notice(session: &Session, agent: &Agent, text: String) {
 /// need no `Session`. The first exit-2 wins; every other failure only warns.
 async fn eval_pre(rules: &[HookRule], tool: &str, ctx: &HookCtx) -> (PreToolDecision, Vec<String>) {
     let mut warnings = Vec::new();
-    for rule in matching(rules, Some(tool)) {
+    for rule in matching(rules, Some(tool), ctx.input.as_ref()) {
         let outcome = run_rule(rule, ctx).await;
         if let HookRun::Exited { code: 2, stderr } = &outcome {
             let reason = if stderr.is_empty() {
@@ -245,7 +258,7 @@ async fn eval_pre(rules: &[HookRule], tool: &str, ctx: &HookCtx) -> (PreToolDeci
 /// Run the matching `post_tool_use` rules; every failure becomes a warning.
 async fn eval_post(rules: &[HookRule], tool: &str, ctx: &HookCtx) -> Vec<String> {
     let mut warnings = Vec::new();
-    for rule in matching(rules, Some(tool)) {
+    for rule in matching(rules, Some(tool), ctx.input.as_ref()) {
         let outcome = run_rule(rule, ctx).await;
         if let Some(text) = describe_outcome(POST_TOOL_USE, &rule.command, &outcome) {
             warnings.push(text);
@@ -414,7 +427,7 @@ fn fire_detached(
     rules: &[HookRule],
     ctx: HookCtx,
 ) {
-    let rules: Vec<HookRule> = matching(rules, ctx.tool.as_deref())
+    let rules: Vec<HookRule> = matching(rules, ctx.tool.as_deref(), ctx.input.as_ref())
         .into_iter()
         .cloned()
         .collect();
