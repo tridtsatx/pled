@@ -106,6 +106,14 @@ pub trait Tool: Send + Sync {
     /// [`ensure_common_properties`].
     fn schema(&self) -> Value;
     fn kind(&self) -> ToolKind;
+
+    /// What this call does to the world. [`kind`](Self::kind) for most tools; a tool
+    /// with actions of different weight (`memory`: `recall` reads, `write` edits) says
+    /// `kind` for its widest action and narrows it here by the input.
+    fn kind_of(&self, _input: &Value) -> ToolKind {
+        self.kind()
+    }
+
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError>;
 
     /// This tool's definition cache, or `None` to not memoise.

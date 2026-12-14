@@ -151,11 +151,26 @@ fn matchers_compile_once_and_invalid_ones_are_cached_as_failures() {
 #[test]
 fn matching_filters_and_toolless_events() {
     let rules = vec![rule("bash", "a", 1), rule("", "b", 1)];
-    assert_eq!(matching(&rules, Some("bash")).len(), 2);
-    assert_eq!(matching(&rules, Some("edit")).len(), 1);
+    assert_eq!(matching(&rules, Some("bash"), None).len(), 2);
+    assert_eq!(matching(&rules, Some("edit"), None).len(), 1);
     // No tool name (session/notification events): only catch-alls run.
-    assert_eq!(matching(&rules, None).len(), 1);
-    assert_eq!(matching(&[], Some("bash")).len(), 0);
+    assert_eq!(matching(&rules, None, None).len(), 1);
+    assert_eq!(matching(&[], Some("bash"), None).len(), 0);
+}
+
+/// A hook written for `memory_write` still fires for the `memory` call that writes (and
+/// only that action); `memory_read` for a recall.
+#[test]
+fn a_matcher_on_an_old_memory_tool_name_still_matches() {
+    let rules = vec![rule("^memory_write$", "w", 1), rule("memory_read", "r", 1)];
+    let write = serde_json::json!({"action": "write"});
+    let recall = serde_json::json!({"action": "recall"});
+    let list = serde_json::json!({"action": "list"});
+    assert_eq!(matching(&rules, Some("memory"), Some(&write)).len(), 1);
+    assert_eq!(matching(&rules, Some("memory"), Some(&recall)).len(), 1);
+    assert_eq!(matching(&rules, Some("memory"), Some(&list)).len(), 0);
+    assert_eq!(matching(&rules, Some("memory"), None).len(), 0);
+    assert_eq!(matching(&rules, Some("bash"), Some(&write)).len(), 0);
 }
 
 #[tokio::test]

@@ -1,5 +1,10 @@
 //! `multi_edit`: several edits, all or nothing. Preferred form: hashline `ops` across
 //! several files (`files`); fallback: replacements in one file (`path` + `edits`).
+//!
+//! Hidden from the model ([`super::legacy::HIDDEN`]): registered and callable, but not
+//! offered, so it costs no prefix tokens and `edit` is the only edit tool to choose. It stays
+//! because `edit` has no multi-file form with all anchors checked first, and sessions that
+//! used it may call it again.
 
 use std::path::Path;
 

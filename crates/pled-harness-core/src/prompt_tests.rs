@@ -74,7 +74,11 @@ fn test_load_memory_skipping_missing_files() {
     assert!(loaded_global.starts_with("# Memory (global)"));
     assert!(loaded_global.contains("- global note 1"));
     assert!(loaded_global.contains("- global note 2"));
-    assert!(loaded_global.contains("memory_recall"));
+    assert!(loaded_global.contains("`memory` tool"));
+    assert!(
+        !loaded_global.contains("memory_recall"),
+        "a tool the model is not offered"
+    );
     assert!(!loaded_global.contains("# Memory (project)"));
     assert!(home.join("memory.md.migrated").exists());
 

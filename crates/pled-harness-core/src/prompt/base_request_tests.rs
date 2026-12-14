@@ -172,6 +172,32 @@ fn print_base_request_breakdown() {
             );
         }
     }
+    // The tool tax: each tool's own definition (what it costs eager) and its line in the
+    // dispatcher (what it costs lazy), per tier.
+    let all = pled_harness_tools::orchestrator_tools(&daemon_tools(), false);
+    for tier in TIERS {
+        let profile = ModelProfile::builtin(tier);
+        let base = base(tier);
+        let dispatcher = base
+            .defs
+            .iter()
+            .find(|d| d.name == pled_harness_tools::builtin::lazy::NAME);
+        eprintln!(
+            "== {tier:?} lazy lines (wire chars of the whole dispatcher: {}):",
+            dispatcher.map_or(0, wire_chars)
+        );
+        for name in super::lazy_tools(profile.prompt) {
+            let eager = all.get(name).map_or(0, |t| wire_chars(&t.definition()));
+            let line = dispatcher
+                .and_then(|d| {
+                    d.description
+                        .lines()
+                        .find(|l| l.starts_with(&format!("- {name}(")))
+                })
+                .map_or(0, str::len);
+            eprintln!("   lazy {name:<16} eager {eager:>5} line {line:>4}");
+        }
+    }
     let nano = base(ModelTier::Nano);
     if let Some(dispatcher) = nano
         .defs

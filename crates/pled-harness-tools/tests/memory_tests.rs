@@ -5,9 +5,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use pled_harness_exec::{TaskManager, TaskSpec};
 use pled_harness_tools::Tool;
-use pled_harness_tools::builtin::memory::{
-    MemoryForgetTool, MemoryListTool, MemoryReadTool, MemoryRecallTool, MemoryWriteTool,
-};
+use pled_harness_tools::builtin::memory::MemoryTool;
 use pled_harness_tools::host::{
     AgentKindDef, AgentSpec, PermissionDraft, ToolCtx, ToolHost, WaitOutcome,
 };
@@ -18,6 +16,21 @@ use pled_harness_types::{
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
+
+/// The `memory` tool with the action fixed: the call shape of each of the five tools it
+/// replaced (the old per-action tools took the same arguments, minus `action`).
+struct Act(&'static str);
+
+impl Act {
+    async fn call(
+        &self,
+        mut input: serde_json::Value,
+        ctx: &ToolCtx,
+    ) -> Result<pled_harness_tools::ToolOutput, ToolError> {
+        input["action"] = json!(self.0);
+        MemoryTool::default().call(input, ctx).await
+    }
+}
 
 static ENV_MUTEX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -303,7 +316,7 @@ async fn test_memory_write_and_read_project_scope() {
     let ctx = make_ctx(tmp.path().to_path_buf(), host.clone());
 
     // Old call shape: scope + text only.
-    let out = MemoryWriteTool::default()
+    let out = Act("write")
         .call(
             json!({"scope": "project", "text": "use rust edition 2024"}),
             &ctx,
@@ -321,7 +334,7 @@ async fn test_memory_write_and_read_project_scope() {
     assert!(drafts[0].detail.contains("use rust edition 2024"));
 
     // Old alias reads it back.
-    let read_out = MemoryReadTool::default()
+    let read_out = Act("read")
         .call(json!({"scope": "project"}), &ctx)
         .await
         .unwrap();
@@ -338,7 +351,7 @@ async fn test_memory_global_scope_no_permission_prompt_and_recall() {
     let host = Arc::new(StubHost::new(tmp.path().join("spool")));
     let ctx = make_ctx(tmp.path().to_path_buf(), host.clone());
 
-    let out = MemoryWriteTool::default()
+    let out = Act("write")
         .call(
             json!({"scope": "global", "kind": "preference", "title": "Code style",
                    "text": "prefer concise code", "tags": ["style"]}),
@@ -354,7 +367,7 @@ async fn test_memory_global_scope_no_permission_prompt_and_recall() {
         "global writes never prompt"
     );
 
-    let found = MemoryRecallTool::default()
+    let found = Act("recall")
         .call(json!({"query": "concise", "scope": "global"}), &ctx)
         .await
         .unwrap();
@@ -371,7 +384,7 @@ async fn test_memory_dedupe_update_and_forget() {
     let host = Arc::new(StubHost::new(tmp.path().join("spool")));
     let ctx = make_ctx(tmp.path().to_path_buf(), host.clone());
 
-    let first = MemoryWriteTool::default()
+    let first = Act("write")
         .call(
             json!({"scope": "global", "title": "Unique", "text": "unique note"}),
             &ctx,
@@ -379,7 +392,7 @@ async fn test_memory_dedupe_update_and_forget() {
         .await
         .unwrap();
     assert!(first.content.starts_with("stored "));
-    let second = MemoryWriteTool::default()
+    let second = Act("write")
         .call(
             json!({"scope": "global", "title": "unique", "text": "unique note v2"}),
             &ctx,
@@ -389,29 +402,18 @@ async fn test_memory_dedupe_update_and_forget() {
     assert!(second.content.starts_with("updated "));
     assert_eq!(id_of(&first.content), id_of(&second.content));
 
-    let listed = MemoryListTool::default()
-        .call(json!({}), &ctx)
-        .await
-        .unwrap();
+    let listed = Act("list").call(json!({}), &ctx).await.unwrap();
     assert!(listed.content.starts_with("1 memories"));
 
     let id = id_of(&first.content);
-    let f = MemoryForgetTool::default()
-        .call(json!({"id": id}), &ctx)
-        .await
-        .unwrap();
+    let f = Act("forget").call(json!({"id": id}), &ctx).await.unwrap();
     assert!(f.content.starts_with("forgot "));
-    let gone = MemoryRecallTool::default()
+    let gone = Act("recall")
         .call(json!({"query": "unique"}), &ctx)
         .await
         .unwrap();
     assert_eq!(gone.content, "no memories found");
-    assert!(
-        MemoryForgetTool::default()
-            .call(json!({"id": id}), &ctx)
-            .await
-            .is_err()
-    );
+    assert!(Act("forget").call(json!({"id": id}), &ctx).await.is_err());
     clear_global();
 }
 
@@ -423,11 +425,11 @@ async fn test_memory_recall_merges_both_scopes() {
     let host = Arc::new(StubHost::new(tmp.path().join("spool")));
     let ctx = make_ctx(tmp.path().to_path_buf(), host.clone());
 
-    MemoryWriteTool::default()
+    Act("write")
         .call(json!({"scope": "global", "text": "global knowledge"}), &ctx)
         .await
         .unwrap();
-    MemoryWriteTool::default()
+    Act("write")
         .call(
             json!({"scope": "project", "text": "project knowledge"}),
             &ctx,
@@ -435,7 +437,7 @@ async fn test_memory_recall_merges_both_scopes() {
         .await
         .unwrap();
 
-    let both = MemoryRecallTool::default()
+    let both = Act("recall")
         .call(json!({"query": "knowledge"}), &ctx)
         .await
         .unwrap();
@@ -459,7 +461,7 @@ async fn test_memory_legacy_markdown_is_migrated() {
     let host = Arc::new(StubHost::new(tmp.path().join("spool")));
     let ctx = make_ctx(tmp.path().to_path_buf(), host.clone());
 
-    let out = MemoryRecallTool::default()
+    let out = Act("recall")
         .call(json!({"query": "legacy", "scope": "global"}), &ctx)
         .await
         .unwrap();
@@ -479,7 +481,7 @@ async fn test_memory_write_permission_denied() {
     *host.decision.lock().unwrap() = PermissionDecision::Deny;
     let ctx = make_ctx(tmp.path().to_path_buf(), host.clone());
 
-    let err = MemoryWriteTool::default()
+    let err = Act("write")
         .call(
             json!({"scope": "project", "text": "should be rejected"}),
             &ctx,
@@ -512,7 +514,7 @@ async fn concurrent_notes_all_survive() {
         ("Lint gate", "clippy warnings fail continuous integration"),
     ];
     for (title, text) in notes {
-        MemoryWriteTool::default()
+        Act("write")
             .call(
                 json!({"scope": "project", "title": title, "text": text}),
                 &ctx,
@@ -521,9 +523,9 @@ async fn concurrent_notes_all_survive() {
             .unwrap();
     }
     // Three separate tools, as three concurrent `memory_write` calls would be.
-    let w1 = MemoryWriteTool::default();
-    let w2 = MemoryWriteTool::default();
-    let w3 = MemoryWriteTool::default();
+    let w1 = Act("write");
+    let w2 = Act("write");
+    let w3 = Act("write");
     let (alpha, beta, gamma) = tokio::join!(
         w1.call(
             json!({"scope": "project", "title": "Alpha", "text": "alpha centauri is a star system"}),
@@ -542,10 +544,7 @@ async fn concurrent_notes_all_survive() {
     beta.expect("store beta");
     gamma.expect("store gamma");
 
-    let listed = MemoryListTool::default()
-        .call(json!({}), &ctx)
-        .await
-        .unwrap();
+    let listed = Act("list").call(json!({}), &ctx).await.unwrap();
     assert!(
         listed.content.starts_with("6 memories"),
         "a note was lost: {}",
@@ -557,7 +556,7 @@ async fn concurrent_notes_all_survive() {
         "gamma correction",
         "nextest",
     ] {
-        let found = MemoryRecallTool::default()
+        let found = Act("recall")
             .call(json!({"query": expected}), &ctx)
             .await
             .unwrap();
@@ -568,4 +567,73 @@ async fn concurrent_notes_all_survive() {
         );
     }
     clear_global();
+}
+
+/// A model continuing an old session calls `memory_write` / `memory_read` / `memory_list`
+/// / `memory_forget` again: the registry rewrites each onto `memory` and the call runs.
+#[tokio::test]
+async fn old_memory_tool_names_dispatch_to_the_memory_tool() {
+    let _lock = ENV_MUTEX.lock().await;
+    let tmp = tempfile::tempdir().unwrap();
+    set_global(&tmp.path().join("global"));
+    let host = Arc::new(StubHost::new(tmp.path().join("spool")));
+    let ctx = make_ctx(tmp.path().to_path_buf(), host.clone());
+    let registry = pled_harness_tools::builtin_tools(&pled_harness_types::WebConfig::default());
+
+    let run = async |name: &str, input: serde_json::Value| {
+        let (now, input) = registry.unwrap_call(name.to_string(), input);
+        assert_eq!(now, "memory", "{name}");
+        registry.get(&now).unwrap().call(input, &ctx).await.unwrap()
+    };
+    let stored = run(
+        "memory_write",
+        json!({"scope": "global", "title": "Old", "text": "legacy call shape"}),
+    )
+    .await;
+    assert!(stored.content.starts_with("stored "), "{}", stored.content);
+    for name in ["memory_read", "memory_recall"] {
+        let found = run(name, json!({"query": "legacy"})).await;
+        assert!(found.content.contains("legacy call shape"), "{name}");
+    }
+    let listed = run("memory_list", json!({})).await;
+    assert!(listed.content.starts_with("1 memories"));
+    let forgot = run("memory_forget", json!({"id": id_of(&stored.content)})).await;
+    assert!(forgot.content.starts_with("forgot "));
+    clear_global();
+}
+
+#[test]
+fn memory_calls_weigh_what_their_action_does() {
+    use pled_harness_tools::ToolKind;
+    let tool = MemoryTool::default();
+    for (action, kind) in [
+        ("write", ToolKind::Edit),
+        ("forget", ToolKind::Edit),
+        ("recall", ToolKind::ReadOnly),
+        ("list", ToolKind::ReadOnly),
+    ] {
+        let input = json!({"action": action});
+        assert_eq!(tool.kind_of(&input), kind, "{action}");
+        assert_eq!(
+            tool.runs_concurrently(&input, std::path::Path::new(".")),
+            kind == ToolKind::ReadOnly,
+            "{action}"
+        );
+    }
+    // No (or an unknown) action is judged by the widest one.
+    assert_eq!(tool.kind_of(&json!({})), ToolKind::Edit);
+}
+
+#[tokio::test]
+async fn a_missing_or_unknown_action_is_refused_with_the_choices() {
+    let tmp = tempfile::tempdir().unwrap();
+    let host = Arc::new(StubHost::new(tmp.path().join("spool")));
+    let ctx = make_ctx(tmp.path().to_path_buf(), host);
+    for input in [json!({"query": "x"}), json!({"action": "erase"})] {
+        let err = MemoryTool::default().call(input, &ctx).await.unwrap_err();
+        assert!(
+            matches!(&err, ToolError::InvalidInput(m) if m.contains("write, recall, list or forget")),
+            "{err}"
+        );
+    }
 }

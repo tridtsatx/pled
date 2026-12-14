@@ -486,11 +486,17 @@ mod protected {
 
     #[test]
     fn lazy_mutations_keep_their_results_near_the_cut() {
-        for name in ["memory_write", "multi_edit"] {
+        // `memory` mutates by its `write` action (as `memory_write` did); `multi_edit`
+        // and `memory_write` are names old histories still hold.
+        for (name, args) in [
+            ("memory_write", serde_json::json!({})),
+            ("multi_edit", serde_json::json!({})),
+            ("memory", serde_json::json!({"action": "write"})),
+        ] {
             let call = ContentBlock::ToolUse {
                 id: CallId::generate(),
                 name: "tool".into(),
-                input: serde_json::json!({"name": name, "input": {}}),
+                input: serde_json::json!({"name": name, "input": args}),
             };
             let msgs = vec![
                 Arc::new(Message::new(Role::Assistant, vec![call.clone()])),
@@ -500,6 +506,22 @@ mod protected {
             let (_, kept) = split_for_compaction(&msgs, 1);
             assert_eq!(kept, msgs, "{name}");
         }
+    }
+
+    #[test]
+    fn a_memory_recall_is_not_a_mutation() {
+        let call = ContentBlock::ToolUse {
+            id: CallId::generate(),
+            name: "tool".into(),
+            input: serde_json::json!({"name": "memory", "input": {"action": "recall"}}),
+        };
+        let msgs = vec![
+            Arc::new(Message::new(Role::Assistant, vec![call.clone()])),
+            result_of(&call),
+            Arc::new(Message::user("next")),
+        ];
+        let (folded, _) = split_for_compaction(&msgs, 1);
+        assert_eq!(folded.len(), 2, "a read result folds like any other");
     }
 
     #[test]

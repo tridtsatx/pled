@@ -191,7 +191,7 @@ pub(super) async fn precheck(
 
     if checks.budget_denied.is_none() && call.parse_err.is_none() {
         let event = pled_harness_plugin::HookEvent::pre_tool_call(
-            call.name.clone(),
+            pled_harness_tools::builtin::legacy::plugin_name(&call.name, &call.input),
             call.input.clone(),
             session.meta().cwd,
         );
@@ -287,7 +287,7 @@ pub(super) async fn run_single_tool(
         exec_yield_after: Duration::from_secs(session.config.exec.yield_after_secs),
         exec_default_timeout: Duration::from_secs(session.config.exec.default_timeout_secs),
         tool_name: Some(call.name.clone()),
-        tool_kind: tool_opt.as_ref().map(|t| t.kind()),
+        tool_kind: tool_opt.as_ref().map(|t| t.kind_of(&call.input)),
         tools: registry_snapshot,
     };
 
@@ -385,7 +385,7 @@ pub(super) async fn run_single_tool(
                     // the outer call must not take one: it would hold a permit for
                     // the whole batch while the batch's ops wait for permits.
                     let holds_own_workers = call.name == pled_harness_tools::builtin::batch::NAME;
-                    session.git_mark.note_tool(tool.kind());
+                    session.git_mark.note_tool(tool.kind_of(&call.input));
                     let tool_res = call_bounded(
                         &tool,
                         call.input.clone(),
@@ -504,7 +504,7 @@ pub(super) async fn run_single_tool(
 
     if !cancel.is_cancelled() {
         let event = pled_harness_plugin::HookEvent::PostToolCall {
-            name: call.name.clone(),
+            name: pled_harness_tools::builtin::legacy::plugin_name(&call.name, &call.input),
             input: call.input.clone(),
             output: output_val.clone(),
         };

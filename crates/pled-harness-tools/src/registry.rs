@@ -13,7 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
-use crate::builtin::lazy;
+use crate::builtin::{lazy, legacy};
 use crate::{Tool, ToolError, ToolKind};
 
 /// Ceiling on one agent's in-flight tool calls. The only remaining worker cap:
@@ -146,7 +146,15 @@ impl ToolRegistry {
     /// registrations of those names. Called once with `Config::disabled_tool_names`
     /// when the daemon wires the shared registry; clones and subsets keep the set.
     pub fn apply_disabled(&mut self, names: impl IntoIterator<Item = String>) {
-        let set: HashSet<String> = names.into_iter().collect();
+        // A config that still names a merged tool disables the tool that replaced it.
+        let set: HashSet<String> = names
+            .into_iter()
+            .flat_map(|name| {
+                let now = legacy::disabled_as(&name).map(str::to_string);
+                [Some(name), now]
+            })
+            .flatten()
+            .collect();
         if set.is_empty() {
             return;
         }
@@ -197,6 +205,7 @@ impl ToolRegistry {
                     .state
                     .tools
                     .iter()
+                    .filter(|(name, _)| !legacy::is_hidden(name))
                     .map(|(name, tool)| (dispatches && self.state.lazy.contains(name), tool))
                     .partition(|(lazy, _)| *lazy);
                 let mut defs: Vec<ToolDefinition> =
@@ -236,23 +245,41 @@ impl ToolRegistry {
 
     /// The effective tool name without cloning a dispatcher's arguments.
     pub fn call_name<'a>(&self, name: &'a str, input: &'a Value) -> &'a str {
-        if name == lazy::NAME && self.dispatches() {
+        let name = if name == lazy::NAME && self.dispatches() {
             input.get("name").and_then(Value::as_str).unwrap_or(name)
         } else {
             name
-        }
+        };
+        self.merged_into(name).unwrap_or(name)
     }
 
     /// The call a model made, as the tools see it: a dispatcher call becomes the call it
-    /// carries; anything else, and a dispatcher call without a `name`, stays as it is.
+    /// carries, and a call to a merged tool (`memory_write`, `util`; see [`legacy`]) the
+    /// call of the tool that replaced it; anything else, and a dispatcher call without a
+    /// `name`, stays as it is.
     pub fn unwrap_call(&self, name: String, input: Value) -> (String, Value) {
-        if name != lazy::NAME || !self.dispatches() {
-            return (name, input);
-        }
-        match lazy::unwrap_input(&input) {
-            Some(inner) => inner,
+        let (name, input) = if name == lazy::NAME && self.dispatches() {
+            lazy::unwrap_input(&input).unwrap_or((name, input))
+        } else {
+            (name, input)
+        };
+        match self.merged_into(&name) {
+            Some(now) => match legacy::rewrite(&name, &input) {
+                Some(rewritten) => (now.to_string(), rewritten),
+                None => (name, input),
+            },
             None => (name, input),
         }
+    }
+
+    /// The registered tool that replaced the merged tool `name`: only for a name nothing is
+    /// registered under (a plugin's own tool of that name keeps its calls), and only when
+    /// the replacement is registered (it may be disabled).
+    fn merged_into(&self, name: &str) -> Option<&'static str> {
+        if self.state.tools.contains_key(name) {
+            return None;
+        }
+        legacy::replacement(name).filter(|now| self.state.tools.contains_key(*now))
     }
 
     /// A copy without the tool `name`.

@@ -25,7 +25,10 @@ Env: `PLED_HOOK_EVENT`, `PLED_HOOK_SESSION`, `PLED_HOOK_CWD`,
 `PLED_HOOK_TOOL`. Stdin JSON: `event`, `session_id`, `cwd`, and for tool
 events `tool`, `input`, `paths` (every file the call names, absolute), `globs`
 (an `edit` across files), `output` (post only). Stderr is capped at 4,000 chars.
-A hook failure never aborts a turn.
+A hook failure never aborts a turn. The tool `memory` has `write`, `recall`, `list`
+and `forget` actions that were separate tools (`memory_write`, `memory_recall`,
+`memory_read`, `memory_list`, `memory_forget`): a matcher or a Lua/WASM hook written
+for those names still sees the call under its old name.
 
 ## Style-guard rules
 Checked on the lines `write`, `edit` and `multi_edit` add. A hit appends a

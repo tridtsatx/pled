@@ -377,10 +377,6 @@ registry-tools-write-enabled-desc = Enable the `write` tool
 registry-tools-edit-enabled-label = Tool: edit
 registry-tools-edit-enabled-desc = Enable the `edit` tool
 
-# tools.multi_edit.enabled
-registry-tools-multi-edit-enabled-label = Tool: multi_edit
-registry-tools-multi-edit-enabled-desc = Enable the `multi_edit` tool
-
 # tools.bash.enabled
 registry-tools-bash-enabled-label = Tool: bash
 registry-tools-bash-enabled-desc = Enable the `bash` tool
@@ -437,13 +433,9 @@ registry-tools-websearch-enabled-desc = Enable the `websearch` tool
 registry-tools-report-status-enabled-label = Tool: report_status
 registry-tools-report-status-enabled-desc = Enable the `report_status` tool
 
-# tools.memory_write.enabled
-registry-tools-memory-write-enabled-label = Tool: memory_write
-registry-tools-memory-write-enabled-desc = Enable the `memory_write` tool
-
-# tools.memory_read.enabled
-registry-tools-memory-read-enabled-label = Tool: memory_read
-registry-tools-memory-read-enabled-desc = Enable the `memory_read` tool
+# tools.memory.enabled
+registry-tools-memory-enabled-label = Tool: memory
+registry-tools-memory-enabled-desc = Enable the `memory` tool (write, recall, list, forget)
 
 # tools.skill.enabled
 registry-tools-skill-enabled-label = Tool: skill

@@ -1,10 +1,12 @@
-//! Memory tools over `pled-harness-memory`: `memory_write`, `memory_recall`, `memory_forget`,
-//! `memory_list`, plus `memory_read` kept as an alias of `memory_recall`.
+//! `memory`: durable notes over `pled-harness-memory`, one tool with an `action`:
+//! `write`, `recall`, `list`, `forget`. It replaced `memory_write`, `memory_recall` (and its
+//! alias `memory_read`), `memory_list` and `memory_forget`: five schemas for one job, in
+//! every request. A call to an old name still runs (hidden aliases, [`super::legacy`]).
 //!
 //! Two scopes: `global` (`<config dir>/memory.db`) and `project` (`<cwd>/.pled/memory.db`;
 //! consider adding `.pled/memory.db*` to `.gitignore`, Pled Harness never edits it).
 //!
-//! Store calls are tiny SQLite queries but synchronous, so each tool runs them on
+//! Store calls are tiny SQLite queries but synchronous, so each action runs them on
 //! `tokio::task::spawn_blocking` (the `rt` feature is already enabled for this crate).
 //! Subagents share one `MemoryStore` per (config dir, cwd) through [`store_for_dirs`].
 
@@ -23,11 +25,7 @@ use super::helpers::parse_input;
 use super::memory_render::format_hit;
 use crate::{DefinitionCache, Tool, ToolCtx, ToolError, ToolKind, ToolOutput};
 
-pub const WRITE_NAME: &str = "memory_write";
-pub const READ_NAME: &str = "memory_read";
-pub const RECALL_NAME: &str = "memory_recall";
-pub const FORGET_NAME: &str = "memory_forget";
-pub const LIST_NAME: &str = "memory_list";
+pub const NAME: &str = "memory";
 
 const DEFAULT_LIST_LIMIT: usize = 50;
 
@@ -138,7 +136,54 @@ fn now_ms() -> i64 {
     pled_harness_types::time::now_ms() as i64
 }
 
-// ---------------------------------------------------------------- memory_write
+// ------------------------------------------------------------------------ actions
+
+/// What a call asks of the store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Action {
+    Write,
+    Recall,
+    List,
+    Forget,
+}
+
+impl Action {
+    pub(crate) fn of(input: &Value) -> Result<Self, ToolError> {
+        let named = input
+            .get("action")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        match named {
+            "write" => Ok(Self::Write),
+            "recall" | "read" => Ok(Self::Recall),
+            "list" => Ok(Self::List),
+            "forget" => Ok(Self::Forget),
+            "" => Err(ToolError::invalid(
+                "action is required: write, recall, list or forget",
+            )),
+            other => Err(ToolError::invalid(format!(
+                "unknown action `{other}`: write, recall, list or forget"
+            ))),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Write => "write",
+            Self::Recall => "recall",
+            Self::List => "list",
+            Self::Forget => "forget",
+        }
+    }
+
+    pub(crate) fn kind(self) -> ToolKind {
+        match self {
+            Self::Write | Self::Forget => ToolKind::Edit,
+            Self::Recall | Self::List => ToolKind::ReadOnly,
+        }
+    }
+}
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -178,72 +223,27 @@ pub(crate) fn run_write(
     Ok(out)
 }
 
-#[derive(Default)]
-pub struct MemoryWriteTool {
-    definition: DefinitionCache,
+async fn call_write(input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
+    let args = parse_input::<WriteInput>(input)?;
+    let scope = Scope::parse(&args.scope).map_err(map_err)?;
+    // Project scope writes inside the repository: ask like any other project write.
+    // Global scope is Pled Harness-owned configuration and needs no prompt.
+    if scope == Scope::Project {
+        let title = args.title.as_deref().unwrap_or(args.text.as_str());
+        let detail = format!(
+            "memory write: {}",
+            pled_harness_types::truncate_head_tail(title, 200)
+        );
+        ctx.require_permission("Write .pled/memory.db", detail, None)
+            .await?;
+    }
+    let store = store_for(&ctx.cwd);
+    let source = Some(ctx.agent_name.clone()).filter(|s| !s.is_empty());
+    let text = blocking(move || run_write(&store, args, source)).await?;
+    Ok(ToolOutput::text(text.clone())
+        .with_title(format!("memory write ({})", scope.as_str()))
+        .with_preview(text))
 }
-
-#[async_trait]
-impl Tool for MemoryWriteTool {
-    fn name(&self) -> &str {
-        WRITE_NAME
-    }
-
-    fn description(&self) -> &str {
-        include_str!("../prompts/memory_write.md").trim()
-    }
-
-    fn schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "required": ["scope", "text"],
-            "properties": {
-                "scope": {"type": "string", "enum": ["global", "project"],
-                    "description": "'global' (all projects) or 'project' (this repo only)."},
-                "kind": {"type": "string",
-                    "enum": ["fact", "preference", "decision", "lesson", "gotcha"],
-                    "description": "Default 'fact'."},
-                "title": {"type": "string", "description": "Short label, <= 80 chars. Derived from the text when omitted."},
-                "text": {"type": "string", "description": "The memory itself, <= 2000 chars."},
-                "tags": {"type": "array", "items": {"type": "string"}, "description": "Up to 8 short tags."},
-                "pinned": {"type": "boolean", "description": "Show in full in every session's prompt. Use sparingly."},
-                "supersedes": {"type": "string", "description": "Id of an older entry this replaces."}
-            }
-        })
-    }
-
-    fn definition_cache(&self) -> Option<&DefinitionCache> {
-        Some(&self.definition)
-    }
-
-    fn kind(&self) -> ToolKind {
-        ToolKind::Edit
-    }
-
-    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
-        let args = parse_input::<WriteInput>(input)?;
-        let scope = Scope::parse(&args.scope).map_err(map_err)?;
-        // Project scope writes inside the repository: ask like any other project write.
-        // Global scope is Pled Harness-owned configuration and needs no prompt.
-        if scope == Scope::Project {
-            let title = args.title.as_deref().unwrap_or(args.text.as_str());
-            let detail = format!(
-                "memory_write: {}",
-                pled_harness_types::truncate_head_tail(title, 200)
-            );
-            ctx.require_permission("Write .pled/memory.db", detail, None)
-                .await?;
-        }
-        let store = store_for(&ctx.cwd);
-        let source = Some(ctx.agent_name.clone()).filter(|s| !s.is_empty());
-        let text = blocking(move || run_write(&store, args, source)).await?;
-        Ok(ToolOutput::text(text.clone())
-            .with_title(format!("{WRITE_NAME} ({})", scope.as_str()))
-            .with_preview(text))
-    }
-}
-
-// --------------------------------------------------------------- memory_recall
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -270,85 +270,6 @@ pub(crate) fn run_recall(store: &MemoryStore, args: RecallInput) -> Result<Strin
     Ok(format!("{} memories\n{}", hits.len(), body.join("\n")))
 }
 
-fn recall_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "query": {"type": "string", "description": "Words to search for. Empty lists pinned + recent."},
-            "scope": {"type": "string", "enum": ["global", "project", "both"], "description": "Default 'both'."},
-            "kind": {"type": "string", "enum": ["fact", "preference", "decision", "lesson", "gotcha"]},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Default 5."}
-        }
-    })
-}
-
-async fn call_recall(name: &str, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
-    let args = parse_input::<RecallInput>(input)?;
-    let store = store_for(&ctx.cwd);
-    let content = blocking(move || run_recall(&store, args)).await?;
-    let preview = content.lines().next().unwrap_or_default().to_string();
-    Ok(ToolOutput::text(content)
-        .with_title(name)
-        .with_preview(preview))
-}
-
-#[derive(Default)]
-pub struct MemoryRecallTool {
-    definition: DefinitionCache,
-}
-
-#[async_trait]
-impl Tool for MemoryRecallTool {
-    fn name(&self) -> &str {
-        RECALL_NAME
-    }
-    fn description(&self) -> &str {
-        include_str!("../prompts/memory_recall.md").trim()
-    }
-    fn schema(&self) -> Value {
-        recall_schema()
-    }
-    fn definition_cache(&self) -> Option<&DefinitionCache> {
-        Some(&self.definition)
-    }
-    fn kind(&self) -> ToolKind {
-        ToolKind::ReadOnly
-    }
-    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
-        call_recall(RECALL_NAME, input, ctx).await
-    }
-}
-
-/// Backward-compatible alias of [`MemoryRecallTool`] (old name `memory_read`).
-#[derive(Default)]
-pub struct MemoryReadTool {
-    definition: DefinitionCache,
-}
-
-#[async_trait]
-impl Tool for MemoryReadTool {
-    fn name(&self) -> &str {
-        READ_NAME
-    }
-    fn description(&self) -> &str {
-        include_str!("../prompts/memory_read.md").trim()
-    }
-    fn schema(&self) -> Value {
-        recall_schema()
-    }
-    fn definition_cache(&self) -> Option<&DefinitionCache> {
-        Some(&self.definition)
-    }
-    fn kind(&self) -> ToolKind {
-        ToolKind::ReadOnly
-    }
-    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
-        call_recall(READ_NAME, input, ctx).await
-    }
-}
-
-// --------------------------------------------------------- memory_forget / list
-
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub(crate) struct ForgetInput {
@@ -371,42 +292,6 @@ pub(crate) fn run_forget(store: &MemoryStore, args: ForgetInput) -> Result<Strin
             Err(ToolError::failed(format!("no memory with id '{id}'")))
         }
         Err(e) => Err(map_err(e)),
-    }
-}
-
-#[derive(Default)]
-pub struct MemoryForgetTool {
-    definition: DefinitionCache,
-}
-
-#[async_trait]
-impl Tool for MemoryForgetTool {
-    fn name(&self) -> &str {
-        FORGET_NAME
-    }
-    fn description(&self) -> &str {
-        include_str!("../prompts/memory_forget.md").trim()
-    }
-    fn schema(&self) -> Value {
-        json!({
-            "type": "object",
-            "required": ["id"],
-            "properties": {"id": {"type": "string", "description": "Memory id."}}
-        })
-    }
-    fn definition_cache(&self) -> Option<&DefinitionCache> {
-        Some(&self.definition)
-    }
-    fn kind(&self) -> ToolKind {
-        ToolKind::Edit
-    }
-    async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
-        let args = parse_input::<ForgetInput>(input)?;
-        let store = store_for(&ctx.cwd);
-        let text = blocking(move || run_forget(&store, args)).await?;
-        Ok(ToolOutput::text(text.clone())
-            .with_title(FORGET_NAME)
-            .with_preview(text))
     }
 }
 
@@ -444,43 +329,90 @@ pub(crate) fn run_list(store: &MemoryStore, args: ListInput) -> Result<String, T
     Ok(format!("{} memories\n{}", entries.len(), lines.join("\n")))
 }
 
+/// A read action (`recall`, `list`, `forget`): parse its input, run `run` on the store off
+/// the async workers, and show the first line of the result as the preview.
+async fn call_store<A, R>(
+    action: Action,
+    input: Value,
+    ctx: &ToolCtx,
+    run: R,
+) -> Result<ToolOutput, ToolError>
+where
+    A: serde::de::DeserializeOwned + Default + Send + 'static,
+    R: FnOnce(&MemoryStore, A) -> Result<String, ToolError> + Send + 'static,
+{
+    let args = parse_input::<A>(input)?;
+    let store = store_for(&ctx.cwd);
+    let content = blocking(move || run(&store, args)).await?;
+    let preview = content.lines().next().unwrap_or_default().to_string();
+    Ok(ToolOutput::text(content)
+        .with_title(format!("memory {}", action.name()))
+        .with_preview(preview))
+}
+
 #[derive(Default)]
-pub struct MemoryListTool {
+pub struct MemoryTool {
     definition: DefinitionCache,
 }
 
 #[async_trait]
-impl Tool for MemoryListTool {
+impl Tool for MemoryTool {
     fn name(&self) -> &str {
-        LIST_NAME
+        NAME
     }
+
     fn description(&self) -> &str {
-        include_str!("../prompts/memory_list.md").trim()
+        include_str!("../prompts/memory.md").trim()
     }
+
     fn schema(&self) -> Value {
         json!({
             "type": "object",
+            "required": ["action"],
             "properties": {
-                "scope": {"type": "string", "enum": ["global", "project", "both"]},
-                "kind": {"type": "string", "enum": ["fact", "preference", "decision", "lesson", "gotcha"]},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Default 50."}
+                "action": {"type": "string", "enum": ["write", "recall", "list", "forget"]},
+                "scope": {"type": "string", "enum": ["global", "project", "both"],
+                    "description": "write: 'global' (all projects) or 'project' (this repo only), required. recall, list: default 'both'."},
+                "kind": {"type": "string",
+                    "enum": ["fact", "preference", "decision", "lesson", "gotcha"],
+                    "description": "write: default 'fact'. recall, list: filter."},
+                "title": {"type": "string", "description": "write: short label, <= 80 chars. Derived from the text when omitted."},
+                "text": {"type": "string", "description": "write: the memory itself, <= 2000 chars."},
+                "tags": {"type": "array", "items": {"type": "string"}, "description": "write: up to 8 short tags."},
+                "pinned": {"type": "boolean", "description": "write: show in full in every session's prompt. Use sparingly."},
+                "supersedes": {"type": "string", "description": "write: id of an older entry this replaces."},
+                "query": {"type": "string", "description": "recall: words to search for."},
+                "limit": {"type": "integer", "description": "recall: default 5, max 20. list: default 50, max 200."},
+                "id": {"type": "string", "description": "forget: the memory id."}
             }
         })
     }
+
     fn definition_cache(&self) -> Option<&DefinitionCache> {
         Some(&self.definition)
     }
+
+    /// The widest action; [`kind_of`](Tool::kind_of) narrows it per call.
     fn kind(&self) -> ToolKind {
-        ToolKind::ReadOnly
+        ToolKind::Edit
     }
+
+    fn kind_of(&self, input: &Value) -> ToolKind {
+        Action::of(input).map_or_else(|_| self.kind(), Action::kind)
+    }
+
+    fn runs_concurrently(&self, input: &Value, _cwd: &Path) -> bool {
+        self.kind_of(input) == ToolKind::ReadOnly
+    }
+
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
-        let args = parse_input::<ListInput>(input)?;
-        let store = store_for(&ctx.cwd);
-        let content = blocking(move || run_list(&store, args)).await?;
-        let preview = content.lines().next().unwrap_or_default().to_string();
-        Ok(ToolOutput::text(content)
-            .with_title(LIST_NAME)
-            .with_preview(preview))
+        let action = Action::of(&input)?;
+        match action {
+            Action::Write => call_write(input, ctx).await,
+            Action::Recall => call_store(action, input, ctx, run_recall).await,
+            Action::List => call_store(action, input, ctx, run_list).await,
+            Action::Forget => call_store(action, input, ctx, run_forget).await,
+        }
     }
 }
 

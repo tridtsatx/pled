@@ -31,8 +31,10 @@ mod edit_teach;
 pub mod glob;
 pub mod grep;
 pub(crate) mod helpers;
+mod in_process;
 mod landing;
 pub mod lazy;
+pub mod legacy;
 pub mod ls;
 pub mod mcp;
 pub mod memory;
@@ -48,7 +50,6 @@ pub mod schedule;
 pub mod skill;
 pub mod skill_search;
 pub mod symbols;
-pub mod utils;
 pub mod webfetch;
 pub mod websearch;
 pub mod write;
@@ -64,8 +65,8 @@ use pled_harness_types::{ReadConfig, WebConfig};
 use crate::Tool;
 use crate::registry::ToolRegistry;
 
-/// Every built-in tool, in registration order, with `read` carrying the `[read]`
-/// settings. One list, one entry per name: a second `read` registered over the
+/// Every built-in tool, in registration order (the hidden `multi_edit`, see
+/// [`legacy::HIDDEN`], included), with `read` carrying the `[read]` settings. One list, one entry per name: a second `read` registered over the
 /// first (the daemon used to do exactly that) is a replaced tool, and the registry
 /// warns about it.
 pub fn builtin_tool_list(web: &WebConfig, read: &ReadConfig) -> Vec<Arc<dyn Tool>> {
@@ -75,7 +76,6 @@ pub fn builtin_tool_list(web: &WebConfig, read: &ReadConfig) -> Vec<Arc<dyn Tool
         Arc::new(edit::EditTool),
         Arc::new(multi_edit::MultiEditTool),
         Arc::new(bash::BashTool::default()),
-        Arc::new(utils::UtilTool),
         Arc::new(ask_question::AskQuestionTool::default()),
         Arc::new(bg::BgTool::default()),
         Arc::new(schedule::CronTool::default()),
@@ -92,11 +92,7 @@ pub fn builtin_tool_list(web: &WebConfig, read: &ReadConfig) -> Vec<Arc<dyn Tool
         Arc::new(report_status::ReportStatusTool::default()),
         Arc::new(ask_parent::AskParentTool::default()),
         Arc::new(delegate::DelegateTool::default()),
-        Arc::new(memory::MemoryWriteTool::default()),
-        Arc::new(memory::MemoryReadTool::default()),
-        Arc::new(memory::MemoryRecallTool::default()),
-        Arc::new(memory::MemoryForgetTool::default()),
-        Arc::new(memory::MemoryListTool::default()),
+        Arc::new(memory::MemoryTool::default()),
         Arc::new(batch::BatchTool::default()),
     ]
 }

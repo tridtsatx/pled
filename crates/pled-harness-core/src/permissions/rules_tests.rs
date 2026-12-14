@@ -552,6 +552,40 @@ fn name_rules_match_their_tool_only() {
     );
 }
 
+/// Rules written before `memory_write` and `memory_read` became actions of `memory`: the
+/// write rule covers the tool that asks (project writes), the read rule stays as inert as
+/// it was and must not allow the writes, and `util` does not reach `bash`.
+#[test]
+fn rules_on_old_memory_and_util_names_keep_their_meaning() {
+    let project = Project::default();
+    let call = |tool: &'static str| Call {
+        tool,
+        subject: None,
+        risk: None,
+    };
+    let deny = rules(&["memory_write"]);
+    assert!(matches!(
+        deny_verdict(&deny, &call("memory"), &project),
+        DenyVerdict::Denied(_)
+    ));
+    let allow = rules(&["memory_write"]);
+    let refs: Vec<&Rule> = allow.iter().collect();
+    assert!(allowed(&refs, &call("memory"), &project));
+
+    let read = rules(&["memory_read", "memory_recall", "util"]);
+    let refs: Vec<&Rule> = read.iter().collect();
+    assert!(!allowed(&refs, &call("memory"), &project));
+    assert!(!allowed(&refs, &call("bash"), &project));
+    assert_eq!(
+        deny_verdict(&read, &call("memory"), &project),
+        DenyVerdict::Clear
+    );
+    assert_eq!(
+        deny_verdict(&read, &call("bash"), &project),
+        DenyVerdict::Clear
+    );
+}
+
 #[cfg(unix)]
 struct Tree {
     _temp: tempfile::TempDir,
