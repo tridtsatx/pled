@@ -188,6 +188,20 @@ pub trait ToolHost: Send + Sync {
         true
     }
 
+    /// Whether the user attached `path` to this session: a file they attached, or one inside a
+    /// folder they did. Attaching is their consent to have it read, so the read-only tools
+    /// (`read`, `grep`, …) take it without the secret-file prompt. Writes and `bash` never
+    /// ask this.
+    fn path_attached(&self, _path: &Path) -> bool {
+        false
+    }
+
+    /// The folder where files remote clients uploaded are kept, when this host keeps any: a
+    /// `read` of a path in it that is gone says the upload is no longer stored.
+    fn upload_root(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// How the calling agent's model edits files (its tier profile): a failed `edit`
     /// tells a model that should fall back to `write` to do so.
     fn edit_format(&self) -> pled_harness_types::EditFormat {

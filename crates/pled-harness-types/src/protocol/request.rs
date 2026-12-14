@@ -37,6 +37,29 @@ pub enum Request {
         /// Old clients omit the field.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<crate::Attachment>,
+        /// Files and folders the message attaches (at most [`crate::MAX_FILES_PER_MESSAGE`]).
+        /// The model gets a reference to each, not the content; the session's read-only
+        /// tools may read them without asking. Old clients omit the field.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<crate::FileAttachment>,
+    },
+    /// One piece of a file a remote client sends to the host so a message can attach it
+    /// (`Reply::Upload`; needs no session). The client sends the pieces in order, each after
+    /// the reply to the one before, the first with `offset` 0; the host verifies `sha256`
+    /// when the last piece lands and then keeps the file under it for
+    /// `FileAttachment::Upload`. A file the host already holds answers `done` at once.
+    UploadChunk {
+        /// Lowercase hex SHA-256 of the whole file.
+        sha256: String,
+        /// The file's name; the host keeps its last path component, cleaned.
+        name: String,
+        /// Bytes in the whole file (at most [`crate::MAX_UPLOAD_BYTES`]).
+        size: u64,
+        /// Where `data` starts. 0 starts the upload over; any other value must be what the
+        /// host holds so far.
+        offset: u64,
+        /// Standard base64 of at most [`crate::UPLOAD_CHUNK_BYTES`] bytes.
+        data: String,
     },
     /// Cancel the running turn (history is kept).
     Interrupt,

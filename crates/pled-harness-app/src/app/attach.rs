@@ -346,6 +346,7 @@ fn post_attach_actions<T: TranscriptRender, D>(
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         }));
     }
     // The session's project decides which templates and skills `/` offers.

@@ -13,7 +13,7 @@ impl Session {
     /// Start a turn on the main agent, or queue a steer injection when a turn is
     /// running. Persists the user message. Returns immediately.
     pub async fn submit_user_message(self: &Arc<Self>, text: String) -> Result<(), CoreError> {
-        self.submit_user_message_inner(text, Vec::new(), None)
+        self.submit_user_message_inner(text, Vec::new(), Vec::new(), None)
             .await
             .map(|_| ())
     }
@@ -84,7 +84,7 @@ impl Session {
         text: String,
         images: Vec<pled_harness_types::ImageSource>,
     ) -> Result<(), CoreError> {
-        self.submit_user_message_inner(text, images, None)
+        self.submit_user_message_inner(text, images, Vec::new(), None)
             .await
             .map(|_| ())
     }
@@ -96,22 +96,26 @@ impl Session {
         message_id: String,
         fingerprint: u64,
     ) -> Result<(), CoreError> {
-        self.submit_user_message_inner(text, images, Some((message_id, fingerprint)))
+        self.submit_user_message_inner(text, images, Vec::new(), Some((message_id, fingerprint)))
             .await
             .map(|_| ())
     }
 
-    async fn submit_user_message_inner(
+    /// The submit every path ends in. `files` are the attachments the daemon resolved: the
+    /// model reads one reference line each after the text, the message stores them
+    /// (`MessageMeta::files`) and the transcript shows them as chips.
+    pub(crate) async fn submit_user_message_inner(
         self: &Arc<Self>,
         text: String,
         images: Vec<pled_harness_types::ImageSource>,
+        files: Vec<pled_harness_types::FileRef>,
         admission: Option<(String, u64)>,
     ) -> Result<(), CoreError> {
         let _submit_guard = self.submit_lock.lock().await;
         let admission = admission.or_else(|| {
             Some((
                 format!("internal-{}", TurnId::generate()),
-                crate::core::user_message_fingerprint(&text, &images),
+                crate::core::fingerprint_with_files(&text, &images, &files),
             ))
         });
         if self.closed.load(Ordering::SeqCst) {
@@ -173,6 +177,7 @@ impl Session {
             self.config.context.tool_output_cap_chars,
         );
 
+        let expanded_text = pled_harness_types::with_reference_block(expanded_text, &files);
         let mut content = vec![pled_harness_types::ContentBlock::Text {
             text: expanded_text,
         }];
@@ -181,7 +186,8 @@ impl Session {
                 .into_iter()
                 .map(|source| pled_harness_types::ContentBlock::Image { source }),
         );
-        let message = pled_harness_types::Message::new(pled_harness_types::Role::User, content);
+        let mut message = pled_harness_types::Message::new(pled_harness_types::Role::User, content);
+        message.meta.files = files.clone();
         if let Some(max_seq) = self.store.max_message_seq(&self.id, &main.id()).await? {
             let mut history = main.history.lock().unwrap_or_else(|p| p.into_inner());
             history.next_seq = history.next_seq.max(max_seq.saturating_add(1));
@@ -285,21 +291,28 @@ impl Session {
             .upsert_message(item.clone(), reservation.seq());
         self.events.emit(pled_harness_types::Event::ItemAdded(item));
 
+        // Rows after the text, in the order `history_to_items` rebuilds them: images, then files.
+        let mut rows = Vec::new();
         if !stored_images.is_empty() {
-            let images_item = pled_harness_types::TranscriptItem {
-                seq: crate::transcript::store_item_seq(reservation.seq(), 1),
+            rows.push(pled_harness_types::TranscriptKind::Images {
+                images: stored_images,
+            });
+        }
+        if !files.is_empty() {
+            rows.push(pled_harness_types::TranscriptKind::Files { files });
+        }
+        for (index, kind) in rows.into_iter().enumerate() {
+            let item = pled_harness_types::TranscriptItem {
+                seq: crate::transcript::store_item_seq(reservation.seq(), index + 1),
                 agent: main.id(),
                 ts_ms: pled_harness_types::now_ms(),
-                kind: pled_harness_types::TranscriptKind::Images {
-                    images: stored_images,
-                },
+                kind,
             };
             main.transcript
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
-                .upsert_message(images_item.clone(), reservation.seq());
-            self.events
-                .emit(pled_harness_types::Event::ItemAdded(images_item));
+                .upsert_message(item.clone(), reservation.seq());
+            self.events.emit(pled_harness_types::Event::ItemAdded(item));
         }
 
         {

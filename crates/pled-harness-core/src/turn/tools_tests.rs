@@ -171,6 +171,7 @@ pub(super) fn test_session_with_plugins(
         fusion_team: Default::default(),
         plan_write: Default::default(),
         meta_write: Default::default(),
+        uploads_root: None,
         store: pled_harness_store::Store::open_in_memory().unwrap(),
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),

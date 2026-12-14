@@ -455,6 +455,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             });
         }
         self.input

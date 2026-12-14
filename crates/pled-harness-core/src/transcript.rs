@@ -107,6 +107,15 @@ fn transcript_item_bytes(item: &TranscriptItem) -> usize {
         pled_harness_types::TranscriptKind::Images { images } => {
             std::mem::size_of_val(images.as_slice())
         }
+        pled_harness_types::TranscriptKind::Files { files } => {
+            sum_bytes(files.iter().map(|file| {
+                sum_bytes([
+                    std::mem::size_of::<pled_harness_types::FileRef>(),
+                    file.path.capacity(),
+                    file.name.capacity(),
+                ])
+            }))
+        }
         pled_harness_types::TranscriptKind::Permission(request) => sum_bytes([
             request.id.as_str().len(),
             request.agent.as_str().len(),
@@ -256,6 +265,7 @@ impl TranscriptState {
             | TranscriptKind::Permission(_)
             | TranscriptKind::BashCommand { .. }
             | TranscriptKind::Images { .. }
+            | TranscriptKind::Files { .. }
             | TranscriptKind::AgentMessage { .. } => None,
         })
     }
@@ -283,6 +293,7 @@ impl TranscriptState {
             | TranscriptKind::Question { .. }
             | TranscriptKind::BashCommand { .. }
             | TranscriptKind::Images { .. }
+            | TranscriptKind::Files { .. }
             | TranscriptKind::AgentMessage { .. } => None,
         })
     }
@@ -301,6 +312,7 @@ impl TranscriptState {
             | TranscriptKind::Question { .. }
             | TranscriptKind::BashCommand { .. }
             | TranscriptKind::Images { .. }
+            | TranscriptKind::Files { .. }
             | TranscriptKind::AgentMessage { .. } => None,
         })
     }
@@ -387,6 +399,7 @@ impl TranscriptState {
             | TranscriptKind::Permission(_)
             | TranscriptKind::Question { .. }
             | TranscriptKind::Images { .. }
+            | TranscriptKind::Files { .. }
             | TranscriptKind::BashCommand { .. }
             | TranscriptKind::AgentMessage { .. } => {}
         }
@@ -579,7 +592,11 @@ pub fn history_to_items(agent: &AgentId, messages: &[(u64, Arc<Message>)]) -> Ve
 
         match msg.role {
             Role::User => {
-                let mut text = msg.text();
+                // The reference lines of attached files close the text the model reads;
+                // they come back as a `Files` row of chips instead.
+                let mut text =
+                    pled_harness_types::strip_reference_block(&msg.text(), &msg.meta.files)
+                        .to_owned();
                 // Attached images get a placeholder line so a reloaded session
                 // still shows what the prompt carried; stored images get their
                 // own `Images` row right below instead.
@@ -597,6 +614,14 @@ pub fn history_to_items(agent: &AgentId, messages: &[(u64, Arc<Message>)]) -> Ve
                 let images = msg.image_refs();
                 if !images.is_empty() {
                     push(&mut items, TranscriptKind::Images { images });
+                }
+                if !msg.meta.files.is_empty() {
+                    push(
+                        &mut items,
+                        TranscriptKind::Files {
+                            files: msg.meta.files.clone(),
+                        },
+                    );
                 }
             }
             Role::Assistant => {

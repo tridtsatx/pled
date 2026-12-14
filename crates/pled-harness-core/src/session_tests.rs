@@ -1038,6 +1038,7 @@ async fn duplicate_user_message_id_does_not_append_or_start_another_turn() {
         images: Vec::new(),
         message_id: Some("msg-duplicate".into()),
         attachments: Vec::new(),
+        files: Vec::new(),
     };
 
     let (first, second) = tokio::join!(
@@ -1089,6 +1090,7 @@ async fn a_steer_for_the_turns_own_message_does_not_ask_the_model_again() {
         images: Vec::new(),
         message_id: Some("msg-own".into()),
         attachments: Vec::new(),
+        files: Vec::new(),
     };
     assert!(matches!(core.handle(&session_id, request).await, Reply::Ok));
     wait_main_text(&mut rx).await;
@@ -1116,6 +1118,7 @@ async fn reused_user_message_id_with_different_text_is_rejected() {
                 images: Vec::new(),
                 message_id: Some("msg-conflict".into()),
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         )
         .await,
@@ -1131,6 +1134,7 @@ async fn reused_user_message_id_with_different_text_is_rejected() {
                 images: Vec::new(),
                 message_id: Some("msg-conflict".into()),
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         )
         .await;
@@ -1167,6 +1171,7 @@ async fn failed_user_message_submission_releases_its_id_for_retry() {
         images: Vec::new(),
         message_id: Some("msg-retry".into()),
         attachments: Vec::new(),
+        files: Vec::new(),
     };
 
     let reply = core.handle(&session_id, request.clone()).await;
@@ -1208,6 +1213,7 @@ async fn failed_user_message_append_rolls_back_reservation_and_retry_succeeds() 
         images: Vec::new(),
         message_id: Some("msg-append-retry".into()),
         attachments: Vec::new(),
+        files: Vec::new(),
     };
 
     session.store.delete_session(&session.id).await.unwrap();
@@ -2858,6 +2864,7 @@ async fn duplicate_user_message_id_survives_core_restart() {
         images: Vec::new(),
         message_id: Some("msg-restart".into()),
         attachments: Vec::new(),
+        files: Vec::new(),
     };
     assert!(matches!(
         first_core.handle(&session_id, request.clone()).await,
@@ -2909,6 +2916,7 @@ async fn duplicate_user_message_id_survives_core_restart() {
                     images: Vec::new(),
                     message_id: Some("msg-restart".into()),
                     attachments: Vec::new(),
+                    files: Vec::new(),
                 },
             )
             .await,
@@ -2945,6 +2953,7 @@ async fn acp_duplicate_replays_durable_turn_boundary_after_core_restart() {
         images: Vec::new(),
         message_id: Some("acp-restart-fence".into()),
         attachments: Vec::new(),
+        files: Vec::new(),
     };
     mock.push(MockResponse::Text("first answer".into()));
     assert!(matches!(
@@ -4552,6 +4561,7 @@ async fn a_path_image_is_stored_at_admission() {
                 images: vec![pled_harness_types::ImageSource::Path(path.clone())],
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         )
         .await;

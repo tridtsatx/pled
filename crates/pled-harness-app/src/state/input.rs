@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use pled_harness_i18n::t;
-use pled_harness_types::{Attachment, ImageSource, Request, SessionId, ToastLevel};
+use pled_harness_types::{Attachment, FileAttachment, ImageSource, Request, SessionId, ToastLevel};
 
 use super::{ClientState, Connection, TranscriptRender};
 
@@ -12,14 +12,15 @@ pub const HISTORY_CAP: usize = 500;
 const STASHED_QUEUE_CAP: usize = 9;
 
 /// A user message the prompt gate held back. It keeps everything the
-/// `Request::UserMessage` carried, not just the text, so pasted images
-/// survive the wait.
+/// `Request::UserMessage` carried, not just the text, so pasted images and attached
+/// files survive the wait.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QueuedPrompt {
     pub text: String,
     pub images: Vec<ImageSource>,
     pub message_id: Option<String>,
     pub attachments: Vec<Attachment>,
+    pub files: Vec<FileAttachment>,
 }
 
 impl QueuedPrompt {
@@ -30,6 +31,7 @@ impl QueuedPrompt {
             images,
             message_id,
             attachments,
+            files,
         } = request
         else {
             return None;
@@ -39,6 +41,7 @@ impl QueuedPrompt {
             images,
             message_id,
             attachments,
+            files,
         })
     }
 
@@ -48,11 +51,17 @@ impl QueuedPrompt {
             images: self.images,
             message_id: self.message_id,
             attachments: self.attachments,
+            files: self.files,
         }
     }
 
     pub fn has_images(&self) -> bool {
         !self.images.is_empty() || !self.attachments.is_empty()
+    }
+
+    /// Whether the message attaches files or folders.
+    pub fn has_files(&self) -> bool {
+        !self.files.is_empty()
     }
 }
 

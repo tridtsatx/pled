@@ -128,6 +128,7 @@ fn user(text: &str) -> Request {
         images: Vec::new(),
         message_id: None,
         attachments: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -381,6 +382,9 @@ fn a_queued_prompt_keeps_its_images() {
             data: "AAAA".into(),
             name: Some("pasted.png".into()),
         }],
+        files: vec![pled_harness_types::FileAttachment::Path {
+            path: "/tmp/report.pdf".into(),
+        }],
     };
     super::queue_user_message_request(&mut state, sent.clone(), &mut ());
     assert_eq!(state.drain_prompt_queue(), None, "held while the turn runs");
@@ -388,6 +392,8 @@ fn a_queued_prompt_keeps_its_images() {
     // Recalled into the composer, it still carries them.
     let recalled = state.input.queue_pop_back().expect("queued");
     assert_eq!(recalled.images.len(), 2);
+    assert_eq!(recalled.files.len(), 1, "queued files survive a recall");
+    assert!(recalled.has_files());
     assert!(state.input.queue_push(recalled));
 
     // Across a session switch and back.

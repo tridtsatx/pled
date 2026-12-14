@@ -71,6 +71,11 @@ pub enum TranscriptKind {
     Images {
         images: Vec<crate::ImageRef>,
     },
+    /// Files and folders the user attached to the preceding user message: shown as chips
+    /// (name, size, type). The model got a reference line for each, not their content.
+    Files {
+        files: Vec<crate::FileRef>,
+    },
     BashCommand {
         command: String,
         output: String,

@@ -74,6 +74,7 @@ fn requires_session(req: &Request) -> bool {
             | Request::DiskUsage
             | Request::DiskClearCache
             | Request::DiskDeleteOldLogs
+            | Request::UploadChunk { .. }
             | Request::SetApiKey { .. }
             | Request::Logout { .. }
             | Request::SetAuthAccount { .. }

@@ -72,6 +72,7 @@ async fn build(store: pled_harness_store::Store) -> (tempfile::TempDir, Arc<Sess
         fusion_team: Default::default(),
         plan_write: Default::default(),
         meta_write: Default::default(),
+        uploads_root: None,
         store,
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),

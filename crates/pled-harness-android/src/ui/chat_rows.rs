@@ -308,7 +308,8 @@ impl Root {
             // The model never holds these (see `chat::shown`).
             TranscriptKind::Reasoning { .. }
             | TranscriptKind::Permission(_)
-            | TranscriptKind::Images { .. } => div().into_any_element(),
+            | TranscriptKind::Images { .. }
+            | TranscriptKind::Files { .. } => div().into_any_element(),
         }
     }
 }

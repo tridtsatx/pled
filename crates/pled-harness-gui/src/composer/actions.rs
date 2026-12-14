@@ -8,14 +8,14 @@ use gpui::{ClipboardEntry, Context, ExternalPaths, KeyDownEvent, Window};
 use pled_harness_i18n::t;
 
 use super::action_state::{UpArrowAction, merge_recalled_text, up_arrow_action};
-use super::chips::AttachmentChip;
+use super::chips::{AttachmentChip, remote_rejection};
 use super::logic::{
     CommandAccept, MAX_POPUP_ITEMS, TriggerKind, apply_mention_completion, can_submit,
     command_accept_behavior, filter_commands, highlight_file_candidates, mention_popup_limit,
     rank_file_candidates, step_popup_selection,
 };
 use super::menus::{ActiveMenuSnapshot, build_mention_snapshot, build_slash_snapshot};
-use super::types::{ComposerEvent, ComposerImage};
+use super::types::{AttachRejection, ComposerEvent, ComposerImage};
 use super::{CachedPopupItems, Composer};
 
 impl Composer {
@@ -92,23 +92,26 @@ impl Composer {
     }
 
     pub(super) fn submit(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (text, images) = self.attachments.compose_submit_payload(self.input.text());
-        if text.is_empty() && images.is_empty() {
+        let (text, images, files) = self.attachments.compose_submit_payload(self.input.text());
+        let attached = images.len() + files.len();
+        if text.is_empty() && attached == 0 {
             return;
         }
         // A bare `!` is a shell draft with no command yet: nothing to run, and not a message.
-        if !can_submit(&text, !images.is_empty()) {
+        if !can_submit(&text, attached > 0) {
             return;
         }
-        if images.is_empty() {
+        if attached == 0 {
             self.record_submit(&text, cx);
         }
         let steer = self.busy;
         if steer {
             let preview = if !text.is_empty() {
                 text.clone()
-            } else {
+            } else if files.is_empty() {
                 t!("composer-steer-images", count = images.len())
+            } else {
+                t!("composer-steer-attachments", count = attached)
             };
             self.queued_steers.push(preview);
         }
@@ -123,21 +126,35 @@ impl Composer {
         cx.emit(ComposerEvent::Submit {
             text,
             images,
+            files,
             steer,
         });
         cx.notify();
     }
 
     /// Puts a queued message the host pulled out of its prompt queue (after
-    /// [`ComposerEvent::RecallQueued`]) back into the input with the caret at the end.
+    /// [`ComposerEvent::RecallQueued`]) back into the input with the caret at the end, its
+    /// images and files as chips again.
     pub fn restore_queued_message(
         &mut self,
         text: &str,
         images: Vec<pled_harness_types::ImageSource>,
+        files: Vec<pled_harness_types::FileAttachment>,
         cx: &mut Context<Self>,
     ) {
         for image in images {
             self.restore_queued_image(image);
+        }
+        for file in files {
+            match file {
+                pled_harness_types::FileAttachment::Path { path } => {
+                    // Gone since it was queued: the chip is simply not restored.
+                    let _ = self.attach_path(Path::new(&path));
+                }
+                pled_harness_types::FileAttachment::Upload { hash, name } => {
+                    self.attachments.push_uploaded(name, hash, None);
+                }
+            }
         }
         let merged = merge_recalled_text(text, self.input.text());
         self.set_text(merged, cx);
@@ -148,7 +165,7 @@ impl Composer {
     fn restore_queued_image(&mut self, image: pled_harness_types::ImageSource) {
         match image {
             pled_harness_types::ImageSource::Path(path) => {
-                self.attach_path(&path);
+                let _ = self.attach_path(&path);
             }
             pled_harness_types::ImageSource::Bytes { mime, data } => {
                 let Some(id) = self.attachments.push_image(ComposerImage {
@@ -200,7 +217,7 @@ impl Composer {
                 };
                 match command_accept_behavior(&cmd, via_tab) {
                     CommandAccept::Run(cmd_text) => {
-                        let (_, images) = self.attachments.compose_submit_payload("");
+                        let (_, images, files) = self.attachments.compose_submit_payload("");
                         self.input.clear(Some(window));
                         self.clear_attachments(cx);
                         self.menu_state.reset();
@@ -209,6 +226,7 @@ impl Composer {
                         cx.emit(ComposerEvent::Submit {
                             text: cmd_text,
                             images,
+                            files,
                             steer: self.busy,
                         });
                     }
@@ -403,8 +421,10 @@ impl Composer {
     ) {
         let mut added = false;
         for path in paths.paths() {
-            if self.attach_path(path) {
-                added = true;
+            match self.attach_path(path) {
+                Ok(true) => added = true,
+                Ok(false) => {}
+                Err(rejection) => cx.emit(ComposerEvent::AttachRejected(rejection)),
             }
         }
         if added {
@@ -429,8 +449,10 @@ impl Composer {
                 }
                 ClipboardEntry::ExternalPaths(ext) => {
                     for path in ext.paths() {
-                        if self.attach_path(path) {
-                            attached = true;
+                        match self.attach_path(path) {
+                            Ok(true) => attached = true,
+                            Ok(false) => {}
+                            Err(rejection) => cx.emit(ComposerEvent::AttachRejected(rejection)),
                         }
                     }
                 }
@@ -443,27 +465,31 @@ impl Composer {
     /// Adds `path` as a chip above the draft (an image as an image); `false` when the chip list
     /// is full.
     pub(crate) fn attach_path_chip(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
-        let added = self.attach_path(path);
-        if added {
-            cx.notify();
+        match self.attach_path(path) {
+            Ok(true) => {
+                cx.notify();
+                true
+            }
+            Ok(false) => false,
+            Err(rejection) => {
+                cx.emit(ComposerEvent::AttachRejected(rejection));
+                false
+            }
         }
-        added
     }
 
-    fn attach_path(&mut self, path: &Path) -> bool {
+    /// Adds `path` as a chip. `Ok(false)` when the chip list is full; `Err` for a path a
+    /// remote window cannot send: this computer's files reach the host as uploads, which
+    /// takes a file of at most [`MAX_UPLOAD_BYTES`], not a folder.
+    fn attach_path(&mut self, path: &Path) -> Result<bool, AttachRejection> {
         let Some(id) = self.attachments.push_path(path) else {
-            return false;
+            return Ok(false);
         };
-        // An `@path` to this computer's file would name nothing (or another file) on the host.
         if !self.local_files
-            && self
-                .attachments
-                .get(id)
-                .and_then(AttachmentChip::as_image)
-                .is_none()
+            && let Some(rejection) = self.attachments.get(id).and_then(remote_rejection)
         {
             self.attachments.remove_by_id(id);
-            return false;
+            return Err(rejection);
         }
         let preview = self
             .attachments
@@ -473,6 +499,6 @@ impl Composer {
         if let Some(handle) = preview {
             self.image_previews.insert(id, handle);
         }
-        true
+        Ok(true)
     }
 }

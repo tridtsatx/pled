@@ -578,6 +578,7 @@ async fn full_flow_hello_attach_message_events_snapshot_shutdown() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     };
     send_env(&mut writer, &msg_req).await;
@@ -920,6 +921,7 @@ async fn unattached_requests_behavior() {
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         },
     )
@@ -1027,6 +1029,7 @@ async fn slow_request_does_not_block_next_session_requests_and_is_cancelled_on_d
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         },
     )
@@ -1264,6 +1267,7 @@ async fn session_status_events_reach_client_attached_elsewhere() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     )
     .await;
@@ -1981,6 +1985,7 @@ async fn a_detached_session_with_a_running_turn_stays_until_the_turn_ends() {
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         },
     )

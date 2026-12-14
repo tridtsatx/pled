@@ -129,6 +129,7 @@ fn failed_user_message_releases_gate_and_keeps_explicit_retry() {
         images: Vec::new(),
         message_id: None,
         attachments: Vec::new(),
+        files: Vec::new(),
     };
     let ticket = state.session.begin_user_message(context, request);
     let request = ticket.request.clone();
@@ -164,6 +165,7 @@ fn begin_user_message_preserves_an_existing_client_message_id() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     );
     let second = state
@@ -195,6 +197,7 @@ fn user_message_ticket_ids_remain_unique_after_session_reset() {
         images: Vec::new(),
         message_id: None,
         attachments: Vec::new(),
+        files: Vec::new(),
     };
     let first = state
         .session
@@ -344,6 +347,7 @@ fn idle_snapshot_keeps_boundary_until_in_flight_message_finishes() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     );
     let context = ClientEventContext {
@@ -384,6 +388,7 @@ fn idle_snapshot_keeps_boundary_until_in_flight_message_finishes() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         })
     );
 }
@@ -400,6 +405,7 @@ fn turn_end_before_user_message_ack_releases_the_prompt_gate() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     );
 
@@ -423,6 +429,7 @@ fn retry_waits_for_in_flight_message_and_boundary() {
         images: Vec::new(),
         message_id: None,
         attachments: Vec::new(),
+        files: Vec::new(),
     };
     let first = state
         .session
@@ -435,6 +442,7 @@ fn retry_waits_for_in_flight_message_and_boundary() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     );
 
@@ -562,6 +570,7 @@ fn turn_fences_do_not_release_a_prompt_before_its_own_turn_ends() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     );
     let turn = pled_harness_types::TurnId::new("turn_new");
@@ -663,6 +672,7 @@ fn reconnect_holds_retry_until_snapshot_confirms_idle() {
         images: Vec::new(),
         message_id: None,
         attachments: Vec::new(),
+        files: Vec::new(),
     };
     let ticket = state
         .session
@@ -732,6 +742,7 @@ fn every_fence_counter_survives_a_session_switch() {
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     );
     state
@@ -774,6 +785,7 @@ fn a_reply_from_a_previous_generation_never_touches_the_new_session() {
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         )
         .id;
@@ -823,6 +835,7 @@ fn a_reply_from_a_previous_generation_never_touches_the_new_session() {
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         )
         .id;
@@ -871,6 +884,7 @@ fn snapshot_naming_the_known_terminal_turn_keeps_the_boundary_while_a_message_is
             images: Vec::new(),
             message_id: None,
             attachments: Vec::new(),
+            files: Vec::new(),
         },
     );
 

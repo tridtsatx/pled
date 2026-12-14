@@ -95,6 +95,106 @@ fn user_message_merges_following_images_cell() {
 }
 
 #[test]
+fn user_message_merges_the_images_and_the_files_that_follow_it() {
+    use pled_harness_types::{FileKind, FileRef};
+
+    let mut transcript = Transcript::<GuiTranscriptRender>::new(64);
+    let item = |seq: u64, kind: TranscriptKind| TranscriptItem {
+        seq,
+        agent: AgentId::main(),
+        ts_ms: 1000 + seq,
+        kind,
+    };
+    let file = FileRef {
+        path: "/srv/inbox/report.pdf".to_owned(),
+        name: "report.pdf".to_owned(),
+        size: 2_202_009,
+        kind: FileKind::Pdf,
+    };
+    transcript.upsert(item(
+        1,
+        TranscriptKind::User {
+            text: "see".to_owned(),
+        },
+    ));
+    let before = transcript.cells[0].version;
+    transcript.upsert(item(
+        2,
+        TranscriptKind::Images {
+            images: vec![ImageRef {
+                hash: "abc".to_owned(),
+                mime: "image/png".to_owned(),
+                width: None,
+                height: None,
+                name: None,
+            }],
+        },
+    ));
+    transcript.upsert(item(
+        3,
+        TranscriptKind::Files {
+            files: vec![file.clone()],
+        },
+    ));
+    transcript.upsert(item(
+        4,
+        TranscriptKind::User {
+            text: "only files".to_owned(),
+        },
+    ));
+    transcript.upsert(item(
+        5,
+        TranscriptKind::Files {
+            files: vec![file.clone()],
+        },
+    ));
+    assert!(
+        transcript.cells[0].version != before,
+        "the message redraws when its attachments land"
+    );
+
+    let details = ToolDetailsCache::default();
+    let questions = PendingQuestions::default();
+    let entries = build_timeline(&TimelineBuildInput {
+        transcript: &transcript,
+        tool_details: &details,
+        task_tails: &TaskTailCache::default(),
+        pending_questions: &questions,
+        turn_active: false,
+        working_label: None,
+        wait_label: None,
+        turn_started_at: None,
+        effort: None,
+    });
+
+    assert_eq!(
+        entries.len(),
+        2,
+        "attachments are part of their message, not rows"
+    );
+    match (&entries[0].kind, &entries[1].kind) {
+        (
+            TimelineEntryKind::User {
+                images: first_images,
+                files: first_files,
+                ..
+            },
+            TimelineEntryKind::User {
+                images: second_images,
+                files: second_files,
+                ..
+            },
+        ) => {
+            assert_eq!(first_images.len(), 1);
+            assert_eq!(first_files, &vec![file.clone()]);
+            assert!(second_images.is_empty());
+            assert_eq!(second_files, &vec![file]);
+        }
+        other => panic!("expected two User entries, got {other:?}"),
+    }
+}
+
+#[test]
 fn consecutive_exploration_tools_group_while_errors_and_edits_stay_separate() {
     let mut transcript = Transcript::<GuiTranscriptRender>::new(64);
     transcript.upsert(tool_item(1, "c1", "grep", "grep foo", ToolStatus::Ok));

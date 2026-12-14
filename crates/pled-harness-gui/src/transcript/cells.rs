@@ -16,7 +16,8 @@ use crate::widgets::{Button, ButtonSize, ButtonVariant, Chip, ChipTone, ErrorTex
 use super::tools::format_duration_ms;
 
 /// Renders a user message block per mockup: surface background, no border, selectable
-/// text, and `Turn N · time` metadata below. `images` is the preview row of the attached images.
+/// text, and `Turn N · time` metadata below. `images` is the preview row of the attached images and
+/// `files` the chips of the attached files.
 #[allow(clippy::too_many_arguments)]
 pub fn render_user_cell(
     cell_id: u64,
@@ -25,6 +26,7 @@ pub fn render_user_cell(
     body: Option<AnyElement>,
     ts_ms: u64,
     images: Option<AnyElement>,
+    files: Option<AnyElement>,
     now_ms: u64,
     cx: &App,
 ) -> AnyElement {
@@ -49,6 +51,7 @@ pub fn render_user_cell(
         .gap(theme.spacing.s6)
         .font_family(theme.fonts.ui.clone())
         .children(images)
+        .children(files)
         .when(!text.is_empty(), |this| {
             this.child(body.unwrap_or_else(|| {
                 div()

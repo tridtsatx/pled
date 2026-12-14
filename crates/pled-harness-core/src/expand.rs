@@ -8,7 +8,7 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use pled_harness_types::{truncate_head_tail, truncation_marker};
+use pled_harness_types::{escape_attr, truncate_head_tail, truncation_marker};
 
 #[cfg(test)]
 #[path = "expand_tests.rs"]
@@ -90,14 +90,6 @@ pub fn expand_user_message(text: &str, cwd: &Path, cap_chars: usize) -> String {
         }
         out
     }
-}
-
-/// Escapes a file name for the `<attachment path="...">` attribute and its body label.
-fn escape_attr(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 /// Bytes sniffed for a NUL to call a file binary.

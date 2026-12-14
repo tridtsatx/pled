@@ -269,10 +269,32 @@ fn attachment_chip_list_ops_cap_and_submit_composition() {
         .expect("file chip fits");
     assert_eq!(list.len(), 2);
 
-    let (composed_text, composed_images) = list.compose_submit_payload("explain this");
-    assert_eq!(composed_text, "@src/main.rs explain this");
+    // File chips stay out of the text: the message attaches them.
+    let (composed_text, composed_images, composed_files) =
+        list.compose_submit_payload("  explain this ");
+    assert_eq!(composed_text, "explain this");
     assert_eq!(composed_images.len(), 1);
     assert_eq!(composed_images[0].name.as_deref(), Some("Image 1"));
+    assert_eq!(composed_files.len(), 1);
+    assert_eq!(
+        composed_files[0].path.as_deref(),
+        Some(Path::new("src/main.rs"))
+    );
+    assert_eq!(composed_files[0].name, "main.rs");
+    assert_eq!(composed_files[0].size_bytes, Some(2048));
+    assert!(!composed_files[0].is_dir);
+    assert!(composed_files[0].uploaded.is_none());
+    assert_eq!(list.get(id2).expect("file chip").meta_label, "2 KB · file");
+
+    // A file already on the remote host goes out as that upload, with no path.
+    let uploaded = list
+        .push_uploaded("b.docx".to_owned(), "ab".repeat(32), None)
+        .expect("uploaded chip fits");
+    let (_, _, files) = list.compose_submit_payload("");
+    assert_eq!(files[1].path, None);
+    assert_eq!(files[1].uploaded.as_deref(), Some("ab".repeat(32).as_str()));
+    assert_eq!(list.get(uploaded).expect("chip").meta_label, "DOCX");
+    assert!(list.remove_by_id(uploaded).is_some());
 
     // Removing by id and popping last.
     assert!(list.remove_by_id(id2).is_some());
@@ -293,6 +315,91 @@ fn attachment_chip_list_ops_cap_and_submit_composition() {
     }
     assert_eq!(steers.len(), MAX_QUEUED_STEERS);
     assert_eq!(steers.items()[0], "steer 3");
+}
+
+#[test]
+fn a_remote_window_sends_files_of_bounded_size_and_no_folders() {
+    use super::chips::remote_rejection;
+    use super::types::AttachRejection;
+    use pled_harness_types::MAX_UPLOAD_BYTES;
+
+    let mut list = AttachmentList::new();
+    let small = list
+        .push_file(PathBuf::from("/h/a.pdf"), Some(10), false)
+        .unwrap();
+    let limit = list
+        .push_file(
+            PathBuf::from("/h/at-limit.bin"),
+            Some(MAX_UPLOAD_BYTES),
+            false,
+        )
+        .unwrap();
+    let big = list
+        .push_file(
+            PathBuf::from("/h/big.bin"),
+            Some(MAX_UPLOAD_BYTES + 1),
+            false,
+        )
+        .unwrap();
+    let folder = list
+        .push_file(PathBuf::from("/h/inbox"), None, true)
+        .unwrap();
+    let unreadable = list
+        .push_file(PathBuf::from("/h/gone.txt"), None, false)
+        .unwrap();
+    let uploaded = list
+        .push_uploaded("b.docx".to_owned(), "ab".repeat(32), None)
+        .unwrap();
+    let image = list
+        .push_image(ComposerImage {
+            bytes: Arc::from(&[1u8, 2, 3][..]),
+            mime: "image/png".to_owned(),
+            name: Some("p.png".to_owned()),
+            path: None,
+        })
+        .unwrap();
+
+    let verdict = |id| remote_rejection(list.get(id).unwrap());
+    assert_eq!(verdict(small), None);
+    assert_eq!(verdict(limit), None);
+    assert_eq!(
+        verdict(big),
+        Some(AttachRejection::TooLarge {
+            name: "big.bin".to_owned()
+        })
+    );
+    assert_eq!(
+        verdict(folder),
+        Some(AttachRejection::Folder {
+            name: "inbox".to_owned()
+        })
+    );
+    assert_eq!(
+        verdict(unreadable),
+        Some(AttachRejection::Unreadable {
+            name: "gone.txt".to_owned()
+        })
+    );
+    assert_eq!(verdict(uploaded), None);
+    assert_eq!(verdict(image), None);
+
+    for rejection in [
+        AttachRejection::TooLarge {
+            name: "big.bin".to_owned(),
+        },
+        AttachRejection::Folder {
+            name: "inbox".to_owned(),
+        },
+        AttachRejection::Unreadable {
+            name: "gone.txt".to_owned(),
+        },
+    ] {
+        assert!(rejection.message().contains(match &rejection {
+            AttachRejection::TooLarge { name }
+            | AttachRejection::Folder { name }
+            | AttachRejection::Unreadable { name } => name.as_str(),
+        }));
+    }
 }
 
 #[test]
@@ -365,6 +472,7 @@ fn mode_tones_and_double_esc_stop_state_machine() {
     let ev = ComposerEvent::Submit {
         text: "hi".to_owned(),
         images: Vec::new(),
+        files: Vec::new(),
         steer: false,
     };
     assert!(matches!(ev, ComposerEvent::Submit { steer: false, .. }));
@@ -409,6 +517,7 @@ fn composer_public_contract_signatures_typecheck() {
                 name: None,
                 path: None,
             }],
+            files: Vec::new(),
             steer: false,
         };
         let _ = ComposerEvent::Stop;

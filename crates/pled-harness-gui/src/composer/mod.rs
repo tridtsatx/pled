@@ -49,8 +49,8 @@ use trigger_state::TriggerMenuState;
 use wheel::WheelStepper;
 
 pub use types::{
-    COMPOSER_FILLED_CONTEXT, COMPOSER_KEY_CONTEXT, ComposerCommand, ComposerEvent, ComposerImage,
-    FileCandidates, FileCandidatesProvider,
+    AttachRejection, COMPOSER_FILLED_CONTEXT, COMPOSER_KEY_CONTEXT, ComposerCommand, ComposerEvent,
+    ComposerFile, ComposerImage, FileCandidates, FileCandidatesProvider,
 };
 pub use wheel::WheelStep;
 
@@ -100,7 +100,8 @@ pub struct Composer {
     /// The ladybug walking the card's border, while it does; dropped on the first render after.
     ladybug: Option<Entity<LadybugView>>,
     /// The daemon reads this computer's files (`false` in a remote window): dropped files and
-    /// folders become `@path` references, and `!` drafts complete paths from this disk.
+    /// folders are attached by path, where a remote window uploads files (no folders) to the
+    /// host; and `!` drafts complete paths from this disk.
     local_files: bool,
 }
 
@@ -145,8 +146,9 @@ impl Composer {
         }
     }
 
-    /// `false` in a remote window: the host cannot read this computer's files, so only images
-    /// (sent as bytes) are attached, and `!` drafts get no path completion from this disk.
+    /// `false` in a remote window: the host cannot read this computer's files, so images are
+    /// sent as bytes and other files are uploaded first (folders cannot be attached), and `!`
+    /// drafts get no path completion from this disk.
     pub fn set_local_files(&mut self, local: bool) {
         self.local_files = local;
     }

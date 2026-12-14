@@ -182,6 +182,10 @@ pub struct StubToolHost {
     pub edit_format: pled_harness_types::EditFormat,
     /// What `supports_vision` answers (default `true`).
     pub supports_vision: bool,
+    /// Paths the stub user "attached": `path_attached` holds for these and everything below.
+    pub attached: Vec<std::path::PathBuf>,
+    /// What `upload_root` answers.
+    pub upload_root: Option<std::path::PathBuf>,
 }
 
 impl Default for StubToolHost {
@@ -201,6 +205,8 @@ impl Default for StubToolHost {
             delegated: Mutex::new(Vec::new()),
             edit_format: pled_harness_types::EditFormat::StrReplace,
             supports_vision: true,
+            attached: Vec::new(),
+            upload_root: None,
         }
     }
 }
@@ -210,6 +216,14 @@ impl ToolHost for StubToolHost {
     async fn supports_vision(&self) -> bool {
         self.supports_vision
     }
+    fn path_attached(&self, path: &Path) -> bool {
+        self.attached.iter().any(|root| path.starts_with(root))
+    }
+
+    fn upload_root(&self) -> Option<std::path::PathBuf> {
+        self.upload_root.clone()
+    }
+
     async fn request_permission(&self, draft: PermissionDraft) -> crate::host::PermissionOutcome {
         self.drafts
             .lock()

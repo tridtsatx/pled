@@ -182,6 +182,10 @@ pub struct MessageMeta {
     /// Old history has no coverage proof; never infer one from tool arguments.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub full_reads: Vec<String>,
+    /// Files and folders the user attached to this message. The model reads them as
+    /// `<attachment …/>` lines closing the message's text; the clients show them as chips.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<crate::FileRef>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -6,6 +6,8 @@ pub mod bridge;
 pub mod commands;
 pub mod eviction;
 mod file_commands;
+mod file_plan;
+mod file_upload;
 pub mod file_viewer;
 mod fold;
 pub mod gui_prefs;

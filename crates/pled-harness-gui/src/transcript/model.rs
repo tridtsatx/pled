@@ -9,8 +9,8 @@ use pled_harness_app::state::{
 };
 use pled_harness_i18n::t;
 use pled_harness_types::{
-    AgentId, AgentMessageDirection, AgentReply, CallId, ImageRef, PermissionRequest, Question,
-    QuestionAnswer, QuestionId, ToastLevel, TranscriptKind,
+    AgentId, AgentMessageDirection, AgentReply, CallId, FileRef, ImageRef, PermissionRequest,
+    Question, QuestionAnswer, QuestionId, ToastLevel, TranscriptKind,
 };
 
 use crate::app::{GuiTranscriptRender, TaskTailCache, ToolDetailsCache};
@@ -63,6 +63,8 @@ pub enum TimelineEntryKind {
         text: String,
         ts_ms: u64,
         images: Vec<ImageRef>,
+        /// Files and folders the message attached, drawn as chips.
+        files: Vec<FileRef>,
     },
     Assistant {
         cell_id: u64,
@@ -181,17 +183,25 @@ pub fn build_timeline(input: &TimelineBuildInput<'_>) -> Vec<TimelineEntry> {
     while idx < cells.len() {
         let cell = &cells[idx];
         match &cell.kind {
-            CellKind::Gap | CellKind::Item(TranscriptKind::Images { .. }) => {}
+            CellKind::Gap
+            | CellKind::Item(TranscriptKind::Images { .. } | TranscriptKind::Files { .. }) => {}
             CellKind::Item(TranscriptKind::User { text }) => {
                 flush_pending_tools(&mut pending_tools, &mut entries);
                 turn_number += 1;
                 let mut images = Vec::new();
+                let mut files = Vec::new();
                 let mut version = u64::from(cell.version);
-                if let Some(next_cell) = cells.get(idx + 1)
-                    && let CellKind::Item(TranscriptKind::Images { images: next_imgs }) =
-                        &next_cell.kind
-                {
-                    images = next_imgs.clone();
+                // The rows right after the message are its images and its files.
+                while let Some(next_cell) = cells.get(idx + 1) {
+                    match &next_cell.kind {
+                        CellKind::Item(TranscriptKind::Images { images: next }) => {
+                            images = next.clone();
+                        }
+                        CellKind::Item(TranscriptKind::Files { files: next }) => {
+                            files = next.clone();
+                        }
+                        _ => break,
+                    }
                     version = mix_hash(version, next_cell.id ^ u64::from(next_cell.version));
                     idx += 1;
                 }
@@ -204,6 +214,7 @@ pub fn build_timeline(input: &TimelineBuildInput<'_>) -> Vec<TimelineEntry> {
                         text: text.clone(),
                         ts_ms: cell.ts_ms,
                         images,
+                        files,
                     },
                 ));
             }

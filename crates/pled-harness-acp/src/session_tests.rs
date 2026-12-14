@@ -2446,6 +2446,7 @@ fn correlated_snapshot_turn_fences_scope_terminal_error() {
             images: Vec::new(),
             message_id: Some("expected".into()),
             attachments: Vec::new(),
+            files: Vec::new(),
         }),
     );
     state.prepare_prompt_submission(false);
@@ -2659,6 +2660,7 @@ fn correlated_prompt_rejects_external_main_turn_start() {
             images: Vec::new(),
             message_id: Some("expected".into()),
             attachments: Vec::new(),
+            files: Vec::new(),
         }),
     );
     state.prepare_prompt_submission(false);

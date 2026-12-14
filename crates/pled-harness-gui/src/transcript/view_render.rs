@@ -134,6 +134,12 @@ impl TranscriptView {
             } if !images.is_empty() => Some(self.render_user_images(*cell_id, images, cx)),
             _ => None,
         };
+        let file_row = match &entry.kind {
+            TimelineEntryKind::User { cell_id, files, .. } if !files.is_empty() => {
+                Some(self.render_user_files(*cell_id, files, cx))
+            }
+            _ => None,
+        };
         let link_strip = if let TimelineEntryKind::Assistant { cell_id, .. } = &entry.kind {
             self.render_link_strip(*cell_id, cx)
         } else {
@@ -176,6 +182,7 @@ impl TranscriptView {
                     body,
                     *ts_ms,
                     image_row,
+                    file_row,
                     now,
                     cx,
                 )

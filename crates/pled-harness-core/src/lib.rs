@@ -15,6 +15,8 @@
 //! - `compaction`: threshold check and summary turn
 //! - `idle_cache`: `[context.idle]` — keep the provider prompt cache warm or compact
 //!   before it expires while the main agent is idle (one deadline, only when enabled)
+//! - `attached` / `uploads`: files and folders a message attaches (references, not content),
+//!   and the host's capped store of files a remote client uploads for that
 //! - `transcript`: history → `TranscriptItem`, event sink with seq, delta coalescing
 //! - `host`: `ToolHost` implementation handed to tools
 //! - `hooks`: user `[hooks]` shell commands on tool/lifecycle events
@@ -31,6 +33,7 @@ use pled_harness_workspace_hack as _;
 pub(crate) mod admission_stop;
 pub mod agent;
 mod attach;
+mod attached;
 pub mod auth;
 mod cache_profile;
 pub mod clear;
@@ -74,6 +77,7 @@ pub(crate) mod tool_output;
 pub mod transcript;
 pub(crate) mod transport_mcp;
 pub mod turn;
+pub mod uploads;
 
 pub use core::{Core, CoreDeps};
 pub use sampling::CoreSamplingHandler;

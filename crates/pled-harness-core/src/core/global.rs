@@ -238,6 +238,16 @@ impl Core {
             Request::DiskUsage | Request::DiskClearCache | Request::DiskDeleteOldLogs => {
                 self.handle_disk(req).await
             }
+            Request::UploadChunk {
+                sha256,
+                name,
+                size,
+                offset,
+                data,
+            } => Some(
+                self.upload_chunk_reply(sha256, name, *size, *offset, data)
+                    .await,
+            ),
             Request::TelemetryStatus
             | Request::TelemetrySetEnabled { .. }
             | Request::TelemetryNewId

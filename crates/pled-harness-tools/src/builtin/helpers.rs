@@ -225,6 +225,45 @@ pub(crate) async fn ask_secret_read(
         .map(|_| ())
 }
 
+/// [`ask_secret_read`] for the read-only tools (`read`, `grep`): a path the user attached to
+/// the session was handed over on purpose — the file itself, or anything inside an attached
+/// folder — so it is not asked about again. The writers keep [`ask_secret_read`]: attaching
+/// a file says nothing about changing it.
+pub(crate) async fn ask_secret_read_unless_attached(
+    ctx: &crate::ToolCtx,
+    shown: &str,
+    full: &Path,
+) -> Result<(), ToolError> {
+    if ctx.host.path_attached(full) {
+        return Ok(());
+    }
+    ask_secret_read(ctx, shown, full).await
+}
+
+/// The error for a `read` of a path in the host's upload store that is gone: uploads are
+/// dropped oldest first to stay within the store's cap, so the file existed once (the
+/// message that attached it is still in history). `None` for any other path or a file that
+/// is there.
+pub(crate) async fn upload_gone(
+    ctx: &crate::ToolCtx,
+    full: &Path,
+    shown: &str,
+) -> Option<ToolError> {
+    let root = ctx.host.upload_root()?;
+    if !full.starts_with(&root) {
+        return None;
+    }
+    match tokio::fs::metadata(full).await {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(ToolError::failed(format!(
+                "{shown} is no longer stored on this host: uploaded files are dropped, oldest \
+                 first, to stay within the upload limit. Ask the user to attach it again."
+            )))
+        }
+        _ => None,
+    }
+}
+
 /// Files named in a multi-file subject before the rest is summed up.
 const SUBJECT_FILES: usize = 8;
 

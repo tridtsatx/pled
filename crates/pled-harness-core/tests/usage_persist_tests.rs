@@ -89,6 +89,7 @@ async fn usage_rows_are_written_per_turn() {
                 images: Vec::new(),
                 message_id: None,
                 attachments: Vec::new(),
+                files: Vec::new(),
             },
         )
         .await;

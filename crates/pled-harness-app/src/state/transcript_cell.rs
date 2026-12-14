@@ -120,6 +120,13 @@ fn question_bytes(question: &Question) -> usize {
 fn item_bytes(kind: &TranscriptKind) -> usize {
     match kind {
         TranscriptKind::Images { images } => std::mem::size_of_val(images.as_slice()),
+        TranscriptKind::Files { files } => sum_bytes(files.iter().map(|file| {
+            sum_bytes([
+                size_of::<pled_harness_types::FileRef>(),
+                file.path.capacity(),
+                file.name.capacity(),
+            ])
+        })),
         TranscriptKind::User { text }
         | TranscriptKind::Assistant { text, .. }
         | TranscriptKind::Reasoning { text, .. } => text.capacity(),

@@ -380,6 +380,12 @@ impl AppModel {
                 update.models = true;
                 update.settings = true;
             }
+            GuiBgResponse::UploadsDone {
+                context,
+                request,
+                host,
+                result,
+            } => self.fold_uploads_done(context, request, host, result, now, update),
             GuiBgResponse::RemoteLatest { result } => {
                 self.open_remote_latest(result, now, update);
             }

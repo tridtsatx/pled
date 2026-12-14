@@ -56,6 +56,25 @@ pub fn file_plus_icon(color: Hsla, size: Pixels) -> impl IntoElement {
     })
 }
 
+/// Draws a picture frame with a sun and a hill inside `size`.
+pub fn image_icon(color: Hsla, size: Pixels) -> impl IntoElement {
+    stroke_icon(color, size, 1.35, |path, ox, oy, s| {
+        add_rect(
+            path,
+            ox + s * 0.16,
+            oy + s * 0.20,
+            ox + s * 0.84,
+            oy + s * 0.80,
+        );
+        add_circle(path, ox + s * 0.36, oy + s * 0.40, s * 0.07);
+        path.move_to(point(px(ox + s * 0.16), px(oy + s * 0.70)));
+        path.line_to(point(px(ox + s * 0.42), px(oy + s * 0.52)));
+        path.line_to(point(px(ox + s * 0.60), px(oy + s * 0.66)));
+        path.line_to(point(px(ox + s * 0.72), px(oy + s * 0.58)));
+        path.line_to(point(px(ox + s * 0.84), px(oy + s * 0.68)));
+    })
+}
+
 /// Draws a closed folder icon inside `size`.
 pub fn folder_icon(color: Hsla, size: Pixels) -> impl IntoElement {
     stroke_icon(color, size, 1.35, |path, ox, oy, s| {

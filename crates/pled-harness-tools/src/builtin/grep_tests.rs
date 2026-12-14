@@ -299,6 +299,36 @@ async fn grepping_a_named_secret_asks_and_a_denial_refuses() {
 }
 
 #[tokio::test]
+async fn grepping_an_attached_secret_outside_the_cwd_does_not_ask() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    let outside = tempfile::tempdir().expect("outside");
+    let secret = outside.path().join(".env");
+    std::fs::write(&secret, "TOKEN=abc\n").expect("write");
+    let host = Arc::new(StubToolHost {
+        attached: vec![secret.clone()],
+        ..StubToolHost::default()
+    });
+    let mut ctx = stub_ctx(host.clone());
+    ctx.cwd = cwd.path().to_path_buf();
+
+    let out = GrepTool::default()
+        .call(
+            json!({"pattern": "TOKEN", "path": secret.to_string_lossy()}),
+            &ctx,
+        )
+        .await
+        .expect("grep the attached file");
+    assert!(out.content.contains("TOKEN=abc"), "{}", out.content);
+    assert!(
+        host.drafts
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_empty(),
+        "attaching it was the consent"
+    );
+}
+
+#[tokio::test]
 async fn a_tree_search_skips_secret_files_and_says_so() {
     let tmp = tempfile::tempdir().expect("tempdir");
     std::fs::write(tmp.path().join("server.key"), "needle\n").expect("write");

@@ -110,7 +110,12 @@ impl Shell {
     }
 
     /// An error toast (and the chrome refresh that shows it).
-    fn toast_error(&mut self, title: &str, detail: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn toast_error(
+        &mut self,
+        title: &str,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.app.update(cx, |app, cx| {
             app.core.push_toast(
                 ToastLevel::Error,
@@ -179,7 +184,7 @@ impl Shell {
             return;
         }
         let cwd = self.app.read(cx).core.cwd();
-        let (text, images) = match submission(&attachment, message, &cwd) {
+        let (text, images, files) = match submission(&attachment, message, &cwd) {
             Ok(sent) => sent,
             Err(path) => {
                 self.toast_error(
@@ -192,7 +197,7 @@ impl Shell {
         };
         self.app.update(cx, |app, cx| {
             let steer = app.core.session.turn_active;
-            app.submit_prompt(text, images, steer, cx);
+            app.submit_prompt_with_files(text, images, files, steer, cx);
         });
     }
 }

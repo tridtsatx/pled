@@ -30,6 +30,7 @@ mod daemon_spawn_windows;
 pub mod daemon_version;
 mod event_queue;
 mod lifecycle;
+pub mod upload;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -43,6 +44,7 @@ pub use daemon_version::{DaemonOutcome, DaemonVersionChange};
 pub use event_queue::EventReceiver;
 use event_queue::{EventSink, GlobalEventKey, global_event_key};
 use lifecycle::{AttachAttempt, LifecycleState, SnapshotObservation};
+pub use upload::UploadedFile;
 
 #[derive(Clone, Debug)]
 pub struct ClientOptions {

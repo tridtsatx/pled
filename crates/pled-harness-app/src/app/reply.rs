@@ -204,6 +204,7 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::DiskUsage
         | Request::DiskClearCache
         | Request::DiskDeleteOldLogs
+        | Request::UploadChunk { .. }
         | Request::DebugStats => false,
         Request::ContextBreakdown
         | Request::UserMessage { .. }
@@ -508,6 +509,7 @@ pub fn handle_reply<T: TranscriptRender, D>(
                     images: Vec::new(),
                     message_id: None,
                     attachments: Vec::new(),
+                    files: Vec::new(),
                 })]
             }
             PluginCommandOutcome::Nothing => vec![],

@@ -1073,6 +1073,7 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::DiskUsage
         | Request::DiskClearCache
         | Request::DiskDeleteOldLogs
+        | Request::UploadChunk { .. }
         | Request::ResetCredits { .. }
         | Request::RedeemResetCredit { .. }
         | Request::ListSkills => panic!("expected Request::Interrupt"),
