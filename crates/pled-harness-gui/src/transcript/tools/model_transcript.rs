@@ -4,6 +4,7 @@ use pled_harness_types::{ToolCallDetails, TranscriptItem, TranscriptKind};
 
 use super::ansi::{contains_truncation_marker, strip_ansi};
 use super::bash_view::take_timed_out;
+use super::document;
 use super::model::{BackgroundTaskMeta, ToolCallRow, ToolKind, ToolPatch, ToolRowStatus};
 
 impl ToolCallRow {
@@ -88,6 +89,8 @@ impl ToolCallRow {
                     patches: Vec::new(),
                     background_task: task.as_ref().map(|t| BackgroundTaskMeta::new(t.as_str())),
                     is_new_file,
+                    images: Vec::new(),
+                    images_more: 0,
                 })
             }
             TranscriptKind::BashCommand {
@@ -120,6 +123,8 @@ impl ToolCallRow {
                     patches: Vec::new(),
                     background_task: None,
                     is_new_file: false,
+                    images: Vec::new(),
+                    images_more: 0,
                 })
             }
             TranscriptKind::User { .. }
@@ -179,6 +184,18 @@ impl ToolCallRow {
                 if self.kind == ToolKind::Edit {
                     self.title = pled_harness_i18n::t!("transcript-tool-title-create");
                 }
+            }
+        }
+        if self.kind == ToolKind::Read {
+            self.images = details
+                .images
+                .iter()
+                .take(document::MAX_RESULT_IMAGES)
+                .cloned()
+                .collect();
+            self.images_more = details.images.len().saturating_sub(self.images.len());
+            if self.note.is_none() {
+                self.note = document::read_note(&self.summary, &details.arguments);
             }
         }
         if details.is_error && self.status == ToolRowStatus::Ok {

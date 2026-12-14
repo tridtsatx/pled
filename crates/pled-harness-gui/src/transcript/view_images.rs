@@ -77,6 +77,17 @@ impl TranscriptView {
             _ => None,
         });
         let Some(image) = image else { return };
+        self.open_stored_image(&image, index, window, cx);
+    }
+
+    /// Opens the lightbox on an image of the daemon's image store.
+    pub(super) fn open_stored_image(
+        &mut self,
+        image: &ImageRef,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let hash = image.hash.clone();
         let open = OpenImage {
             name: image

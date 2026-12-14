@@ -14,12 +14,14 @@ use crate::widgets::{Button, CodeBlock, IconButton};
 
 use super::ansi::{MAX_EXPANDED_BYTES, MAX_EXPANDED_LINES, cap_output, strip_ansi};
 use super::bash_view::{bash_text, render_bash_text};
+use super::document::is_document_path;
 use super::model::{ToolKind, ToolRowStatus, short_cwd};
 use super::parsers::parse_command_output;
 use super::parsers::search::{parse_list_entries, parse_search_matches};
 use super::renderers::render_command_output;
 use super::tool_row::{ToolRow, ToolRowState};
 use super::tool_row_background::render_background_body;
+use super::tool_row_extras::{open_file_button, render_images};
 use super::tool_row_kinds::{render_list_grid, render_patches_view, render_search_groups};
 
 pub(super) fn render_expanded_body(
@@ -93,7 +95,8 @@ pub(super) fn render_expanded_body(
             .child(
                 CodeBlock::new((view.id.clone(), "read-code"), capped.text.to_owned())
                     .lang_hint(row.summary.clone())
-                    .show_line_numbers(true)
+                    // A PDF or Office read carries its own page and line markers.
+                    .show_line_numbers(!is_document_path(&row.summary))
                     .show_copy_button(true)
                     .max_height(px(320.0)),
             )
@@ -103,6 +106,8 @@ pub(super) fn render_expanded_body(
     } else {
         render_list_grid(list_entries, cx)
     };
+
+    let images = render_images(view, cx);
 
     let any_truncated =
         capped.truncated || row.output_truncated || row.patches.iter().any(|p| p.truncated);
@@ -171,6 +176,7 @@ pub(super) fn render_expanded_body(
         .bg(theme.components.tool_card.bg)
         .overflow_hidden()
         .child(main_content)
+        .children(images)
         .children(cap_bar)
         .children(footer)
         .into_any_element()
@@ -297,7 +303,8 @@ fn render_footer_bar(
     cx: &App,
 ) -> Option<AnyElement> {
     let row = &view.row;
-    if row.exit_code.is_none() && row.cwd.is_none() && !has_structured {
+    let open_file = open_file_button(view);
+    if row.exit_code.is_none() && row.cwd.is_none() && !has_structured && open_file.is_none() {
         return None;
     }
 
@@ -361,33 +368,41 @@ fn render_footer_bar(
                         )
                     }),
             )
-            .when(has_structured, |this| {
-                this.child(
-                    Button::new(
-                        (view.id.clone(), "raw-toggle"),
-                        if is_raw {
-                            t!("transcript-tool-view-structured")
-                        } else {
-                            t!("transcript-tool-view-raw")
-                        },
-                    )
-                    .small()
-                    .ghost()
-                    .active(is_raw)
-                    .on_click(move |_ev, window, cx| {
-                        let next = !is_raw;
-                        if !controlled_raw {
-                            state.update(cx, |st, cx| {
-                                st.raw = next;
-                                cx.notify();
-                            });
-                        }
-                        if let Some(handler) = &on_raw_toggle {
-                            handler(next, window, cx);
-                        }
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(theme.spacing.s4)
+                    .children(open_file)
+                    .when(has_structured, |this| {
+                        this.child(
+                            Button::new(
+                                (view.id.clone(), "raw-toggle"),
+                                if is_raw {
+                                    t!("transcript-tool-view-structured")
+                                } else {
+                                    t!("transcript-tool-view-raw")
+                                },
+                            )
+                            .small()
+                            .ghost()
+                            .active(is_raw)
+                            .on_click(move |_ev, window, cx| {
+                                let next = !is_raw;
+                                if !controlled_raw {
+                                    state.update(cx, |st, cx| {
+                                        st.raw = next;
+                                        cx.notify();
+                                    });
+                                }
+                                if let Some(handler) = &on_raw_toggle {
+                                    handler(next, window, cx);
+                                }
+                            }),
+                        )
                     }),
-                )
-            })
+            )
             .into_any_element(),
     )
 }

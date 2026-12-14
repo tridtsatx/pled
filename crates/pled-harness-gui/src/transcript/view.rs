@@ -3,6 +3,7 @@
 //! history paging on scroll-to-top.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{
@@ -139,6 +140,8 @@ pub struct TranscriptView {
     _previews_sub: Subscription,
     /// The window drives a remote host: its files and its `localhost` are not here.
     pub(super) remote: bool,
+    /// The session's folder: relative paths of tool calls resolve against it.
+    pub(super) cwd: PathBuf,
 }
 
 impl EventEmitter<TranscriptViewEvent> for TranscriptView {}
@@ -224,6 +227,7 @@ impl TranscriptView {
             web_previews,
             _previews_sub: previews_sub,
             remote: false,
+            cwd: PathBuf::new(),
         }
     }
 
@@ -331,6 +335,7 @@ impl TranscriptView {
         self.turn_active = app.core.session.turn_active;
 
         self.remote = app.remote().is_some();
+        self.cwd = app.core.cwd();
         for call_id in take_finished(&mut self.details_after_finish, &next_entries) {
             cx.emit(TranscriptViewEvent::ShowToolDetails(call_id));
         }

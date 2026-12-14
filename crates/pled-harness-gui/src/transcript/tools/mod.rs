@@ -2,6 +2,7 @@
 
 pub mod ansi;
 pub mod bash_view;
+pub(crate) mod document;
 pub mod group_row;
 pub mod model;
 mod model_transcript;
@@ -10,6 +11,7 @@ pub mod renderers;
 pub mod tool_row;
 mod tool_row_background;
 mod tool_row_body;
+mod tool_row_extras;
 mod tool_row_kinds;
 mod tool_row_preview;
 
@@ -27,6 +29,7 @@ pub use parsers::{
 };
 pub use renderers::render_command_output;
 pub use tool_row::ToolRow;
+pub use tool_row_extras::{ImageHandler, ToolExtras};
 
 #[cfg(test)]
 #[path = "tools_tests.rs"]

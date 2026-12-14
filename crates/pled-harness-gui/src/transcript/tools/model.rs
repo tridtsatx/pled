@@ -2,7 +2,7 @@
 
 use pled_harness_i18n::t;
 use pled_harness_types::transcript::ToolStatus;
-use pled_harness_types::{TaskOutcome, ToolFilePatch};
+use pled_harness_types::{ImageRef, TaskOutcome, ToolFilePatch};
 
 use crate::app::TaskTail;
 
@@ -205,6 +205,11 @@ pub struct ToolCallRow {
     pub patches: Vec<ToolPatch>,
     pub background_task: Option<BackgroundTaskMeta>,
     pub is_new_file: bool,
+    /// Images the call returned (rendered PDF pages, figures), at most
+    /// [`super::document::MAX_RESULT_IMAGES`]; set once the durable details arrive.
+    pub images: Vec<ImageRef>,
+    /// Images the call returned beyond `images`.
+    pub images_more: usize,
 }
 
 impl ToolCallRow {
@@ -234,6 +239,8 @@ impl ToolCallRow {
             patches: Vec::new(),
             background_task: None,
             is_new_file,
+            images: Vec::new(),
+            images_more: 0,
         }
     }
 

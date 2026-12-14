@@ -255,6 +255,7 @@ impl TranscriptView {
                 ToolRow::new(("transcript-tool", id), shown_row)
                     .open(open)
                     .live(self.turn_active)
+                    .extras(self.tool_extras(ix, cx))
                     .on_toggle(move |next_open, _, cx| {
                         if let Some(view) = weak_toggle.upgrade() {
                             view.update(cx, |this, cx| {
@@ -305,6 +306,7 @@ impl TranscriptView {
                 GroupRow::new(("transcript-group", id), group.clone())
                     .open(open)
                     .live(self.turn_active)
+                    .extras(self.tool_extras(ix, cx))
                     .on_toggle(move |next_open, _, cx| {
                         if let Some(view) = weak_toggle.upgrade() {
                             view.update(cx, |this, cx| {
