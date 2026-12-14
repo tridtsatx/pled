@@ -5,10 +5,11 @@ use std::sync::Arc;
 use pled_harness_types::AgentId;
 
 use super::Session;
+use crate::admission_stop::AdmissionStop;
 use crate::agent::Agent;
 
 impl Session {
-    async fn cancel_admissions(&self, terminal_stop: &str) {
+    async fn cancel_admissions(&self, terminal_stop: AdmissionStop) {
         let admissions = match self
             .store
             .load_message_admissions_for_session(&self.id)
@@ -81,7 +82,7 @@ impl Session {
         if let Some(main) = &main {
             self.sweep_main_admissions(main).await;
         }
-        self.cancel_admissions("interrupted").await;
+        self.cancel_admissions(AdmissionStop::Interrupted).await;
         let sub_ids: Vec<AgentId> = self
             .agents
             .read()
@@ -108,13 +109,13 @@ impl Session {
             }
             recovery_ids.push(admission);
         }
-        self.mark_admissions_terminal(recovery_ids, "interrupted")
+        self.mark_admissions_terminal(recovery_ids, AdmissionStop::Interrupted)
             .await;
         if let (Some(main), Some(turn)) = (&main, main_turn) {
             let _turn = turn;
             self.sweep_main_admissions(main).await;
         }
-        self.cancel_admissions("interrupted").await;
+        self.cancel_admissions(AdmissionStop::Interrupted).await;
     }
 
     /// Drop everything the main agent was still holding for a user message:
@@ -126,12 +127,14 @@ impl Session {
         for admission in &pending {
             main.cancel_admission(admission);
         }
-        self.mark_admissions_terminal(pending, "interrupted").await;
+        self.mark_admissions_terminal(pending, AdmissionStop::Interrupted)
+            .await;
         main.injections.clear();
         let recovery = self.take_recovery_admissions(&main.id());
         for admission in &recovery {
             main.cancel_admission(admission);
         }
-        self.mark_admissions_terminal(recovery, "interrupted").await;
+        self.mark_admissions_terminal(recovery, AdmissionStop::Interrupted)
+            .await;
     }
 }

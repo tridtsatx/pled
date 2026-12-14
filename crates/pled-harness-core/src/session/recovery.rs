@@ -7,6 +7,7 @@ use pled_harness_types::{AgentId, TurnId};
 
 use super::{MAX_RECOVERY_ADMISSIONS, Session};
 use crate::CoreError;
+use crate::admission_stop::{AdmissionStop, turn_stop_from_stored};
 use crate::agent::Agent;
 
 enum RecoveryResponseState {
@@ -123,16 +124,27 @@ impl Session {
         admissions
     }
 
+    /// Write `stop` as the terminal state of every admission. A failed write is
+    /// logged and the rest still go through; there is no retry loop, because a
+    /// disk error does not heal in milliseconds. The row stays non-terminal and
+    /// the next resume treats it as unresolved.
     pub(crate) async fn mark_admissions_terminal(
         &self,
         admissions: impl IntoIterator<Item = String>,
-        terminal_stop: &str,
+        stop: AdmissionStop,
     ) {
         for admission in admissions {
-            let _ = self
+            if let Err(error) = self
                 .store
-                .mark_message_admission_terminal(&self.id, &admission, Some(terminal_stop))
-                .await;
+                .mark_message_admission_terminal(&self.id, &admission, Some(stop.as_str()))
+                .await
+            {
+                log::warn!(
+                    "failed to mark admission {admission} of session {} {}: {error}",
+                    self.id,
+                    stop.as_str()
+                );
+            }
         }
     }
 
@@ -179,13 +191,7 @@ impl Session {
             return Ok(());
         }
         if acp_admission && admission.state == pled_harness_store::MessageAdmissionState::Terminal {
-            let stop = match admission.terminal_stop.as_deref() {
-                Some("interrupted") => pled_harness_types::TurnStop::Interrupted,
-                Some("failed") => pled_harness_types::TurnStop::Failed {
-                    message: "admitted turn failed".into(),
-                },
-                _ => pled_harness_types::TurnStop::Completed,
-            };
+            let stop = turn_stop_from_stored(admission.terminal_stop.as_deref());
             self.emit_admission_boundary(
                 main,
                 &admission.message_id,
@@ -203,7 +209,11 @@ impl Session {
             && self.recovery_response_complete(main, seq).await?
         {
             self.store
-                .mark_message_admission_terminal(&self.id, &admission.message_id, Some("recovered"))
+                .mark_message_admission_terminal(
+                    &self.id,
+                    &admission.message_id,
+                    Some(AdmissionStop::Recovered.as_str()),
+                )
                 .await?;
             if acp_admission {
                 self.emit_admission_boundary(
@@ -324,13 +334,7 @@ impl Session {
                 if let Some(agent) = self.agent_for_host(&admission.agent)
                     && let Some(turn) = admission.turn_id.clone()
                 {
-                    let stop = match admission.terminal_stop.as_deref() {
-                        Some("interrupted") => pled_harness_types::TurnStop::Interrupted,
-                        Some("failed") => pled_harness_types::TurnStop::Failed {
-                            message: "admitted turn failed".into(),
-                        },
-                        _ => pled_harness_types::TurnStop::Completed,
-                    };
+                    let stop = turn_stop_from_stored(admission.terminal_stop.as_deref());
                     agent.seed_terminal_turn(&turn, &stop);
                 }
                 continue;
@@ -366,7 +370,7 @@ impl Session {
                             .mark_message_admission_terminal(
                                 &self.id,
                                 &admission.message_id,
-                                Some("recovered"),
+                                Some(AdmissionStop::Recovered.as_str()),
                             )
                             .await?;
                         continue;

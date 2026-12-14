@@ -234,7 +234,11 @@ impl Core {
 
         let label = account.label.clone();
         store.upsert("devin", account);
-        let _ = store.set_active("devin", &label);
+        if let Err(e) = store.set_active("devin", &label) {
+            return Reply::Error {
+                message: format!("failed to activate account '{label}': {e}"),
+            };
+        }
         if let Err(e) = store.save() {
             return Reply::Error {
                 message: format!("failed to save credentials: {e}"),

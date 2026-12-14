@@ -10,6 +10,7 @@ use pled_harness_types::{
 };
 
 use crate::CoreError;
+use crate::admission_stop::AdmissionStop;
 use crate::agent::Agent;
 use crate::session::Session;
 use crate::transport_mcp::load_image_b64;
@@ -357,7 +358,7 @@ pub(crate) async fn drain_external_steer(
 
     if !cancelled_admissions.is_empty() {
         session
-            .mark_admissions_terminal(cancelled_admissions, "interrupted")
+            .mark_admissions_terminal(cancelled_admissions, AdmissionStop::Interrupted)
             .await;
     }
 
@@ -417,7 +418,7 @@ pub(crate) async fn drain_external_steer(
 pub(crate) async fn mark_consumed_admissions(
     session: &Session,
     consumed_admissions: &[String],
-    terminal_stop: &str,
+    terminal_stop: AdmissionStop,
 ) {
     if !consumed_admissions.is_empty() {
         session

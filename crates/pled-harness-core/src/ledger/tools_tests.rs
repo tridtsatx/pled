@@ -108,6 +108,8 @@ fn session() -> (tempfile::TempDir, Arc<Session>) {
         agent_aliases: std::sync::Mutex::new(Default::default()),
         git_mark: Default::default(),
         fusion_team: Default::default(),
+        plan_write: Default::default(),
+        meta_write: Default::default(),
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),
         recovery_admissions: std::sync::Mutex::new(Default::default()),

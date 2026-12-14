@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 use pled_harness_types::SessionId;
 
 use super::Core;
+use crate::admission_stop::AdmissionStop;
 
 /// How long shutdown waits for allowed file writes still landing
 /// (`pled_harness_tools::settle_writes`): a batch of 200 files with an fsync each.
@@ -109,10 +110,17 @@ impl Core {
             }
             agent.set_status(pled_harness_types::AgentStatus::Stopped, None);
             let info = agent.info();
-            let _ = session
+            if let Err(error) = session
                 .store
                 .upsert_agent(&session.id, &info, agent.prompt().as_deref())
-                .await;
+                .await
+            {
+                log::warn!(
+                    "failed to persist stopped agent {} of session {}: {error}",
+                    info.id,
+                    session.id
+                );
+            }
         }
         let _turn_guards = turn_guards;
         let tasks_before_close = session.tasks.list(Some(&session.id));
@@ -120,7 +128,13 @@ impl Core {
         session.tasks.kill_session(&session.id).await;
         let tasks = session.tasks.list(Some(&session.id));
         for task in tasks.into_iter().filter(|task| task.status.is_terminal()) {
-            let _ = session.store.upsert_task(&task).await;
+            if let Err(error) = session.store.upsert_task(&task).await {
+                log::warn!(
+                    "failed to persist task {} of session {}: {error}",
+                    task.id,
+                    session.id
+                );
+            }
         }
         for agent in &agents {
             let unresolved = match session
@@ -137,17 +151,17 @@ impl Core {
                     continue;
                 }
             };
-            for admission in unresolved {
-                let _ = session
-                    .store
-                    .mark_message_admission_terminal(
-                        &session.id,
-                        &admission.message_id,
-                        Some("interrupted"),
-                    )
-                    .await;
-            }
+            session
+                .mark_admissions_terminal(
+                    unresolved.into_iter().map(|admission| admission.message_id),
+                    AdmissionStop::Interrupted,
+                )
+                .await;
         }
+        // The last plan and meta snapshots still queued must land before the
+        // session leaves memory (and, on shutdown, before the store closes).
+        session.plan_write.flush().await;
+        session.meta_write.flush().await;
         {
             let mut sessions = self
                 .sessions

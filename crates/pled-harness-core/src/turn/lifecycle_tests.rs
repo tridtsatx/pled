@@ -170,6 +170,8 @@ async fn test_session(
         ),
         git_mark: Default::default(),
         fusion_team: Default::default(),
+        plan_write: Default::default(),
+        meta_write: Default::default(),
         store,
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),
@@ -836,6 +838,17 @@ fn terminal_stop_mapping_is_exhaustive() {
         }),
         "failed"
     );
+    // What is written reads back as the same kind of stop.
+    for stop in [
+        TurnStop::Completed,
+        TurnStop::Interrupted,
+        TurnStop::Failed {
+            message: "failed".into(),
+        },
+    ] {
+        let back = crate::admission_stop::turn_stop_from_stored(Some(terminal_stop(&stop)));
+        assert_eq!(std::mem::discriminant(&back), std::mem::discriminant(&stop));
+    }
 }
 
 fn assert_no_turn_start(events: &mut tokio::sync::broadcast::Receiver<(u64, Event)>) {

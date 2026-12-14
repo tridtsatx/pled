@@ -6,6 +6,7 @@ use std::sync::Arc;
 use pled_harness_types::{TurnId, TurnStop};
 
 use crate::CoreError;
+use crate::admission_stop::AdmissionStop;
 use crate::agent::Agent;
 use crate::session::Session;
 
@@ -81,11 +82,7 @@ pub(super) async fn restore_admission_message(
 }
 
 pub(super) fn terminal_stop(stop: &TurnStop) -> &'static str {
-    match stop {
-        TurnStop::Completed => "completed",
-        TurnStop::Interrupted => "interrupted",
-        TurnStop::Failed { .. } => "failed",
-    }
+    AdmissionStop::from_turn(stop).as_str()
 }
 
 /// A cancel fence outranks whatever the turn reported: the store keeps the
@@ -93,29 +90,22 @@ pub(super) fn terminal_stop(stop: &TurnStop) -> &'static str {
 /// lock in the opposite of what the interrupt asked for.
 pub(super) fn persisted_terminal_stop(fenced: bool, stop: &TurnStop) -> &'static str {
     if fenced {
-        "interrupted"
+        AdmissionStop::Interrupted.as_str()
     } else {
         terminal_stop(stop)
     }
 }
 
 pub(super) fn spawn_mark_admissions_terminal(
-    session: &Session,
+    session: &Arc<Session>,
     admissions: Vec<String>,
-    terminal_stop: &'static str,
+    stop: AdmissionStop,
 ) {
     if admissions.is_empty() {
         return;
     }
-    let store = session.store.clone();
-    let session_id = session.id.clone();
-    tokio::spawn(async move {
-        for admission in admissions {
-            let _ = store
-                .mark_message_admission_terminal(&session_id, &admission, Some(terminal_stop))
-                .await;
-        }
-    });
+    let session = session.clone();
+    tokio::spawn(async move { session.mark_admissions_terminal(admissions, stop).await });
 }
 
 pub(super) fn remove_user_admission(agent: &Agent, admission: &str) {
