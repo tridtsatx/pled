@@ -10,12 +10,15 @@ COPY crates/pled-harness-relay-wire crates/pled-harness-relay-wire
 COPY crates/pled-harness-telemetry-wire crates/pled-harness-telemetry-wire
 COPY crates/pled-harness-sys crates/pled-harness-sys
 COPY crates/pled-harness-types crates/pled-harness-types
+COPY crates/pled-harness-workspace-hack crates/pled-harness-workspace-hack
 # The workspace has many members and the pgpui fork next door that the relay does not need: keep the
 # relay as the only member and drop the pgpui path dependencies and the [patch] pins. Cargo.lock
-# is kept, so the relay's dependencies stay at the locked versions.
-RUN sed -i -e '/^members = \[/,/^\]/c\members = ["crates/pled-harness-relay", "crates/pled-harness-relay-wire", "crates/pled-harness-telemetry-wire", "crates/pled-harness-sys", "crates/pled-harness-types"]' \
+# is kept, so the relay's dependencies stay at the locked versions. The cargo-hakari workspace-hack
+# unifies features for the whole workspace; the relay builds against it emptied, like the crates.io stub.
+RUN sed -i -e '/^members = \[/,/^\]/c\members = ["crates/pled-harness-relay", "crates/pled-harness-relay-wire", "crates/pled-harness-telemetry-wire", "crates/pled-harness-sys", "crates/pled-harness-types", "crates/pled-harness-workspace-hack"]' \
            -e '/^gpui\(_platform\)\? = /d' \
-           -e '/^\[patch.crates-io\]/,$d' Cargo.toml
+           -e '/^\[patch.crates-io\]/,$d' Cargo.toml \
+ && sed -i '/^### BEGIN HAKARI SECTION/,/^### END HAKARI SECTION/{//!d}' crates/pled-harness-workspace-hack/Cargo.toml
 RUN cargo build --release -p pled-harness-relay \
  && strip target/release/pled-relay
 
