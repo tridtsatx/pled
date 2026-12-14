@@ -1744,9 +1744,12 @@ fn context_cleared_empties_finished_tasks_and_changes_but_keeps_running_tasks() 
         bg_task("tsk_live", TaskStatus::Running),
     ];
     assert!(state.apply_snapshot(snap, now));
-    state
-        .files
-        .observe_tool_item("edit_file", &serde_json::json!({"path": "src/a.rs"}), 5);
+    state.files.observe_tool_item(
+        "edit_file",
+        &serde_json::json!({"path": "src/a.rs"}),
+        &pled_harness_types::CallId::new("t21"),
+        5,
+    );
     assert_eq!(state.files.len(), 1);
     state.panel.target = Some(PanelTarget::Task(pled_harness_types::TaskId::new(
         "tsk_done",

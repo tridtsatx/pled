@@ -305,7 +305,8 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             } = &item.kind
             {
                 let input = crate::state::files::title_input(name, title);
-                self.files.observe_tool_item(name, &input, item.ts_ms);
+                self.files
+                    .observe_tool_item(name, &input, call_id, item.ts_ms);
                 if let Some(diff) = diff {
                     self.files
                         .apply_diff(name, &input, call_id, *diff, item.ts_ms);

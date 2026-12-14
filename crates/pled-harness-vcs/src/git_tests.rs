@@ -180,6 +180,33 @@ async fn file_diff_clean_file_has_no_patch() {
     assert_eq!(d.note, None);
 }
 
+/// A repo without commits: whatever this git version says about the unborn
+/// HEAD, a new file still gets its add-all patch, not a git error note.
+#[tokio::test]
+async fn file_diff_unborn_head_patches_a_new_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    git(tmp.path(), &["init", "-b", "main", "."]);
+    std::fs::write(tmp.path().join("fresh.rs"), "fn main() {}\n").unwrap();
+    let d = file_diff(tmp.path(), "fresh.rs").await;
+    assert_eq!(d.note, None);
+    let patch = d.patch.expect("add-all patch");
+    assert!(patch.contains("+fn main() {}"), "patch: {patch}");
+}
+
+#[test]
+fn unborn_head_messages_classify_as_empty_repo() {
+    for stderr in [
+        "fatal: bad revision 'HEAD'",
+        "fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.",
+        "fatal: your current branch 'main' does not have any commits yet",
+    ] {
+        assert!(
+            matches!(classify_failure(stderr), VcsError::EmptyRepo),
+            "{stderr}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn file_diff_not_a_repo_still_patches_existing_file() {
     let tmp = tempfile::tempdir().unwrap();

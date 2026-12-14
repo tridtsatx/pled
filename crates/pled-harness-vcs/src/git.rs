@@ -433,6 +433,8 @@ fn classify_failure(stderr: &str) -> VcsError {
     } else if stderr.contains("does not have any commits")
         || stderr.contains("bad default revision")
         || stderr.contains("ambiguous argument 'HEAD'")
+        // git 2.56 reports `git diff HEAD` on an unborn branch this way.
+        || stderr.contains("bad revision 'HEAD'")
         // `git diff HEAD` in a non-repo reports the unnameable revision, not
         // the missing repo (`error: Could not access 'HEAD'`) — the same
         // "HEAD names nothing" family as an unborn HEAD.

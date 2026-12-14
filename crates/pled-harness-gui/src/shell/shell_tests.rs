@@ -332,7 +332,12 @@ fn rail_card_visibility_hides_cards_without_protocol_data() {
         acked: false,
         timed_out: false,
     });
-    files.observe_tool_item("edit", &serde_json::json!({ "path": "src/main.rs" }), 1000);
+    files.observe_tool_item(
+        "edit",
+        &serde_json::json!({ "path": "src/main.rs" }),
+        &pled_harness_types::CallId::new("t20"),
+        1000,
+    );
     rail.usage.context_tokens = 12_000;
     rail.usage.context_window = Some(200_000);
 

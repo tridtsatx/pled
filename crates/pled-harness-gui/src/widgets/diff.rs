@@ -19,6 +19,7 @@ use crate::theme::ActiveTheme as _;
 
 use super::diff_model::{DiffDocument, DiffHunk};
 use super::diff_render::{SplitViewScroll, render_split_view, render_unified_view};
+use super::path_label::path_label;
 use super::scrollbar::Scrollbar;
 use super::segmented::{SegmentedControl, SegmentedOption};
 
@@ -377,19 +378,20 @@ impl RenderOnce for Diff {
                         .flex_row()
                         .items_center()
                         .gap(theme.spacing.s8)
+                        .flex_1()
                         .min_w_0()
                         .child(
-                            div()
+                            // The title is usually a path: it gives way before the
+                            // stats and the switcher, keeping the file name.
+                            path_label(&title_text, theme.fg_dim, theme.fg_strong)
                                 .font_family(theme.fonts.mono.clone())
-                                .text_size(theme.font_sizes.fs_12)
-                                .text_color(theme.fg_strong)
-                                .text_ellipsis()
-                                .child(title_text),
+                                .text_size(theme.font_sizes.fs_12),
                         )
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_shrink_0()
                                 .items_center()
                                 .gap(theme.spacing.s6)
                                 .font_family(theme.fonts.mono.clone())
@@ -404,7 +406,7 @@ impl RenderOnce for Diff {
                                 })),
                         ),
                 )
-                .child(switcher)
+                .child(div().flex_shrink_0().child(switcher))
         });
 
         let body: AnyElement = if let Some(max_h) = self.max_height {

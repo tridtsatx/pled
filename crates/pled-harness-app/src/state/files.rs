@@ -54,6 +54,7 @@ impl FileKinds {
 pub struct FileRow {
     pub path: String,
     pub kinds: FileKinds,
+    /// Distinct tool calls that touched the file.
     pub count: u32,
     pub last_ts_ms: u64,
     /// `ToolCall.diff` sums folded in by [`FilesState::apply_diff`] — the
@@ -69,6 +70,9 @@ pub struct FileRow {
     /// CallIds already folded into `added`/`removed` — an `ItemUpdated` can
     /// repeat a completed call, and stats must not double-count.
     diff_calls: HashSet<CallId>,
+    /// CallIds already counted in `count`: core announces one call several
+    /// times (`ItemAdded` is an upsert — on stream start, then with its title).
+    calls: HashSet<CallId>,
 }
 
 /// State tracking files touched by tools during the session.
@@ -127,7 +131,12 @@ impl FilesState {
         let whole = paths.len() == 1;
         for path in paths {
             if !self.rows.iter().any(|r| r.path == path) {
-                self.observe_tool_item(tool_name, &serde_json::json!({ "path": path }), ts_ms);
+                self.observe_tool_item(
+                    tool_name,
+                    &serde_json::json!({ "path": path }),
+                    call_id,
+                    ts_ms,
+                );
             }
             let Some(row) = self.rows.iter_mut().find(|r| r.path == path) else {
                 continue;
@@ -154,7 +163,14 @@ impl FilesState {
     /// - `write_file` / `write` -> W
     /// - `edit_file` / `edit` / `apply_patch` / `multi_edit` -> E
     /// - `grep` / `glob` / `search` / `ls` -> S
-    pub fn observe_tool_item(&mut self, tool_name: &str, input: &serde_json::Value, ts_ms: u64) {
+    /// Repeated announcements of one call (same `call_id`) count once.
+    pub fn observe_tool_item(
+        &mut self,
+        tool_name: &str,
+        input: &serde_json::Value,
+        call_id: &CallId,
+        ts_ms: u64,
+    ) {
         if tool_name.contains("__") {
             return;
         }
@@ -174,7 +190,9 @@ impl FilesState {
             }
             if let Some(row) = self.rows.iter_mut().find(|r| r.path == path) {
                 row.kinds.add(kind_flag);
-                row.count = row.count.saturating_add(1);
+                if row.calls.insert(call_id.clone()) {
+                    row.count = row.count.saturating_add(1);
+                }
                 row.last_ts_ms = row.last_ts_ms.max(ts_ms);
             } else {
                 let mut kinds = FileKinds::new();
@@ -189,6 +207,7 @@ impl FilesState {
                     has_diff: false,
                     created: false,
                     diff_calls: HashSet::new(),
+                    calls: HashSet::from([call_id.clone()]),
                 });
                 self.enforce_cap();
             }

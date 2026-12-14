@@ -150,9 +150,17 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             }
         }
         Event::ItemAdded(item) => {
-            if let TranscriptKind::ToolCall { name, title, .. } = &item.kind {
+            if let TranscriptKind::ToolCall {
+                name,
+                title,
+                call_id,
+                ..
+            } = &item.kind
+            {
                 let input = crate::state::files::title_input(name, title);
-                state.files.observe_tool_item(name, &input, item.ts_ms);
+                state
+                    .files
+                    .observe_tool_item(name, &input, call_id, item.ts_ms);
                 if item.agent.is_main() {
                     state.throughput.output_paused();
                 }

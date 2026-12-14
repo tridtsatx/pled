@@ -55,9 +55,12 @@ fn leaving_replaces_all_session_ui_state() {
     let mut state = test_state();
     state.meta = Some(meta("ses_old"));
     state.input.queue_push("queued".into());
-    state
-        .files
-        .observe_tool_item("write", &serde_json::json!({"path": "src/x.rs"}), 1);
+    state.files.observe_tool_item(
+        "write",
+        &serde_json::json!({"path": "src/x.rs"}),
+        &pled_harness_types::CallId::new("t19"),
+        1,
+    );
     state.panel.target = Some(PanelTarget::FileDiff {
         path: "src/x.rs".into(),
     });
