@@ -107,13 +107,21 @@ impl ReadDelivery {
     /// covers the entire file can supersede a search (never union across versions).
     pub fn confirm(self, ctx: &ToolCtx) -> Vec<String> {
         let mut full = Vec::new();
+        let mut workspace = None;
         for (version, rows) in self.0 {
             let ranges = rows.merged();
             if let ReadVersion::File { key, total, .. } = &version
                 && (*total == 0 || matches!(&ranges[..], [r] if r.start == 0 && r.end == *total))
             {
-                let cwd = pled_harness_types::path_key_of(&ctx.cwd, cfg!(windows));
-                if let Some(path) = key.strip_prefix(cwd).unwrap_or(key).to_str() {
+                // The key is canonical: so must the root be, or a workspace reached
+                // through a symlink leaves it absolute and no search ever matches it.
+                let cwd = workspace.get_or_insert_with(|| {
+                    pled_harness_types::path_key_of(
+                        &crate::canonicalize_best_effort(&ctx.cwd),
+                        cfg!(windows),
+                    )
+                });
+                if let Some(path) = key.strip_prefix(&*cwd).unwrap_or(key).to_str() {
                     full.push(path.to_owned());
                 }
             } else if ranges.is_empty() {

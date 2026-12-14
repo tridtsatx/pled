@@ -312,6 +312,20 @@ async fn search_requires_delivered_full_file_at_the_same_path() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_full_read_is_workspace_relative_when_the_workspace_is_a_symlink() {
+    let (dir, session) = session();
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(real.join("src")).unwrap();
+    std::fs::write(real.join("src/lib.rs"), "fn main() {}\n").unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    session.meta.write().unwrap().cwd = link;
+    let read = deliver(&session, "read", json!({"path":"src/lib.rs","mode":"full"})).await;
+    assert_eq!(read.meta.full_reads, ["src/lib.rs"]);
+}
+
 fn numbered(n: usize) -> String {
     (1..=n).map(|i| format!("line {i}\n")).collect()
 }
