@@ -26,7 +26,7 @@ use super::external_open::{EnsureOutcome, ReadyExternal, ensure_external_session
 use super::{TurnEnd, compaction_input_tokens, lifecycle};
 use crate::CoreError;
 use crate::admission_stop::AdmissionStop;
-use crate::agent::Agent;
+use crate::agent::{Agent, STREAMING_REASONING, STREAMING_TEXT};
 use crate::session::Session;
 use crate::transport_mcp::ActiveTurn;
 
@@ -401,11 +401,6 @@ pub(crate) async fn run_external_turn(
         preempted: false,
     }
 }
-
-/// The agent's activity while its CLI streams prose or reasoning; a streamed
-/// tool call reads `preparing <tool>`, a running one its title (`precheck`).
-const STREAMING_TEXT: &str = "writing";
-const STREAMING_REASONING: &str = "thinking";
 
 async fn handle_stream_event(
     active: &ActiveTurn,

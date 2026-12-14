@@ -20,7 +20,7 @@ use crate::overlays::peek::{PeekEntry, agent_status_label, agent_works, build_pe
 use crate::prompts::InlineInput;
 use crate::theme::ActiveTheme as _;
 use crate::transcript::tools::{GroupRow, ToolRow, format_duration_ms};
-use crate::widgets::{Button, ButtonSize, ButtonVariant, IconButton};
+use crate::widgets::{Button, ButtonSize, ButtonVariant, IconButton, path_label};
 
 use super::layout::RailDetail;
 use super::rail::rail_scroll_view;
@@ -141,15 +141,22 @@ pub fn render_rail_detail(
                         .on_click(move |_, window, cx| on_back(window, cx)),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_size(theme.font_sizes.fs_12)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.fg_strong)
-                        .child(title),
+                    match model.detail {
+                        // A touched file's path: the name whole, the folders cut.
+                        RailDetail::FileDiff(path) => {
+                            path_label(path, theme.fg_dim, theme.fg_strong)
+                        }
+                        RailDetail::Agent(_)
+                        | RailDetail::Task(_)
+                        | RailDetail::ToolOutput(_)
+                        | RailDetail::File(_) => {
+                            div().truncate().text_color(theme.fg_strong).child(title)
+                        }
+                    }
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(theme.font_sizes.fs_12)
+                    .font_weight(FontWeight::SEMIBOLD),
                 ),
         )
         .child(body)

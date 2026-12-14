@@ -105,6 +105,7 @@ impl Shell {
         let weak_det = cx.weak_entity();
         let weak_peek = cx.weak_entity();
         let weak_ctx = cx.weak_entity();
+        let weak_toggle = cx.weak_entity();
         let app_for_agents = self.app.clone();
 
         let overview = render_rail_overview(
@@ -116,18 +117,23 @@ impl Shell {
                 rate_limits,
                 provider_wait: app.core.session.provider_wait.as_ref(),
                 phase_elapsed_ms: app.core.session.phase_elapsed_ms,
-                turn_elapsed_ms: app
-                    .core
-                    .session
-                    .turn_active
-                    .then_some(app.core.session.turn_elapsed_ms),
+                turn_elapsed_ms: app.core.turn_elapsed_at(std::time::Instant::now()),
                 turn_active: app.core.session.turn_active,
                 active_detail: self.rail_detail.as_ref(),
                 width,
                 scroll_handle: self.rail_scroll.clone(),
                 peek_anchors: self.peek_anchors.clone(),
+                collapsed: &self.rail_collapsed,
             },
             RailActions {
+                on_toggle_card: Rc::new(move |card, open, _, cx| {
+                    if let Some(shell) = weak_toggle.upgrade() {
+                        shell.update(cx, |this, cx| {
+                            this.rail_collapsed.set_open(card, open);
+                            cx.notify();
+                        });
+                    }
+                }),
                 on_open_detail: Rc::new(move |detail, _, cx| {
                     if let Some(shell) = weak_det.upgrade() {
                         shell.update(cx, |this, cx| this.open_rail_detail(detail, cx));

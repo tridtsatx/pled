@@ -293,7 +293,8 @@ shell-rail-task-no-output = Вывода нет.
 shell-rail-task-exit-code = код выхода { $code }
 shell-rail-diff-touched = Изменено
 shell-rail-diff-ops = { $count } изм. (+{ $added } -{ $removed })
-shell-rail-diff-empty = Diff worktree загружается, или все изменения уже сохранены в commit.
+shell-rail-diff-loading = Diff загружается…
+shell-rail-diff-empty = Нет изменений относительно последнего commit.
 
 ## Оболочка: действия, папки, встраивание в хост и уведомления горячих клавиш.
 shell-rail-steer-placeholder = Уточнить задачу субагенту…

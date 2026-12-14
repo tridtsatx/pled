@@ -480,13 +480,22 @@ impl TranscriptState {
     }
 }
 
+/// The longest argument a tool title carries (the title is `TITLE_MAX_CHARS` for the
+/// protocol); a longer one ends in `…`. Real paths run past the 60 characters this once
+/// was, and a title cut there lost the file name with no sign of it.
+const TITLE_ARG_MAX_CHARS: usize = 160;
+
 /// `Bash cargo build`, `Edit src/gui/sidebar.rs` — the title is the first
 /// *meaningful* string field: preferred keys (`command`, `path`, `pattern`, …)
 /// win over field order, so `write {content, path}` still titles by the path.
 pub(crate) fn tool_title(name: &str, input: &serde_json::Value, preferred: &[&str]) -> String {
     let with_arg = |s: &str| {
-        let truncated: String = s.trim().chars().take(60).collect();
-        format!("{name} {truncated}")
+        let s = s.trim();
+        let mut arg: String = s.chars().take(TITLE_ARG_MAX_CHARS).collect();
+        if s.chars().nth(TITLE_ARG_MAX_CHARS).is_some() {
+            arg.push('…');
+        }
+        format!("{name} {arg}")
     };
     if let Some(obj) = input.as_object() {
         for key in preferred {

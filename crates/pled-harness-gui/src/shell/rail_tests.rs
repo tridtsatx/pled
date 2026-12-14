@@ -20,6 +20,7 @@ struct Overview {
     files: FilesState,
     scroll: ScrollHandle,
     anchors: Anchors,
+    collapsed: RailCollapsed,
 }
 
 impl Render for Overview {
@@ -39,8 +40,10 @@ impl Render for Overview {
             width: px(300.0),
             scroll_handle: self.scroll.clone(),
             peek_anchors: self.anchors.clone(),
+            collapsed: &self.collapsed,
         };
         let actions = RailActions {
+            on_toggle_card: Rc::new(|_, _, _, _| {}),
             on_open_detail: Rc::new(|_, _, _| {}),
             on_peek_agent: Rc::new(|_, _, _| {}),
             on_open_context: noop.clone(),
@@ -107,6 +110,7 @@ fn every_agent_row_is_reachable_in_a_long_list(cx: &mut TestAppContext) {
             files: FilesState::default(),
             scroll,
             anchors,
+            collapsed: RailCollapsed::default(),
         }
     });
     cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
@@ -126,16 +130,58 @@ fn every_agent_row_is_reachable_in_a_long_list(cx: &mut TestAppContext) {
     );
 }
 
+/// How many subagent rows the overview paints when `collapsed` is the shell's set, in a
+/// window of its own: a fresh one has no element state, as after a trip into a detail.
+fn drawn_subagent_rows(cx: &mut TestAppContext, collapsed: RailCollapsed) -> usize {
+    let mut rail = RailState::default();
+    rail.upsert_agent(agent(AgentId::main(), 0));
+    for ix in 1..=3u64 {
+        rail.upsert_agent(agent(AgentId::new(format!("agt_sub{ix}")), ix));
+    }
+    let anchors: Anchors = Rc::default();
+    let window = cx.add_window({
+        let anchors = anchors.clone();
+        move |_, _| Overview {
+            rail,
+            files: FilesState::default(),
+            scroll: ScrollHandle::new(),
+            anchors,
+            collapsed,
+        }
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    let rows = anchors.borrow().len();
+    rows
+}
+
+/// A card the user collapsed stays collapsed when the overview is drawn again from
+/// scratch (a detail panel replaced it and the user went back): the set lives in the shell.
+#[gpui::test]
+fn a_collapsed_card_stays_collapsed_when_the_overview_comes_back(cx: &mut TestAppContext) {
+    cx.update(|cx| Theme::init(ThemeMode::Dark, cx));
+    assert_eq!(drawn_subagent_rows(cx, RailCollapsed::default()), 3);
+    let mut collapsed = RailCollapsed::default();
+    collapsed.set_open("rail-card-agents", false);
+    assert_eq!(drawn_subagent_rows(cx, collapsed.clone()), 0);
+    assert_eq!(drawn_subagent_rows(cx, collapsed.clone()), 0);
+    collapsed.set_open("rail-card-agents", true);
+    assert_eq!(drawn_subagent_rows(cx, collapsed), 3);
+}
+
 /// A detail-like scroll view: a collapsed card above a long code page, with
 /// probes between them to measure what each child got.
 struct ScrollBody {
     lines: usize,
     scroll: ScrollHandle,
     probes: Rc<RefCell<[Bounds<Pixels>; 3]>>,
+    /// The code block's sideways scroll handle, taken while drawing.
+    x_scroll: Rc<RefCell<Option<ScrollHandle>>>,
 }
 
 impl Render for ScrollBody {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let x_scroll = self.x_scroll.borrow_mut().get_or_insert_default().clone();
         let probe = |ix: usize| {
             let probes = self.probes.clone();
             canvas(
@@ -147,7 +193,7 @@ impl Render for ScrollBody {
             .flex_shrink_0()
         };
         let code: String = (1..=self.lines)
-            .map(|n| format!("line {n} {}\n", "x".repeat(200)))
+            .map(|n| format!("line {n} {}\n", "x".repeat(600)))
             .collect();
         div().size_full().flex().flex_col().child(rail_scroll_view(
             "test-scroll",
@@ -167,6 +213,7 @@ impl Render for ScrollBody {
                     this.child(
                         CodeBlock::new("test-code", code)
                             .lang_hint("notes.md")
+                            .x_scroll_probe(x_scroll.clone())
                             .show_header(false),
                     )
                 })
@@ -185,12 +232,39 @@ fn draw_scroll_body(cx: &mut TestAppContext, lines: usize) -> (ScrollHandle, [Bo
             lines,
             scroll,
             probes,
+            x_scroll: Rc::default(),
         }
     });
     cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
     let probes = *probes.borrow();
     (scroll, probes)
+}
+
+/// A code page whose lines are wider than the column scrolls sideways inside the rail's
+/// vertical scroll view.
+#[gpui::test]
+fn long_code_lines_scroll_sideways_in_the_rail(cx: &mut TestAppContext) {
+    cx.update(|cx| Theme::init(ThemeMode::Dark, cx));
+    let x_scroll = Rc::new(RefCell::new(None));
+    let window = cx.add_window({
+        let x_scroll = x_scroll.clone();
+        move |_, _| ScrollBody {
+            lines: 300,
+            scroll: ScrollHandle::new(),
+            probes: Rc::default(),
+            x_scroll,
+        }
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    let x = x_scroll.borrow().clone().expect("the body was drawn");
+    assert!(
+        x.max_offset().x > px(100.0),
+        "the lines overflow the column: {:?} (viewport {:?})",
+        x.max_offset(),
+        x.bounds()
+    );
 }
 
 /// The rail's scroll views keep every child at its own height: a collapsed card keeps

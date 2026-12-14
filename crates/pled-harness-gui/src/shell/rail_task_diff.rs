@@ -183,12 +183,10 @@ pub(super) fn render_file_diff_detail(
         .as_ref()
         .filter(|d| d.path == path)
         .and_then(|d| d.patch.as_deref());
-    let note = model
-        .panel
-        .diff
-        .as_ref()
-        .filter(|d| d.path == path)
-        .and_then(|d| d.note.as_deref());
+    // The reply for this path is in once `panel.diff` names it; before that the
+    // panel is loading, not empty.
+    let loaded = model.panel.diff.as_ref().filter(|d| d.path == path);
+    let placeholder = diff_placeholder(loaded.is_some(), loaded.and_then(|d| d.note.as_deref()));
 
     rail_scroll_view(
         "rail-file-diff-scroll",
@@ -230,12 +228,23 @@ pub(super) fn render_file_diff_detail(
                         .bg(theme.surface)
                         .text_size(theme.font_sizes.fs_12)
                         .text_color(theme.fg_dim)
-                        .child(
-                            note.map(str::to_owned)
-                                .unwrap_or_else(|| t!("shell-rail-diff-empty")),
-                        ),
+                        .child(placeholder),
                 )
             }),
     )
     .into_any_element()
 }
+
+/// What the diff panel says while it has no patch: still loading, the reason the
+/// reply carries (not a repo, outside the worktree), or that nothing changed.
+fn diff_placeholder(loaded: bool, note: Option<&str>) -> String {
+    match (loaded, note) {
+        (false, _) => t!("shell-rail-diff-loading"),
+        (true, Some(note)) => note.to_owned(),
+        (true, None) => t!("shell-rail-diff-empty"),
+    }
+}
+
+#[cfg(test)]
+#[path = "rail_task_diff_tests.rs"]
+mod rail_task_diff_tests;

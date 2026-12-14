@@ -10,7 +10,7 @@ use pled_harness_i18n::t;
 use crate::icons::{ban_icon, check_icon, chevron_icon, x_icon};
 use crate::theme::ActiveTheme as _;
 use crate::widgets::activity::spinner_if;
-use crate::widgets::{Chip, ChipTone};
+use crate::widgets::{Chip, ChipTone, path_label};
 
 use super::bash_view::{bash_text, render_bash_text};
 use super::model::{ToolCallRow, ToolKind, ToolRowStatus, format_duration_ms, short_cwd};
@@ -317,26 +317,12 @@ fn render_header_summary(row: &ToolCallRow, cx: &App) -> Option<AnyElement> {
                     .child(render_bash_text(bash_text(source, true), theme)),
             )
             .into_any_element(),
-        ToolKind::Read | ToolKind::Edit => {
-            let (dir, file) = match text.rsplit_once('/') {
-                Some((d, f)) => (Some(format!("{d}/")), f.to_owned()),
-                None => (None, text.to_owned()),
-            };
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .min_w_0()
-                .flex_shrink_1()
-                .font_family(theme.fonts.mono.clone())
-                .text_size(theme.font_sizes.fs_12)
-                .truncate()
-                .when_some(dir, |this, d| {
-                    this.child(div().text_color(theme.fg_dim).child(d))
-                })
-                .child(div().text_color(theme.fg_strong).child(file))
-                .into_any_element()
-        }
+        // The file name stays whole; the folders in front of it give way.
+        ToolKind::Read | ToolKind::Edit => path_label(text, theme.fg_dim, theme.fg_strong)
+            .flex_shrink_1()
+            .font_family(theme.fonts.mono.clone())
+            .text_size(theme.font_sizes.fs_12)
+            .into_any_element(),
         ToolKind::Search | ToolKind::List | ToolKind::Mcp => div()
             .min_w_0()
             .flex_shrink_1()

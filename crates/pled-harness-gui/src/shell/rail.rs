@@ -17,11 +17,11 @@ use pled_harness_types::{AgentId, RateWindowInfo, UsageTotals};
 use crate::format::format_tokens_compact;
 use crate::rate_limits::render_rate_limit_rows_with_theme;
 use crate::theme::ActiveTheme as _;
-use crate::widgets::{Card, Scrollbar};
+use crate::widgets::{Scrollbar, path_label};
 
-use super::layout::{RailCardVisibility, RailDetail};
-use super::rail_cards::{render_agents_card, render_background_card, render_plan_card};
-use super::{UiArgCallback, UiCallback};
+use super::layout::{RailCardVisibility, RailCollapsed, RailDetail};
+use super::rail_cards::{CardToggle, render_agents_card, render_background_card, render_plan_card};
+use super::{UiArg2Callback, UiArgCallback, UiCallback};
 
 #[cfg(test)]
 #[path = "rail_tests.rs"]
@@ -33,6 +33,8 @@ pub struct RailActions {
     pub on_peek_agent: UiArgCallback<AgentId>,
     pub on_open_context: UiCallback,
     pub on_load_agents: UiCallback,
+    /// A card header was clicked: the card id and whether it is open now.
+    pub on_toggle_card: UiArg2Callback<&'static str, bool>,
 }
 
 /// Snapshot rendered inside the rail overview column.
@@ -52,6 +54,8 @@ pub struct RailModel<'a> {
     pub width: Pixels,
     pub scroll_handle: ScrollHandle,
     pub peek_anchors: Rc<RefCell<HashMap<AgentId, Bounds<Pixels>>>>,
+    /// The cards the user collapsed.
+    pub collapsed: &'a RailCollapsed,
 }
 
 /// Renders the right rail overview column (Plan, Agents, Background, Changes, Context).
@@ -62,6 +66,7 @@ pub fn render_rail_overview(model: RailModel<'_>, actions: RailActions, cx: &App
     let show_context_card = vis.context || !model.rate_limits.is_empty();
     let any_visible = vis.any_visible() || show_context_card;
     let now = now_ms();
+    let toggle = CardToggle::new(model.collapsed, &actions.on_toggle_card);
 
     div()
         .id("shell-rail-overview")
@@ -112,10 +117,11 @@ pub fn render_rail_overview(model: RailModel<'_>, actions: RailActions, cx: &App
                     )
                 })
                 .when(vis.plan, |this| {
-                    this.child(render_plan_card(model.rail, model.turn_active, cx))
+                    this.child(render_plan_card(model.rail, model.turn_active, &toggle, cx))
                 })
                 .when(vis.agents, |this| {
                     this.child(render_agents_card(
+                        &toggle,
                         model.rail,
                         model.models,
                         model.provider_wait,
@@ -136,6 +142,7 @@ pub fn render_rail_overview(model: RailModel<'_>, actions: RailActions, cx: &App
                         model.rail,
                         model.active_detail,
                         actions.on_open_detail.clone(),
+                        &toggle,
                         cx,
                     ))
                 })
@@ -144,6 +151,7 @@ pub fn render_rail_overview(model: RailModel<'_>, actions: RailActions, cx: &App
                         model.files,
                         model.active_detail,
                         actions.on_open_detail.clone(),
+                        &toggle,
                         cx,
                     ))
                 })
@@ -152,6 +160,7 @@ pub fn render_rail_overview(model: RailModel<'_>, actions: RailActions, cx: &App
                         &model.usage,
                         model.rate_limits,
                         actions.on_open_context.clone(),
+                        &toggle,
                         cx,
                     ))
                 }),
@@ -193,6 +202,7 @@ fn render_changes_card(
     files: &FilesState,
     active_detail: Option<&RailDetail>,
     on_open_detail: UiArgCallback<RailDetail>,
+    toggle: &CardToggle<'_>,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -203,7 +213,8 @@ fn render_changes_card(
         .collect();
     let count = format!("{}", changed.len());
 
-    Card::new("rail-card-changes", t!("shell-rail-card-changes"))
+    toggle
+        .card("rail-card-changes", t!("shell-rail-card-changes"))
         .count(count)
         .body_padding(theme.spacing.s6)
         .child(div().flex().flex_col().gap(theme.spacing.s2).children(
@@ -233,21 +244,17 @@ fn render_changes_card(
                     .justify_between()
                     .gap(theme.spacing.s6)
                     .child(
-                        div()
+                        path_label(&row.path, theme.fg_dim, theme.fg)
                             .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
                             .font_family(theme.fonts.mono.clone())
-                            .text_size(theme.font_sizes.fs_11)
-                            .text_color(theme.fg)
-                            .child(row.path.clone()),
+                            .text_size(theme.font_sizes.fs_11),
                     )
                     .when(row.has_diff, |d| {
                         d.child(
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_shrink_0()
                                 .gap(theme.spacing.s4)
                                 .font_family(theme.fonts.mono.clone())
                                 .text_size(theme.font_sizes.fs_11)
@@ -272,6 +279,7 @@ fn render_context_mini_card(
     usage: &UsageTotals,
     rate_limits: &[RateWindowInfo],
     on_open_context: UiCallback,
+    toggle: &CardToggle<'_>,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -294,7 +302,8 @@ fn render_context_mini_card(
         theme.accent
     };
 
-    Card::new("rail-card-context", t!("shell-rail-card-context"))
+    toggle
+        .card("rail-card-context", t!("shell-rail-card-context"))
         .count(format!("{pct}%"))
         .body_padding(theme.spacing.s8)
         .child(

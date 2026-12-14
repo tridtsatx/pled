@@ -156,6 +156,12 @@ pub struct Agent {
     pending_external_route: Mutex<Option<external::PendingExternalRoute>>,
 }
 
+/// What the agent's activity reads while its model streams prose or reasoning (native
+/// and CLI turns alike); a streamed tool call reads `preparing <tool>`, a running one
+/// its title (`precheck`).
+pub(crate) const STREAMING_TEXT: &str = "writing";
+pub(crate) const STREAMING_REASONING: &str = "thinking";
+
 impl Agent {
     pub fn new(
         id: AgentId,

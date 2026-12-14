@@ -15,6 +15,7 @@ mod error_html;
 pub mod error_text;
 pub mod key_label;
 pub mod log_view;
+pub mod path_label;
 pub mod popover;
 pub mod progress_bar;
 pub mod scrollbar;
@@ -37,6 +38,7 @@ pub use error_text::{
     ERROR_DETAILS_MAX_BYTES, ERROR_SUMMARY_MAX_CHARS, ErrorKind, ErrorText, FormattedError,
     format_error_text,
 };
+pub use path_label::path_label;
 pub use popover::{
     Popover, PopoverAlign, PopoverPlacement, PopoverPlacementConfig, PopoverSide,
     compute_popover_placement,

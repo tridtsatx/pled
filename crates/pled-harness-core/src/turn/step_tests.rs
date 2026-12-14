@@ -380,6 +380,43 @@ async fn a_normal_end_runs_every_call() {
     assert_eq!(out.tool_calls[0].input["content"], "x");
 }
 
+/// The main agent's rail status follows what the native stream carries: `thinking`
+/// for reasoning, `writing` for prose, `preparing <tool>` for a call, one
+/// `AgentUpdated` per change and none per delta. A label left over from the previous
+/// step's tool (`agent spawn`) does not outlive the first delta.
+#[tokio::test(flavor = "multi_thread")]
+async fn native_stream_activity_follows_the_stream() {
+    use pled_harness_types::AgentStatus;
+
+    let (core, _mock, _tmp, id) = setup_test_session_with(|_| {}).await;
+    let session = core.session(&id).unwrap();
+    let agent = session.main_agent().unwrap();
+    agent.set_status(AgentStatus::RunningTool, Some("agent spawn".to_string()));
+    let mut rx = core.subscribe(&id).unwrap();
+
+    let text = |s: &str| Ok(StreamEvent::TextDelta { text: s.into() });
+    let mut events = vec![
+        Ok(StreamEvent::ReasoningDelta { text: "hm".into() }),
+        Ok(StreamEvent::ReasoningDelta { text: "m".into() }),
+        text("Working "),
+        text("on "),
+        text("it"),
+    ];
+    events.extend(call_events(0, "c0", r#"{"path":"a.txt","content":"x"}"#));
+    consume(&session, events, StopReason::ToolUse).await;
+
+    let mut seen = Vec::new();
+    while let Ok((_, event)) = rx.try_recv() {
+        if let Event::AgentUpdated(info) = event
+            && info.id.is_main()
+        {
+            seen.push(info.activity.unwrap_or_default());
+        }
+    }
+    assert_eq!(seen, ["thinking", "writing", "preparing write"]);
+    assert_eq!(agent.info().status, AgentStatus::Thinking);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stream_that_just_stops_mid_arguments_is_reported_as_cut() {
     let (core, _mock, _tmp, id) = setup_test_session_with(|_| {}).await;

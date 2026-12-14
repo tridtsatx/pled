@@ -33,7 +33,8 @@ use crate::views::{
 use super::eviction_dialog::EvictionDialog;
 use super::keymap::{DoubleEscDetector, DoubleShiftDetector};
 use super::layout::{
-    ActiveDrawer, ActiveView, DockLayout, RAIL_DEFAULT_W_PX, RAIL_DETAIL_DEFAULT_W_PX, RailDetail,
+    ActiveDrawer, ActiveView, DockLayout, RAIL_DEFAULT_W_PX, RAIL_DETAIL_DEFAULT_W_PX,
+    RailCollapsed, RailDetail,
 };
 use super::overlays::{
     ActiveOverlay, build_agent_peek_data, build_context_snapshot, build_empty_session_input,
@@ -95,6 +96,8 @@ pub struct Shell {
     pub(super) rail_detail_w_pref: f32,
     pub(super) drawer: Option<ActiveDrawer>,
     pub(super) rail_detail: Option<RailDetail>,
+    /// Rail cards the user collapsed; outlives the overview, which a detail replaces.
+    pub(super) rail_collapsed: RailCollapsed,
     pub(super) task_filter: TaskLogFilter,
     pub(super) double_shift: DoubleShiftDetector,
     pub(super) double_esc: DoubleEscDetector,
@@ -263,6 +266,7 @@ impl Shell {
             rail_detail_w_pref,
             drawer: None,
             rail_detail: None,
+            rail_collapsed: RailCollapsed::default(),
             task_filter: TaskLogFilter::All,
             double_shift: DoubleShiftDetector::default(),
             double_esc: DoubleEscDetector::default(),

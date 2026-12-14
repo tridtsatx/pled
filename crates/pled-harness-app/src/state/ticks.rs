@@ -61,6 +61,17 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         None
     }
 
+    /// The running turn's age at `now`, read straight off its start instant, so a
+    /// redraw shows a current value without waiting for `tick_phase` (that runs
+    /// per bridge message, and a quiet stream sends few). `None` while idle; with
+    /// no start instant, the value of the last tick.
+    pub fn turn_elapsed_at(&self, now: Instant) -> Option<u64> {
+        self.turn_active.then(|| match self.turn_started_at {
+            Some(started) => now.saturating_duration_since(started).as_millis() as u64,
+            None => self.turn_elapsed_ms,
+        })
+    }
+
     /// Recompute the phase and keep its start instant across redraws. Returns the
     /// phase with the milliseconds it has been running.
     pub fn tick_phase(&mut self, now: Instant) -> Option<(crate::state::activity::Phase, u64)> {

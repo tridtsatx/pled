@@ -12,9 +12,17 @@ use pled_harness_types::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::Agent;
+use crate::agent::{Agent, STREAMING_REASONING, STREAMING_TEXT};
 use crate::session::Session;
 use crate::transcript::DeltaCoalescer;
+
+/// Labels the agent with what its model is streaming, emitting `AgentUpdated` only
+/// when the label changed (almost every delta finds it already set).
+fn note_stream_activity(session: &Arc<Session>, agent: &Arc<Agent>, activity: &str) {
+    if agent.set_stream_activity(activity) {
+        session.events.emit(Event::AgentUpdated(agent.info()));
+    }
+}
 
 /// Raw argument bytes kept per in-flight call — a provider emitting unbounded
 /// args must not grow memory without bound. Past it the buffer stops growing
@@ -329,6 +337,7 @@ pub(crate) async fn consume_stream(
                                 if text.is_empty() {
                                     continue;
                                 }
+                                note_stream_activity(session, agent, STREAMING_TEXT);
                                 if assistant_item_seq.is_none() {
                                     let item_seq = items.next(agent);
                                     assistant_item_seq = Some(item_seq);
@@ -363,6 +372,7 @@ pub(crate) async fn consume_stream(
                                 if text.is_empty() {
                                     continue;
                                 }
+                                note_stream_activity(session, agent, STREAMING_REASONING);
                                 if reasoning_item_seq.is_none() {
                                     let item_seq = items.next(agent);
                                     reasoning_item_seq = Some(item_seq);
@@ -397,6 +407,11 @@ pub(crate) async fn consume_stream(
                                 reasoning_signature = Some(signature);
                             }
                             Ok(StreamEvent::ToolCallStart { index, id, name }) => {
+                                note_stream_activity(
+                                    session,
+                                    agent,
+                                    &format!("preparing {name}"),
+                                );
                                 // Create the transcript cell immediately so the
                                 // call is visible while its arguments stream in.
                                 // A provider-internal retry can re-issue the same

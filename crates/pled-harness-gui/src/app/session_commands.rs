@@ -679,10 +679,13 @@ impl AppModel {
         });
     }
 
-    fn spawn_file_diff(&self, path: String) {
+    fn spawn_file_diff(&mut self, path: String) {
         let Some(client) = self.client.clone() else {
             return;
         };
+        // Arms the reply: `BgResponse::FileDiffReady` is dropped unless it names the
+        // path marked in flight, so without this the panel waited for its diff forever.
+        self.core.session.files.diff_in_flight = Some(path.clone());
         let context = self.core.session_context();
         let client_context = client.event_context();
         let cwd = self.core.cwd();

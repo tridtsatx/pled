@@ -460,6 +460,22 @@ fn install_scrollbar_listeners(
     });
 }
 
+/// Wheel listener for a nested sideways scroller (a code block's lines). GPUI runs the
+/// element's own scroll listener before this one, so the inner offset still moves.
+pub fn contain_scroll_x(
+    handle: gpui::ScrollHandle,
+) -> impl Fn(&gpui::ScrollEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    move |event, _, cx| {
+        // A sideways wheel step (shift + wheel, a trackpad swipe) that this block
+        // takes must not also reach a vertical scroller around it, which turns the
+        // sideways delta into vertical movement.
+        let sideways = event.delta.pixel_delta(gpui::px(1.0)).x != gpui::px(0.0);
+        if sideways && handle.max_offset().x > gpui::px(0.0) {
+            cx.stop_propagation();
+        }
+    }
+}
+
 /// Wheel listener for a nested vertical scroller (a diff or code block inside
 /// the transcript list): while its content overflows, the wheel scrolls only
 /// it and does not also scroll the list around it. GPUI runs the element's own
