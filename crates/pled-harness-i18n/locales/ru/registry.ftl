@@ -684,7 +684,7 @@ registry-skills-auto-pinned-desc = Сколько наиболее часто з
 registry-profiles-frontier-prompt-label = Frontier: system prompt
 registry-profiles-frontier-prompt-desc =
     System prompt для моделей класса frontier
-    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила.
+    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по желанию, для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
 
 # profiles.frontier.edit
 registry-profiles-frontier-edit-label = Frontier: формат правок
@@ -726,7 +726,7 @@ registry-profiles-frontier-counter-line-desc = Добавлять к резул�
 registry-profiles-standard-prompt-label = Standard: system prompt
 registry-profiles-standard-prompt-desc =
     System prompt для моделей класса standard
-    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила.
+    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по желанию, для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
 
 # profiles.standard.edit
 registry-profiles-standard-edit-label = Standard: формат правок
@@ -768,7 +768,7 @@ registry-profiles-standard-counter-line-desc = Добавлять к резул�
 registry-profiles-flash-prompt-label = Flash: system prompt
 registry-profiles-flash-prompt-desc =
     System prompt для моделей класса flash
-    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила.
+    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по желанию, для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
 
 # profiles.flash.edit
 registry-profiles-flash-edit-label = Flash: формат правок
@@ -810,7 +810,7 @@ registry-profiles-flash-counter-line-desc = Добавлять к результ
 registry-profiles-nano-prompt-label = Nano: system prompt
 registry-profiles-nano-prompt-desc =
     System prompt для моделей класса nano
-    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила.
+    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по желанию, для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
 
 # profiles.nano.edit
 registry-profiles-nano-edit-label = Nano: формат правок
@@ -859,6 +859,7 @@ registry-value-profiles-prompt-full = полный
 registry-value-profiles-prompt-standard = стандартный
 registry-value-profiles-prompt-compact = компактный
 registry-value-profiles-prompt-minimal = минимальный
+registry-value-profiles-prompt-freehand = freehand
 registry-value-profiles-edit-str-replace = str_replace
 registry-value-profiles-edit-str-replace-then-whole-file = str_replace, затем файл целиком
 registry-value-profiles-edit-whole-file-under = короткие файлы целиком

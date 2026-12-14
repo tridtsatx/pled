@@ -685,7 +685,7 @@ registry-skills-auto-pinned-desc = How many of the most-loaded skills are listed
 registry-profiles-frontier-prompt-label = Frontier: System Prompt
 registry-profiles-frontier-prompt-desc =
     System prompt of frontier-tier models
-    full; standard: no long examples; compact: a short list of rules; minimal: core rules only.
+    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: opt-in for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
 
 # profiles.frontier.edit
 registry-profiles-frontier-edit-label = Frontier: Edit Format
@@ -727,7 +727,7 @@ registry-profiles-frontier-counter-line-desc = Append the one-line context count
 registry-profiles-standard-prompt-label = Standard: System Prompt
 registry-profiles-standard-prompt-desc =
     System prompt of standard-tier models
-    full; standard: no long examples; compact: a short list of rules; minimal: core rules only.
+    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: opt-in for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
 
 # profiles.standard.edit
 registry-profiles-standard-edit-label = Standard: Edit Format
@@ -769,7 +769,7 @@ registry-profiles-standard-counter-line-desc = Append the one-line context count
 registry-profiles-flash-prompt-label = Flash: System Prompt
 registry-profiles-flash-prompt-desc =
     System prompt of flash-tier models
-    full; standard: no long examples; compact: a short list of rules; minimal: core rules only.
+    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: opt-in for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
 
 # profiles.flash.edit
 registry-profiles-flash-edit-label = Flash: Edit Format
@@ -811,7 +811,7 @@ registry-profiles-flash-counter-line-desc = Append the one-line context counter 
 registry-profiles-nano-prompt-label = Nano: System Prompt
 registry-profiles-nano-prompt-desc =
     System prompt of nano-tier models
-    full; standard: no long examples; compact: a short list of rules; minimal: core rules only.
+    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: opt-in for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
 
 # profiles.nano.edit
 registry-profiles-nano-edit-label = Nano: Edit Format
@@ -860,6 +860,7 @@ registry-value-profiles-prompt-full = full
 registry-value-profiles-prompt-standard = standard
 registry-value-profiles-prompt-compact = compact
 registry-value-profiles-prompt-minimal = minimal
+registry-value-profiles-prompt-freehand = freehand
 registry-value-profiles-edit-str-replace = str_replace
 registry-value-profiles-edit-str-replace-then-whole-file = str_replace, then whole file
 registry-value-profiles-edit-whole-file-under = whole file for short files

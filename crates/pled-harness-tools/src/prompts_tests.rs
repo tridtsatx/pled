@@ -107,6 +107,48 @@ fn bookkeeping_tools_say_never_in_a_step_of_their_own() {
     }
 }
 
+/// The freehand profile's wording of its two tools comes from files of the same
+/// convention, points at no tool that profile does not offer, and the profile's set
+/// is a fraction of the full one.
+#[test]
+fn the_freehand_forms_serve_their_files_and_name_no_missing_tool() {
+    use crate::builtin::freehand_tools;
+    let freehand = freehand_tools(&builtin_tools(&WebConfig::default()));
+    let names: Vec<&str> = freehand.names().collect();
+    assert_eq!(
+        names,
+        ["ask_parent", "bash", "context", "report_status"],
+        "a subagent's channel plus the two tools"
+    );
+    for name in ["bash", "context"] {
+        let text = std::fs::read_to_string(format!("{}/{name}_freehand.md", prompts_dir()))
+            .unwrap_or_else(|err| panic!("no prompts/{name}_freehand.md ({err})"));
+        let trimmed = text.trim();
+        assert!(!trimmed.is_empty() && !trimmed.starts_with('#'), "{name}");
+        assert_eq!(trimmed, text.trim_end_matches('\n'), "{name}");
+        let description = freehand.get(name).expect(name).description().to_string();
+        assert!(description.starts_with(trimmed), "{name}: {description}");
+        assert_ne!(
+            description,
+            builtin_tools(&WebConfig::default())
+                .get(name)
+                .expect(name)
+                .description()
+        );
+    }
+    let full: u32 = builtin_tools(&WebConfig::default())
+        .definitions()
+        .iter()
+        .map(|d| d.estimate_tokens())
+        .sum();
+    let small: u32 = freehand
+        .definitions()
+        .iter()
+        .map(|d| d.estimate_tokens())
+        .sum();
+    assert!(small * 4 < full, "{small} of {full} tokens");
+}
+
 /// The crate's `src/prompts/` directory. A tool whose name is not a file name
 /// (MCP `<server>__<tool>`, plugin tools) is out of scope: those descriptions
 /// come from the server, not from us.

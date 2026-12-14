@@ -259,6 +259,7 @@ fn prompt_note(variant: PromptVariant) -> String {
         PromptVariant::Standard => t!("settings-profiles-prompt-standard-note"),
         PromptVariant::Compact => t!("settings-profiles-prompt-compact-note"),
         PromptVariant::Minimal => t!("settings-profiles-prompt-minimal-note"),
+        PromptVariant::Freehand => t!("settings-profiles-prompt-freehand-note"),
     }
 }
 

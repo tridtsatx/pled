@@ -155,6 +155,7 @@ settings-profiles-prompt-full-note = Full tool guidance; rarely used tools on de
 settings-profiles-prompt-standard-note = Tool guidance without long examples; the code map on demand too
 settings-profiles-prompt-compact-note = A short list of rules; only the core tools in full
 settings-profiles-prompt-minimal-note = Core rules only; only read, search, write and shell in full
+settings-profiles-prompt-freehand-note = For frontier models: only shell and context, you manage the context, compaction only on overflow; shell edits skip conflict checks and the Changes panel
 settings-profiles-edit-str-replace-note = Exact old/new blocks
 settings-profiles-edit-str-replace-then-whole-note = Whole-file rewrite after a failed match
 settings-profiles-edit-whole-file-under-value = whole file for < { $lines } lines

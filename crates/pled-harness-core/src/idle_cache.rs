@@ -387,8 +387,10 @@ async fn compact(
         // In the provider's tokens, like the floor the user set and the prices the
         // summary route is chosen by.
         let tokens = crate::economy::context_now(agent, &seed.request);
-        // Its summary calls are accounted where every compaction accounts them.
+        // Its summary calls are accounted where every compaction accounts them. The
+        // freehand profile compacts only on overflow or when the model asks.
         if tokens >= floor
+            && !crate::economy::is_freehand(session, agent)
             && let Err(error) =
                 crate::compaction::compact_idle(session, agent, tokens, &seed.request, &seed.route)
                     .await

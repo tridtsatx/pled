@@ -157,6 +157,7 @@ settings-profiles-prompt-full-note = Полные инструкции по ин
 settings-profiles-prompt-standard-note = Инструкции по инструментам без длинных примеров; карта кода тоже по запросу
 settings-profiles-prompt-compact-note = Короткий список правил; полные инструкции только для основных инструментов
 settings-profiles-prompt-minimal-note = Только базовые правила; полные инструкции только для чтения, поиска, записи и shell
+settings-profiles-prompt-freehand-note = Для frontier-моделей: только shell и context, контекстом управляет модель, сжатие только при переполнении; правки через shell обходят проверку конфликтов и панель Changes
 settings-profiles-edit-str-replace-note = Точные блоки old/new
 settings-profiles-edit-str-replace-then-whole-note = Если совпадение не найдено, файл переписывается целиком
 settings-profiles-edit-whole-file-under-value = файл целиком, если меньше { $lines } строк

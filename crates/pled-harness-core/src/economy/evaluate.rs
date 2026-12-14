@@ -357,6 +357,10 @@ pub(crate) fn pending_cut(
     agent: &Agent,
     route: &ModelRoute,
 ) -> Option<PendingCut> {
+    // The freehand profile cuts what is marked as soon as the step ends: nothing pends.
+    if super::is_freehand(session, agent) {
+        return None;
+    }
     if agent
         .economy
         .lock(agent.compaction_generation())
@@ -386,6 +390,9 @@ pub(crate) fn pending_cut(
 /// After every model step (the history is closed: every `tool_use` answered). Replaces
 /// the fixed `compaction_threshold` check; the hard ceilings are enforced here too.
 pub(crate) async fn after_step(session: &Arc<Session>, agent: &Arc<Agent>, route: &ModelRoute) {
+    if super::is_freehand(session, agent) {
+        return super::directed::after_step(session, agent).await;
+    }
     let stats = stats::load(session).await;
     let plan = plan(session, agent, route, Moment::Step, &stats, false);
     // A boundary is a moment: the next steps are mid-work again.
@@ -435,6 +442,10 @@ pub(crate) async fn at_turn_start(session: &Arc<Session>, agent: &Arc<Agent>, ro
             .gap_secs(route, agent.compaction_generation())
             .is_none_or(|gap| ttl.is_some_and(|ttl| gap > ttl))
     };
+    // The freehand profile cuts and compacts after a step, never at a turn's start.
+    if super::is_freehand(session, agent) {
+        return;
+    }
     let stats = stats::load(session).await;
     let Some(plan) = plan(
         session,
@@ -484,6 +495,9 @@ pub(crate) async fn while_delegating(
     route: &ModelRoute,
     prefix: &CompletionRequest,
 ) -> Option<Compacted> {
+    if super::is_freehand(session, agent) {
+        return None;
+    }
     let ttl = super::cache_ttl_secs(session, route)?;
     let stats = stats::load(session).await;
     let now_ms = pled_harness_types::now_ms();

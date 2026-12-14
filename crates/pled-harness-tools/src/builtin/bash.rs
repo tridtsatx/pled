@@ -1,5 +1,6 @@
 //! `bash`: run a shell command as a session task (spec §9).
 
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -42,9 +43,36 @@ const DESCRIPTION: &str = concat!(
     include_str!("../prompts/bash_windows.md"),
 );
 
+/// The description of the freehand profile's only work tool: no pointer to `read`,
+/// `grep`, `glob` or `bg`, none of which that profile offers.
+#[cfg(not(windows))]
+const FREEHAND_DESCRIPTION: &str = include_str!("../prompts/bash_freehand.md");
+#[cfg(windows)]
+const FREEHAND_DESCRIPTION: &str = concat!(
+    include_str!("../prompts/bash_freehand.md"),
+    "\n",
+    include_str!("../prompts/bash_windows.md"),
+);
+
 #[derive(Default)]
 pub struct BashTool {
     definition: DefinitionCache,
+    /// Describe `bash` as the only tool (profile `freehand`).
+    freehand: bool,
+}
+
+impl BashTool {
+    /// The shared `bash` of the freehand profile: one instance, so its definition is
+    /// built once and stays byte-stable for the prefix cache.
+    pub fn freehand() -> Arc<dyn Tool> {
+        static TOOL: LazyLock<Arc<BashTool>> = LazyLock::new(|| {
+            Arc::new(BashTool {
+                freehand: true,
+                ..BashTool::default()
+            })
+        });
+        TOOL.clone()
+    }
 }
 
 /// `pub(crate)` so `batch` can reuse the validated shape for its bash ops.
@@ -64,7 +92,11 @@ impl Tool for BashTool {
     }
 
     fn description(&self) -> &str {
-        DESCRIPTION.trim()
+        if self.freehand {
+            FREEHAND_DESCRIPTION.trim()
+        } else {
+            DESCRIPTION.trim()
+        }
     }
     fn definition_cache(&self) -> Option<&DefinitionCache> {
         Some(&self.definition)

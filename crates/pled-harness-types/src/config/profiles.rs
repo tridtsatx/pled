@@ -169,8 +169,22 @@ impl ProfileOverride {
         })
     }
 
-    /// `base` with every field this table sets replaced.
+    /// `base` with every field this table sets replaced. With `prompt = "freehand"` the
+    /// fields the table leaves out take the freehand defaults, not the tier's: exact
+    /// edits (no edit tool is offered, so no `## Editing` rules), model-marked pruning
+    /// (the `context` tool) and the counter line (the model's only gauge).
     pub fn apply(&self, base: ModelProfile) -> ModelProfile {
+        let prompt = self.prompt.unwrap_or(base.prompt);
+        let base = if prompt.is_freehand() {
+            ModelProfile {
+                edit: EditFormat::StrReplace,
+                pruning: PruningMode::ModelMarks,
+                counter_line: true,
+                ..base
+            }
+        } else {
+            base
+        };
         let edit = match self.edit.unwrap_or(EditKind::of(base.edit)) {
             EditKind::StrReplace => EditFormat::StrReplace,
             EditKind::StrReplaceThenWholeFile => EditFormat::StrReplaceThenWholeFile,
@@ -188,7 +202,7 @@ impl ProfileOverride {
             },
         };
         ModelProfile {
-            prompt: self.prompt.unwrap_or(base.prompt),
+            prompt,
             edit,
             pruning,
             compact_ceiling: self.compact_ceiling.unwrap_or(base.compact_ceiling),
