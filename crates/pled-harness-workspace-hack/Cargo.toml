@@ -25,12 +25,14 @@ unused_dependencies = "allow"
 aead = { version = "0.6", default-features = false, features = ["alloc"] }
 aho-corasick = { version = "1" }
 anyhow = { version = "1" }
+arrayvec = { version = "0.7" }
 bit-set = { version = "0.8" }
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }
 bstr = { version = "1", features = ["serde"] }
+bytemuck = { version = "1", default-features = false, features = ["derive", "extern_crate_alloc", "min_const_generics"] }
 chacha20 = { version = "0.10", default-features = false, features = ["rng", "xchacha", "zeroize"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
-cipher = { version = "0.5", default-features = false, features = ["alloc", "stream-wrapper", "zeroize"] }
+cipher = { version = "0.5", default-features = false, features = ["alloc", "block-padding", "stream-wrapper", "zeroize"] }
 clap = { version = "4", features = ["derive", "env"] }
 clap_builder = { version = "4", default-features = false, features = ["color", "env", "help", "std", "suggestions", "usage"] }
 crc32fast = { version = "1" }
@@ -60,10 +62,12 @@ hashbrown-986da7b5efc2b80e = { package = "hashbrown", version = "0.16" }
 hybrid-array = { version = "0.4", default-features = false, features = ["ctutils", "extra-sizes", "subtle", "zeroize"] }
 i18n-embed = { version = "0.16", features = ["filesystem-assets", "fluent-system"] }
 indexmap = { version = "2", features = ["serde"] }
+inout = { version = "0.2", default-features = false, features = ["block-padding"] }
 lock_api = { version = "0.4", features = ["arc_lock"] }
 log = { version = "0.4", default-features = false, features = ["release_max_level_warn", "std"] }
 memchr = { version = "2" }
 mime_guess = { version = "2" }
+moxcms = { version = "0.8", features = ["in_place"] }
 nom-181b0d20215bb231 = { package = "nom", version = "8" }
 num-traits = { version = "0.2" }
 object = { version = "0.39", default-features = false, features = ["read_core", "unaligned", "write"] }
@@ -71,6 +75,8 @@ once_cell = { version = "1", features = ["critical-section"] }
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 peg-runtime = { version = "0.8", default-features = false, features = ["std"] }
 percent-encoding = { version = "2" }
+phf = { version = "0.13", features = ["macros"] }
+phf_shared-594e8ee84c453af0 = { package = "phf_shared", version = "0.13" }
 portable-atomic = { version = "1" }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 pulley-interpreter = { version = "48", default-features = false, features = ["disas", "interp", "std"] }
@@ -109,8 +115,8 @@ wasmparser = { version = "0.254", default-features = false, features = ["compone
 wasmtime-environ = { version = "48", default-features = false, features = ["compile", "component-model", "gc-copying", "gc-drc", "gc-null", "stack-switching", "threads"] }
 wasmtime-internal-core = { version = "48", default-features = false, features = ["serde", "std"] }
 winnow = { version = "1", default-features = false, features = ["parser", "std"] }
-yoke = { version = "0.8", default-features = false, features = ["derive"] }
-zerofrom = { version = "0.1", default-features = false, features = ["derive"] }
+yoke = { version = "0.8", features = ["derive"] }
+zerofrom = { version = "0.1", default-features = false, features = ["alloc", "derive"] }
 zeroize = { version = "1", features = ["zeroize_derive"] }
 zerovec = { version = "0.11", default-features = false, features = ["alloc", "derive", "yoke"] }
 
@@ -140,6 +146,7 @@ mime_guess = { version = "2" }
 object = { version = "0.39", default-features = false, features = ["read_core", "unaligned", "write"] }
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 peg-runtime = { version = "0.8", default-features = false, features = ["std"] }
+phf_shared-594e8ee84c453af0 = { package = "phf_shared", version = "0.13" }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 proc-macro2 = { version = "1" }
 pulley-interpreter = { version = "48", default-features = false, features = ["disas", "interp", "std"] }
@@ -165,12 +172,13 @@ wasmparser = { version = "0.254", default-features = false, features = ["compone
 wasmtime-environ = { version = "48", default-features = false, features = ["compile", "component-model", "gc-copying", "gc-drc", "gc-null", "stack-switching", "threads"] }
 wasmtime-internal-core = { version = "48", default-features = false, features = ["serde", "std"] }
 winnow = { version = "1", default-features = false, features = ["parser", "std"] }
-yoke = { version = "0.8", default-features = false, features = ["derive"] }
-zerofrom = { version = "0.1", default-features = false, features = ["derive"] }
+yoke = { version = "0.8", features = ["derive"] }
+zerofrom = { version = "0.1", default-features = false, features = ["alloc", "derive"] }
 zeroize = { version = "1", features = ["zeroize_derive"] }
 zerovec = { version = "0.11", default-features = false, features = ["alloc", "derive", "yoke"] }
 
 [target.x86_64-unknown-linux-gnu.dependencies]
+anstream = { version = "1" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 clap = { version = "4", default-features = false, features = ["cargo", "wrap_help"] }
 clap_builder = { version = "4", default-features = false, features = ["cargo", "wrap_help"] }
@@ -181,31 +189,30 @@ hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "cl
 icu_locale_core = { version = "2", default-features = false, features = ["alloc", "zerovec"] }
 icu_provider = { version = "2", default-features = false, features = ["alloc", "baked"] }
 ipnet = { version = "2", features = ["serde"] }
+jiff = { version = "1" }
+jiff-core = { version = "1", default-features = false, features = ["std", "tz-fat"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 linux-raw-sys = { version = "0.12", default-features = false, features = ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"] }
 litemap = { version = "0.8", default-features = false, features = ["alloc"] }
 mio = { version = "1", features = ["net", "os-ext"] }
 nom-15128469a54ed75a = { package = "nom", version = "7" }
 num-traits = { version = "0.2", default-features = false, features = ["i128"] }
-phf_shared = { version = "0.11" }
+phf_shared-a6292c17cd707f01 = { package = "phf_shared", version = "0.11" }
 potential_utf = { version = "0.1", default-features = false, features = ["alloc", "zerovec"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "process", "system", "termios", "thread", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
 tower = { version = "0.5", default-features = false, features = ["make", "retry", "timeout"] }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
-yoke = { version = "0.8", default-features = false, features = ["alloc"] }
-zerofrom = { version = "0.1", default-features = false, features = ["alloc"] }
 zerotrie = { version = "0.2", default-features = false, features = ["alloc", "yoke", "zerofrom"] }
 
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 nom-15128469a54ed75a = { package = "nom", version = "7" }
-phf_shared = { version = "0.11" }
-yoke = { version = "0.8", default-features = false, features = ["alloc"] }
-zerofrom = { version = "0.1", default-features = false, features = ["alloc"] }
+phf_shared-a6292c17cd707f01 = { package = "phf_shared", version = "0.11" }
 
 [target.aarch64-apple-darwin.dependencies]
+anstream = { version = "1" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 clap = { version = "4", default-features = false, features = ["cargo", "wrap_help"] }
 clap_builder = { version = "4", default-features = false, features = ["cargo", "wrap_help"] }
@@ -217,29 +224,28 @@ hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "cl
 icu_locale_core = { version = "2", default-features = false, features = ["alloc", "zerovec"] }
 icu_provider = { version = "2", default-features = false, features = ["alloc", "baked"] }
 ipnet = { version = "2", features = ["serde"] }
+jiff = { version = "1" }
+jiff-core = { version = "1", default-features = false, features = ["std", "tz-fat"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 litemap = { version = "0.8", default-features = false, features = ["alloc"] }
 nom-15128469a54ed75a = { package = "nom", version = "7" }
 num-traits = { version = "0.2", default-features = false, features = ["i128"] }
-phf_shared = { version = "0.11" }
+phf_shared-a6292c17cd707f01 = { package = "phf_shared", version = "0.11" }
 potential_utf = { version = "0.1", default-features = false, features = ["alloc", "zerovec"] }
 rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "process", "termios", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
 tower = { version = "0.5", default-features = false, features = ["make", "retry", "timeout"] }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
-yoke = { version = "0.8", default-features = false, features = ["alloc"] }
-zerofrom = { version = "0.1", default-features = false, features = ["alloc"] }
 zerotrie = { version = "0.2", default-features = false, features = ["alloc", "yoke", "zerofrom"] }
 
 [target.aarch64-apple-darwin.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
 libc = { version = "0.2", features = ["extra_traits"] }
 nom-15128469a54ed75a = { package = "nom", version = "7" }
-phf_shared = { version = "0.11" }
-yoke = { version = "0.8", default-features = false, features = ["alloc"] }
-zerofrom = { version = "0.1", default-features = false, features = ["alloc"] }
+phf_shared-a6292c17cd707f01 = { package = "phf_shared", version = "0.11" }
 
 [target.x86_64-pc-windows-msvc.dependencies]
+anstream = { version = "1" }
 bitflags = { version = "2", default-features = false, features = ["std"] }
 clap = { version = "4", default-features = false, features = ["cargo", "wrap_help"] }
 clap_builder = { version = "4", default-features = false, features = ["cargo", "wrap_help"] }
@@ -250,26 +256,22 @@ hyper-util = { version = "0.1", features = ["client-legacy", "client-proxy", "cl
 icu_locale_core = { version = "2", default-features = false, features = ["alloc", "zerovec"] }
 icu_provider = { version = "2", default-features = false, features = ["alloc", "baked"] }
 ipnet = { version = "2", features = ["serde"] }
+jiff = { version = "1" }
+jiff-core = { version = "1", default-features = false, features = ["std", "tz-fat"] }
 litemap = { version = "0.8", default-features = false, features = ["alloc"] }
 num-traits = { version = "0.2", default-features = false, features = ["i128"] }
 potential_utf = { version = "0.1", default-features = false, features = ["alloc", "zerovec"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
 tower = { version = "0.5", default-features = false, features = ["make", "retry", "timeout"] }
 windows-sys-26f2e2773eea2a46 = { package = "windows-sys", version = "0.101", features = ["Wdk_System_SystemServices", "Win32_Graphics_Gdi", "Win32_Security_Authentication_Identity", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Environment", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
-windows-sys-4db8c43aad08e7ae = { package = "windows-sys", version = "0.60", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Time", "Win32_System_WindowsProgramming"] }
-windows-sys-b21d60becc0929df = { package = "windows-sys", version = "0.52", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_SystemServices", "Win32_System_Threading"] }
-windows-sys-c8eced492e86ede7 = { package = "windows-sys", version = "0.48", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_UI_Shell"] }
-windows-sys-d4189bed749088b6 = { package = "windows-sys", version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Wdk_System_SystemInformation", "Win32_Globalization", "Win32_NetworkManagement_WNet", "Win32_Networking_WinSock", "Win32_Security_Authentication_Identity", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys-4db8c43aad08e7ae = { package = "windows-sys", version = "0.60", features = ["Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }
+windows-sys-b21d60becc0929df = { package = "windows-sys", version = "0.52", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_SystemServices", "Win32_System_Threading"] }
+windows-sys-d4189bed749088b6 = { package = "windows-sys", version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Wdk_System_SystemInformation", "Win32_Globalization", "Win32_NetworkManagement_WNet", "Win32_Networking_WinSock", "Win32_Security_Authentication_Identity", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Time", "Win32_System_WindowsProgramming", "Win32_UI_Input_KeyboardAndMouse"] }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
-yoke = { version = "0.8", default-features = false, features = ["alloc"] }
-zerofrom = { version = "0.1", default-features = false, features = ["alloc"] }
 zerotrie = { version = "0.2", default-features = false, features = ["alloc", "yoke", "zerofrom"] }
 
 [target.x86_64-pc-windows-msvc.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
-windows-sys-4db8c43aad08e7ae = { package = "windows-sys", version = "0.60", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Time", "Win32_System_WindowsProgramming"] }
-windows-sys-c8eced492e86ede7 = { package = "windows-sys", version = "0.48", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_UI_Shell"] }
-yoke = { version = "0.8", default-features = false, features = ["alloc"] }
-zerofrom = { version = "0.1", default-features = false, features = ["alloc"] }
+windows-sys-d4189bed749088b6 = { package = "windows-sys", version = "0.61", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_IO", "Wdk_System_SystemInformation", "Win32_Globalization", "Win32_NetworkManagement_WNet", "Win32_Networking_WinSock", "Win32_Security_Authentication_Identity", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Time", "Win32_System_WindowsProgramming", "Win32_UI_Input_KeyboardAndMouse"] }
 
 ### END HAKARI SECTION

@@ -48,6 +48,7 @@ pled-harness-telemetry = { workspace = true }
 pled-harness-acp = { workspace = true, optional = true }
 # The hidden worker is callable on every OS; only Windows selects it for tasks by default.
 pled-harness-shell = { workspace = true }
+pled-harness-pdf = { workspace = true }
 toml_edit = { workspace = true }
 clap = { workspace = true, features = ["color"] }
 anyhow = { workspace = true }

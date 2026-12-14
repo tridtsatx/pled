@@ -9,6 +9,7 @@ mod file;
 use file::{Loaded, MAX_LINE_BYTES, MAX_WINDOW_BYTES, MAX_WINDOW_LINES, load_file, long_line};
 
 use async_trait::async_trait;
+use pled_harness_pdf::WorkerMode;
 use pled_harness_types::ReadConfig;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -37,6 +38,43 @@ const BINARY_SNIFF_BYTES: usize = 8192;
 #[derive(Default)]
 pub struct ReadTool;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum InputMode {
+    #[default]
+    Auto,
+    Full,
+    Outline,
+    Markdown,
+    Images,
+    Render,
+}
+
+impl InputMode {
+    fn to_text_mode(self) -> Result<ReadMode, ToolError> {
+        match self {
+            Self::Auto => Ok(ReadMode::Auto),
+            Self::Full => Ok(ReadMode::Full),
+            Self::Outline => Ok(ReadMode::Outline),
+            Self::Markdown | Self::Images | Self::Render => Err(ToolError::invalid(
+                "modes `markdown`, `images` and `render` are only valid for PDF files",
+            )),
+        }
+    }
+
+    fn to_pdf_mode(self) -> Result<WorkerMode, ToolError> {
+        match self {
+            Self::Auto | Self::Markdown => Ok(WorkerMode::Markdown),
+            Self::Images => Ok(WorkerMode::Images),
+            Self::Render => Ok(WorkerMode::Render),
+            Self::Full | Self::Outline => Err(ToolError::invalid(
+                "modes `full` and `outline` are for text files; for PDFs use `markdown`, \
+                 `images`, or `render`",
+            )),
+        }
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct ReadInput {
@@ -45,24 +83,32 @@ struct ReadInput {
     limit: Option<usize>,
     /// `false` opts out of anchors and gives plain `{:>6}\t{line}` numbering.
     anchors: Option<bool>,
-    /// `auto` (default) / `full` / `outline`, see `read_outline`.
-    mode: Option<ReadMode>,
+    /// Text: `auto` (default) / `full` / `outline`. PDF: `markdown` (default) / `images` / `render`.
+    mode: Option<InputMode>,
     /// Show this declaration in full (`bar`, `Foo::bar`).
     symbol: Option<String>,
     /// Show these 1-based line ranges in full (`"44-80"`).
     expand: Vec<String>,
+    /// PDF only: 1-based page selection such as `"1-5,8"`.
+    pages: Option<String>,
+    /// PDF `mode:"images"` only: placeholder ids such as `["p3#2"]`.
+    images: Vec<String>,
 }
 
 impl ReadInput {
     fn parse(mut input: Value) -> Result<Self, ToolError> {
         // Some callers fill every optional selector, even for an ordinary line read.
-        if let Some(expand) = input.get_mut("expand")
-            && matches!(expand, Value::Null | Value::Bool(false))
-        {
-            *expand = Value::Array(Vec::new());
+        for key in ["expand", "images"] {
+            if let Some(value) = input.get_mut(key)
+                && matches!(value, Value::Null | Value::Bool(false))
+            {
+                *value = Value::Array(Vec::new());
+            }
         }
         let mut args = parse_input::<Self>(input)?;
         args.symbol = args.symbol.filter(|s| !s.trim().is_empty());
+        args.pages = args.pages.filter(|s| !s.trim().is_empty());
+        args.images.retain(|s| !s.trim().is_empty());
         args.offset = args.offset.filter(|&n| n != 0);
         args.limit = args.limit.filter(|&n| n != 0);
         if (args.offset.is_some() || args.limit.is_some())
@@ -96,9 +142,11 @@ impl Tool for ReadTool {
                 "offset": {"type": "integer", "minimum": 1, "description": "Line read: start here (1-based). Omit for symbol/expand."},
                 "limit": {"type": "integer", "minimum": 1, "description": "Line read: at most this many lines (default 2000). Omit for symbol/expand."},
                 "anchors": {"type": "boolean", "description": "Edit anchors on each line; default: on when you can `edit`, off in Plan mode. false = plain line numbers."},
-                "mode": {"type": "string", "enum": ["auto", "full", "outline"], "default": "auto", "description": "auto: big source files as an outline; full: always the whole file; outline: always an outline. offset/limit always read plainly."},
+                "mode": {"type": "string", "enum": ["auto", "full", "outline", "markdown", "images", "render"], "default": "auto", "description": "Text: auto (outline big source), full, outline. PDF: markdown (default), images (extract by id), render (page bitmaps)."},
                 "symbol": {"type": "string", "description": "Outline read: show a declaration in full, e.g. Foo::bar. Omit offset/limit."},
-                "expand": {"type": "array", "items": {"type": "string"}, "description": "Outline read: show marked ranges, e.g. [\"44-80\"]. Omit offset/limit."}
+                "expand": {"type": "array", "items": {"type": "string"}, "description": "Outline read: show marked ranges, e.g. [\"44-80\"]. Omit offset/limit."},
+                "pages": {"type": "string", "description": "PDF only: 1-based page selection, e.g. \"1-5,8\". Default: from page 1, capped."},
+                "images": {"type": "array", "items": {"type": "string"}, "description": "PDF mode=\"images\" only: placeholder ids to extract, e.g. [\"p3#2\"]."}
             }
         })
     }
@@ -159,16 +207,59 @@ impl ReadTool {
         .await
         .map_err(|e| ToolError::failed(format!("read task failed: {e}")))??;
 
+        if matches!(loaded, Loaded::Pdf) {
+            if args.offset.is_some() || args.limit.is_some() {
+                return Err(ToolError::invalid(
+                    "`offset`/`limit` are for text files; for PDFs use `pages` (e.g. \"1-5,8\")",
+                ));
+            }
+            if args.symbol.is_some() || !args.expand.is_empty() {
+                return Err(ToolError::invalid(
+                    "`symbol`/`expand` are not supported for PDFs; use `pages`, `mode`, and `images`",
+                ));
+            }
+            let pdf_mode = args.mode.unwrap_or_default().to_pdf_mode()?;
+            if pdf_mode != WorkerMode::Images && !args.images.is_empty() {
+                return Err(ToolError::invalid(
+                    "`images` is only valid with mode=\"images\"",
+                ));
+            }
+            if pdf_mode == WorkerMode::Images && args.pages.is_some() {
+                return Err(ToolError::invalid(
+                    "`pages` is not used with mode=\"images\"; pass placeholder ids like [\"p3#2\"] in `images`",
+                ));
+            }
+            return super::read_pdf::pdf_output(
+                full_path,
+                &args.path,
+                pdf_mode,
+                args.pages,
+                args.images,
+                ctx,
+            )
+            .await;
+        }
+
+        if args.pages.is_some() || !args.images.is_empty() {
+            return Err(ToolError::invalid(
+                "`pages` and `images` are only valid for PDF files",
+            ));
+        }
+        let text_mode = args.mode.unwrap_or_default().to_text_mode()?;
         let offset = args.offset.unwrap_or(1);
         let anchors = args.anchors.unwrap_or_else(|| ctx.edits_by_anchor());
         let request = SmartArgs {
-            mode: args.mode.unwrap_or_default(),
+            mode: text_mode,
             symbol: args.symbol.as_deref(),
             expand: &args.expand,
             ranged: args.offset.is_some() || args.limit.is_some(),
             anchors,
         };
         let (listing, preview, version) = match loaded {
+            Loaded::Pdf => {
+                // Handled by the early return above.
+                return Err(ToolError::failed("unreachable pdf state"));
+            }
             Loaded::Image(bytes) => {
                 return Ok(super::read_image::image_output(bytes, &args.path).await);
             }
@@ -254,12 +345,14 @@ fn continuation(total_lines: usize, offset: usize, shown: usize) -> Option<Strin
 /// record and no outline; plain numbering, since anchors would invite an `edit`.
 /// `pled://docs/tools/<name>` is the doc of one of the caller's tools (`super::lazy`).
 fn read_doc(args: &ReadInput, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
-    if args.mode.unwrap_or_default() != ReadMode::Auto
+    if args.mode.unwrap_or_default() != InputMode::Auto
         || args.symbol.is_some()
         || !args.expand.is_empty()
+        || args.pages.is_some()
+        || !args.images.is_empty()
     {
         return Err(ToolError::invalid(
-            "`mode`, `symbol` and `expand` are not supported for pled://docs docs; use offset/limit",
+            "`mode`, `symbol`, `expand`, `pages` and `images` are not supported for pled://docs docs; use offset/limit",
         ));
     }
     let text = match args.path.strip_prefix(super::lazy::DOCS_PREFIX) {

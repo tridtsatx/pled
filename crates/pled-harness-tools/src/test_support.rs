@@ -180,6 +180,8 @@ pub struct StubToolHost {
     pub delegated: Mutex<Vec<String>>,
     /// What `edit_format` answers.
     pub edit_format: pled_harness_types::EditFormat,
+    /// What `supports_vision` answers (default `true`).
+    pub supports_vision: bool,
 }
 
 impl Default for StubToolHost {
@@ -198,12 +200,16 @@ impl Default for StubToolHost {
             landed: Mutex::new(Vec::new()),
             delegated: Mutex::new(Vec::new()),
             edit_format: pled_harness_types::EditFormat::StrReplace,
+            supports_vision: true,
         }
     }
 }
 
 #[async_trait]
 impl ToolHost for StubToolHost {
+    async fn supports_vision(&self) -> bool {
+        self.supports_vision
+    }
     async fn request_permission(&self, draft: PermissionDraft) -> crate::host::PermissionOutcome {
         self.drafts
             .lock()

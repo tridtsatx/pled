@@ -194,6 +194,12 @@ pub trait ToolHost: Send + Sync {
         pled_harness_types::EditFormat::StrReplace
     }
 
+    /// Whether the calling agent's model accepts attached images (used by PDF reading to
+    /// decide whether scanned pages can be rendered as images or need a non-vision error).
+    async fn supports_vision(&self) -> bool {
+        true
+    }
+
     // --- UI ---
     /// Stream a bounded preview of in-progress output to the transcript row.
     fn emit_preview(&self, call_id: &CallId, preview: String);

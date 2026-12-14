@@ -3,6 +3,7 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Read};
+use std::path::Path;
 
 use pled_harness_image::prepare::MAX_INPUT_BYTES;
 
@@ -17,6 +18,7 @@ pub(super) const MAX_WINDOW_LINES: usize = 20_000;
 
 pub(super) enum Loaded {
     Image(Vec<u8>),
+    Pdf,
     Text(String),
     Window { lines: Vec<String>, capped: bool },
 }
@@ -27,6 +29,19 @@ pub(super) fn load_file(file: &mut File, args: &ReadInput) -> Result<Loaded, Too
     file.by_ref()
         .take(BINARY_SNIFF_BYTES as u64)
         .read_to_end(&mut bytes)?;
+    if pled_harness_pdf::looks_like_pdf(&bytes)
+        || pled_harness_pdf::has_pdf_extension(Path::new(&args.path))
+    {
+        let limit = pled_harness_pdf::limits::MAX_INPUT_BYTES;
+        if size > limit {
+            let error = pled_harness_pdf::PdfError::InputTooLarge { size, limit };
+            return Err(ToolError::failed(format!(
+                "cannot read pdf {}: {error}",
+                args.path
+            )));
+        }
+        return Ok(Loaded::Pdf);
+    }
     let image = looks_like_image(&bytes);
     let cap = if image {
         MAX_INPUT_BYTES as u64

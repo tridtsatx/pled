@@ -19,6 +19,7 @@ members = [
     "crates/pled-harness-plugin",
     "crates/pled-harness-import",
     "crates/pled-harness-image",
+    "crates/pled-harness-pdf",
     "crates/pled-harness-skills",
     "crates/pled-harness-scan",
     "crates/pled-harness-acp",
@@ -80,6 +81,7 @@ pled-harness-client = { path = "crates/pled-harness-client", version = "1.2.1" }
 pled-harness-plugin = { path = "crates/pled-harness-plugin", version = "1.2.1" }
 pled-harness-import = { path = "crates/pled-harness-import", version = "1.2.1" }
 pled-harness-image = { path = "crates/pled-harness-image", version = "1.2.1" }
+pled-harness-pdf = { path = "crates/pled-harness-pdf", version = "1.2.1" }
 pled-harness-skills = { path = "crates/pled-harness-skills", version = "1.2.1" }
 pled-harness-scan = { path = "crates/pled-harness-scan", version = "1.2.1" }
 pled-harness-acp = { path = "crates/pled-harness-acp", version = "1.2.1" }
@@ -207,6 +209,11 @@ sha2 = "0.10"
 # passphrase encryption of shared setup bundles (scrypt recipient, ASCII armor)
 age = { version = "0.13", default-features = false, features = ["armor"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+# pdf (pure Rust, static musl compatible)
+pdf-inspector = { version = "1.27.2", default-features = false }
+lopdf = { version = "0.45.0", default-features = false }
+hayro = "0.10.0"
+pdf-writer = "0.16.0"
 
 # dev
 tempfile = "3"

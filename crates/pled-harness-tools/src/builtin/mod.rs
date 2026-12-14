@@ -43,6 +43,7 @@ pub mod plugin;
 pub mod read;
 mod read_image;
 pub mod read_outline;
+mod read_pdf;
 pub mod report_status;
 pub mod schedule;
 pub mod skill;
