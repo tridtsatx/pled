@@ -298,6 +298,12 @@ impl Paths {
         self.runtime_dir.join("daemon.pid")
     }
 
+    /// Single-instance lock file next to the pid file. A separate file because the lock is
+    /// mandatory on Windows, and clients read the pid file.
+    pub fn lock_file(&self) -> PathBuf {
+        self.runtime_dir.join("daemon.lock")
+    }
+
     /// Global memory file (`~/.config/pled/memory.md` or next to `config.toml`).
     pub fn memory_file(&self) -> PathBuf {
         self.config_file

@@ -162,3 +162,51 @@ fn the_pipe_is_named_per_user_and_path() {
     assert_eq!(name, Endpoint::new(path_a).to_string());
     assert_ne!(name, b.to_string());
 }
+
+#[cfg(unix)]
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .expect("read dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// The socket is `0600` the moment it exists at the endpoint, and no temporary name is left.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_fresh_socket_is_private_and_leaves_no_temp_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let endpoint = endpoint(dir.path());
+    let _listener = bind(&endpoint).expect("bind");
+
+    let mode = std::fs::metadata(endpoint.path())
+        .expect("socket metadata")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(names_in(dir.path()), ["daemon.sock"]);
+}
+
+/// A bind that fails after the temporary socket exists removes it and its staging directory.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_bind_cleans_up_the_temp_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let endpoint = endpoint(dir.path());
+    // A non-empty directory cannot be replaced by `rename`.
+    std::fs::create_dir(endpoint.path()).expect("dir");
+    std::fs::write(endpoint.path().join("keep"), b"x").expect("file");
+
+    assert!(bind(&endpoint).is_err());
+    assert_eq!(names_in(dir.path()), ["daemon.sock"]);
+}

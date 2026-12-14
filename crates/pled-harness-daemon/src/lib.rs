@@ -2,6 +2,7 @@
 //!
 //! - [`build_core`]: wire config → providers, built-in + MCP tools, TaskManager,
 //!   McpPool, Store, Core.
+//! - [`InstanceLock`]: one daemon per runtime dir; the caller takes it before `build_core`.
 //! - [`run`]: bind the socket (remove a stale file after a failed connect probe),
 //!   write the pid file, accept connections, serve until `Shutdown`, idle timeout
 //!   (`daemon.idle_timeout_secs` with no clients and `core.is_idle()`), SIGTERM/SIGINT.
@@ -24,6 +25,7 @@ use pled_harness_workspace_hack as _;
 
 pub mod connection;
 mod idle_schedule;
+pub mod instance_lock;
 pub mod interest;
 pub mod remote;
 pub mod server;
@@ -36,6 +38,7 @@ use pled_harness_config::Paths;
 use pled_harness_core::Core;
 use pled_harness_types::Config;
 
+pub use instance_lock::InstanceLock;
 pub use server::run;
 pub use wiring::build_core;
 

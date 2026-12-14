@@ -64,6 +64,12 @@ pub fn run(
         .context(t!("cli-runtime-create-failed"))?;
 
     rt.block_on(async move {
+        // Before anything touches the store or the socket; held until the daemon is gone.
+        paths
+            .ensure_dirs()
+            .context(t!("cli-serve-daemon-build-failed"))?;
+        let _instance = pled_harness_daemon::InstanceLock::acquire(&paths.lock_file(), &socket)
+            .context(t!("cli-serve-daemon-run-failed"))?;
         let daemon_opts = DaemonOptions {
             paths: paths.clone(),
             config: Arc::new(config),
