@@ -216,3 +216,90 @@ async fn a_model_switch_is_sized_by_the_new_routes_density() {
     crate::economy::note_request(&agent, &route, &req);
     assert_eq!(agent.economy.lock(0).density, Some(0.5));
 }
+
+/// A route with no known lifetime (a miss refuted its prior, or it never had one) used to
+/// be warm after any gap: the turn start never took the cheap cold path, however long the
+/// user was away.
+#[test]
+fn an_unknown_lifetime_is_not_warm_for_longer_than_the_shortest_one_in_use() {
+    let assumed = crate::economy::ASSUMED_TTL_SECS;
+    assert!(
+        cache_is_cold(None, Some(3_600)),
+        "nothing was sent to the route"
+    );
+    assert!(!cache_is_cold(Some(assumed), None));
+    assert!(cache_is_cold(Some(assumed + 1), None));
+    assert!(cache_is_cold(Some(2 * 3_600), None), "two hours away");
+    // A known lifetime is the one that counts, shorter or longer than the assumed one.
+    assert!(!cache_is_cold(Some(assumed + 1), Some(3_600)));
+    assert!(cache_is_cold(Some(91), Some(90)));
+}
+
+/// A fallback answers for a provider that cannot serve the route. The economy's state of
+/// the turn is kept under the route that answered, so the turn start, which judges the
+/// cache by it, must ask with that route too: under the requested one every turn looked
+/// like a route switch (the progress hint dropped, the cache read as cold) and a warm
+/// prefix was priced to be rewritten.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_on_a_fallback_is_judged_by_the_route_that_answers() {
+    use pled_harness_provider::mock::MockResponse;
+    use pled_harness_types::{Config, Event, ProviderConfig};
+
+    let (core, mock, _tmp, id) =
+        crate::session::session_tests::setup_test_session_with(|_| {}).await;
+    let session = core.session(&id).unwrap();
+    let mut cfg = Config::default();
+    // A broken builtin overlay keeps its configured fallback but cannot serve.
+    cfg.providers.insert(
+        "openai-api".into(),
+        ProviderConfig {
+            proxy: Some("invalid-proxy-scheme://example.invalid".into()),
+            fallbacks: vec!["mock".into()],
+            ..Default::default()
+        },
+    );
+    session
+        .providers
+        .reload(&cfg, &std::collections::BTreeMap::new(), None)
+        .unwrap();
+    session
+        .set_model(ModelRoute::new("openai-api", "other"))
+        .await
+        .unwrap();
+    let agent = session.main_agent().unwrap();
+    let mut rx = core.subscribe(&id).unwrap();
+    for turn in 0..2 {
+        mock.push(MockResponse::Text("ok".into()));
+        session
+            .submit_user_message(format!("go {turn}"))
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if let Ok((_, Event::TurnEnded { agent, .. })) = rx.recv().await
+                    && agent.is_main()
+                {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("the turn ended");
+        if turn == 0 {
+            let mut state = agent.economy.lock(agent.compaction_generation());
+            let answered = ModelRoute::new("mock", "other");
+            assert_eq!(state.last.as_ref().map(|last| &last.route), Some(&answered));
+            // The model's own estimate of the work ahead: a switch to another route
+            // forgets it.
+            state.remaining = Some((9, state.requests));
+        }
+    }
+    assert!(
+        agent
+            .economy
+            .lock(agent.compaction_generation())
+            .remaining
+            .is_some(),
+        "the second turn started as a route switch"
+    );
+}

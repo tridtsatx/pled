@@ -21,6 +21,9 @@ async fn after_step_sizes_the_next_request_in_provider_tokens() {
         let (core, mock, _tmp, id) = setup_test_session_with(|cfg| {
             cfg.context.economy.enabled = false;
             cfg.context.compaction_threshold = Some(0.8);
+            // The fold aims at the target: here the ceiling itself, so the tail is what
+            // the ceiling lets through (the target's headroom is `pipeline_tests`).
+            cfg.context.compaction_target_ratio = 0.8;
             cfg.context.keep_recent_messages = 6;
         })
         .await;
@@ -71,6 +74,8 @@ async fn a_forced_compaction_folds_into_a_tail_that_alone_is_over_the_ceiling() 
     let (core, mock, _tmp, id) = setup_test_session_with(|cfg| {
         cfg.context.economy.enabled = false;
         cfg.context.compaction_threshold = Some(0.5);
+        // The fold aims at the target: here the ceiling itself.
+        cfg.context.compaction_target_ratio = 0.5;
         cfg.context.keep_recent_messages = 6;
     })
     .await;

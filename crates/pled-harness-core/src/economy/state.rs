@@ -61,6 +61,8 @@ pub(crate) struct State {
     /// Prompt tokens of the last request, its output, and the growth per request (EWMA).
     pub last_prompt: u32,
     pub last_output: u32,
+    /// The part of `last_output` the provider reported as thinking (0 when it does not).
+    pub last_reasoning: u32,
     pub growth: u32,
     /// Cache-read share of the last request's prompt, in percent.
     pub last_hit_pct: Option<u8>,
@@ -97,6 +99,7 @@ impl Default for State {
             last: None,
             last_prompt: 0,
             last_output: 0,
+            last_reasoning: 0,
             growth: DEFAULT_GROWTH,
             last_hit_pct: None,
             density: None,
@@ -126,6 +129,7 @@ pub(crate) struct Basis {
     pub density: f64,
     pub growth: u32,
     pub last_output: u32,
+    pub last_reasoning: u32,
 }
 
 impl State {
@@ -156,6 +160,7 @@ impl State {
                 density: self.density.unwrap_or(DEFAULT_DENSITY),
                 growth: self.growth,
                 last_output: self.last_output,
+                last_reasoning: self.last_reasoning,
             },
             other => Basis {
                 // The other route's system prompt is the nearest stand-in when the
@@ -169,6 +174,7 @@ impl State {
                 density: self.known_density(route).unwrap_or(DEFAULT_DENSITY),
                 growth: DEFAULT_GROWTH,
                 last_output: 0,
+                last_reasoning: 0,
             },
         }
     }
@@ -194,6 +200,7 @@ impl State {
         self.remaining = None;
         self.last_prompt = 0;
         self.last_output = 0;
+        self.last_reasoning = 0;
         self.density = self.known_density(route);
         self.growth = DEFAULT_GROWTH;
     }

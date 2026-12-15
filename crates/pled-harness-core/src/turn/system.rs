@@ -35,6 +35,32 @@ async fn shared_prompt_cache(
     crate::prompt::shared(cwd, opts, agent.id().is_main()).await
 }
 
+/// The frozen prompt inputs stored for `agent` while they belong to its compaction
+/// generation.
+fn stored_frozen(agent: &Agent) -> Option<Arc<FrozenPrompt>> {
+    let generation = agent.compaction_generation();
+    agent
+        .frozen_prompt
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|frozen| frozen.generation == generation)
+        .cloned()
+}
+
+/// Freshly read frozen prompt inputs for the agent's current compaction generation.
+async fn read_frozen(session: &Session, agent: &Agent, cwd: &Path) -> Arc<FrozenPrompt> {
+    Arc::new(FrozenPrompt {
+        generation: agent.compaction_generation(),
+        cache: shared_prompt_cache(session, agent, cwd).await,
+        // Read once, like the rest: a SKILL.md added mid-session joins after
+        // the next compaction.
+        skills: skill_listing(session),
+        mcp_revision: session.mcp.cli_revision(),
+        mcp_index: pled_harness_mcp::cli_index::render_index(&session.mcp.cli_servers_cached()),
+    })
+}
+
 /// The agent's frozen prompt inputs: the stored ones while they belong to the
 /// agent's compaction generation, otherwise freshly read (and stored). The
 /// first call of an agent reads; a compaction or `/clear` moves the generation
@@ -44,25 +70,10 @@ pub(super) async fn frozen_prompt(
     agent: &Agent,
     cwd: &Path,
 ) -> Arc<FrozenPrompt> {
-    let generation = agent.compaction_generation();
-    if let Some(frozen) = agent
-        .frozen_prompt
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .as_ref()
-        .filter(|frozen| frozen.generation == generation)
-    {
-        return frozen.clone();
+    if let Some(frozen) = stored_frozen(agent) {
+        return frozen;
     }
-    let frozen = Arc::new(FrozenPrompt {
-        generation,
-        cache: shared_prompt_cache(session, agent, cwd).await,
-        // Read once, like the rest: a SKILL.md added mid-session joins after
-        // the next compaction.
-        skills: skill_listing(session),
-        mcp_revision: session.mcp.cli_revision(),
-        mcp_index: pled_harness_mcp::cli_index::render_index(&session.mcp.cli_servers_cached()),
-    });
+    let frozen = read_frozen(session, agent, cwd).await;
     *agent
         .frozen_prompt
         .lock()
@@ -73,14 +84,18 @@ pub(super) async fn frozen_prompt(
 /// Estimated tokens of what a request to `route` carries besides the history (system
 /// prompt and tool definitions), built as the turn builds it and sized by the request's
 /// own estimate. For the economy before a turn's first request to a route; `None` when
-/// the route cannot be resolved (the turn fails on it itself).
+/// the route cannot be resolved (the turn fails on it itself). Stores nothing: a
+/// compaction decided on this size renews the frozen inputs, and the turn reads them after.
 pub(crate) async fn request_overhead(
     session: &Session,
     agent: &Agent,
     route: &pled_harness_types::ModelRoute,
 ) -> Option<u32> {
     let provider = session.resolve_model(route).await.ok()?;
-    let frozen = frozen_prompt(session, agent, &session.meta().cwd).await;
+    let frozen = match stored_frozen(agent) {
+        Some(frozen) => frozen,
+        None => read_frozen(session, agent, &session.meta().cwd).await,
+    };
     let tools = session.offered_tools(agent).definitions();
     let req = pled_harness_provider::CompletionRequest {
         system_static: crate::prompt::system_static(session.profile_pin(agent).prompt).to_string(),

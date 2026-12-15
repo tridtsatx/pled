@@ -33,6 +33,10 @@ pub(super) fn config(
         overhead_tokens,
         force: true,
         require_gain: true,
+        must_fit: session
+            .providers
+            .get(&route.provider)
+            .is_none_or(|provider| provider.loop_transport().is_none()),
     }
 }
 
@@ -123,21 +127,29 @@ pub(crate) fn select(
         && session.providers.is_model_allowed(hot)
         && session.providers.check_zdr(hot).is_ok()
     {
-        let (reusable, thought) = {
+        let (reusable, reasoned) = {
             let state = agent.economy.lock(agent.compaction_generation());
             let reusable = state
                 .last
                 .as_ref()
                 .filter(|last| last.route == *hot)
                 .map_or(0, |last| last.reusable.min(context));
-            (reusable, state.last_output)
+            (reusable, state.basis(hot).last_reasoning)
         };
+        // A model without reasoning control does not think, whatever its effort says.
+        let reasons = session.providers.get(&hot.provider).is_some_and(|p| {
+            p.model_info(&hot.model)
+                .clamp_effort(agent.info().effort)
+                .is_some()
+        });
+        let thought = if reasons { reasoned } else { 0 };
         let ask = hot::instruction(has_previous, preview.active.as_ref());
         let input = context.saturating_add(preview.density.scale(estimate_tokens(&ask)));
         // The in-place request keeps the agent's effort (changing it would break the
         // cache it reads), so the model reasons before it writes, and that output is
-        // billed (and waited for) on top of the summary itself. What a step of this
-        // route last produced stands for it: the cap is the most it can bill.
+        // billed (and waited for) on top of the summary itself. The thinking a step of
+        // this route last reported stands for it (its visible text and tool arguments do
+        // not repeat in a summary request): the cap is the most it can bill.
         let hot_output = tokens(hot, output)
             .saturating_add(thought)
             .min(hot::HOT_SUMMARY_MAX_OUTPUT_TOKENS);

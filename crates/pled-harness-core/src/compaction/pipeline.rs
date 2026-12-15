@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use pled_harness_types::{ContentBlock, Message, Role, estimate_tokens, truncate_head_tail};
 
 use super::ActiveRequest;
-use super::boundary::fold_boundary;
+use super::fold;
 use super::pinned::{PinnedBlock, attach_pinned, digest, split_pinned};
 use super::prompt;
 use super::shake::{ShakeParams, history_call, shake_scaled};
@@ -37,7 +37,7 @@ const SUMMARY_BODY_CAP: usize = 16_000;
 pub(crate) const REPLY_RESERVE_TOKENS: u32 = 4_096;
 /// The smallest summary the pipeline accepts (`prompt::is_summary`: six headed sections
 /// with at least one line each): a span of this size or less cannot get smaller.
-const MIN_SUMMARY_TOKENS: u32 = 256;
+pub(super) const MIN_SUMMARY_TOKENS: u32 = 256;
 
 /// Which stage produced the result; persisted in the `compaction` table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,11 +90,15 @@ pub struct PipelineConfig {
     /// summary of a span no bigger than the smallest valid one ([`MIN_SUMMARY_TOKENS`]);
     /// `/compact` is the user's call and folds whatever it can.
     pub require_gain: bool,
+    /// An automatic fold leaves a prompt under the ceiling or is not made (see `fold`);
+    /// false on a loop transport, whose compaction resets its own context anyway.
+    pub must_fit: bool,
 }
 
 impl PipelineConfig {
+    /// The hard cap in whole tokens: rounded, as `f32` math on `cap / window` lands below.
     fn threshold_tokens(&self) -> u32 {
-        (self.context_window as f32 * self.threshold) as u32
+        (f64::from(self.context_window) * f64::from(self.threshold)).round() as u32
     }
 
     fn target_tokens(&self) -> u32 {
@@ -126,7 +130,7 @@ pub struct PipelineOutput {
     pub summary_failed: bool,
 }
 
-fn messages_tokens(messages: &[Arc<Message>]) -> u32 {
+pub(super) fn messages_tokens(messages: &[Arc<Message>]) -> u32 {
     messages
         .iter()
         .map(|m| m.estimate_tokens())
@@ -276,26 +280,30 @@ pub(super) fn prepare(
         .context_window
         .saturating_sub(REPLY_RESERVE_TOKENS)
         .min(cfg.threshold_tokens());
-    let summary_room = pled_harness_types::estimate_tokens_for_chars(SUMMARY_BODY_CAP);
-    let mut keep = cfg.keep_recent_messages;
     let rows: Vec<_> = shaken
         .messages
         .iter()
         .enumerate()
         .map(|(i, m)| (i as u64, m.clone()))
         .collect();
-    let (mut folded, mut tail, mut active) = loop {
-        let split = fold_boundary(&rows, keep);
-        let folded = split.cut;
-        let tail = messages_tokens(&shaken.messages[folded..]);
-        if keep <= 1
-            || cfg.context_window == 0
-            || shaken.tokens <= limit
-            || density.scale(base.saturating_add(tail).saturating_add(summary_room)) <= limit
-        {
-            break (folded, tail, split.active_request);
-        }
-        keep /= 2;
+    let keep = cfg.keep_recent_messages;
+    let fold::Fold {
+        mut folded,
+        mut tail,
+        mut active,
+    } = if cfg.context_window == 0 || shaken.tokens <= limit {
+        fold::at(&rows, &shaken.messages, keep)
+    } else {
+        let budget = fold::FoldBudget {
+            density,
+            base,
+            summary_room: pled_harness_types::estimate_tokens_for_chars(SUMMARY_BODY_CAP),
+            limit,
+            // Aim at the configured target; a loop transport resets its own context
+            // whatever the tail, so nothing there is to fit.
+            strict: (cfg.must_fit && cfg.require_gain).then(|| cfg.target_tokens().min(limit)),
+        };
+        fold::choose(&rows, &shaken.messages, keep, &budget)
     };
     // Size the actual capped text, without allocating a second copy of the history.
     let size_request = |folded: usize, active: &Option<ActiveRequest>| {
