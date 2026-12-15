@@ -72,7 +72,8 @@ fn apply_keeps_a_prior_inside_the_bracket_and_never_claims_an_unseen_warm_cache(
     };
     ev.apply(&mut p);
     assert_eq!(p.ttl_secs, Some(180));
-    // A miss alone can refute a prior, but cannot supply a replacement.
+    // A miss alone refutes a prior and a quarter under the miss replaces it, but it does
+    // not invent a lifetime where none was known.
     let mut only_miss = CacheEvidence::default();
     only_miss.fold(append(400, 10_000, 0), 1024);
     let mut p = CacheProfile {
@@ -80,7 +81,7 @@ fn apply_keeps_a_prior_inside_the_bracket_and_never_claims_an_unseen_warm_cache(
         ..CacheProfile::default()
     };
     only_miss.apply(&mut p);
-    assert_eq!(p.ttl_secs, None);
+    assert_eq!(p.ttl_secs, Some(300));
     let mut unknown = CacheProfile::default();
     only_miss.apply(&mut unknown);
     assert_eq!(unknown.ttl_secs, None);
@@ -90,6 +91,38 @@ fn apply_keeps_a_prior_inside_the_bracket_and_never_claims_an_unseen_warm_cache(
     };
     only_miss.apply(&mut shorter);
     assert_eq!(shorter.ttl_secs, Some(300));
+}
+
+/// One miss at a 120 s gap against a 5-minute prior used to leave no lifetime at all: the
+/// cache then read as warm after any gap and the idle modes switched themselves off.
+#[test]
+fn one_early_miss_lowers_the_lifetime_instead_of_removing_it() {
+    let mut ev = CacheEvidence::default();
+    ev.fold(append(120, 10_000, 0), 1024);
+    assert_eq!((ev.ttl_lo_secs, ev.ttl_hi_secs), (None, Some(120)));
+    let mut p = CacheProfile {
+        ttl_secs: Some(300),
+        ..CacheProfile::default()
+    };
+    ev.apply(&mut p);
+    assert_eq!(p.ttl_secs, Some(90));
+    // Never under the gap every provider is sure to cover.
+    let mut ev = CacheEvidence::default();
+    ev.fold(append(SHORT_GAP_SECS + 1, 10_000, 0), 1024);
+    let mut p = CacheProfile {
+        ttl_secs: Some(300),
+        ..CacheProfile::default()
+    };
+    ev.apply(&mut p);
+    assert_eq!(p.ttl_secs, Some(SHORT_GAP_SECS));
+    // A later hit past the miss restores the prior.
+    ev.fold(append(200, 10_000, 10_000), 1024);
+    let mut p = CacheProfile {
+        ttl_secs: Some(300),
+        ..CacheProfile::default()
+    };
+    ev.apply(&mut p);
+    assert_eq!(p.ttl_secs, Some(300));
 }
 
 #[test]
