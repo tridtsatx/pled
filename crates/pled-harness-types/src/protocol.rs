@@ -149,7 +149,9 @@ pub const SNAPSHOT_MAX_PENDING_PERMISSIONS: usize = 64;
 /// agent cards via `SessionSnapshot.next_agent`, `GetAgents` and `Reply::Agents`;
 /// v33 removes the terminal frontend kind, `Analyze`, git-history RPCs and notice-lock RPCs, and
 /// adds file attachments: `UserMessage.files` (`FileAttachment`), `UploadChunk` with
-/// `Reply::Upload` (a remote client's file, sent in pieces) and `TranscriptKind::Files`.
+/// `Reply::Upload` (a remote client's file, sent in pieces; the host names each upload with an
+/// id the client repeats, `UploadChunk.upload` / `UploadProgress.upload`) and
+/// `TranscriptKind::Files`.
 ///
 /// A client and a daemon of different builds that agree on this number trust
 /// each other's wire, so a forgotten bump turns into a request the daemon cannot

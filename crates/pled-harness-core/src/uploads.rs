@@ -1,45 +1,53 @@
 //! The host's store of files remote clients upload so a message can attach them.
 //!
-//! * Layout: `<root>/<sha256>/<name>` — content-addressed, with the file's own (cleaned) name
-//!   kept so the model sees it in the path it reads. A file in flight lives in
-//!   `<root>/.partial/<sha256>.part` until its last piece has passed the hash check.
-//! * Owner: the daemon. `Core` writes it from `Request::UploadChunk` and evicts at start and
-//!   after every finished upload; the model's `read` only reads. There is no timer.
-//! * Cap: [`MAX_UPLOAD_STORE_BYTES`] and [`MAX_UPLOAD_STORE_FILES`] over the whole store,
-//!   [`MAX_UPLOAD_BYTES`] per file. The least recently used files go first (mtime, bumped
-//!   whenever a message attaches a file again). At most [`MAX_PARTIALS`] uploads are in
-//!   flight, and one idle for [`PARTIAL_TTL`] is dropped when the next upload starts.
+//! * Layout: `<root>/<sha256>/<stem>.<ext>` — content-addressed, the file name derived from
+//!   the sender's (`names::stored_name`: only `[A-Za-z0-9._-]`, safe in a shell and a file
+//!   manager). The sender's own name travels beside it, cleaned, as the display name. A file
+//!   in flight lives in `<root>/.partial/<upload id>.part` until its last piece has passed the
+//!   hash check; two clients sending the same file each have their own partial.
+//! * Owner: the daemon. `Core` holds the one store and writes it from `Request::UploadChunk`
+//!   (a connection's pieces arrive through its [`UploadScope`]) and evicts at start and after
+//!   every finished upload; the model's `read` only reads. There is no timer.
+//! * Cap: [`MAX_UPLOAD_STORE_BYTES`] and [`MAX_UPLOAD_STORE_FILES`] over the whole store (the
+//!   bytes of uploads in flight count), [`MAX_UPLOAD_BYTES`] per file. The least recently
+//!   used files go first (mtime, bumped whenever a message attaches a file again). The
+//!   in-flight limits are in `registry`: per daemon, per device, per idle time.
+//! * Work: appending a piece and hashing it happen under that upload's own lock, and the
+//!   hash is finished with the last piece — nothing reads a file back. Only the layout lock
+//!   is shared: finishing uploads read-lock it, an eviction pass write-locks it.
+//!   [`UploadStore::blocking`] bounds how many uploads do disk work at once.
 //! * Invalidation: files are immutable (the directory is the hash of the content). A file
 //!   evicted while history still references it makes `read` fail with a "no longer stored"
 //!   error; the reference line in history stays as it was.
 
+mod evict;
+mod names;
+mod registry;
+
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
 use pled_harness_types::{
     MAX_UPLOAD_BYTES, MAX_UPLOAD_STORE_BYTES, MAX_UPLOAD_STORE_FILES, UPLOAD_CHUNK_BYTES,
-    UPLOAD_NAME_MAX_BYTES, UploadProgress,
+    UploadProgress,
 };
-use sha2::{Digest, Sha256};
+use sha2::Digest;
+
+pub use names::{display_name, stored_name};
+use registry::Partial;
+pub use registry::UploadScope;
 
 #[cfg(test)]
 #[path = "uploads_tests.rs"]
 mod uploads_tests;
 
 const PARTIAL_DIR: &str = ".partial";
-/// Uploads in flight at once; each is at most [`MAX_UPLOAD_BYTES`] on disk.
-const MAX_PARTIALS: usize = 8;
-/// How long a half-sent upload is kept.
-const PARTIAL_TTL: Duration = Duration::from_secs(60 * 60);
-/// Read granularity when hashing a stored file.
-const HASH_BLOCK: usize = 64 * 1024;
-
-/// One writer at a time: a chunk is a short append, and the last one a hash pass, so a single
-/// lock is enough for the few uploads a daemon sees.
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
+/// Uploads that do disk work at the same time (each is a short append, but the last one also
+/// moves the file and evicts).
+const BLOCKING_WORKERS: usize = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UploadError {
@@ -53,14 +61,23 @@ pub enum UploadError {
     OutOfRange { len: usize, offset: u64, size: u64 },
     #[error("a chunk is at most {limit} bytes, this one is {len}")]
     ChunkTooLarge { len: usize, limit: usize },
-    #[error("the host holds {held} bytes of this upload, not {offset}: send it again from 0")]
+    #[error("the host holds {held} bytes of this upload, not {offset}: continue from {held}")]
     Offset { held: u64, offset: u64 },
+    #[error(
+        "the host does not know this upload (it expired, or its connection ended): send the file \
+         again from the start"
+    )]
+    UnknownUpload,
     #[error("too many uploads are in progress; wait for one to finish")]
     TooManyInFlight,
+    #[error("this device already has {limit} uploads in progress; wait for one to finish")]
+    OwnerQuota { limit: usize },
     #[error("the host already holds a file under this hash with another size")]
     SizeMismatch,
     #[error("the received file hashes to {actual}, not the announced {expected}")]
     HashMismatch { expected: String, actual: String },
+    #[error("upload task failed: {0}")]
+    Task(String),
 }
 
 /// What an eviction pass removed.
@@ -70,6 +87,8 @@ pub struct EvictReport {
     pub removed_bytes: u64,
     pub kept_files: usize,
     pub kept_bytes: u64,
+    /// Bytes of uploads in flight, counted toward the cap with the kept files.
+    pub kept_partial_bytes: u64,
 }
 
 /// One piece of an upload, as `Request::UploadChunk` carries it (already decoded).
@@ -79,7 +98,19 @@ pub struct Chunk<'a> {
     pub name: &'a str,
     pub size: u64,
     pub offset: u64,
+    /// The id the host named the upload with; `None` on the first piece.
+    pub upload: Option<&'a str>,
     pub data: &'a [u8],
+}
+
+/// State shared by every clone of a store.
+#[derive(Debug)]
+struct Shared {
+    registry: Mutex<registry::Registry>,
+    /// Finishing uploads (moving a file into place) read, an eviction pass writes.
+    layout: RwLock<()>,
+    /// Bounds the uploads doing disk work at once.
+    io: tokio::sync::Semaphore,
 }
 
 #[derive(Clone, Debug)]
@@ -87,6 +118,9 @@ pub struct UploadStore {
     root: PathBuf,
     max_bytes: u64,
     max_files: usize,
+    /// How long an upload may sit idle before the next one to start drops it.
+    partial_ttl: Duration,
+    shared: Arc<Shared>,
 }
 
 impl UploadStore {
@@ -95,6 +129,12 @@ impl UploadStore {
             root: root.into(),
             max_bytes: MAX_UPLOAD_STORE_BYTES,
             max_files: MAX_UPLOAD_STORE_FILES,
+            partial_ttl: registry::PARTIAL_TTL,
+            shared: Arc::new(Shared {
+                registry: Mutex::new(registry::Registry::default()),
+                layout: RwLock::new(()),
+                io: tokio::sync::Semaphore::new(BLOCKING_WORKERS),
+            }),
         }
     }
 
@@ -106,52 +146,62 @@ impl UploadStore {
         self
     }
 
+    /// The same store with another idle limit for half-sent uploads (tests).
+    #[must_use]
+    pub fn with_partial_ttl(mut self, ttl: Duration) -> Self {
+        self.partial_ttl = ttl;
+        self
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    fn partial_dir(&self) -> PathBuf {
+        self.root.join(PARTIAL_DIR)
+    }
+
     /// Where the file uploaded as `hash` under `name` lives, when it is stored.
     pub fn path_of(&self, hash: &str, name: &str) -> Option<PathBuf> {
-        if !valid_hash(hash) {
-            return None;
-        }
-        let path = self.root.join(hash).join(clean_name(name));
+        let path = self.stored_path(hash, name)?;
         path.is_file().then_some(path)
     }
 
-    /// Takes one piece of an upload. The first (`offset` 0) starts it over, later ones must
-    /// continue what is held; the last one is checked against `sha256` and moved into place
-    /// (`done`). A file already stored under the hash answers `done` without a write.
-    pub fn put_chunk(&self, chunk: Chunk<'_>) -> Result<UploadProgress, UploadError> {
-        if !valid_hash(chunk.sha256) {
-            return Err(UploadError::InvalidHash);
-        }
-        if chunk.size > MAX_UPLOAD_BYTES {
-            return Err(UploadError::TooLarge {
-                size: chunk.size,
-                limit: MAX_UPLOAD_BYTES,
-            });
-        }
-        if chunk.data.len() > UPLOAD_CHUNK_BYTES {
-            return Err(UploadError::ChunkTooLarge {
-                len: chunk.data.len(),
-                limit: UPLOAD_CHUNK_BYTES,
-            });
-        }
-        let end = chunk
-            .offset
-            .checked_add(chunk.data.len() as u64)
-            .filter(|end| *end <= chunk.size)
-            .ok_or(UploadError::OutOfRange {
-                len: chunk.data.len(),
-                offset: chunk.offset,
-                size: chunk.size,
-            })?;
+    fn stored_path(&self, hash: &str, name: &str) -> Option<PathBuf> {
+        valid_hash(hash).then(|| self.root.join(hash).join(stored_name(name)))
+    }
 
-        let _guard = WRITE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let stored = self.root.join(chunk.sha256).join(clean_name(chunk.name));
+    /// Runs `work` (disk work for an upload) on the blocking pool, at most
+    /// [`BLOCKING_WORKERS`] at a time: a flood of pieces queues here instead of taking every
+    /// blocking thread the daemon has.
+    pub async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, UploadError> {
+        let _permit = self
+            .shared
+            .io
+            .acquire()
+            .await
+            .map_err(|error| UploadError::Task(error.to_string()))?;
+        tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|error| UploadError::Task(error.to_string()))
+    }
+
+    /// Takes one piece of an upload for `scope`. The first (`offset` 0, no id) starts an
+    /// upload and the answer names it; later ones carry the id and must continue what is
+    /// held; the last one is checked against `sha256` and moved into place (`done`). A file
+    /// already stored under the hash answers `done` without a write.
+    pub fn put_chunk(
+        &self,
+        scope: &UploadScope,
+        chunk: Chunk<'_>,
+    ) -> Result<UploadProgress, UploadError> {
+        let end = check(&chunk)?;
+        let stored = self
+            .stored_path(chunk.sha256, chunk.name)
+            .ok_or(UploadError::InvalidHash)?;
         if let Ok(meta) = fs::metadata(&stored)
             && meta.is_file()
         {
@@ -159,119 +209,211 @@ impl UploadStore {
                 return Err(UploadError::SizeMismatch);
             }
             touch(&stored);
+            if let Some(id) = chunk.upload {
+                // Another upload of the same file finished first: this one is not needed.
+                self.abandon_owned(scope, id);
+            }
             return Ok(UploadProgress {
                 received: chunk.size,
                 done: true,
+                upload: None,
             });
         }
 
-        let partial_dir = self.root.join(PARTIAL_DIR);
-        let partial = partial_dir.join(format!("{}.part", chunk.sha256));
-        fs::create_dir_all(&partial_dir)?;
-        if chunk.offset == 0 {
-            drop_stale_partials(&partial_dir);
-            if !partial.exists() && count_partials(&partial_dir) >= MAX_PARTIALS {
-                return Err(UploadError::TooManyInFlight);
-            }
-            let mut file = fs::File::create(&partial)?;
-            file.write_all(chunk.data)?;
-        } else {
-            let held = fs::metadata(&partial).map_or(0, |meta| meta.len());
-            if held != chunk.offset {
-                return Err(UploadError::Offset {
-                    held,
-                    offset: chunk.offset,
-                });
-            }
-            let mut file = fs::OpenOptions::new().append(true).open(&partial)?;
-            file.write_all(chunk.data)?;
-        }
-        if end < chunk.size {
-            return Ok(UploadProgress {
+        let (id, state) = match chunk.upload {
+            None if chunk.offset == 0 => self.begin(scope, &chunk)?,
+            None => return Err(UploadError::UnknownUpload),
+            Some(id) => (
+                id.to_owned(),
+                self.lookup(scope, id, chunk.sha256, chunk.size)?,
+            ),
+        };
+        match append(&state, &chunk, end) {
+            Ok(Appended::More) => Ok(UploadProgress {
                 received: end,
                 done: false,
-            });
+                upload: Some(id),
+            }),
+            Ok(Appended::Last(actual)) => {
+                self.finish(&id, &chunk, &actual, &stored)?;
+                Ok(UploadProgress {
+                    received: chunk.size,
+                    done: true,
+                    upload: None,
+                })
+            }
+            // The piece did not continue what is held: the upload stays as it was.
+            Err(error @ UploadError::Offset { .. }) => Err(error),
+            Err(error) => {
+                self.abandon(&id);
+                Err(error)
+            }
         }
+    }
 
-        let actual = hash_file(&partial)?;
-        if actual != chunk.sha256 {
-            let _ = fs::remove_file(&partial);
-            return Err(UploadError::HashMismatch {
-                expected: chunk.sha256.to_owned(),
-                actual,
-            });
+    /// Starts an upload: registered first (limits), its file created second.
+    fn begin(
+        &self,
+        scope: &UploadScope,
+        chunk: &Chunk<'_>,
+    ) -> Result<(String, Arc<Mutex<Partial>>), UploadError> {
+        let started = self.register(scope, chunk.sha256, chunk.size)?;
+        let created =
+            fs::create_dir_all(self.partial_dir()).and_then(|()| fs::File::create(&started.path));
+        match created {
+            Ok(file) => {
+                started
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .file = Some(file);
+                Ok((started.id, started.state))
+            }
+            Err(error) => {
+                self.abandon(&started.id);
+                Err(error.into())
+            }
         }
-        if let Some(dir) = stored.parent() {
-            fs::create_dir_all(dir)?;
+    }
+
+    /// The last piece is in: the partial file becomes the stored file when the hash matches,
+    /// and is removed when it does not.
+    fn finish(
+        &self,
+        id: &str,
+        chunk: &Chunk<'_>,
+        actual: &str,
+        stored: &Path,
+    ) -> Result<(), UploadError> {
+        let partial = self.partial_dir().join(format!("{id}.part"));
+        {
+            // Held from the moment the upload leaves the registry until its file is in
+            // place: an eviction pass (write lock) must not take it for an orphan.
+            let _layout = self
+                .shared
+                .layout
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            self.forget(id);
+            if actual != chunk.sha256 {
+                let _ = fs::remove_file(&partial);
+                return Err(UploadError::HashMismatch {
+                    expected: chunk.sha256.to_owned(),
+                    actual: actual.to_owned(),
+                });
+            }
+            if let Err(error) = place(&partial, stored) {
+                let _ = fs::remove_file(&partial);
+                return Err(error.into());
+            }
         }
-        fs::rename(&partial, &stored)?;
-        if let Err(error) = self.evict_locked() {
+        if let Err(error) = self.evict() {
             log::warn!("upload store eviction failed: {error}");
         }
-        Ok(UploadProgress {
-            received: chunk.size,
-            done: true,
+        Ok(())
+    }
+}
+
+/// What a piece did to its upload.
+enum Appended {
+    More,
+    /// It was the last piece; the hash of everything received.
+    Last(String),
+}
+
+/// Appends `chunk` to the upload under its own lock, hashing as it goes.
+fn append(state: &Mutex<Partial>, chunk: &Chunk<'_>, end: u64) -> Result<Appended, UploadError> {
+    let mut part = state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if part.received != chunk.offset {
+        return Err(UploadError::Offset {
+            held: part.received,
+            offset: chunk.offset,
+        });
+    }
+    let Some(file) = part.file.as_mut() else {
+        return Err(UploadError::UnknownUpload);
+    };
+    file.write_all(chunk.data)?;
+    part.hasher.update(chunk.data);
+    part.received = end;
+    if end < chunk.size {
+        return Ok(Appended::More);
+    }
+    // Closed before it is moved (Windows will not move an open file).
+    drop(part.file.take());
+    let hasher = std::mem::take(&mut part.hasher);
+    Ok(Appended::Last(hex(&hasher.finalize())))
+}
+
+/// Moves the finished `partial` to `stored`. Another upload of the same file may have got
+/// there first: its copy is the same bytes, so that is success too.
+fn place(partial: &Path, stored: &Path) -> std::io::Result<()> {
+    if stored.is_file() {
+        let _ = fs::remove_file(partial);
+        return Ok(());
+    }
+    if let Some(dir) = stored.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    match fs::rename(partial, stored) {
+        Ok(()) => {
+            mark_from_internet(stored);
+            Ok(())
+        }
+        Err(_) if stored.is_file() => {
+            let _ = fs::remove_file(partial);
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Windows: the copy came from another computer, so it gets the "downloaded from the
+/// internet" mark (zone 3) that makes Explorer and Office warn before opening it. Best
+/// effort: a volume without alternate data streams just goes without.
+#[cfg(windows)]
+fn mark_from_internet(path: &Path) {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    if let Err(error) = fs::write(&stream, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+        log::warn!(
+            "could not mark the uploaded file {} as downloaded: {error}",
+            path.display()
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn mark_from_internet(_path: &Path) {}
+
+/// The limits of one piece; where it ends.
+fn check(chunk: &Chunk<'_>) -> Result<u64, UploadError> {
+    if !valid_hash(chunk.sha256) {
+        return Err(UploadError::InvalidHash);
+    }
+    if chunk.size > MAX_UPLOAD_BYTES {
+        return Err(UploadError::TooLarge {
+            size: chunk.size,
+            limit: MAX_UPLOAD_BYTES,
+        });
+    }
+    if chunk.data.len() > UPLOAD_CHUNK_BYTES {
+        return Err(UploadError::ChunkTooLarge {
+            len: chunk.data.len(),
+            limit: UPLOAD_CHUNK_BYTES,
+        });
+    }
+    chunk
+        .offset
+        .checked_add(chunk.data.len() as u64)
+        .filter(|end| *end <= chunk.size)
+        .ok_or(UploadError::OutOfRange {
+            len: chunk.data.len(),
+            offset: chunk.offset,
+            size: chunk.size,
         })
-    }
-
-    /// Removes the least recently used files until the store is within its caps, drops
-    /// stale half-sent uploads and empty hash directories.
-    pub fn evict(&self) -> Result<EvictReport, UploadError> {
-        let _guard = WRITE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        self.evict_locked()
-    }
-
-    fn evict_locked(&self) -> Result<EvictReport, UploadError> {
-        let mut report = EvictReport::default();
-        let dirs = match fs::read_dir(&self.root) {
-            Ok(dirs) => dirs,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(report),
-            Err(error) => return Err(error.into()),
-        };
-        drop_stale_partials(&self.root.join(PARTIAL_DIR));
-        let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
-        let mut hash_dirs: Vec<PathBuf> = Vec::new();
-        for dir in dirs.flatten() {
-            let path = dir.path();
-            if dir.file_name() == PARTIAL_DIR || !path.is_dir() {
-                continue;
-            }
-            let Ok(entries) = fs::read_dir(&path) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let Ok(meta) = entry.metadata() else { continue };
-                if meta.is_file() {
-                    let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                    files.push((mtime, meta.len(), entry.path()));
-                }
-            }
-            hash_dirs.push(path);
-        }
-        files.sort();
-        let mut total: u64 = files.iter().map(|file| file.1).sum();
-        let mut count = files.len();
-        for (_, len, path) in files {
-            if total <= self.max_bytes && count <= self.max_files {
-                break;
-            }
-            if fs::remove_file(&path).is_ok() {
-                total = total.saturating_sub(len);
-                count -= 1;
-                report.removed_files += 1;
-                report.removed_bytes += len;
-            }
-        }
-        for dir in hash_dirs {
-            // Fails (and is left) while the directory still holds a file.
-            let _ = fs::remove_dir(dir);
-        }
-        report.kept_files = count;
-        report.kept_bytes = total;
-        Ok(report)
-    }
 }
 
 /// Marks `path` as used just now, so eviction takes older files first.
@@ -281,72 +423,10 @@ pub fn touch(path: &Path) {
     }
 }
 
-/// `raw` as a file name that is safe to create: its last path component, with control
-/// characters and the characters Windows refuses replaced, no trailing dots or spaces, at
-/// most [`UPLOAD_NAME_MAX_BYTES`] bytes. `file` when nothing is left.
-pub fn clean_name(raw: &str) -> String {
-    let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
-    let mut name: String = base
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    name = name.trim().trim_end_matches(['.', ' ']).to_owned();
-    while name.len() > UPLOAD_NAME_MAX_BYTES {
-        name.pop();
-    }
-    if name.is_empty() || name.chars().all(|c| c == '.') {
-        return "file".to_owned();
-    }
-    name
-}
-
 fn valid_hash(hash: &str) -> bool {
     hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Lowercase hex SHA-256 of the file, read in blocks.
-fn hash_file(path: &Path) -> std::io::Result<String> {
-    let mut file = fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut block = vec![0u8; HASH_BLOCK];
-    loop {
-        let read = file.read(&mut block)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&block[..read]);
-    }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
-}
-
-fn count_partials(dir: &Path) -> usize {
-    fs::read_dir(dir).map_or(0, |entries| entries.flatten().count())
-}
-
-/// Removes half-sent uploads nobody touched for [`PARTIAL_TTL`].
-fn drop_stale_partials(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let now = SystemTime::now();
-    for entry in entries.flatten() {
-        let idle = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok());
-        if idle.is_some_and(|idle| idle > PARTIAL_TTL) {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }

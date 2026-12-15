@@ -45,19 +45,26 @@ pub enum Request {
     },
     /// One piece of a file a remote client sends to the host so a message can attach it
     /// (`Reply::Upload`; needs no session). The client sends the pieces in order, each after
-    /// the reply to the one before, the first with `offset` 0; the host verifies `sha256`
-    /// when the last piece lands and then keeps the file under it for
-    /// `FileAttachment::Upload`. A file the host already holds answers `done` at once.
+    /// the reply to the one before, the first with `offset` 0 and no `upload`; the host
+    /// names the upload in its reply and the client repeats that id with every later piece.
+    /// The host verifies `sha256` when the last piece lands and then keeps the file under it
+    /// for `FileAttachment::Upload`. A file the host already holds answers `done` at once.
     UploadChunk {
         /// Lowercase hex SHA-256 of the whole file.
         sha256: String,
-        /// The file's name; the host keeps its last path component, cleaned.
+        /// The file's name: the host shows it as given (cleaned of control and invisible
+        /// format characters) and stores the file under a safe name derived from it.
         name: String,
         /// Bytes in the whole file (at most [`crate::MAX_UPLOAD_BYTES`]).
         size: u64,
-        /// Where `data` starts. 0 starts the upload over; any other value must be what the
-        /// host holds so far.
+        /// Where `data` starts. 0 with no `upload` starts a new upload; with an `upload`,
+        /// `offset` must be what the host holds of it so far.
         offset: u64,
+        /// The id the host gave this upload in its first reply (`UploadProgress::upload`);
+        /// `None` on the first piece. A host that no longer knows the id (the upload was
+        /// dropped, or the connection ended) refuses the piece: start over without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        upload: Option<String>,
         /// Standard base64 of at most [`crate::UPLOAD_CHUNK_BYTES`] bytes.
         data: String,
     },

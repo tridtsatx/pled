@@ -41,6 +41,8 @@ composer-kind-dir = folder
 composer-attach-rejected-folder = Folders cannot be attached in a remote window: { $name }
 # { $mib } is the limit in MiB.
 composer-attach-rejected-large = { $name } is over the { $mib } MiB limit for files sent to a host
+# { $mib } is the limit for all the files of one message, in MiB.
+composer-attach-rejected-total = { $name } would take the files of this message over { $mib } MiB, the most a host takes at once: attach fewer or smaller files
 composer-attach-rejected-missing = Cannot attach { $name }: it cannot be read
 
 ## Footer controls, permission modes, and hints

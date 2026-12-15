@@ -41,8 +41,8 @@ use crate::CoreError;
 use crate::session::Session;
 use leases::SessionLeases;
 pub use leases::{IdleWatch, LeaseKind, SessionLease};
+pub(crate) use messages::user_message_fingerprint;
 use messages::{SessionUserMessageIds, warm_message_admissions};
-pub(crate) use messages::{fingerprint_with_files, user_message_fingerprint};
 
 /// Everything the core needs, built by the daemon.
 pub struct CoreDeps {
@@ -115,6 +115,9 @@ pub struct Core {
     pub(crate) transport_probe_running: AtomicBool,
     /// Release detection and self-update (owner: `core/update.rs`).
     pub(crate) update: update::UpdateService,
+    /// Files remote clients upload for a message (owner: `core/upload.rs`; cap and eviction:
+    /// `crate::uploads`).
+    pub(crate) uploads: crate::uploads::UploadStore,
 }
 
 impl Core {
@@ -133,6 +136,7 @@ impl Core {
         let auth_driver: RwLock<Arc<dyn crate::auth::AuthDriver>> =
             RwLock::new(Arc::new(crate::auth::DefaultAuthDriver));
         let user_message_ids = warm_message_admissions(&deps.store).await;
+        let uploads = crate::uploads::UploadStore::new(deps.paths.uploads_dir());
         let core = Arc::new(Core {
             network,
             deps,
@@ -161,6 +165,7 @@ impl Core {
             transport_statuses: std::sync::Mutex::new(Default::default()),
             transport_probe_running: AtomicBool::new(false),
             update: update::UpdateService::new(),
+            uploads,
         });
 
         let core_weak = Arc::downgrade(&core);

@@ -66,6 +66,7 @@ impl Tool for StubBash {
                 tool_name: Some("bash".to_string()),
                 tool_kind: Some(ToolKind::Exec),
                 subject: None,
+                user_attached: false,
             })
             .await
             .into_result("user denied execution")?;
@@ -112,6 +113,7 @@ impl Tool for StubWrite {
                 tool_name: Some("write".to_string()),
                 tool_kind: Some(ToolKind::Edit),
                 subject: None,
+                user_attached: false,
             })
             .await
             .into_result("user denied write")?;

@@ -359,7 +359,8 @@ fn a_remote_window_sends_files_of_bounded_size_and_no_folders() {
         })
         .unwrap();
 
-    let verdict = |id| remote_rejection(list.get(id).unwrap());
+    // The message total is judged on its own below.
+    let verdict = |id| remote_rejection(list.get(id).unwrap(), 0);
     assert_eq!(verdict(small), None);
     assert_eq!(verdict(limit), None);
     assert_eq!(
@@ -393,13 +394,61 @@ fn a_remote_window_sends_files_of_bounded_size_and_no_folders() {
         AttachRejection::Unreadable {
             name: "gone.txt".to_owned(),
         },
+        AttachRejection::TotalTooLarge {
+            name: "more.bin".to_owned(),
+        },
     ] {
         assert!(rejection.message().contains(match &rejection {
             AttachRejection::TooLarge { name }
+            | AttachRejection::TotalTooLarge { name }
             | AttachRejection::Folder { name }
             | AttachRejection::Unreadable { name } => name.as_str(),
         }));
     }
+}
+
+#[test]
+fn the_files_of_one_message_to_a_remote_host_stay_within_the_message_cap() {
+    use super::chips::remote_rejection;
+    use super::types::AttachRejection;
+    use pled_harness_types::{MAX_UPLOAD_BYTES, MAX_UPLOAD_MESSAGE_BYTES};
+
+    let mut list = AttachmentList::new();
+    // Two files of the biggest allowed size are over what one message may carry.
+    let first = list
+        .push_file(PathBuf::from("/h/a.bin"), Some(MAX_UPLOAD_BYTES), false)
+        .unwrap();
+    assert_eq!(list.upload_bytes(), MAX_UPLOAD_BYTES);
+    assert_eq!(
+        remote_rejection(list.get(first).unwrap(), list.upload_bytes()),
+        None
+    );
+    let second = list
+        .push_file(PathBuf::from("/h/b.bin"), Some(MAX_UPLOAD_BYTES), false)
+        .unwrap();
+    assert_eq!(list.upload_bytes(), 2 * MAX_UPLOAD_BYTES);
+    assert!(2 * MAX_UPLOAD_BYTES <= MAX_UPLOAD_MESSAGE_BYTES);
+    assert_eq!(
+        remote_rejection(list.get(second).unwrap(), list.upload_bytes()),
+        None,
+        "exactly at the cap is allowed"
+    );
+    let third = list
+        .push_file(PathBuf::from("/h/c.bin"), Some(1), false)
+        .unwrap();
+    assert_eq!(
+        remote_rejection(list.get(third).unwrap(), list.upload_bytes()),
+        Some(AttachRejection::TotalTooLarge {
+            name: "c.bin".to_owned()
+        })
+    );
+    // Folders and images add nothing; an upload that already went counts.
+    let mut other = AttachmentList::new();
+    other.push_file(PathBuf::from("/h/d"), None, true).unwrap();
+    other
+        .push_uploaded("e.bin".to_owned(), "ab".repeat(32), Some(7))
+        .unwrap();
+    assert_eq!(other.upload_bytes(), 7);
 }
 
 #[test]

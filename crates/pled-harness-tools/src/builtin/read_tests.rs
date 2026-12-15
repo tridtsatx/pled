@@ -283,8 +283,13 @@ fn asked(host: &StubToolHost) -> usize {
     host.drafts.lock().unwrap_or_else(|p| p.into_inner()).len()
 }
 
+/// Whether the `n`th permission request told the host the file was attached.
+fn marked_attached(host: &StubToolHost, n: usize) -> bool {
+    host.drafts.lock().unwrap_or_else(|p| p.into_inner())[n].user_attached
+}
+
 #[tokio::test]
-async fn an_attached_secret_is_read_unasked_even_outside_the_cwd() {
+async fn an_attached_secret_goes_to_the_host_marked_even_outside_the_cwd() {
     let cwd = tempfile::tempdir().expect("cwd");
     let outside = tempfile::tempdir().expect("outside");
     let mine = outside.path().join("proj");
@@ -304,7 +309,9 @@ async fn an_attached_secret_is_read_unasked_even_outside_the_cwd() {
         .await
         .expect("read the attached secret");
     assert!(out.content.contains("TOKEN=abc"), "{}", out.content);
-    assert_eq!(asked(&host), 0, "attaching it was the consent");
+    // The host still decides (deny rules, Plan mode); it is only told what the user did.
+    assert_eq!(asked(&host), 1);
+    assert!(marked_attached(&host, 0), "attaching it was the consent");
 
     // A secret next to it was not attached: the normal prompt applies.
     ReadTool
@@ -314,21 +321,21 @@ async fn an_attached_secret_is_read_unasked_even_outside_the_cwd() {
         )
         .await
         .expect("read the sibling");
-    assert_eq!(asked(&host), 1, "a sibling path still asks");
+    assert_eq!(asked(&host), 2);
+    assert!(!marked_attached(&host, 1), "a sibling path is not marked");
 }
 
 #[tokio::test]
-async fn everything_inside_an_attached_folder_is_read_unasked() {
+async fn a_folder_grants_nothing_to_the_secrets_inside_it() {
     let cwd = tempfile::tempdir().expect("cwd");
     let outside = tempfile::tempdir().expect("outside");
     let folder = outside.path().join("inbox");
-    let beside = outside.path().join("inbox2");
-    for dir in [folder.join("deep"), beside.clone()] {
-        tokio::fs::create_dir_all(&dir).await.expect("dir");
-        tokio::fs::write(dir.join(".env"), "K=v\n")
-            .await
-            .expect("write");
-    }
+    tokio::fs::create_dir_all(folder.join("deep"))
+        .await
+        .expect("dir");
+    tokio::fs::write(folder.join("deep/.env"), "K=v\n")
+        .await
+        .expect("write");
     let (ctx, host) = attached_ctx(cwd.path(), vec![folder.clone()]);
 
     ReadTool
@@ -338,12 +345,41 @@ async fn everything_inside_an_attached_folder_is_read_unasked() {
         )
         .await
         .expect("read inside");
-    assert_eq!(asked(&host), 0);
-    ReadTool
-        .call(json!({"path": beside.join(".env").to_string_lossy()}), &ctx)
+    assert_eq!(asked(&host), 1, "the secret inside a folder still asks");
+    assert!(!marked_attached(&host, 0));
+}
+
+#[tokio::test]
+async fn pleds_own_secrets_and_proc_ask_even_when_attached() {
+    let cwd = tempfile::tempdir().expect("cwd");
+    let home = tempfile::tempdir().expect("home");
+    let own = home.path().join("pled/providers.toml");
+    tokio::fs::create_dir_all(own.parent().expect("parent"))
         .await
-        .expect("read beside");
-    assert_eq!(asked(&host), 1, "`inbox2` is not inside `inbox`");
+        .expect("dir");
+    tokio::fs::write(&own, "key = 'x'\n").await.expect("write");
+    let mut attached = vec![own.clone()];
+    if cfg!(target_os = "linux") {
+        attached.push(std::path::PathBuf::from("/proc/self/environ"));
+    }
+    let (ctx, host) = attached_ctx(cwd.path(), attached);
+    // Deny: nothing of the process environment is read by this test.
+    *host.decision.lock().unwrap_or_else(|p| p.into_inner()) =
+        pled_harness_types::state::PermissionDecision::Deny;
+
+    let mut paths = vec![own.to_string_lossy().into_owned()];
+    if cfg!(target_os = "linux") {
+        paths.push("/proc/self/environ".to_owned());
+    }
+    for (n, path) in paths.iter().enumerate() {
+        let err = ReadTool
+            .call(json!({ "path": path }), &ctx)
+            .await
+            .expect_err("denied");
+        assert!(matches!(err, ToolError::Denied(_)), "{path}: {err:?}");
+        assert_eq!(asked(&host), n + 1, "{path} asks");
+        assert!(!marked_attached(&host, n), "{path} is never marked");
+    }
 }
 
 #[tokio::test]

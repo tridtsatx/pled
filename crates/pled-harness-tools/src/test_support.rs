@@ -182,7 +182,7 @@ pub struct StubToolHost {
     pub edit_format: pled_harness_types::EditFormat,
     /// What `supports_vision` answers (default `true`).
     pub supports_vision: bool,
-    /// Paths the stub user "attached": `path_attached` holds for these and everything below.
+    /// Files the stub user "attached": `path_attached` holds for exactly these.
     pub attached: Vec<std::path::PathBuf>,
     /// What `upload_root` answers.
     pub upload_root: Option<std::path::PathBuf>,
@@ -217,7 +217,7 @@ impl ToolHost for StubToolHost {
         self.supports_vision
     }
     fn path_attached(&self, path: &Path) -> bool {
-        self.attached.iter().any(|root| path.starts_with(root))
+        self.attached.iter().any(|file| path == file)
     }
 
     fn upload_root(&self) -> Option<std::path::PathBuf> {

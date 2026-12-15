@@ -64,6 +64,62 @@ fn the_daemons_own_files_are_secret_wherever_they_live() {
 }
 
 #[test]
+fn an_attachment_never_unlocks_own_secrets_or_proc() {
+    for word in [
+        "/home/u/.config/pled/providers.toml",
+        "~/.pled/state/auth.json",
+        "/proc/self/environ",
+        "/proc/1/mem",
+        "/proc/self/root/etc/shadow",
+        "/proc",
+    ] {
+        assert!(
+            super::is_never_attachable_on(Platform::Unix, word),
+            "{word}"
+        );
+        assert!(super::is_never_attachable_on(Platform::Wsl, word), "{word}");
+    }
+    // Any other secret the user hands over on purpose stays attachable.
+    for word in [
+        "/home/u/.env",
+        "/home/u/.ssh/id_rsa",
+        "/home/u/.config/pled/config.toml",
+        "/home/u/proc/notes.txt",
+        "proc/notes.txt",
+        "/procs/x",
+    ] {
+        assert!(
+            !super::is_never_attachable_on(Platform::Unix, word),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn windows_hives_and_own_secrets_are_never_attachable() {
+    for word in [
+        r"C:\Windows\System32\config\SAM",
+        r"c:/windows/system32/config/system",
+        r"D:\Windows\NTDS\ntds.dit",
+        r"C:\Users\u\AppData\Roaming\Pled\providers.toml",
+    ] {
+        assert!(
+            super::is_never_attachable_on(Platform::Windows, word),
+            "{word}"
+        );
+    }
+    assert!(!super::is_never_attachable_on(
+        Platform::Windows,
+        r"C:\Users\u\.env"
+    ));
+    // `/proc` is not a Windows path.
+    assert!(!super::is_never_attachable_on(
+        Platform::Windows,
+        "/proc/self/environ"
+    ));
+}
+
+#[test]
 fn registered_files_count_as_protected_reads() {
     // A path no other test classifies: the registry is process-wide.
     super::register([PathBuf::from("/pled-own-secrets-test/home/providers.toml")]);

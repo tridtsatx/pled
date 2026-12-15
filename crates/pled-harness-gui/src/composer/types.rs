@@ -104,6 +104,10 @@ pub enum AttachRejection {
     Folder { name: String },
     /// A file over what a host takes as an upload.
     TooLarge { name: String },
+    /// The files of the message together would be over what a host takes for one message
+    /// (it keeps the newest uploads only, so more would push out earlier files of the same
+    /// message).
+    TotalTooLarge { name: String },
     /// Not readable here (gone, no permission, not a file).
     Unreadable { name: String },
 }
@@ -117,6 +121,11 @@ impl AttachRejection {
                 "composer-attach-rejected-large",
                 name = name,
                 mib = pled_harness_types::MAX_UPLOAD_BYTES / (1024 * 1024)
+            ),
+            Self::TotalTooLarge { name } => t!(
+                "composer-attach-rejected-total",
+                name = name,
+                mib = pled_harness_types::MAX_UPLOAD_MESSAGE_BYTES / (1024 * 1024)
             ),
             Self::Unreadable { name } => t!("composer-attach-rejected-missing", name = name),
         }

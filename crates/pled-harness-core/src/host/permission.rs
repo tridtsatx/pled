@@ -121,6 +121,13 @@ impl SessionHost {
                 // allow rules are not consulted.
                 (DenyVerdict::Unsure(_), GateDecision::Allow) => GateDecision::Ask,
                 (DenyVerdict::Unsure(_), gate) => gate,
+                // The user attached this very file: where the gate would ask (Build and
+                // Auto), the attachment is the answer. A deny rule (above), Plan mode and
+                // ZDR (the gate and the check before it) were decided first and still win.
+                (DenyVerdict::Clear, GateDecision::Ask) if draft.user_attached => {
+                    log::info!("permission allowed: the user attached the file: tool={tool_name}");
+                    GateDecision::Allow
+                }
                 (DenyVerdict::Clear, GateDecision::Ask)
                     if permissions.allowed_by_rules(&call).await =>
                 {

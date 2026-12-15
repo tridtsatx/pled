@@ -151,9 +151,11 @@ impl Request {
                 name,
                 size,
                 offset,
+                upload,
                 data,
             } => {
                 check_sha256("upload hash", sha256)?;
+                check_id("upload id", upload.as_deref().unwrap_or(""))?;
                 check_bytes("upload name", name, PATH_MAX_BYTES)?;
                 check_size("upload size", *size, MAX_UPLOAD_BYTES)?;
                 check_size("upload offset", *offset, *size)?;

@@ -27,6 +27,20 @@ pub const MAX_UPLOAD_STORE_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_UPLOAD_STORE_FILES: usize = 2000;
 /// Bytes of an uploaded file's name after the host's cleanup.
 pub const UPLOAD_NAME_MAX_BYTES: usize = 200;
+/// Uploads the host takes in flight at once, from all connections together.
+pub const MAX_UPLOADS_IN_FLIGHT: usize = 8;
+/// Uploads in flight for one paired device (or one local connection).
+pub const MAX_UPLOADS_PER_OWNER: usize = 2;
+/// What the uploads of one message may add up to. Each upload is the newest file in the store
+/// when it lands, so a later upload evicts an earlier one of the same message only when the
+/// message and every half-sent file together outgrow the store: this cap keeps them inside it
+/// (checked below).
+pub const MAX_UPLOAD_MESSAGE_BYTES: u64 = 200 * 1024 * 1024;
+
+const _: () = assert!(
+    MAX_UPLOAD_MESSAGE_BYTES + MAX_UPLOADS_IN_FLIGHT as u64 * MAX_UPLOAD_BYTES
+        <= MAX_UPLOAD_STORE_BYTES
+);
 
 /// What an attached file is, as far as the model's tools are concerned. Decided from the
 /// extension, else from a look at the first bytes.
@@ -86,10 +100,12 @@ impl FileKind {
 /// says and what the transcript shows as a chip. Stored with the user message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRef {
-    /// Where the model reads it: absolute, on the daemon's machine (for an upload, inside
-    /// the host's upload store).
+    /// Where the model reads it: absolute and resolved (a symlink given by the user is shown
+    /// as what it points to), on the daemon's machine (for an upload, inside the host's upload
+    /// store).
     pub path: String,
-    /// The file's own name.
+    /// The file's own name (an upload: the name its sender gave, cleaned of control and
+    /// invisible format characters; the stored copy's file name in `path` is not this one).
     pub name: String,
     /// Bytes; 0 for a folder.
     #[serde(default)]
@@ -148,8 +164,11 @@ pub fn strip_reference_block<'a>(text: &'a str, files: &[FileRef]) -> &'a str {
     }
 }
 
-/// `raw` as an XML attribute value: the markup characters and every control character
-/// (a file name may hold a newline) become character references.
+/// `raw` as an XML attribute value: the markup characters, every control character (a file
+/// name may hold a newline) and every invisible format or separator character
+/// ([`is_invisible_format`]: bidi overrides, zero-width marks, line and paragraph separators)
+/// become character references, so no name can fake a line break, hide its own end or
+/// reorder the text around it.
 pub fn escape_attr(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
@@ -158,11 +177,44 @@ pub fn escape_attr(raw: &str) -> String {
             '"' => out.push_str("&quot;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
-            c if c.is_control() => out.push_str(&format!("&#{};", u32::from(c))),
+            c if c.is_control() || is_invisible_format(c) => {
+                out.push_str(&format!("&#{};", u32::from(c)));
+            }
             c => out.push(c),
         }
     }
     out
+}
+
+/// Whether `c` is a Unicode format (Cf), line (Zl) or paragraph (Zp) separator character:
+/// invisible, yet able to reorder text (`U+202E`), join words or end a line in a reader that
+/// honours it (`U+2028`). Std knows only the control characters (Cc), so the set is listed
+/// here (Unicode 16).
+pub fn is_invisible_format(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x2028..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
 }
 
 /// A file the client attaches to `Request::UserMessage`.
@@ -185,15 +237,27 @@ pub struct UploadProgress {
     /// The whole file is stored and its hash matched: attach it as `FileAttachment::Upload`
     /// under the same hash and name.
     pub done: bool,
+    /// This upload's id while it is not `done`: the first reply names it and the client sends
+    /// it with every later piece (`Request::UploadChunk::upload`). Two clients sending the
+    /// same file each get their own, so neither starts the other's over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<String>,
 }
 
-/// Whether `path` is one of `roots` or inside one (folders attached to a session). Compared
-/// as the filesystem does: on Windows case and separators do not matter.
-pub fn path_in_roots(path: &Path, roots: &[String], windows: bool) -> bool {
+/// Whether `path` is exactly one of `files` (the canonical paths of files attached to a
+/// session): a folder, a sibling or anything below does not match. A `..` in `path` matches
+/// nothing. Compared as the filesystem does: on Windows case and separators do not matter.
+pub fn path_is_one_of(path: &Path, files: &[String], windows: bool) -> bool {
+    if path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
     let key = crate::path_key_of(path, windows);
-    roots
+    files
         .iter()
-        .any(|root| key.starts_with(crate::path_key_of(Path::new(root), windows)))
+        .any(|file| key == crate::path_key_of(Path::new(file), windows))
 }
 
 #[cfg(test)]

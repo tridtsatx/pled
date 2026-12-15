@@ -9,10 +9,15 @@ use super::*;
 #[derive(Default)]
 struct Seen {
     chunks: Vec<(u64, Vec<u8>)>,
+    /// The upload id each chunk carried.
+    ids: Vec<Option<String>>,
     hash: String,
     name: String,
     size: u64,
 }
+
+/// The id the fake host names its upload with.
+const UPLOAD_ID: &str = "0123456789abcdef0123456789abcdef";
 
 fn hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -31,6 +36,7 @@ fn host(
             name,
             size,
             offset,
+            upload,
             data,
         } = request
         else {
@@ -46,9 +52,12 @@ fn host(
         seen.size = size;
         let received = offset + bytes.len() as u64;
         seen.chunks.push((offset, bytes));
+        seen.ids.push(upload);
+        let done = received == size;
         std::future::ready(Ok(Reply::Upload(UploadProgress {
             received,
-            done: received == size,
+            done,
+            upload: (!done).then(|| UPLOAD_ID.to_owned()),
         })))
     }
 }
@@ -85,6 +94,11 @@ async fn a_big_file_goes_in_order_and_adds_up() {
     let joined: Vec<u8> = seen.chunks.iter().flat_map(|(_, c)| c.clone()).collect();
     assert_eq!(joined, bytes);
     assert_eq!(seen.hash, uploaded.hash);
+    // The first piece has no id; the host names the upload and every later piece carries it.
+    assert_eq!(
+        seen.ids,
+        vec![None, Some(UPLOAD_ID.to_owned()), Some(UPLOAD_ID.to_owned())]
+    );
 }
 
 #[tokio::test]
@@ -98,6 +112,7 @@ async fn a_file_the_host_holds_is_sent_once() {
         std::future::ready(Ok(Reply::Upload(UploadProgress {
             received: 3 * UPLOAD_CHUNK_BYTES as u64,
             done: true,
+            upload: None,
         })))
     })
     .await
@@ -169,6 +184,7 @@ async fn a_host_that_loses_count_stops_the_upload() {
         std::future::ready(Ok(Reply::Upload(UploadProgress {
             received: 5,
             done: false,
+            upload: Some(UPLOAD_ID.to_owned()),
         })))
     })
     .await

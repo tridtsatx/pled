@@ -26,6 +26,37 @@ pub const MARK_EDGE: f32 = 40.0;
 /// Opens the file or folder at the given index of the message.
 pub type OnOpenFile = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+/// What a click on a sent file's chip does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipClick {
+    /// The system's viewer opens it.
+    Open,
+    /// The file manager shows where it lies; nothing is opened.
+    Reveal,
+}
+
+/// A file in the daemon's upload store came from a paired device: its name and extension are
+/// the sender's (a right-to-left override can make `.exe` read as `.pdf`), so a click only
+/// shows where it lies and never hands it to the system to open. Every other file is the
+/// user's own.
+pub fn click_of(path: &Path, uploads_dir: &Path) -> ChipClick {
+    let windows = cfg!(windows);
+    let resolved = |path: &Path| {
+        let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        pled_harness_types::path_key_of(
+            Path::new(&pled_harness_types::strip_verbatim(
+                real.to_string_lossy().into_owned(),
+            )),
+            windows,
+        )
+    };
+    if resolved(path).starts_with(resolved(uploads_dir)) {
+        ChipClick::Reveal
+    } else {
+        ChipClick::Open
+    }
+}
+
 /// How a type is drawn in its square: a vector icon, or the format's name for a document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KindMark {

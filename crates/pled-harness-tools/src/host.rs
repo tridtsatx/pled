@@ -188,10 +188,12 @@ pub trait ToolHost: Send + Sync {
         true
     }
 
-    /// Whether the user attached `path` to this session: a file they attached, or one inside a
-    /// folder they did. Attaching is their consent to have it read, so the read-only tools
-    /// (`read`, `grep`, …) take it without the secret-file prompt. Writes and `bash` never
-    /// ask this.
+    /// Whether `path` is exactly a file the user attached to this conversation and the calling
+    /// agent may rely on that (the main agent only; a folder grants nothing, nor does a
+    /// subagent inherit). Attaching is their consent to have it read, so the read-only tools
+    /// (`read`, `grep`) tell the host the call is about an attached file
+    /// (`PermissionDraft::user_attached`) and the host turns the secret-file prompt into an
+    /// allow, after its deny rules and Plan mode. Writes and `bash` never ask this.
     fn path_attached(&self, _path: &Path) -> bool {
         false
     }

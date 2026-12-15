@@ -299,7 +299,7 @@ async fn grepping_a_named_secret_asks_and_a_denial_refuses() {
 }
 
 #[tokio::test]
-async fn grepping_an_attached_secret_outside_the_cwd_does_not_ask() {
+async fn grepping_an_attached_secret_outside_the_cwd_tells_the_host_it_is_attached() {
     let cwd = tempfile::tempdir().expect("cwd");
     let outside = tempfile::tempdir().expect("outside");
     let secret = outside.path().join(".env");
@@ -319,13 +319,9 @@ async fn grepping_an_attached_secret_outside_the_cwd_does_not_ask() {
         .await
         .expect("grep the attached file");
     assert!(out.content.contains("TOKEN=abc"), "{}", out.content);
-    assert!(
-        host.drafts
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_empty(),
-        "attaching it was the consent"
-    );
+    let drafts = host.drafts.lock().unwrap_or_else(|p| p.into_inner());
+    assert_eq!(drafts.len(), 1, "the host decides (deny rules, Plan mode)");
+    assert!(drafts[0].user_attached, "attaching it was the consent");
 }
 
 #[tokio::test]
