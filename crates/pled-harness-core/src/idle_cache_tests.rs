@@ -874,3 +874,32 @@ async fn adapter_ledger_and_report_agree_on_a_turn_and_two_summary_attempts() {
     let ledger = session.store.usage_totals(&session.id).await.unwrap();
     assert_eq!(ledger.unpriced_requests, 1);
 }
+
+/// The freehand profile has no idle moment: whatever the idle mode says, nothing is
+/// copied, no timer is armed and no paid keep-warm ping goes out.
+#[tokio::test(start_paused = true)]
+async fn freehand_never_arms_a_timer_or_pings() {
+    let (core, mock, _tmp, id) = setup_test_session_with(|config| {
+        idle(IdleCacheMode::WarmThenCompact, "5m", "12m")(config);
+        for tier in pled_harness_types::ModelTier::ALL {
+            config.profiles.tier_mut(tier).prompt =
+                Some(pled_harness_types::PromptVariant::Freehand);
+        }
+    })
+    .await;
+    let session = core.session(&id).unwrap();
+    let main = session.main_agent().unwrap();
+    assert!(crate::economy::is_freehand(&session, &main));
+    warmable(&main, &mock, &[320, 620]);
+    mock.push(MockResponse::Text("answer".into()));
+    turn(&session, &main, "hi").await;
+
+    assert!(
+        main.idle.lock().seed.is_none(),
+        "nothing is kept to ping with"
+    );
+    assert!(!main.idle.is_armed());
+    tokio::time::sleep(secs(3600)).await;
+    assert_eq!(mock.requests().len(), 1, "only the real request");
+    assert_eq!(warm_pings(&session), 0);
+}

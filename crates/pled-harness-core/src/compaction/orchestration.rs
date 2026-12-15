@@ -9,8 +9,8 @@ use super::summarizer::{ProviderSummarizer, RefusedSummarizer};
 use super::transport::TransportSummarizer;
 use super::trigger::{Cached, CachedPrefix, Trigger, cached_prefix};
 use super::{
-    Choice, PipelineInput, Summarizer, collect_pinned, hot, needs_compaction, pipeline, select,
-    selection,
+    Choice, PipelineInput, REPLY_RESERVE_TOKENS, Summarizer, collect_pinned, context_window, hot,
+    needs_compaction, pipeline, select, selection,
 };
 use crate::CoreError;
 use crate::agent::Agent;
@@ -25,6 +25,23 @@ pub async fn compact(session: &Arc<Session>, agent: &Arc<Agent>) -> Result<bool,
         session,
         agent,
         Trigger::Manual(cached.as_ref().map(CachedPrefix::as_cached)),
+        None,
+    )
+    .await
+    .map(|compacted| compacted.changed)
+}
+
+/// Compaction the model asked for (`context compact` on the freehand profile). Unlike
+/// `/compact` it is skipped when the span it would fold is too small to shrink the prompt.
+pub(crate) async fn compact_requested(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+) -> Result<bool, CoreError> {
+    let cached = cached_prefix(session, agent, &agent.info().model).await;
+    run_compaction(
+        session,
+        agent,
+        Trigger::Requested(cached.as_ref().map(CachedPrefix::as_cached)),
         None,
     )
     .await
@@ -128,6 +145,17 @@ pub(crate) fn keep_recent_turns(configured: usize, pruning: PruningMode) -> usiz
     }
 }
 
+/// The fraction of `window` a prompt may fill and still leave the next reply its room:
+/// the larger of the last reply and [`REPLY_RESERVE_TOKENS`]. The freehand profile's
+/// whole ceiling, as a pipeline threshold.
+pub(crate) fn reply_room_threshold(window: u32, last_output: u32) -> f32 {
+    if window == 0 {
+        return 1.0;
+    }
+    let room = last_output.max(REPLY_RESERVE_TOKENS);
+    window.saturating_sub(room) as f32 / window as f32
+}
+
 fn history_tokens(summary: Option<&str>, messages: &[Arc<Message>]) -> u32 {
     messages.iter().map(|m| m.estimate_tokens()).fold(
         summary
@@ -182,13 +210,19 @@ async fn run_compaction(
         .providers
         .get(&agent_info.model.provider)
         .is_some_and(|p| p.loop_transport().is_some());
-    let threshold = trigger
-        .threshold()
-        .unwrap_or_else(|| crate::economy::ceiling(session, near).fraction);
+    let threshold = if crate::economy::is_freehand(session, agent) {
+        // No ceiling: only the room the next reply needs limits the fold.
+        reply_room_threshold(context_window(session, near), basis.last_output)
+    } else {
+        trigger
+            .threshold()
+            .unwrap_or_else(|| crate::economy::ceiling(session, near).fraction)
+    };
     let mut cfg = selection::config(session, near, overhead_tokens, threshold);
-    // The economy's own compactions never pay for a summary of a span too small to
-    // shrink. `/compact`, the idle floor the user set and an overflow retry are asked for.
-    cfg.require_gain = matches!(trigger, Trigger::Auto { .. });
+    // The economy's own compactions and the model's never pay for a summary of a span too
+    // small to shrink. `/compact`, the idle floor the user set and an overflow retry are
+    // asked for.
+    cfg.require_gain = matches!(trigger, Trigger::Auto { .. } | Trigger::Requested(_));
     let tokens_before = density.prompt(overhead_tokens, history_estimate, 0);
     let transport_should_summarize = agent_is_transport
         && (trigger.force() || needs_compaction(tokens_before, cfg.context_window, cfg.threshold));
@@ -307,7 +341,7 @@ async fn run_compaction(
     // an explicit /compact without a ZDR-capable route still works entirely locally.
     let allow_digest = match trigger {
         Trigger::Auto { force, .. } => !force,
-        Trigger::Manual(_) => refusal.is_some(),
+        Trigger::Manual(_) | Trigger::Requested(_) => refusal.is_some(),
         Trigger::Idle { .. } | Trigger::Overflow { .. } => false,
     };
     let pipeline = pipeline::run_prepared(input, &cfg, summarizer, preview, allow_digest);
@@ -433,7 +467,10 @@ async fn run_compaction(
             pled_harness_types::time::format_tokens(u64::from(out.tokens_before)),
             pled_harness_types::time::format_tokens(u64::from(out.tokens_after))
         ),
-        Trigger::Manual(_) | Trigger::Auto { .. } | Trigger::Overflow { .. } => format!(
+        Trigger::Manual(_)
+        | Trigger::Requested(_)
+        | Trigger::Auto { .. }
+        | Trigger::Overflow { .. } => format!(
             "Context compacted ({}): ~{} -> ~{} tokens",
             method.as_str(),
             out.tokens_before,

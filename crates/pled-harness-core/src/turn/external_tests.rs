@@ -1233,6 +1233,60 @@ async fn compaction_summarizes_silently_on_live_session_and_reseeds_next_turn() 
     );
 }
 
+/// The freehand profile has no ceiling: the same turn that compacts above leaves the live
+/// external session and the history alone, whatever `compaction_threshold` says.
+#[tokio::test]
+async fn freehand_does_not_compact_a_loop_transport_at_the_ceiling() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::new(CLAUDE_ID, 1_000, true);
+    transport.push_text_turn(
+        "Here is a long detailed answer.",
+        Usage {
+            input_tokens: 800,
+            output_tokens: 50,
+            ..Usage::default()
+        },
+    );
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let mut cfg = Config::default();
+    cfg.context.compaction_threshold = Some(0.50);
+    for tier in pled_harness_types::ModelTier::ALL {
+        cfg.profiles.tier_mut(tier).prompt = Some(pled_harness_types::PromptVariant::Freehand);
+    }
+    let core = build_core(Paths::under(temp.path()), cfg, reg, ToolRegistry::new()).await;
+    core.providers()
+        .get(CLAUDE_ID)
+        .unwrap()
+        .list_models()
+        .await
+        .unwrap();
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(CLAUDE_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let mut events = core.subscribe(&sid).unwrap();
+    let session = core.session(&sid).unwrap();
+    let agent = session.main_agent().unwrap();
+    assert!(crate::economy::is_freehand(&session, &agent));
+
+    session
+        .submit_user_message(format!("explain alpha {}", "padding ".repeat(500)))
+        .await
+        .unwrap();
+    let (stop, _) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+
+    assert_eq!(transport.sends().len(), 1, "no silent summary turn");
+    assert_eq!(transport.closes(), 0, "the live session stays open");
+    assert!(agent.history.lock().unwrap().summary.is_none());
+}
+
 #[tokio::test]
 async fn silent_summary_uses_the_selected_model_even_on_the_same_transport() {
     let temp = tempfile::tempdir().unwrap();

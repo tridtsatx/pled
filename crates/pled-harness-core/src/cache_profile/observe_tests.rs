@@ -155,6 +155,31 @@ fn a_reported_cut_is_observed_once_as_a_cut() {
     assert!(matches!(next, Some(CacheObservation::Append { .. })));
 }
 
+/// The freehand step that marks results and compacts: the cut's kept prefix belongs to a
+/// history the compaction replaced, so the response is neither a cut nor an append.
+#[test]
+fn a_cut_followed_by_a_compaction_is_not_observed_as_a_cut() {
+    let (tracker, t0) = (Tracker::default(), Instant::now());
+    primed(&tracker, t0);
+    tracker.note_cut(80_000);
+    let obs = tracker.finish(
+        &route("m"),
+        &usage(5_000, 0),
+        1,
+        t0 + secs(15),
+        t0 + secs(20),
+    );
+    assert_eq!(obs, None);
+    let next = tracker.finish(
+        &route("m"),
+        &usage(5_400, 5_000),
+        1,
+        t0 + secs(22),
+        t0 + secs(25),
+    );
+    assert!(matches!(next, Some(CacheObservation::Append { .. })));
+}
+
 /// An early cut and a later one before the same request: the provider can reuse only
 /// what the earliest kept. The later cut must not raise the bar the response is held to.
 #[test]
