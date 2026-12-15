@@ -47,7 +47,8 @@ async fn a_documented_route_starts_from_its_prior_and_evidence_corrects_it() {
 
 /// The economist and the idle planner read one lifetime, and it is the profile's: what
 /// the provider documents, corrected by traffic. A prefix seen gone after 200 seconds is
-/// not trusted for a documented 300, though no hit ever supplied another figure.
+/// not trusted for a documented 300; with no hit to bound it from below, the lifetime is
+/// estimated a quarter under the miss rather than dropped (a dropped one reads as warm).
 #[tokio::test(flavor = "multi_thread")]
 async fn the_one_ttl_follows_the_provider_until_traffic_refutes_it() {
     let (core, mock, _tmp, id) = setup_test_session_with(|_| {}).await;
@@ -69,7 +70,7 @@ async fn the_one_ttl_follows_the_provider_until_traffic_refutes_it() {
         .providers
         .cache_board()
         .seed(&route.provider, &route.model, evidence);
-    assert_eq!(crate::economy::cache_ttl_secs(&session, &route), None);
+    assert_eq!(crate::economy::cache_ttl_secs(&session, &route), Some(150));
 }
 
 #[tokio::test(flavor = "multi_thread")]

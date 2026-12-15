@@ -208,22 +208,33 @@ async fn a_session_nobody_chose_an_effort_for_takes_the_tiers_default() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_tier_ceiling_triggers_compaction() {
     let (core, mock, _tmp, id) = setup_test_session_with(|config: &mut Config| {
-        // So low that the mock's 100 prompt tokens always cross it.
-        every_tier(config, |p| p.compact_ceiling = Some(0.002));
-        config.context.keep_recent_messages = 2;
+        // 0.085 of the mock's 32K window: above the system prompt and tools, so a fold can
+        // get under it (a ceiling below them can only be given up on, never paid for).
+        every_tier(config, |p| p.compact_ceiling = Some(0.085));
+        config.context.keep_recent_messages = 3;
     })
     .await;
     let session = core.session(&id).unwrap();
     let agent = session.main_agent().unwrap();
     let mut rx = core.subscribe(&id).unwrap();
+    let usage = |input_tokens| pled_harness_types::Usage {
+        input_tokens,
+        output_tokens: 20,
+        ..Default::default()
+    };
     // The folded span must exceed the smallest valid summary to be worth paying for.
+    mock.set_usage(usage(1_000));
     mock.push(MockResponse::Text("one ".repeat(800)));
     turn(&session, &mut rx, "a").await;
+    mock.set_usage(usage(3_000));
+    mock.push(MockResponse::Text(
+        crate::compaction::compaction_tests::SUMMARY.into(),
+    ));
     mock.push(MockResponse::Text("two".into()));
     mock.push(MockResponse::Text(
         crate::compaction::compaction_tests::SUMMARY.into(),
     ));
-    turn(&session, &mut rx, "b").await;
+    turn(&session, &mut rx, &"b ".repeat(800)).await;
     assert!(agent.compaction_generation() >= 1);
 }
 
