@@ -79,6 +79,7 @@ fn cfg(window: u32) -> PipelineConfig {
         overhead_tokens: 0,
         force: false,
         require_gain: false,
+        must_fit: true,
     }
 }
 
@@ -134,7 +135,7 @@ async fn summary_stage_folds_older_part_and_attaches_pinned() {
     // Six unshaken 2,000-token results are over the 10,000-token ceiling on their own,
     // so the kept messages halve down to one. The cut then stops at the oldest recent
     // mutating result inside the lookback (every `bash` call counts: five results) and
-    // moves back to its tool call.
+    // moves back to its tool call. (Only an automatic fold gives that rescue up to fit.)
     assert_eq!(out.folded, 22);
     assert_eq!(out.messages.len(), 14);
     assert_eq!(out.messages[0].role, Role::Assistant);
@@ -283,6 +284,122 @@ async fn a_span_smaller_than_any_summary_is_not_folded_unless_asked() {
         (out.method, out.folded, s.calls()),
         (Some(CompactionMethod::Summary), 2, 1)
     );
+}
+
+/// The economy's hard-ceiling run on a 128k window (ceiling 102.4k, system prompt and
+/// tools 15k).
+fn ceiling_cfg() -> PipelineConfig {
+    PipelineConfig {
+        context_window: 128_000,
+        threshold: 0.8,
+        target_ratio: 0.4,
+        keep_recent_turns: 6,
+        keep_recent_messages: 6,
+        overhead_tokens: 15_000,
+        force: false,
+        require_gain: true,
+        must_fit: true,
+    }
+}
+
+fn bash_call(messages: &mut Vec<Arc<Message>>, tokens: usize) {
+    let id = CallId::generate();
+    messages.push(Arc::new(Message::new(
+        Role::Assistant,
+        vec![ContentBlock::ToolUse {
+            id: id.clone(),
+            name: "bash".into(),
+            input: json!({"command": "cargo test"}),
+        }],
+    )));
+    messages.push(Arc::new(Message::tool_result(
+        id,
+        "o".repeat(tokens * 4),
+        false,
+    )));
+}
+
+/// One long user turn: the request, 3k tokens of older work, then 13 messages holding
+/// six `bash` results of ~14.7k tokens (88k): 106k with the prompt, over the ceiling.
+fn long_turn_of_big_bash_results() -> Vec<Arc<Message>> {
+    let mut messages = vec![
+        Arc::new(Message::user("fix the flaky test")),
+        Arc::new(Message::assistant_text("a".repeat(12_000))),
+        Arc::new(Message::assistant_text("let me run the suite")),
+    ];
+    for _ in 0..6 {
+        bash_call(&mut messages, 14_700);
+    }
+    messages
+}
+
+/// The mutating-result rescue keeps the last 13 messages (every `bash` result counts), so
+/// the old fold took 3 messages (2-3k tokens) off a 106k prompt and left it over the
+/// ceiling: forced again at the next step, a summary paid for each time. The fold gives
+/// the rescue up and aims at the target, not just under the ceiling.
+#[tokio::test]
+async fn a_rescued_tail_over_the_ceiling_is_given_up_to_fit() {
+    let s = MockSummarizer::ok(SUMMARY);
+    let cfg = ceiling_cfg();
+    let messages = long_turn_of_big_bash_results();
+    let preview = prepare(&messages, None, &cfg, Density(1.0));
+    assert!(preview.folded > 3, "{}", preview.folded);
+    let prompt = preview.compacted_prompt(cfg.overhead_tokens, &[]);
+    assert!(prompt <= cfg.target_tokens(), "{prompt}");
+
+    let out = run(input(messages.clone(), None), &cfg, &s).await;
+    assert_eq!(out.method, Some(CompactionMethod::Summary));
+    assert_eq!(out.folded, preview.folded);
+    assert_eq!(s.calls(), 1);
+    assert!(out.tokens_before > cfg.threshold_tokens(), "{out:?}");
+    assert!(out.tokens_after <= cfg.target_tokens(), "{out:?}");
+    // The request being executed is still told to the summarizer.
+    assert!(s.last_prompt().contains("fix the flaky test"));
+}
+
+/// No tail of the history fits under the ceiling beside the prompt: the automatic fold
+/// is not made (no summary is paid for, nothing is rewritten) so the caller can say it
+/// is stuck. A `/compact` still folds what it can.
+#[tokio::test]
+async fn no_fold_is_paid_for_when_no_tail_fits_under_the_ceiling() {
+    let s = MockSummarizer::ok(SUMMARY);
+    let cfg = ceiling_cfg();
+    let mut messages = vec![
+        Arc::new(Message::user("dump the whole log")),
+        Arc::new(Message::assistant_text("a".repeat(12_000))),
+    ];
+    // The last call alone is 100k tokens: 115k with the prompt, whatever is folded.
+    bash_call(&mut messages, 100_000);
+    let out = run(input(messages.clone(), None), &cfg, &s).await;
+    assert_eq!((out.method, out.folded, s.calls()), (None, 0, 0), "{out:?}");
+
+    let manual = PipelineConfig {
+        require_gain: false,
+        force: true,
+        ..cfg
+    };
+    let out = run(input(messages, None), &manual, &s).await;
+    assert_eq!(out.method, Some(CompactionMethod::Summary), "{out:?}");
+    assert!(out.folded > 0);
+}
+
+/// A hard cap that went through `f32` as `cap / window` is the same cap again: `f32`
+/// math on `window * threshold` lands a token short (100,005 of 200,000), and the gate
+/// then called a run over the cap "below" it.
+#[test]
+fn the_threshold_is_the_whole_token_cap_it_came_from() {
+    for (window, cap) in [
+        (200_000_u32, 100_005_u32),
+        (128_000, 128_008),
+        (200_000, 100_014),
+    ] {
+        let cfg = PipelineConfig {
+            context_window: window,
+            threshold: cap as f32 / window as f32,
+            ..cfg(window)
+        };
+        assert_eq!(cfg.threshold_tokens(), cap);
+    }
 }
 
 #[test]

@@ -412,6 +412,13 @@ pub(crate) async fn after_step(session: &Arc<Session>, agent: &Arc<Agent>, route
     .await;
 }
 
+/// Whether the cache of a route did not outlive `gap`, the time since its last request
+/// (`None`: no request of this generation went there). A lifetime nobody knows is taken
+/// to be [`super::ASSUMED_TTL_SECS`], the shortest in use: the gap of a night is never warm.
+fn cache_is_cold(gap: Option<u64>, ttl: Option<u64>) -> bool {
+    gap.is_none_or(|gap| gap > ttl.unwrap_or(super::ASSUMED_TTL_SECS))
+}
+
 /// Before the first request of a turn. When the cache did not survive the gap (or the
 /// route changed) the next request rewrites everything anyway: pending cuts are free
 /// and a compaction reads at the input price. A warm start decides cuts too: the new
@@ -426,10 +433,10 @@ pub(crate) async fn at_turn_start(session: &Arc<Session>, agent: &Arc<Agent>, ro
         if state.last.as_ref().is_some_and(|last| last.route != *route) {
             state.remaining = None;
         }
-        agent
+        let gap = agent
             .cache_obs
-            .gap_secs(route, agent.compaction_generation())
-            .is_none_or(|gap| ttl.is_some_and(|ttl| gap > ttl))
+            .gap_secs(route, agent.compaction_generation());
+        cache_is_cold(gap, ttl)
     };
     // The freehand profile cuts and compacts after a step, never at a turn's start.
     if super::is_freehand(session, agent) {

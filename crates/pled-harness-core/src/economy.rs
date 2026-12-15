@@ -68,6 +68,9 @@ fn tariff(session: &Session, route: &ModelRoute) -> Option<Tariff> {
     }
 }
 
+/// The cache lifetime assumed where none is known: the shortest a provider documents.
+pub(crate) const ASSUMED_TTL_SECS: u64 = 300;
+
 /// The cache lifetime of `route`, the one value the economist and the idle planner both
 /// read: the user's `context.idle.ttl`, else the cache profile's, which is what the
 /// provider documents (`Session::cache_prior`) corrected by what this route's traffic
@@ -227,6 +230,9 @@ pub(crate) fn note_usage(agent: &Agent, usage: &Usage) {
     }
     state.last_prompt = prompt;
     state.last_output = u32::try_from(usage.output_tokens).unwrap_or(u32::MAX);
+    state.last_reasoning = u32::try_from(usage.reasoning_tokens)
+        .unwrap_or(u32::MAX)
+        .min(state.last_output);
     let read = usage.cache_read_tokens.min(usage.input_tokens);
     state.last_hit_pct = Some((read * 100 / usage.input_tokens) as u8);
 }

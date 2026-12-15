@@ -662,11 +662,14 @@ async fn a_hot_summary_is_quoted_with_the_reasoning_it_will_bill() {
         0.85,
     );
     assert!(preview.folded > 0);
+    crate::economy::note_request(&agent, &route, &CompletionRequest::default());
     let quote = |thought: u32| {
-        agent
-            .economy
-            .lock(agent.compaction_generation())
-            .last_output = thought;
+        // A step's output is mostly what the user reads and the calls it makes: only
+        // the reported thinking is what a summary request would repeat.
+        let mut state = agent.economy.lock(agent.compaction_generation());
+        state.last_output = thought + 50_000;
+        state.last_reasoning = thought;
+        drop(state);
         let choice = compaction::select(&session, &agent, &preview, false, &route, true, 20_000);
         assert!(choice.hot);
         choice.quote.unwrap().output
@@ -679,6 +682,17 @@ async fn a_hot_summary_is_quoted_with_the_reasoning_it_will_bill() {
         8_192,
         "the request's own cap bounds the bill"
     );
+    // What another route's last step thought is not this route's.
+    quote(2_000);
+    agent
+        .economy
+        .lock(agent.compaction_generation())
+        .last
+        .as_mut()
+        .unwrap()
+        .route = ModelRoute::new("other", "m");
+    let choice = compaction::select(&session, &agent, &preview, false, &route, true, 20_000);
+    assert_eq!(choice.quote.unwrap().output, text);
 }
 
 #[tokio::test]

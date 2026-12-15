@@ -191,21 +191,32 @@ fn big(word: &str) -> String {
     format!("{word} ").repeat(800)
 }
 
-/// Every reply reports a prompt over the ceiling below (1_600 tokens). The first
-/// turn is small ("a", its environment update), so its fold stays under the
-/// minimum worth a summary; the later turns carry `big` messages.
-fn over_the_ceiling(mock: &pled_harness_provider::mock::MockProvider) {
+/// The first turn's reply reports 1_000 prompt tokens for a 539-token estimate (517 of it
+/// the system prompt): under the ceiling below, and the density the next turn's size is
+/// judged by.
+fn under_the_ceiling(mock: &pled_harness_provider::mock::MockProvider) {
     mock.set_usage(pled_harness_types::Usage {
-        input_tokens: 2_000,
+        input_tokens: 1_000,
         output_tokens: 20,
         ..Default::default()
     });
 }
 
-/// A ceiling the replies of `over_the_ceiling` cross, and three kept messages so the
-/// second turn has something to fold.
+/// Every later reply reports a prompt over the ceiling below (2_720 tokens). A fold only
+/// counts when it can get the prompt under it: with the system prompt and the one kept
+/// message that is ~2_200 at the first turn's density and ~2_300 at this one's.
+fn over_the_ceiling(mock: &pled_harness_provider::mock::MockProvider) {
+    mock.set_usage(pled_harness_types::Usage {
+        input_tokens: 3_000,
+        output_tokens: 20,
+        ..Default::default()
+    });
+}
+
+/// A ceiling the first turn stays under and the later replies cross, and three kept
+/// messages so the second turn has something to fold.
 fn eager_compaction(config: &mut pled_harness_types::Config) {
-    config.context.compaction_threshold = Some(0.05);
+    config.context.compaction_threshold = Some(0.085);
     // The first turn's user message, its environment update and the answer.
     config.context.keep_recent_messages = 3;
 }
@@ -217,12 +228,13 @@ async fn the_final_step_without_tool_calls_is_checked_for_compaction_too() {
     let agent = session.main_agent().unwrap();
     let mut rx = core.subscribe(&id).unwrap();
 
-    over_the_ceiling(&mock);
+    under_the_ceiling(&mock);
     mock.push(MockResponse::Text(big("one")));
     turn(&session, &mut rx, "a").await;
+    over_the_ceiling(&mock);
     assert!(
         agent.history.lock().unwrap().summary.is_none(),
-        "the first turn is too small to be worth a summary"
+        "the first turn is under the ceiling"
     );
 
     // Turn b: the new input crosses the ceiling before the first request (a summary
@@ -253,9 +265,10 @@ async fn an_automatic_summary_is_asked_of_the_cached_prompt() {
     let session = core.session(&id).unwrap();
     let mut rx = core.subscribe(&id).unwrap();
 
-    over_the_ceiling(&mock);
+    under_the_ceiling(&mock);
     mock.push(MockResponse::Text(big("one")));
     turn(&session, &mut rx, "a").await;
+    over_the_ceiling(&mock);
     mock.push(MockResponse::Text(SUMMARY.into()));
     mock.push(MockResponse::Text("two".into()));
     mock.push(MockResponse::Text(SUMMARY.into()));
@@ -275,9 +288,10 @@ async fn an_automatic_summary_is_asked_of_the_cached_prompt() {
         turn_one.messages[..]
     );
     let (turn_two, summary) = (&reqs[2], &reqs[3]);
-    // Every summary call is paid for, once: four requests of the mock's 2_000 in, 20 out.
+    // Every summary call is paid for, once: the first turn's 1_000 in and three requests of
+    // the later 3_000, 20 out each.
     let usage = session.usage.read().unwrap().clone();
-    assert_eq!((usage.input, usage.output), (8_000, 80));
+    assert_eq!((usage.input, usage.output), (10_000, 80));
     assert_eq!(usage.turns, 2, "the summaries are not turns");
     // The summary request is the last turn request: same system prompt, same tools,
     // the same messages (a cache read), then the answer it produced, then the ask.
@@ -308,9 +322,10 @@ async fn a_summary_for_another_model_keeps_the_rendered_transcript() {
     let session = core.session(&id).unwrap();
     let mut rx = core.subscribe(&id).unwrap();
 
-    over_the_ceiling(&mock);
+    under_the_ceiling(&mock);
     mock.push(MockResponse::Text(big("one")));
     turn(&session, &mut rx, "a").await;
+    over_the_ceiling(&mock);
     mock.push(MockResponse::Text(SUMMARY.into()));
     mock.push(MockResponse::Text("two".into()));
     mock.push(MockResponse::Text(SUMMARY.into()));

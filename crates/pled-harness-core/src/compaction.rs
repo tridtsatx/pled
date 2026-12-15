@@ -28,6 +28,7 @@ use pled_harness_types::ModelRoute;
 use crate::session::Session;
 
 mod boundary;
+mod fold;
 mod hot;
 mod orchestration;
 mod pinned;

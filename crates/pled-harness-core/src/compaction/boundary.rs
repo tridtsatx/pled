@@ -31,7 +31,7 @@ pub fn split_for_compaction(
         .enumerate()
         .map(|(index, message)| (index as u64, message.clone()))
         .collect::<Vec<_>>();
-    let cut = fold_boundary(&rows, keep_recent).cut;
+    let cut = fold_boundary(&rows, keep_recent, Rescue::Mutating).cut;
     (messages[..cut].to_vec(), messages[cut..].to_vec())
 }
 
@@ -53,7 +53,7 @@ pub(super) fn split_rows_for_compaction(
     let MoveCutOutcome {
         cut,
         active_request,
-    } = fold_boundary(rows, keep_recent);
+    } = fold_boundary(rows, keep_recent, Rescue::Mutating);
     CompactionSplit {
         to_summarize: rows[..cut].to_vec(),
         to_keep: rows[cut..].to_vec(),
@@ -61,7 +61,11 @@ pub(super) fn split_rows_for_compaction(
     }
 }
 
-pub(super) fn fold_boundary(rows: &[(u64, Arc<Message>)], keep_recent: usize) -> MoveCutOutcome {
+pub(super) fn fold_boundary(
+    rows: &[(u64, Arc<Message>)],
+    keep_recent: usize,
+    rescue: Rescue,
+) -> MoveCutOutcome {
     if rows.len() <= keep_recent {
         return MoveCutOutcome {
             cut: 0,
@@ -72,7 +76,7 @@ pub(super) fn fold_boundary(rows: &[(u64, Arc<Message>)], keep_recent: usize) ->
     let MoveCutOutcome {
         mut cut,
         active_request,
-    } = move_cut_past_must_keep(rows, requested_cut);
+    } = move_cut_past_must_keep(rows, requested_cut, rescue);
     // Pull back to a legal boundary: the first kept message may not be a
     // `tool_result` whose `tool_use` was folded away, and an assistant message
     // carrying `tool_use` blocks may not be separated from the results that
@@ -156,6 +160,15 @@ fn mutating_call_ids(rows: &[(u64, Arc<Message>)]) -> std::collections::HashSet<
 /// about, bounded enough that a long session still compacts.
 pub(super) const MAX_EXTRA_KEPT_MESSAGES: usize = 12;
 
+/// Whether the cut may reach below the requested one to keep a recent mutating result
+/// verbatim. A compaction that must fit a ceiling gives it up when the rescued tail alone
+/// is too big to fit (see `fold`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Rescue {
+    Mutating,
+    Off,
+}
+
 /// What the cut adjustment decided, and the request the summary must carry.
 ///
 /// The split returns both because the two protection tiers are satisfied by
@@ -179,9 +192,16 @@ pub(super) struct MoveCutOutcome {
 /// moving the cut instead would pin every message between it and the cut: a
 /// request forty messages back would keep forty messages, and a session that
 /// compacts repeatedly would re-grow without ever shrinking.
-fn move_cut_past_must_keep(rows: &[(u64, Arc<Message>)], cut: usize) -> MoveCutOutcome {
+fn move_cut_past_must_keep(
+    rows: &[(u64, Arc<Message>)],
+    cut: usize,
+    rescue: Rescue,
+) -> MoveCutOutcome {
     let mutating = mutating_call_ids(rows);
-    let floor = cut.saturating_sub(MAX_EXTRA_KEPT_MESSAGES);
+    let floor = match rescue {
+        Rescue::Mutating => cut.saturating_sub(MAX_EXTRA_KEPT_MESSAGES),
+        Rescue::Off => cut,
+    };
     let mut result = cut;
 
     for (index, (_, message)) in rows.iter().enumerate() {

@@ -179,12 +179,20 @@ impl CacheEvidence {
     }
 
     fn apply_ttl(&self, profile: &mut CacheProfile) {
+        let prior = profile.ttl_secs;
         // A miss can rule out a prior, but only a hit supplies a lower bound.
-        profile.ttl_secs = profile
-            .ttl_secs
+        profile.ttl_secs = prior
             .filter(|p| self.ttl_lo_secs.is_none_or(|lo| *p >= lo))
             .filter(|p| self.ttl_hi_secs.is_none_or(|hi| *p < hi))
-            .or(self.ttl_lo_secs);
+            .or(self.ttl_lo_secs)
+            // A refuted prior with no hit to bound the lifetime from below: it lies in
+            // [`SHORT_GAP_SECS`, miss), a quarter under the miss is the estimate. With none
+            // at all, every gap, a night's included, would read as warm.
+            .or_else(|| {
+                prior
+                    .and(self.ttl_hi_secs)
+                    .map(|hi| (hi - hi / 4).max(SHORT_GAP_SECS))
+            });
     }
 
     /// Only the strong signal is learnt from traffic: most cuts read (almost) nothing back,

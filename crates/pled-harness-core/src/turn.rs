@@ -195,7 +195,15 @@ pub(crate) async fn run_turn(
         // prompt, which a compaction renews).
         if !std::mem::replace(&mut turn_opened, true) {
             let route = phase.model(&agent.info().model);
-            crate::economy::at_turn_start(&session, &agent, &route).await;
+            // The economy and the cache evidence are keyed by the route that answers (a
+            // fallback's), as every request and response of the turn records them: a
+            // turn judged on another key looks cold, and rewrites a warm prefix.
+            let served = match session.resolve_model(&route).await {
+                Ok(provider) => answering_route(provider.as_ref(), &route),
+                // The request below fails the turn on it.
+                Err(_) => route,
+            };
+            crate::economy::at_turn_start(&session, &agent, &served).await;
         }
         // The dynamic prompt's inputs, read once per agent and kept until the history is
         // rewritten: a change in the plan, the mode or the date does not touch the cached
@@ -332,11 +340,13 @@ pub(crate) async fn run_turn(
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .for_request();
+        // What the provider caches from here on: the idle keep-warm re-sends it.
+        let served_route = answering_route(provider.as_ref(), &model_route);
         // Both read the economy's state as of the previous request: before `note_request`.
         let cache_breakpoints =
-            crate::economy::cache_milestones(&session, &agent, &model_route, &history_msgs);
+            crate::economy::cache_milestones(&session, &agent, &served_route, &history_msgs);
         let history_cut_at =
-            crate::economy::mid_edit_point(&session, &agent, &model_route, &history_msgs);
+            crate::economy::mid_edit_point(&session, &agent, &served_route, &history_msgs);
         let req = pled_harness_provider::CompletionRequest {
             cache_breakpoints,
             history_cut_at,
@@ -351,9 +361,6 @@ pub(crate) async fn run_turn(
             wait_observer: provider_wait_observer(&session, &agent, &model_route.provider),
         };
 
-        // What the provider caches from here on: the idle keep-warm re-sends it.
-        let served_route =
-            pled_harness_types::ModelRoute::new(provider.id(), model_route.model.clone());
         crate::idle_cache::note_request(&session, &agent, &served_route, &req);
         let request_started = tokio::time::Instant::now();
         let attempt = recovery
@@ -611,6 +618,15 @@ pub(crate) async fn run_turn(
         usage: turn_usage,
         preempted,
     }
+}
+
+/// The route a request for `route` is answered on: `provider` may be a fallback of the one
+/// named, and the economy's and the cache's state of the turn is kept under this one.
+pub(crate) fn answering_route(
+    provider: &dyn pled_harness_provider::Provider,
+    route: &pled_harness_types::ModelRoute,
+) -> pled_harness_types::ModelRoute {
+    pled_harness_types::ModelRoute::new(provider.id(), route.model.clone())
 }
 
 /// Relays the provider's waits for this agent's request (retry backoff, a full
