@@ -112,10 +112,12 @@ impl Session {
         admission: Option<(String, u64)>,
     ) -> Result<(), CoreError> {
         let _submit_guard = self.submit_lock.lock().await;
+        // A message without an id of its own gets one nobody can retry, so what its
+        // fingerprint says about the files does not matter.
         let admission = admission.or_else(|| {
             Some((
                 format!("internal-{}", TurnId::generate()),
-                crate::core::fingerprint_with_files(&text, &images, &files),
+                crate::core::user_message_fingerprint(&text, &images),
             ))
         });
         if self.closed.load(Ordering::SeqCst) {
@@ -257,6 +259,10 @@ impl Session {
             }
         }
         reservation.persist();
+        // The message is in: only now do the files it carries become ones the main agent's
+        // read-only tools take without the secret-file prompt (`touch` below stores that
+        // with the session). A refused or conflicting message grants nothing.
+        self.allow_attached(&files);
 
         // `history_before_turn` is the detach baseline: history as it stood
         // before the user message that started the next turn. Snapshot it

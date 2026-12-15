@@ -298,3 +298,80 @@ async fn rules_not_in_force_are_reported_to_the_user() {
             .is_empty()
     );
 }
+
+/// What the `read` tool asks for a secret file; `attached` when the user attached that
+/// exact file to the conversation.
+fn secret_read(path: &str, attached: bool) -> PermissionDraft {
+    let draft = PermissionDraft::new(
+        AgentId::main(),
+        "main",
+        CallId::generate(),
+        format!("Read secret file: {path}"),
+        format!("{path} is a credential or secret file"),
+        Some(RiskLevel::Confirm),
+    )
+    .with_tool("read", ToolKind::Exec);
+    if attached {
+        draft.with_user_attached()
+    } else {
+        draft
+    }
+}
+
+#[tokio::test]
+async fn an_attachment_turns_the_secret_prompt_into_an_allow() {
+    let (_temp, _grants, session, _) = session(PermissionsConfig::default());
+    for mode in [Mode::Build, Mode::Auto] {
+        set_mode(&session, mode);
+        let (outcome, prompt) = ask(
+            &session,
+            secret_read("/srv/inbox/.env", true),
+            PermissionDecision::Deny,
+        )
+        .await;
+        assert!(prompt.is_none(), "{mode:?}: the attachment was the consent");
+        assert_eq!(outcome.decision, PermissionDecision::AllowOnce, "{mode:?}");
+
+        // The same read of a file nobody attached asks.
+        let (outcome, prompt) = ask(
+            &session,
+            secret_read("/srv/inbox/.env", false),
+            PermissionDecision::Deny,
+        )
+        .await;
+        assert!(prompt.is_some(), "{mode:?}");
+        assert_eq!(outcome.decision, PermissionDecision::Deny, "{mode:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_deny_rule_still_wins_over_an_attachment() {
+    let (_temp, _grants, session, _) = session(config(&[], &["read"]));
+    for mode in [Mode::Build, Mode::Auto, Mode::Bypass] {
+        set_mode(&session, mode);
+        let (outcome, prompt) = ask(
+            &session,
+            secret_read("/srv/inbox/.env", true),
+            PermissionDecision::AllowOnce,
+        )
+        .await;
+        assert!(prompt.is_none(), "{mode:?}");
+        assert_eq!(outcome.decision, PermissionDecision::Deny, "{mode:?}");
+        assert!(outcome.reason.unwrap().contains("read"), "{mode:?}");
+    }
+}
+
+#[tokio::test]
+async fn plan_mode_still_refuses_an_attached_secret() {
+    let (_temp, _grants, session, _) = session(PermissionsConfig::default());
+    set_mode(&session, Mode::Plan);
+    let (outcome, prompt) = ask(
+        &session,
+        secret_read("/srv/inbox/.env", true),
+        PermissionDecision::AllowOnce,
+    )
+    .await;
+    assert!(prompt.is_none());
+    assert_eq!(outcome.decision, PermissionDecision::Deny);
+    assert!(outcome.reason.unwrap().contains("plan mode"));
+}

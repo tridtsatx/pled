@@ -182,6 +182,7 @@ impl SessionHost {
                         tool_name: Some("agent.route".to_string()),
                         tool_kind: Some(pled_harness_tools::ToolKind::Control),
                         subject: None,
+                        user_attached: false,
                     },
                     true,
                 )

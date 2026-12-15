@@ -500,6 +500,7 @@ mod zdr {
             tool_name: Some(tool_name.to_string()),
             tool_kind: Some(kind),
             subject: None,
+            user_attached: false,
         }
     }
 

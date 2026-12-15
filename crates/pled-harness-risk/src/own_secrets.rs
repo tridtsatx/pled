@@ -48,6 +48,41 @@ pub(crate) fn is_own_secret(platform: Platform, word: &str, parts: &[&str]) -> b
     by_location(platform, word, &files, &home)
 }
 
+/// Whether `word` is a secret that attaching it to a message never hands over, so reading it
+/// keeps asking: Pled Harness's own credential files ([`is_own_secret`]), anything under
+/// `/proc` (`environ`, `mem`, `root/` and `fd/` links to anything else) and, on Windows, the
+/// registry hives of the local accounts and `ntds.dit`.
+pub fn is_never_attachable(word: &str) -> bool {
+    is_never_attachable_on(Platform::host(), word)
+}
+
+/// [`is_never_attachable`] on `platform`.
+pub fn is_never_attachable_on(platform: Platform, word: &str) -> bool {
+    let folded;
+    let (text, separators): (&str, &[char]) = if platform.is_windows() {
+        folded = word.to_lowercase();
+        (&folded, &['/', '\\'])
+    } else {
+        (word, &['/'])
+    };
+    let parts: Vec<&str> = text
+        .split(separators)
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    if platform.is_windows() {
+        let hive = matches!(
+            parts[..],
+            [.., "system32", "config", "sam" | "security" | "system"]
+        ) || parts.last() == Some(&"ntds.dit");
+        if hive {
+            return true;
+        }
+    } else if word.starts_with('/') && parts.first() == Some(&"proc") {
+        return true;
+    }
+    is_own_secret(platform, word, &parts)
+}
+
 fn by_layout(parts: &[&str]) -> bool {
     matches!(
         parts,

@@ -51,6 +51,8 @@ composer-kind-dir = папка
 composer-attach-rejected-folder = В окне удалённого host нельзя прикрепить папку: { $name }
 # { $mib } — лимит в МиБ.
 composer-attach-rejected-large = { $name } больше лимита в { $mib } МиБ для файлов, отправляемых на host
+# { $mib } — лимит на все файлы одного сообщения, в МиБ.
+composer-attach-rejected-total = С { $name } файлы этого сообщения превысят { $mib } МиБ — столько host принимает за раз: прикрепите меньше файлов или файлы поменьше
 composer-attach-rejected-missing = Не удалось прикрепить { $name }: файл не читается
 
 ## Подвал, режимы разрешений и подсказки. Названия режимов (Build, Auto, Plan, Bypass) не переводятся.

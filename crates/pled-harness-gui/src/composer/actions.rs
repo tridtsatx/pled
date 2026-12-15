@@ -486,7 +486,10 @@ impl Composer {
             return Ok(false);
         };
         if !self.local_files
-            && let Some(rejection) = self.attachments.get(id).and_then(remote_rejection)
+            && let Some(rejection) = self
+                .attachments
+                .get(id)
+                .and_then(|chip| remote_rejection(chip, self.attachments.upload_bytes()))
         {
             self.attachments.remove_by_id(id);
             return Err(rejection);

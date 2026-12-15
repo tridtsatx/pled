@@ -1,6 +1,51 @@
 use super::*;
 
 #[test]
+fn a_file_a_device_uploaded_is_revealed_never_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = dir.path().join("uploads");
+    let stored = uploads.join("ab".repeat(32));
+    std::fs::create_dir_all(&stored).unwrap();
+    // The name the sender chose would read as a PDF on screen.
+    let evil = stored.join("invoicefdp.exe");
+    std::fs::write(&evil, b"MZ").unwrap();
+    assert_eq!(click_of(&evil, &uploads), ChipClick::Reveal);
+    // Gone from the store (evicted): still a path of the store, still never opened.
+    assert_eq!(
+        click_of(&stored.join("gone.pdf"), &uploads),
+        ChipClick::Reveal
+    );
+
+    // The user's own files open, also one in a folder that merely starts alike.
+    let mine = dir.path().join("report.pdf");
+    std::fs::write(&mine, b"%PDF").unwrap();
+    assert_eq!(click_of(&mine, &uploads), ChipClick::Open);
+    let lookalike = dir.path().join("uploads2/x.pdf");
+    std::fs::create_dir_all(lookalike.parent().unwrap()).unwrap();
+    std::fs::write(&lookalike, b"%PDF").unwrap();
+    assert_eq!(click_of(&lookalike, &uploads), ChipClick::Open);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_into_the_store_is_judged_by_where_it_resolves() {
+    let dir = tempfile::tempdir().unwrap();
+    let real_uploads = dir.path().join("real-uploads");
+    std::fs::create_dir_all(&real_uploads).unwrap();
+    let evil = real_uploads.join("x.pdf");
+    std::fs::write(&evil, b"MZ").unwrap();
+    // The store is reached through a link (`~/.local` on some machines): the daemon reports
+    // resolved paths, the GUI's own path to the store is the link.
+    let linked = dir.path().join("uploads");
+    std::os::unix::fs::symlink(&real_uploads, &linked).unwrap();
+    assert_eq!(click_of(&evil, &linked), ChipClick::Reveal);
+    assert_eq!(
+        click_of(&linked.join("x.pdf"), &real_uploads),
+        ChipClick::Reveal
+    );
+}
+
+#[test]
 fn every_kind_has_a_mark_and_a_label() {
     for kind in [
         FileKind::Text,

@@ -10,7 +10,7 @@ use pled_harness_i18n::t;
 
 use crate::files::attach_chip::{kind_of_path, meta_label};
 
-use pled_harness_types::MAX_UPLOAD_BYTES;
+use pled_harness_types::{MAX_UPLOAD_BYTES, MAX_UPLOAD_MESSAGE_BYTES};
 
 use super::types::{AttachRejection, ComposerFile, ComposerImage};
 
@@ -62,9 +62,11 @@ impl AttachmentChip {
 }
 
 /// Why a window that drives a remote host cannot send `chip`, if it cannot: a file reaches the
-/// host as an upload (at most [`MAX_UPLOAD_BYTES`]), and a folder has no such form. Images
-/// travel as images, an uploaded file is on the host already.
-pub fn remote_rejection(chip: &AttachmentChip) -> Option<AttachRejection> {
+/// host as an upload (at most [`MAX_UPLOAD_BYTES`], and at most [`MAX_UPLOAD_MESSAGE_BYTES`]
+/// for the whole message: `message_bytes` is what the draft's file chips weigh together,
+/// `chip` included), and a folder has no such form. Images travel as images, an uploaded file
+/// is on the host already.
+pub fn remote_rejection(chip: &AttachmentChip, message_bytes: u64) -> Option<AttachRejection> {
     let AttachmentKind::File {
         name,
         size_bytes,
@@ -81,6 +83,8 @@ pub fn remote_rejection(chip: &AttachmentChip) -> Option<AttachRejection> {
         Some(AttachRejection::Unreadable { name })
     } else if size_bytes.is_some_and(|size| size > MAX_UPLOAD_BYTES) {
         Some(AttachRejection::TooLarge { name })
+    } else if message_bytes > MAX_UPLOAD_MESSAGE_BYTES {
+        Some(AttachRejection::TotalTooLarge { name })
     } else {
         None
     }
@@ -101,6 +105,23 @@ impl AttachmentList {
 
     pub fn is_empty(&self) -> bool {
         self.chips.is_empty()
+    }
+
+    /// Bytes the files of the message put on a remote host: what its file chips weigh (a
+    /// folder cannot be sent, an image travels as an image).
+    pub fn upload_bytes(&self) -> u64 {
+        self.chips
+            .iter()
+            .map(|chip| match &chip.kind {
+                AttachmentKind::File {
+                    size_bytes,
+                    is_dir: false,
+                    ..
+                }
+                | AttachmentKind::Uploaded { size_bytes, .. } => size_bytes.unwrap_or(0),
+                AttachmentKind::File { is_dir: true, .. } | AttachmentKind::Image(_) => 0,
+            })
+            .sum()
     }
 
     pub fn len(&self) -> usize {

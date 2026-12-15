@@ -47,6 +47,7 @@ use std::path::Path;
 
 pub use inplace::{edits_files_in_place, edits_files_in_place_on};
 pub use invocations::{Argv, Invocations, invocations, invocations_on, is_computed_word};
+pub use own_secrets::{is_never_attachable, is_never_attachable_on};
 pub use platform::Platform;
 pub use pled_harness_types::RiskLevel;
 pub use pure::{is_side_effect_free, is_side_effect_free_on};

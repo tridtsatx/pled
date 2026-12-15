@@ -58,8 +58,10 @@ impl ToolHost for SessionHost {
         self.session.config.exec.intercept_commands
     }
 
+    /// The user attached the file to a message of the conversation they hold with the main
+    /// agent: a subagent works on a task it was given and does not inherit that consent.
     fn path_attached(&self, path: &std::path::Path) -> bool {
-        self.session.path_attached(path)
+        self.agent.is_main() && self.session.path_attached(path)
     }
 
     fn upload_root(&self) -> Option<std::path::PathBuf> {

@@ -201,13 +201,46 @@ pub(crate) async fn ask_secret_read(
     shown: &str,
     full: &Path,
 ) -> Result<(), ToolError> {
+    ask_secret_read_as(ctx, shown, full, false).await
+}
+
+/// [`ask_secret_read`] for the read-only tools (`read`, `grep`): a file the user attached to
+/// the conversation was handed over on purpose, so the host may let the read through without
+/// asking. Only that exact file counts (never a folder it lies in), and never one of Pled's
+/// own credential files or a `/proc` path ([`pled_harness_risk::is_never_attachable`]). The
+/// host still runs its deny rules and Plan mode first: an attachment turns an ask into an
+/// allow and nothing else. The writers keep [`ask_secret_read`]: attaching a file says
+/// nothing about changing it.
+pub(crate) async fn ask_secret_read_unless_attached(
+    ctx: &crate::ToolCtx,
+    shown: &str,
+    full: &Path,
+) -> Result<(), ToolError> {
+    let attached = ctx.host.path_attached(full) && {
+        let given = full.to_string_lossy();
+        let canonical = canonicalize_best_effort(full)
+            .to_string_lossy()
+            .into_owned();
+        ![shown, given.as_ref(), canonical.as_str()]
+            .into_iter()
+            .any(pled_harness_risk::is_never_attachable)
+    };
+    ask_secret_read_as(ctx, shown, full, attached).await
+}
+
+async fn ask_secret_read_as(
+    ctx: &crate::ToolCtx,
+    shown: &str,
+    full: &Path,
+    attached: bool,
+) -> Result<(), ToolError> {
     let secret = pled_harness_risk::is_protected_read(shown)
         || pled_harness_risk::is_protected_read(&full.to_string_lossy())
         || pled_harness_risk::is_protected_read(&canonicalize_best_effort(full).to_string_lossy());
     if !secret {
         return Ok(());
     }
-    let draft = crate::host::PermissionDraft::new(
+    let mut draft = crate::host::PermissionDraft::new(
         ctx.agent.clone(),
         ctx.agent_name.clone(),
         ctx.call_id.clone(),
@@ -218,26 +251,14 @@ pub(crate) async fn ask_secret_read(
         Some(pled_harness_risk::RiskLevel::Confirm),
     )
     .with_tool(super::read::NAME, crate::ToolKind::Exec);
+    if attached {
+        draft = draft.with_user_attached();
+    }
     ctx.host
         .request_permission(draft)
         .await
         .into_result("user denied reading the secret file")
         .map(|_| ())
-}
-
-/// [`ask_secret_read`] for the read-only tools (`read`, `grep`): a path the user attached to
-/// the session was handed over on purpose — the file itself, or anything inside an attached
-/// folder — so it is not asked about again. The writers keep [`ask_secret_read`]: attaching
-/// a file says nothing about changing it.
-pub(crate) async fn ask_secret_read_unless_attached(
-    ctx: &crate::ToolCtx,
-    shown: &str,
-    full: &Path,
-) -> Result<(), ToolError> {
-    if ctx.host.path_attached(full) {
-        return Ok(());
-    }
-    ask_secret_read(ctx, shown, full).await
 }
 
 /// The error for a `read` of a path in the host's upload store that is gone: uploads are

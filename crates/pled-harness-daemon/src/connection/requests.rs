@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use pled_harness_core::uploads::UploadScope;
 use pled_harness_core::{Core, path_read::Caller};
 use pled_harness_types::{AgentId, Attach, Reply, Request, SessionId};
 use tokio::task::JoinSet;
@@ -28,6 +29,14 @@ pub(super) struct RequestJob {
     pub(super) generation: u64,
     /// Who sent it: decides which files `StatPaths` / `ReadPath` serve.
     pub(super) caller: Caller,
+    /// The connection's claim on the upload store: the pieces of an upload go through it.
+    pub(super) uploads: Arc<UploadScope>,
+}
+
+/// Whether `request` is a piece of an upload: no session needed (so a re-attach cannot
+/// cancel it) and answered through the connection's upload scope.
+pub(super) fn is_upload(request: &Request) -> bool {
+    matches!(request, Request::UploadChunk { .. })
 }
 
 pub(super) struct RequestResult {
@@ -146,8 +155,19 @@ async fn execute_request(
         session,
         generation,
         caller,
+        uploads,
     } = job;
     let reply = match session {
+        // An upload piece needs no session; it is answered from the connection's scope.
+        None if is_upload(&request) => {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => {
+                    return cancelled_result(id, generation, false);
+                }
+                reply = core.handle_upload(&uploads, request) => reply,
+            }
+        }
         Some(session) => {
             tokio::select! {
                 biased;

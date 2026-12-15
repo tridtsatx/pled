@@ -23,7 +23,7 @@ use attach::{AttachRefusal, release_attach_lease};
 use events::SessionForwarder;
 use input::read_input_line;
 use requests::{
-    ConnectionRequest, RequestJob, advance_attachment, into_connection_request,
+    ConnectionRequest, RequestJob, advance_attachment, into_connection_request, is_upload,
     send_request_result, spawn_mcp_status_refresh, spawn_request,
 };
 use wire::stop_wire_writer;
@@ -143,6 +143,14 @@ async fn serve_connection_inner<R, W>(
     };
     record_frontend();
 
+    // This connection's claim on the upload store: a paired device's uploads count together
+    // (a second connection of the same device shares its quota), and what a connection left
+    // half-sent goes with it.
+    let uploads = core.upload_scope(&match &origin {
+        ConnectionOrigin::Local => format!("local:{}", hello.client_id.as_str()),
+        ConnectionOrigin::Remote(device) => format!("remote:{}", device.id),
+    });
+
     let mut attached_session: Option<SessionId> = None;
     // Which agents' high-volume events this connection wants; everything until `Subscribe`.
     let interest = crate::interest::new_shared();
@@ -222,16 +230,23 @@ async fn serve_connection_inner<R, W>(
                 let request = match into_connection_request(envelope.envelope.req) {
                     Ok(request) => request,
                     Err(request) => {
+                        // An upload needs no session, so a re-attach never cancels it.
+                        let session = if is_upload(&request) {
+                            None
+                        } else {
+                            attached_session.clone()
+                        };
                         let job = RequestJob {
                             id,
                             request: *request,
-                            session: attached_session.clone(),
+                            session,
                             generation: attachment_generation.load(Ordering::Acquire),
                             caller: if origin.is_remote() {
                                 Caller::Remote
                             } else {
                                 Caller::Local
                             },
+                            uploads: uploads.clone(),
                         };
                         if request_tasks.len() < MAX_IN_FLIGHT_REQUESTS {
                             spawn_request(

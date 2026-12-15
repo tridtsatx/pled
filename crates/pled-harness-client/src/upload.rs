@@ -74,6 +74,9 @@ where
     let mut file = tokio::fs::File::open(path).await?;
     let mut chunk = vec![0u8; UPLOAD_CHUNK_BYTES];
     let mut offset = 0u64;
+    // The host names the upload in its first reply; every later piece carries that id, so
+    // another window sending the same file never starts this transfer over.
+    let mut upload: Option<String> = None;
     loop {
         let filled = fill(&mut file, &mut chunk).await?;
         let request = Request::UploadChunk {
@@ -81,6 +84,7 @@ where
             name: name.clone(),
             size,
             offset,
+            upload: upload.clone(),
             data: base64::engine::general_purpose::STANDARD.encode(&chunk[..filled]),
         };
         match send(request).await? {
@@ -95,6 +99,7 @@ where
                         progress.received
                     )));
                 }
+                upload = progress.upload;
             }
             Reply::Error { message } => return Err(ClientError::Daemon(message)),
             other => {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Message, Request};
+use crate::{ID_MAX_CHARS, Message, Request};
 
 fn file(path: &str, name: &str, size: u64, kind: FileKind) -> FileRef {
     FileRef {
@@ -101,18 +101,96 @@ fn kind_names_are_the_wire_names() {
 }
 
 #[test]
-fn roots_cover_the_file_and_everything_below_a_folder() {
-    let roots = vec!["/data/report.pdf".to_owned(), "/srv/inbox".to_owned()];
-    assert!(path_in_roots(Path::new("/data/report.pdf"), &roots, false));
-    assert!(path_in_roots(
-        Path::new("/srv/inbox/a/b.txt"),
-        &roots,
+fn only_the_exact_attached_file_matches() {
+    let files = vec!["/data/report.pdf".to_owned(), "/srv/inbox/a.txt".to_owned()];
+    assert!(path_is_one_of(Path::new("/data/report.pdf"), &files, false));
+    assert!(path_is_one_of(Path::new("/srv/inbox/a.txt"), &files, false));
+    // Neither the folder above, a sibling, nor anything below matches.
+    assert!(!path_is_one_of(Path::new("/srv/inbox"), &files, false));
+    assert!(!path_is_one_of(
+        Path::new("/srv/inbox/b.txt"),
+        &files,
         false
     ));
-    assert!(path_in_roots(Path::new("/srv/inbox"), &roots, false));
-    assert!(!path_in_roots(Path::new("/srv/inbox2/x"), &roots, false));
-    assert!(!path_in_roots(Path::new("/data/other.pdf"), &roots, false));
-    assert!(!path_in_roots(Path::new("/srv"), &roots, false));
+    assert!(!path_is_one_of(
+        Path::new("/data/report.pdf/inner"),
+        &files,
+        false
+    ));
+    assert!(!path_is_one_of(Path::new("/data/other.pdf"), &files, false));
+}
+
+#[test]
+fn a_parent_component_matches_nothing() {
+    let files = vec!["/data/report.pdf".to_owned()];
+    assert!(!path_is_one_of(
+        Path::new("/data/sub/../report.pdf"),
+        &files,
+        false
+    ));
+    assert!(!path_is_one_of(
+        Path::new("/../data/report.pdf"),
+        &files,
+        false
+    ));
+}
+
+#[test]
+fn windows_compares_case_and_separators_loosely() {
+    let files = vec![r"C:\Data\Report.pdf".to_owned()];
+    assert!(path_is_one_of(
+        Path::new("c:/data/report.PDF"),
+        &files,
+        true
+    ));
+    assert!(!path_is_one_of(
+        Path::new("c:/data/report.PDF"),
+        &files,
+        false
+    ));
+}
+
+#[test]
+fn names_cannot_fake_a_line_or_hide_behind_invisible_characters() {
+    // Right-to-left override, zero-width space, line and paragraph separator, BOM, a tag
+    // character, the soft hyphen: none of them may reach the model as itself.
+    let nasty = "invoice\u{202E}fdp.exe\u{200B}\u{2028}\u{2029}\u{FEFF}\u{E0041}\u{00AD}";
+    let escaped = escape_attr(nasty);
+    for c in escaped.chars() {
+        assert!(
+            !c.is_control() && !is_invisible_format(c),
+            "U+{:04X}",
+            u32::from(c)
+        );
+    }
+    assert!(escaped.contains("&#8238;"), "{escaped}");
+    assert!(escaped.contains("&#8232;"), "{escaped}");
+    let line = file("/tmp/x", nasty, 1, FileKind::Text).reference_line();
+    assert_eq!(line.lines().count(), 1, "{line}");
+    assert_eq!(line.chars().filter(|c| is_invisible_format(*c)).count(), 0);
+    // Ordinary non-ASCII names are kept as they are.
+    assert_eq!(escape_attr("отчёт 文档.pdf"), "отчёт 文档.pdf");
+}
+
+#[test]
+fn the_format_set_is_what_it_claims() {
+    for c in [
+        '\u{200E}', '\u{202A}', '\u{2066}', '\u{2060}', '\u{2028}', '\u{2029}',
+    ] {
+        assert!(is_invisible_format(c), "U+{:04X}", u32::from(c));
+    }
+    for c in ['a', ' ', '\n', 'é', '文', '\u{200A}', '\u{2030}'] {
+        assert!(!is_invisible_format(c), "U+{:04X}", u32::from(c));
+    }
+}
+
+#[test]
+fn a_message_of_uploads_and_the_half_sent_files_fit_the_store() {
+    assert!(
+        MAX_UPLOAD_MESSAGE_BYTES + MAX_UPLOADS_IN_FLIGHT as u64 * MAX_UPLOAD_BYTES
+            <= MAX_UPLOAD_STORE_BYTES
+    );
+    assert!(MAX_UPLOADS_PER_OWNER <= MAX_UPLOADS_IN_FLIGHT);
 }
 
 #[test]
@@ -186,6 +264,7 @@ fn upload_chunk_round_trips() {
         name: "big.zip".into(),
         size: 10,
         offset: 4,
+        upload: Some("0123456789abcdef0123456789abcdef".into()),
         data: "AAAA".into(),
     };
     let back: Request = serde_json::from_str(&serde_json::to_string(&chunk).unwrap()).unwrap();
@@ -195,12 +274,32 @@ fn upload_chunk_round_trips() {
 }
 
 #[test]
+fn the_upload_id_is_optional_on_the_wire() {
+    let first = r#"{"type":"upload_chunk","sha256":"abababababababababababababababababababababababababababababababab","name":"f","size":1,"offset":0,"data":"AA=="}"#;
+    let Request::UploadChunk { upload, .. } = serde_json::from_str(first).unwrap() else {
+        panic!("not an upload chunk");
+    };
+    assert_eq!(upload, None);
+    let plain = serde_json::to_value(UploadProgress {
+        received: 1,
+        done: true,
+        upload: None,
+    })
+    .unwrap();
+    assert!(plain.get("upload").is_none(), "{plain}");
+    let named: UploadProgress =
+        serde_json::from_str(r#"{"received":1,"done":false,"upload":"u1"}"#).unwrap();
+    assert_eq!(named.upload.as_deref(), Some("u1"));
+}
+
+#[test]
 fn upload_chunk_limits_are_checked() {
     let ok = |size: u64, offset: u64, data: &str| Request::UploadChunk {
         sha256: "ab".repeat(32),
         name: "f".into(),
         size,
         offset,
+        upload: None,
         data: data.into(),
     };
     assert!(ok(MAX_UPLOAD_BYTES, 0, "").validate().is_ok());
@@ -213,9 +312,19 @@ fn upload_chunk_limits_are_checked() {
         name: "f".into(),
         size: 1,
         offset: 0,
+        upload: None,
         data: String::new(),
     };
     assert!(bad_hash.validate().is_err());
+    let long_id = Request::UploadChunk {
+        sha256: "ab".repeat(32),
+        name: "f".into(),
+        size: 1,
+        offset: 0,
+        upload: Some("x".repeat(ID_MAX_CHARS + 1)),
+        data: String::new(),
+    };
+    assert!(long_id.validate().is_err());
 }
 
 #[test]

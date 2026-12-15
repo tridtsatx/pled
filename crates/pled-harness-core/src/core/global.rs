@@ -238,16 +238,11 @@ impl Core {
             Request::DiskUsage | Request::DiskClearCache | Request::DiskDeleteOldLogs => {
                 self.handle_disk(req).await
             }
-            Request::UploadChunk {
-                sha256,
-                name,
-                size,
-                offset,
-                data,
-            } => Some(
-                self.upload_chunk_reply(sha256, name, *size, *offset, data)
-                    .await,
-            ),
+            // A piece belongs to its connection's upload scope (`Core::handle_upload`): the
+            // daemon routes it there before this point, and nothing else may start an upload.
+            Request::UploadChunk { .. } => Some(Reply::Error {
+                message: "an upload needs the connection it belongs to".to_owned(),
+            }),
             Request::TelemetryStatus
             | Request::TelemetrySetEnabled { .. }
             | Request::TelemetryNewId

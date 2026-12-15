@@ -99,6 +99,7 @@ impl ToolCtx {
                 tool_name: self.tool_name.clone(),
                 tool_kind: self.tool_kind,
                 subject,
+                user_attached: false,
             })
             .await
             .into_result("user denied the request")
@@ -164,6 +165,10 @@ pub struct PermissionDraft {
     /// What the call acts on, for `[permissions]` allow/deny rules and project
     /// grants. `None`: only tool-name rules apply.
     pub subject: Option<PermissionSubject>,
+    /// The call reads a file the user attached to the conversation (a secret-file read the
+    /// user already agreed to by attaching it). It only turns the prompt into an allow: deny
+    /// rules, Plan mode and the other hard gates decide first and still win.
+    pub user_attached: bool,
 }
 
 /// The resource a permission request is about, as the tool knows it — never
@@ -196,7 +201,14 @@ impl PermissionDraft {
             tool_name: None,
             tool_kind: None,
             subject: None,
+            user_attached: false,
         }
+    }
+
+    /// Marks the call as a read of a file the user attached (see [`Self::user_attached`]).
+    pub fn with_user_attached(mut self) -> Self {
+        self.user_attached = true;
+        self
     }
 
     pub fn with_subject(mut self, subject: PermissionSubject) -> Self {

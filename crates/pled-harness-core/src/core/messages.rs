@@ -20,9 +20,15 @@ pub(crate) fn user_message_fingerprint(text: &str, images: &[ImageSource]) -> u6
     fingerprint_with_files(text, images, &[])
 }
 
-/// [`user_message_fingerprint`] that also names the attached files. A message without any
-/// keeps the value it always had, so a stored admission still matches its retry.
-pub(crate) fn fingerprint_with_files(text: &str, images: &[ImageSource], files: &[FileRef]) -> u64 {
+/// [`user_message_fingerprint`] that also names the files the client attaches, as it asks for
+/// them (a path, or the hash and name of an upload): a retry hashes the same whether or not
+/// the files can still be resolved. A message without any keeps the value it always had, so a
+/// stored admission still matches its retry.
+pub(crate) fn fingerprint_with_files(
+    text: &str,
+    images: &[ImageSource],
+    files: &[FileAttachment],
+) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     images.len().hash(&mut hasher);
@@ -49,8 +55,17 @@ pub(crate) fn fingerprint_with_files(text: &str, images: &[ImageSource], files: 
         3u8.hash(&mut hasher);
         files.len().hash(&mut hasher);
         for file in files {
-            file.path.hash(&mut hasher);
-            file.size.hash(&mut hasher);
+            match file {
+                FileAttachment::Path { path } => {
+                    0u8.hash(&mut hasher);
+                    path.hash(&mut hasher);
+                }
+                FileAttachment::Upload { hash, name } => {
+                    1u8.hash(&mut hasher);
+                    hash.hash(&mut hasher);
+                    name.hash(&mut hasher);
+                }
+            }
         }
     }
     hasher.finish()
@@ -112,22 +127,48 @@ impl Core {
         // Prompt images (paths, bytes) and base64 attachments are prepared
         // and stored first: the message keeps only `Stored` refs, so it
         // outlives the client's files, and a rejected image leaves the
-        // session untouched. Attached files are only looked at: the message
-        // keeps a reference to each, and the session allows reading it.
+        // session untouched.
         let prepared = async {
             let mut images = session.prepare_images(images).await?;
             images.extend(session.prepare_attachments(attachments).await?);
-            let uploads = crate::uploads::UploadStore::new(self.deps.paths.uploads_dir());
-            let attached =
-                crate::attached::resolve(files, session.meta().cwd, uploads, caller).await?;
-            Ok::<_, crate::CoreError>((images, attached))
+            Ok::<_, crate::CoreError>(images)
         }
         .await;
-        match prepared {
-            Ok((images, attached)) => {
-                session.allow_attached(attached.iter().map(|a| a.root.clone()));
-                let files = attached.into_iter().map(|a| a.file).collect();
-                self.submit_client_user_message(&session, text, images, files, message_id)
+        let images = match prepared {
+            Ok(images) => images,
+            Err(e) => {
+                return Reply::Error {
+                    message: e.to_string(),
+                };
+            }
+        };
+        // The admission is decided on what the client sent, before its files are looked at:
+        // a retry of a message the session already took answers from that admission, even
+        // when an upload it names has been dropped from the store since.
+        let admission = message_id.map(|message_id| {
+            let fingerprint = fingerprint_with_files(&text, &images, &files);
+            (message_id, fingerprint)
+        });
+        let admitted = match admission.as_ref() {
+            Some((message_id, _)) => matches!(
+                session
+                    .store
+                    .get_message_admission(&session.id, message_id)
+                    .await,
+                Ok(Some(_))
+            ),
+            None => false,
+        };
+        // Attached files are only looked at: the message keeps a reference to each. The
+        // session starts allowing them when the message is admitted, not here.
+        let attached = if admitted {
+            Ok(Vec::new())
+        } else {
+            crate::attached::resolve(files, session.meta().cwd, self.uploads.clone(), caller).await
+        };
+        match attached {
+            Ok(attached) => {
+                self.submit_client_user_message(&session, text, images, attached, admission)
                     .await
             }
             Err(e) => Reply::Error {
@@ -142,12 +183,8 @@ impl Core {
         text: String,
         images: Vec<ImageSource>,
         files: Vec<FileRef>,
-        message_id: Option<String>,
+        admission: Option<(String, u64)>,
     ) -> Reply {
-        let admission = message_id.map(|message_id| {
-            let fingerprint = fingerprint_with_files(&text, &images, &files);
-            (message_id, fingerprint)
-        });
         let result = session
             .submit_user_message_inner(text, images, files, admission.clone())
             .await;
