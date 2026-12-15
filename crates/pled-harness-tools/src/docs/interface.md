@@ -54,6 +54,6 @@ Ctrl below means Cmd on macOS. `/keys` shows the full shortcut sheet.
 - `ctrl+f` — transcript search; `ctrl+g` — go to message.
 - `ctrl+shift+o` — expand the latest tool output.
 - `ctrl+r` — retry the turn; `ctrl+l` — clear the conversation.
-- `ctrl+v` — paste an image or text; `shift+enter` — newline.
+- `ctrl+v` or drag-and-drop — attach images, files or folders; the model gets a reference and reads the file itself. A remote window uploads files (100 MB each). `shift+enter` — newline.
 - `esc` — close overlays; twice stops the turn.
 - `ctrl+q` — quit the standalone desktop app.

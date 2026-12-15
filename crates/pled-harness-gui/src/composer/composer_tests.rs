@@ -427,7 +427,7 @@ fn the_files_of_one_message_to_a_remote_host_stay_within_the_message_cap() {
         .push_file(PathBuf::from("/h/b.bin"), Some(MAX_UPLOAD_BYTES), false)
         .unwrap();
     assert_eq!(list.upload_bytes(), 2 * MAX_UPLOAD_BYTES);
-    assert!(2 * MAX_UPLOAD_BYTES <= MAX_UPLOAD_MESSAGE_BYTES);
+    const { assert!(2 * MAX_UPLOAD_BYTES <= MAX_UPLOAD_MESSAGE_BYTES) };
     assert_eq!(
         remote_rejection(list.get(second).unwrap(), list.upload_bytes()),
         None,

@@ -41,6 +41,7 @@ const _: () = assert!(
     MAX_UPLOAD_MESSAGE_BYTES + MAX_UPLOADS_IN_FLIGHT as u64 * MAX_UPLOAD_BYTES
         <= MAX_UPLOAD_STORE_BYTES
 );
+const _: () = assert!(MAX_UPLOADS_PER_OWNER <= MAX_UPLOADS_IN_FLIGHT);
 
 /// What an attached file is, as far as the model's tools are concerned. Decided from the
 /// extension, else from a look at the first bytes.

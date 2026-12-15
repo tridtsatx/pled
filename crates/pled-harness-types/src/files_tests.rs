@@ -185,15 +185,6 @@ fn the_format_set_is_what_it_claims() {
 }
 
 #[test]
-fn a_message_of_uploads_and_the_half_sent_files_fit_the_store() {
-    assert!(
-        MAX_UPLOAD_MESSAGE_BYTES + MAX_UPLOADS_IN_FLIGHT as u64 * MAX_UPLOAD_BYTES
-            <= MAX_UPLOAD_STORE_BYTES
-    );
-    assert!(MAX_UPLOADS_PER_OWNER <= MAX_UPLOADS_IN_FLIGHT);
-}
-
-#[test]
 fn old_user_message_without_files_still_parses() {
     let old = r#"{"type":"user_message","text":"hi","attachments":[]}"#;
     let request: Request = serde_json::from_str(old).unwrap();

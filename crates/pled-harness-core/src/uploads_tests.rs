@@ -445,7 +445,7 @@ fn only_a_few_uploads_may_be_in_flight() {
 fn one_device_cannot_hold_every_slot() {
     let (_dir, store, scope) = store();
     for slot in 0..MAX_UPLOADS_PER_OWNER {
-        start(&store, &scope, &vec![slot as u8; 10], 5);
+        start(&store, &scope, &[slot as u8; 10], 5);
     }
     // A second connection of the same device shares the quota.
     let second_connection = store.scope("device-a");
@@ -467,7 +467,7 @@ fn a_connection_that_ends_takes_its_half_sent_files_with_it() {
     let kept = vec![8u8; 10];
     let kept_id = start(&store, &keeper, &kept, 5);
     for slot in 0..MAX_UPLOADS_PER_OWNER {
-        start(&store, &scope, &vec![slot as u8; 10], 5);
+        start(&store, &scope, &[slot as u8; 10], 5);
     }
     assert_eq!(store.in_flight(), MAX_UPLOADS_PER_OWNER + 1);
     assert_eq!(partial_files(&store), MAX_UPLOADS_PER_OWNER + 1);
