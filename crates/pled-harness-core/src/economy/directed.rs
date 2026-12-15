@@ -3,7 +3,8 @@
 //! No cost formula, no hard ceiling, no idle or delegation moment. After a step the
 //! results the model marked become stubs and a compaction it asked for runs; nothing
 //! else leaves the history until the provider refuses a request for its size (the
-//! overflow path, `compaction::compact_overflow`).
+//! overflow path, `compaction::compact_overflow`) or the prompt leaves the next reply
+//! no room in the window ([`reply_room`]).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -33,9 +34,50 @@ pub(crate) async fn after_step(session: &Arc<Session>, agent: &Arc<Agent>) {
             stubbed.freed
         );
     }
-    if compact && let Err(error) = crate::compaction::compact(session, agent).await {
+    if compact {
+        // The model's own ask is not the user's `/compact`: a span too small to shrink the
+        // prompt is not worth a summary.
+        if let Err(error) = crate::compaction::compact_requested(session, agent).await {
+            log::warn!(
+                "compaction failed: session={} agent={}: {error}",
+                session.id,
+                agent.id()
+            );
+        }
+    } else {
+        reply_room(session, agent).await;
+    }
+}
+
+/// The window the next reply still fits in: a provider that takes `input + max_tokens`
+/// over the window does not refuse the request (so the overflow path never fires), it cuts
+/// the reply short, and the retry sends the same prompt again. Folds before that, as an
+/// overflow would, once the prompt leaves less room than the last reply took.
+async fn reply_room(session: &Arc<Session>, agent: &Arc<Agent>) {
+    let route = agent.info().model;
+    let window = crate::compaction::context_window(session, &route);
+    let estimated = agent
+        .history
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .estimated_tokens;
+    let (context, _, _) = super::prompt_now(agent, &route, estimated);
+    let last_output = agent
+        .economy
+        .lock(agent.compaction_generation())
+        .basis(&route)
+        .last_output;
+    let limit = window.saturating_sub(last_output.max(crate::compaction::REPLY_RESERVE_TOKENS));
+    if limit == 0 || context < limit {
+        return;
+    }
+    // Nothing cancels it but the process: no request of ours is in flight to abort.
+    let cancel = tokio_util::sync::CancellationToken::new();
+    if let Err(error) =
+        crate::compaction::compact_overflow(session, agent, &route, context, &cancel).await
+    {
         log::warn!(
-            "compaction failed: session={} agent={}: {error}",
+            "compaction for the reply's room failed: session={} agent={}: {error}",
             session.id,
             agent.id()
         );

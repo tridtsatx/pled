@@ -117,8 +117,11 @@ pub(crate) fn note_request(
     route: &ModelRoute,
     req: &CompletionRequest,
 ) {
+    // The freehand profile has no idle moment: no seed means no timer, no keep-warm ping
+    // and no idle compaction can be built from it.
     if (session.config.context.idle.mode == IdleCacheMode::Off && !delegation_on(session))
         || !agent.id().is_main()
+        || crate::economy::is_freehand(session, agent)
     {
         return;
     }
@@ -166,7 +169,8 @@ struct Plan {
 /// awaited under that lock.
 pub(crate) fn arm(session: &Arc<Session>, agent: &Arc<Agent>) {
     let cfg = &session.config.context.idle;
-    if !agent.id().is_main() {
+    // A seed from before a profile switch must not arm timers either.
+    if !agent.id().is_main() || crate::economy::is_freehand(session, agent) {
         return;
     }
     // Waiting for subagents (`economy`): decided at once, unless keep-warm pings hold

@@ -342,9 +342,11 @@ pub(crate) async fn run_external_turn(
             .unwrap_or_else(|p| p.into_inner())
             .estimated_tokens;
         let last_input_tokens = compaction_input_tokens(agent.observed_prompt_tokens(), est_tokens);
-        // A loop transport keeps its own cache: only the hard ceiling applies.
+        // A loop transport keeps its own cache: only the hard ceiling applies. The
+        // freehand profile has none: it compacts on overflow, `/compact` or the model's ask.
         let ceiling = crate::economy::ceiling(&session, &active_route);
         if last_input_tokens >= ceiling.tokens
+            && !crate::economy::is_freehand(&session, &agent)
             && let Err(err) = crate::compaction::compact_decided(
                 &session,
                 &agent,

@@ -42,8 +42,11 @@ mod trigger;
 
 pub use boundary::{ActiveRequest, CompactionSplit, split_for_compaction};
 pub use orchestration::compact;
+#[cfg(test)]
+pub(crate) use orchestration::reply_room_threshold;
 pub(crate) use orchestration::{
-    Compacted, compact_decided, compact_idle, compact_overflow, compact_priced, keep_recent_turns,
+    Compacted, compact_decided, compact_idle, compact_overflow, compact_priced, compact_requested,
+    keep_recent_turns,
 };
 pub use request::{active_request_note, build_summary_request};
 pub(crate) use trigger::{Cached, CachedPrefix, cached_prefix};

@@ -9,7 +9,8 @@
 //! Not observed: loop-transport turns (the CLI owns the requests) and the first response of
 //! an agent. A compaction rewrote the history, so the response after it is not an append; the
 //! gap still counts from it. A deletion that keeps a prefix reports itself through
-//! [`Tracker::note_cut`] and is then folded as a cut.
+//! [`Tracker::note_cut`] and is then folded as a cut, unless a compaction rewrote the
+//! history after it.
 
 use std::sync::Mutex;
 
@@ -155,20 +156,24 @@ impl Tracker {
                 .as_secs(),
         )
         .unwrap_or(u32::MAX);
-        match cut_kept {
-            Some(kept_tokens) => Some(CacheObservation::Cut {
+        // A compaction since: the history is not the previous one plus new messages, and a
+        // cut noted before it (results marked and a compaction in one step) measured a
+        // prefix the rewrite replaced.
+        if previous.generation != generation {
+            return None;
+        }
+        Some(match cut_kept {
+            Some(kept_tokens) => CacheObservation::Cut {
                 gap_secs,
                 kept_tokens,
                 read_tokens: usage.cache_read_tokens,
-            }),
-            // A compaction since: the history is not the previous one plus new messages.
-            None if previous.generation != generation => None,
-            None => Some(CacheObservation::Append {
+            },
+            None => CacheObservation::Append {
                 gap_secs,
                 expected_tokens: previous.usage.input_tokens,
                 read_tokens: usage.cache_read_tokens,
-            }),
-        }
+            },
+        })
     }
 }
 

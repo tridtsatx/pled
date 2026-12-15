@@ -78,6 +78,10 @@ pub(crate) async fn cached_prefix(
 #[derive(Clone, Copy)]
 pub(super) enum Trigger<'a> {
     Manual(Option<Cached<'a>>),
+    /// The model asked for it (`context compact`): like `/compact` it folds whatever the
+    /// gates allow, but a span too small to shrink is not worth a summary the model
+    /// never saw the price of.
+    Requested(Option<Cached<'a>>),
     /// The full prompt was refused. Only send the folded transcript to the summarizer.
     Overflow {
         route: &'a ModelRoute,
@@ -101,7 +105,7 @@ pub(super) enum Trigger<'a> {
 impl<'a> Trigger<'a> {
     pub(super) fn observed_tokens(self) -> Option<u32> {
         match self {
-            Trigger::Manual(_) => None,
+            Trigger::Manual(_) | Trigger::Requested(_) => None,
             Trigger::Overflow { tokens, .. }
             | Trigger::Auto { tokens, .. }
             | Trigger::Idle {
@@ -113,7 +117,10 @@ impl<'a> Trigger<'a> {
 
     pub(super) fn force(self) -> bool {
         match self {
-            Trigger::Manual(_) | Trigger::Idle { .. } | Trigger::Overflow { .. } => true,
+            Trigger::Manual(_)
+            | Trigger::Requested(_)
+            | Trigger::Idle { .. }
+            | Trigger::Overflow { .. } => true,
             Trigger::Auto { force, .. } => force,
         }
     }
@@ -121,7 +128,10 @@ impl<'a> Trigger<'a> {
     /// The pipeline's gate, when the trigger sets its own.
     pub(super) fn threshold(self) -> Option<f32> {
         match self {
-            Trigger::Manual(_) | Trigger::Idle { .. } | Trigger::Overflow { .. } => None,
+            Trigger::Manual(_)
+            | Trigger::Requested(_)
+            | Trigger::Idle { .. }
+            | Trigger::Overflow { .. } => None,
             Trigger::Auto { threshold, .. } => Some(threshold),
         }
     }
@@ -130,7 +140,9 @@ impl<'a> Trigger<'a> {
     pub(super) fn cached(self) -> Option<Cached<'a>> {
         match self {
             Trigger::Overflow { .. } => None,
-            Trigger::Manual(cached) | Trigger::Auto { cached, .. } => cached,
+            Trigger::Manual(cached) | Trigger::Requested(cached) | Trigger::Auto { cached, .. } => {
+                cached
+            }
             Trigger::Idle { cached, .. } => Some(cached),
         }
     }
