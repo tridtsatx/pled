@@ -93,11 +93,19 @@ pub fn chip_label(status: &UpdateStatus) -> Option<String> {
         UpdatePhase::Installed { version } => {
             Some(t!("settings-update-chip-restart", version = version))
         }
-        _ if status.available() => Some(t!(
-            "settings-update-chip-available",
-            version = status.latest.as_deref()?
-        )),
-        _ => None,
+        UpdatePhase::Idle
+        | UpdatePhase::Checking
+        | UpdatePhase::Installing
+        | UpdatePhase::Failed { .. } => {
+            if status.available() {
+                Some(t!(
+                    "settings-update-chip-available",
+                    version = status.latest.as_deref()?
+                ))
+            } else {
+                None
+            }
+        }
     }
 }
 

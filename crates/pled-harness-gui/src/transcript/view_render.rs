@@ -128,17 +128,39 @@ impl TranscriptView {
             return div().into_any_element();
         }
         // Built before the theme borrow: asking the preview cache needs `cx` mutably.
-        let image_row = match &entry.kind {
+        let (image_row, file_row) = match &entry.kind {
             TimelineEntryKind::User {
-                cell_id, images, ..
-            } if !images.is_empty() => Some(self.render_user_images(*cell_id, images, cx)),
-            _ => None,
-        };
-        let file_row = match &entry.kind {
-            TimelineEntryKind::User { cell_id, files, .. } if !files.is_empty() => {
-                Some(self.render_user_files(*cell_id, files, cx))
+                cell_id,
+                images,
+                files,
+                ..
+            } => {
+                let image_row = if !images.is_empty() {
+                    Some(self.render_user_images(*cell_id, images, cx))
+                } else {
+                    None
+                };
+                let file_row = if !files.is_empty() {
+                    Some(self.render_user_files(*cell_id, files, cx))
+                } else {
+                    None
+                };
+                (image_row, file_row)
             }
-            _ => None,
+            TimelineEntryKind::HistoryBanner { .. }
+            | TimelineEntryKind::Assistant { .. }
+            | TimelineEntryKind::Thinking { .. }
+            | TimelineEntryKind::Tool { .. }
+            | TimelineEntryKind::ToolGroup { .. }
+            | TimelineEntryKind::Permission { .. }
+            | TimelineEntryKind::PendingQuestions { .. }
+            | TimelineEntryKind::AnsweredQuestion { .. }
+            | TimelineEntryKind::Notice { .. }
+            | TimelineEntryKind::WarnBlock { .. }
+            | TimelineEntryKind::BackgroundResult { .. }
+            | TimelineEntryKind::AgentMessage { .. }
+            | TimelineEntryKind::TurnEnd { .. }
+            | TimelineEntryKind::Working { .. } => (None, None),
         };
         let link_strip = if let TimelineEntryKind::Assistant { cell_id, .. } = &entry.kind {
             self.render_link_strip(*cell_id, cx)

@@ -22,12 +22,30 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 .iter()
                 .rev()
                 .find_map(|c| match &c.kind {
-                    CellKind::Item(TranscriptKind::ToolCall {
-                        status: ToolStatus::Running,
-                        title,
-                        ..
-                    }) => Some(title.clone()),
-                    _ => None,
+                    CellKind::Item(TranscriptKind::ToolCall { status, title, .. }) => {
+                        match status {
+                            ToolStatus::Running => Some(title.clone()),
+                            ToolStatus::Ok
+                            | ToolStatus::Error
+                            | ToolStatus::Backgrounded
+                            | ToolStatus::Denied => None,
+                        }
+                    }
+                    CellKind::Item(
+                        TranscriptKind::User { .. }
+                        | TranscriptKind::Assistant { .. }
+                        | TranscriptKind::Reasoning { .. }
+                        | TranscriptKind::Notice { .. }
+                        | TranscriptKind::Permission(_)
+                        | TranscriptKind::Question { .. }
+                        | TranscriptKind::Images { .. }
+                        | TranscriptKind::Files { .. }
+                        | TranscriptKind::BashCommand { .. }
+                        | TranscriptKind::AgentMessage { .. },
+                    )
+                    | CellKind::Gap
+                    | CellKind::BackgroundResult(_)
+                    | CellKind::WarnBlock(_) => None,
                 })
             {
                 return Some(Phase::Tool(title));
@@ -43,9 +61,22 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 .rev()
                 .find_map(|c| match &c.kind {
                     CellKind::Item(TranscriptKind::Assistant { complete, .. }) => Some(!complete),
-                    CellKind::Item(TranscriptKind::Reasoning { .. }) => Some(false),
-                    CellKind::Item(TranscriptKind::ToolCall { .. }) => Some(false),
-                    _ => None,
+                    CellKind::Item(
+                        TranscriptKind::Reasoning { .. } | TranscriptKind::ToolCall { .. },
+                    ) => Some(false),
+                    CellKind::Item(
+                        TranscriptKind::User { .. }
+                        | TranscriptKind::Notice { .. }
+                        | TranscriptKind::Permission(_)
+                        | TranscriptKind::Question { .. }
+                        | TranscriptKind::Images { .. }
+                        | TranscriptKind::Files { .. }
+                        | TranscriptKind::BashCommand { .. }
+                        | TranscriptKind::AgentMessage { .. },
+                    )
+                    | CellKind::Gap
+                    | CellKind::BackgroundResult(_)
+                    | CellKind::WarnBlock(_) => None,
                 })
                 == Some(true);
             return Some(if responding {

@@ -15,8 +15,9 @@ use tokio::time::timeout;
 
 use super::{
     install_lifecycle_gate, park_admission_for_recovery, persisted_terminal_stop, request_turn,
-    restore_admission_message, start_turn, terminal_stop,
+    restore_admission_message, start_turn,
 };
+use crate::admission_stop::AdmissionStop;
 use crate::agent::{Agent, History};
 use crate::inject::Injection;
 use crate::session::Session;
@@ -305,7 +306,7 @@ async fn fenced_admission_finalizes_as_interrupted_even_when_the_turn_completed(
 
     assert_eq!(
         persisted_terminal_stop(true, &TurnStop::Completed),
-        "interrupted"
+        AdmissionStop::Interrupted
     );
     assert_eq!(
         persisted_terminal_stop(
@@ -314,11 +315,11 @@ async fn fenced_admission_finalizes_as_interrupted_even_when_the_turn_completed(
                 message: "boom".into()
             }
         ),
-        "interrupted"
+        AdmissionStop::Interrupted
     );
     assert_eq!(
         persisted_terminal_stop(false, &TurnStop::Completed),
-        "completed"
+        AdmissionStop::Completed
     );
     assert_eq!(
         persisted_terminal_stop(
@@ -327,7 +328,7 @@ async fn fenced_admission_finalizes_as_interrupted_even_when_the_turn_completed(
                 message: "boom".into()
             }
         ),
-        "failed"
+        AdmissionStop::failed("boom")
     );
 }
 
@@ -831,15 +832,21 @@ async fn an_injection_landing_in_the_teardown_window_is_not_stranded() {
 
 #[test]
 fn terminal_stop_mapping_is_exhaustive() {
-    assert_eq!(terminal_stop(&TurnStop::Completed), "completed");
-    assert_eq!(terminal_stop(&TurnStop::Interrupted), "interrupted");
     assert_eq!(
-        terminal_stop(&TurnStop::Failed {
+        AdmissionStop::from_turn(&TurnStop::Completed),
+        AdmissionStop::Completed
+    );
+    assert_eq!(
+        AdmissionStop::from_turn(&TurnStop::Interrupted),
+        AdmissionStop::Interrupted
+    );
+    assert_eq!(
+        AdmissionStop::from_turn(&TurnStop::Failed {
             message: "failed".into()
         }),
-        "failed"
+        AdmissionStop::failed("failed")
     );
-    // What is written reads back as the same kind of stop.
+    // What is written reads back as the same stop, including failure detail.
     for stop in [
         TurnStop::Completed,
         TurnStop::Interrupted,
@@ -847,8 +854,12 @@ fn terminal_stop_mapping_is_exhaustive() {
             message: "failed".into(),
         },
     ] {
-        let back = crate::admission_stop::turn_stop_from_stored(Some(terminal_stop(&stop)));
-        assert_eq!(std::mem::discriminant(&back), std::mem::discriminant(&stop));
+        let persisted = AdmissionStop::from_turn(&stop);
+        let back = crate::admission_stop::turn_stop_from_stored(
+            Some(persisted.as_str()),
+            persisted.error_message(),
+        );
+        assert_eq!(back, stop);
     }
 }
 

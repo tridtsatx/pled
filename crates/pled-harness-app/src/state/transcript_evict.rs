@@ -123,7 +123,21 @@ impl<R: TranscriptRender> Transcript<R> {
             .iter()
             .filter_map(|cell| match &cell.kind {
                 CellKind::Item(TranscriptKind::Permission(req)) => Some(req.id.clone()),
-                _ => None,
+                CellKind::Item(
+                    TranscriptKind::User { .. }
+                    | TranscriptKind::Assistant { .. }
+                    | TranscriptKind::Reasoning { .. }
+                    | TranscriptKind::ToolCall { .. }
+                    | TranscriptKind::Notice { .. }
+                    | TranscriptKind::Question { .. }
+                    | TranscriptKind::Images { .. }
+                    | TranscriptKind::Files { .. }
+                    | TranscriptKind::BashCommand { .. }
+                    | TranscriptKind::AgentMessage { .. },
+                )
+                | CellKind::Gap
+                | CellKind::BackgroundResult(_)
+                | CellKind::WarnBlock(_) => None,
             })
             .collect();
         let mut older = VecDeque::with_capacity(items.len());

@@ -30,21 +30,40 @@ fn reject(what: impl std::fmt::Display) -> DocError {
 }
 
 pub(crate) fn check(req: &DocRequest, response: &DocResponse) -> Result<(), DocError> {
-    match (&req.job, response) {
-        (DocJob::Pdf(pdf), DocResponse::Pdf(res)) => match (pdf.mode, res) {
-            (WorkerMode::Markdown, PdfResponse::Markdown(r)) => markdown(&pdf.limits, r),
-            (WorkerMode::Images, PdfResponse::Images(r)) => {
-                images(&pdf.limits, pdf.images.len(), r)
+    match &req.job {
+        DocJob::Pdf(pdf) => match response {
+            DocResponse::Pdf(res) => match pdf.mode {
+                WorkerMode::Markdown => match res {
+                    PdfResponse::Markdown(r) => markdown(&pdf.limits, r),
+                    PdfResponse::Images(_) | PdfResponse::Render(_) => {
+                        Err(reject("answer does not match the requested pdf mode"))
+                    }
+                },
+                WorkerMode::Images => match res {
+                    PdfResponse::Images(r) => images(&pdf.limits, pdf.images.len(), r),
+                    PdfResponse::Markdown(_) | PdfResponse::Render(_) => {
+                        Err(reject("answer does not match the requested pdf mode"))
+                    }
+                },
+                WorkerMode::Render => match res {
+                    PdfResponse::Render(r) => render(&pdf.limits, r),
+                    PdfResponse::Markdown(_) | PdfResponse::Images(_) => {
+                        Err(reject("answer does not match the requested pdf mode"))
+                    }
+                },
+            },
+            DocResponse::PdfFailed(wire) => failure_size(wire),
+            DocResponse::Office(_) | DocResponse::OfficeFailed { .. } => {
+                Err(reject("answer is for a different kind of document"))
             }
-            (WorkerMode::Render, PdfResponse::Render(r)) => render(&pdf.limits, r),
-            _ => Err(reject("answer does not match the requested pdf mode")),
         },
-        (DocJob::Office(office), DocResponse::Office(res)) => {
-            office_result(office.max_markdown_chars, res)
-        }
-        (DocJob::Pdf(_), DocResponse::PdfFailed(wire)) => failure_size(wire),
-        (DocJob::Office(_), DocResponse::OfficeFailed { message }) => failure_size(message),
-        _ => Err(reject("answer is for a different kind of document")),
+        DocJob::Office(office) => match response {
+            DocResponse::Office(res) => office_result(office.max_markdown_chars, res),
+            DocResponse::OfficeFailed { message } => failure_size(message),
+            DocResponse::Pdf(_) | DocResponse::PdfFailed(_) => {
+                Err(reject("answer is for a different kind of document"))
+            }
+        },
     }
 }
 

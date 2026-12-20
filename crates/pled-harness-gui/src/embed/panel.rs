@@ -219,12 +219,12 @@ impl HarnessPanel {
     /// Sends `attachment` (with `message` as the instruction around it) now, apart from the
     /// draft, which stays as it is: a host action such as "review this diff".
     ///
-    /// A [`Attachment::Path`] goes as an `@path` reference ahead of `message` (an image as an
-    /// image); a [`Attachment::Selection`] as `message` followed by the fenced block. While the
-    /// agent is working the message waits in the same queue as one the user types then, and
-    /// shows as a chip above the composer. A `message` that starts with `/` or `!` is a slash
-    /// command or a shell line, as it would be typed. Not connected, or still onboarding: a
-    /// toast says it was not sent.
+    /// An [`Attachment::Path`] is attached as a structured file or folder (`UserMessage.files`;
+    /// an image goes as an image), leaving `message` untouched; an [`Attachment::Selection`]
+    /// goes as `message` followed by the fenced block. While the agent is working the message
+    /// waits in the same queue as one the user types then, and shows as a chip above the
+    /// composer. A `message` that starts with `/` or `!` is a slash command or a shell line,
+    /// as it would be typed. Not connected, or still onboarding: a toast says it was not sent.
     pub fn submit_attachment(
         &mut self,
         attachment: Attachment,
@@ -259,6 +259,12 @@ impl HarnessPanel {
         cx: &mut Context<Self>,
     ) {
         self.call(HostCall::ProjectRoot(root.into()), window, cx);
+    }
+
+    /// Opens Pled Harness's settings (through [`EmbedHost::open_settings`], or the shell's own
+    /// settings view when standalone).
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.call(HostCall::OpenSettings, window, cx);
     }
 
     /// The shell, once the configuration is in.

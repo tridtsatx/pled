@@ -81,18 +81,14 @@ pub(super) async fn restore_admission_message(
     Ok(())
 }
 
-pub(super) fn terminal_stop(stop: &TurnStop) -> &'static str {
-    AdmissionStop::from_turn(stop).as_str()
-}
-
 /// A cancel fence outranks whatever the turn reported: the store keeps the
 /// first terminal write, so finalizing a fenced admission as `completed` would
 /// lock in the opposite of what the interrupt asked for.
-pub(super) fn persisted_terminal_stop(fenced: bool, stop: &TurnStop) -> &'static str {
+pub(super) fn persisted_terminal_stop(fenced: bool, stop: &TurnStop) -> AdmissionStop {
     if fenced {
-        AdmissionStop::Interrupted.as_str()
+        AdmissionStop::Interrupted
     } else {
-        terminal_stop(stop)
+        AdmissionStop::from_turn(stop)
     }
 }
 

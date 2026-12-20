@@ -434,7 +434,23 @@ pub(crate) fn quote_layout(slide: &Slide, pal: &Palette) -> SlideLayoutResult {
     let found = slide.body.as_deref().and_then(|blocks| {
         blocks.iter().find_map(|b| match b {
             Block::Quote { runs, author } => Some((runs.as_slice(), author.as_deref())),
-            _ => None,
+            Block::Heading { .. }
+            | Block::Paragraph { .. }
+            | Block::List { .. }
+            | Block::Toc { .. }
+            | Block::Figures { .. }
+            | Block::PageBreak
+            | Block::Table { .. }
+            | Block::Image { .. }
+            | Block::Chart { .. }
+            | Block::Diagram { .. }
+            | Block::ChartSpec { .. }
+            | Block::Formula { .. }
+            | Block::Stat { .. }
+            | Block::BigNumber { .. }
+            | Block::Cards { .. }
+            | Block::Price { .. }
+            | Block::Cta { .. } => None,
         })
     });
     let Some((runs, author)) = found else {

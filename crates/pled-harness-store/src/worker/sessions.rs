@@ -151,7 +151,7 @@ impl Store {
                     let _ = entered.send(());
                     let _ = resume.blocking_recv();
                 }
-            }));
+            }))?;
             Ok(())
         })
         .await?;

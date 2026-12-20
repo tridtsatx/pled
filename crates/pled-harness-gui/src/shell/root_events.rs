@@ -195,6 +195,7 @@ impl Shell {
                 self.set_overlay(ActiveOverlay::Selection(menu), Some(sub), prior, cx);
             }
             TranscriptViewEvent::LinkClicked(url) => self.open_link(url, window, cx),
+            TranscriptViewEvent::OpenFile(path) => self.open_abs_file(path, window, cx),
             TranscriptViewEvent::PermissionDecision {
                 id,
                 decision,

@@ -15,10 +15,12 @@ use crate::txn::Txn;
 
 pub const DEFAULT_MESSAGE_PAGE: u32 = 200;
 pub const DEFAULT_ADMISSION_PAGE: u32 = 1000;
+/// Maximum number of Unicode scalar values stored in
+/// `message_admissions.terminal_error`, so oversized errors cannot bloat SQLite.
+pub const TERMINAL_ERROR_MAX_CHARS: usize = 2048;
 
 const MESSAGE_PURGE_CHUNK: usize = 256;
-const ADMISSION_COLUMNS: &str =
-    "session_id, message_id, fingerprint, agent_id, message_seq, state, turn_id, terminal_stop";
+const ADMISSION_COLUMNS: &str = "session_id, message_id, fingerprint, agent_id, message_seq, state, turn_id, terminal_stop, terminal_error";
 
 pub(crate) fn role_to_str(role: Role) -> &'static str {
     match role {
@@ -44,6 +46,19 @@ fn head(text: &str, cap: usize) -> &str {
         end -= 1;
     }
     &text[..end]
+}
+
+fn truncate_chars_ref(text: &str, max_chars: usize) -> &str {
+    match text.char_indices().nth(max_chars) {
+        Some((idx, _)) => &text[..idx],
+        None => text,
+    }
+}
+
+pub(crate) fn bound_terminal_error(error: Option<&str>) -> Option<&str> {
+    error
+        .filter(|message| !message.is_empty())
+        .map(|message| truncate_chars_ref(message, TERMINAL_ERROR_MAX_CHARS))
 }
 
 /// The text indexed in FTS for `msg` (see [`FTS_TOOL_RESULT_CAP`]).
@@ -252,6 +267,7 @@ fn map_message_admission(row: &rusqlite::Row<'_>) -> Result<MessageAdmission, ru
     let state: String = row.get(5)?;
     let turn_id: Option<String> = row.get(6)?;
     let terminal_stop: Option<String> = row.get(7)?;
+    let terminal_error: Option<String> = row.get(8)?;
     let fingerprint = fingerprint.parse::<u64>().map_err(|_| {
         rusqlite::Error::InvalidParameterName(format!(
             "invalid fingerprint for message admission {session}/{message_id}"
@@ -269,6 +285,7 @@ fn map_message_admission(row: &rusqlite::Row<'_>) -> Result<MessageAdmission, ru
         state,
         turn_id: turn_id.map(TurnId::new),
         terminal_stop,
+        terminal_error,
     })
 }
 
@@ -277,9 +294,9 @@ pub fn get_message_admission(
     session: &SessionId,
     message_id: &str,
 ) -> Result<Option<MessageAdmission>, StoreError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT session_id, message_id, fingerprint, agent_id, message_seq, state, turn_id, terminal_stop FROM message_admissions WHERE session_id = ?1 AND message_id = ?2;",
-    )?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {ADMISSION_COLUMNS} FROM message_admissions WHERE session_id = ?1 AND message_id = ?2;"
+    ))?;
     let row = stmt
         .query_row(params![session.as_str(), message_id], map_message_admission)
         .optional()?;
@@ -403,10 +420,12 @@ pub fn mark_message_admission_terminal(
     session: &SessionId,
     message_id: &str,
     terminal_stop: Option<&str>,
+    terminal_error: Option<&str>,
 ) -> Result<bool, StoreError> {
+    let terminal_error = bound_terminal_error(terminal_error);
     let changed = conn.execute(
-        "UPDATE message_admissions SET state = 'terminal', terminal_stop = COALESCE(?3, terminal_stop) WHERE session_id = ?1 AND message_id = ?2 AND state != 'terminal';",
-        params![session.as_str(), message_id, terminal_stop],
+        "UPDATE message_admissions SET state = 'terminal', terminal_stop = COALESCE(?3, terminal_stop), terminal_error = COALESCE(?4, terminal_error) WHERE session_id = ?1 AND message_id = ?2 AND state != 'terminal';",
+        params![session.as_str(), message_id, terminal_stop, terminal_error],
     )?;
     Ok(changed == 1)
 }

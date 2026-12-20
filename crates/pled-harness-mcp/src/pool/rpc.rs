@@ -17,13 +17,23 @@ impl McpPool {
         let (client, guard) = self.acquire_client(server).await?;
         let res = f(Arc::clone(&client)).await;
         drop(guard);
-        let is_dead = match &res {
+        let should_retry = match &res {
+            Ok(_) => false,
             Err(McpError::Closed) => true,
-            Err(_) if !client.is_alive() => true,
-            _ => !client.is_alive(),
+            Err(
+                McpError::UnknownServer(_)
+                | McpError::ServerDisabled(_)
+                | McpError::Spawn { .. }
+                | McpError::Protocol(_)
+                | McpError::Timeout(_)
+                | McpError::Server { .. }
+                | McpError::Http(_)
+                | McpError::Io(_)
+                | McpError::Json(_),
+            ) => !client.is_alive(),
         };
 
-        if is_dead && res.is_err() {
+        if should_retry {
             {
                 let mut clients = self.clients.lock().await;
                 clients.remove(server);

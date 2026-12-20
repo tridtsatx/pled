@@ -136,7 +136,12 @@ impl Session {
         for admission in admissions {
             if let Err(error) = self
                 .store
-                .mark_message_admission_terminal(&self.id, &admission, Some(stop.as_str()))
+                .mark_message_admission_terminal(
+                    &self.id,
+                    &admission,
+                    Some(stop.as_str()),
+                    stop.error_message(),
+                )
                 .await
             {
                 log::warn!(
@@ -191,7 +196,10 @@ impl Session {
             return Ok(());
         }
         if acp_admission && admission.state == pled_harness_store::MessageAdmissionState::Terminal {
-            let stop = turn_stop_from_stored(admission.terminal_stop.as_deref());
+            let stop = turn_stop_from_stored(
+                admission.terminal_stop.as_deref(),
+                admission.terminal_error.as_deref(),
+            );
             self.emit_admission_boundary(
                 main,
                 &admission.message_id,
@@ -213,6 +221,7 @@ impl Session {
                     &self.id,
                     &admission.message_id,
                     Some(AdmissionStop::Recovered.as_str()),
+                    None,
                 )
                 .await?;
             if acp_admission {
@@ -334,7 +343,10 @@ impl Session {
                 if let Some(agent) = self.agent_for_host(&admission.agent)
                     && let Some(turn) = admission.turn_id.clone()
                 {
-                    let stop = turn_stop_from_stored(admission.terminal_stop.as_deref());
+                    let stop = turn_stop_from_stored(
+                        admission.terminal_stop.as_deref(),
+                        admission.terminal_error.as_deref(),
+                    );
                     agent.seed_terminal_turn(&turn, &stop);
                 }
                 continue;
@@ -371,6 +383,7 @@ impl Session {
                                 &self.id,
                                 &admission.message_id,
                                 Some(AdmissionStop::Recovered.as_str()),
+                                None,
                             )
                             .await?;
                         continue;

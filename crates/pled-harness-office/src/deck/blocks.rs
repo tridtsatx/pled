@@ -213,7 +213,22 @@ pub(crate) fn block_items<'a>(
                 match &blocks[i - 1] {
                     Block::Heading { .. } => item.gap = SPACE_BLOCK_GAP / 2.0,
                     Block::Stat { .. } => item.gap = SPACE_BLOCK_GAP * 1.6,
-                    _ => {}
+                    Block::Paragraph { .. }
+                    | Block::List { .. }
+                    | Block::Toc { .. }
+                    | Block::Figures { .. }
+                    | Block::PageBreak
+                    | Block::Table { .. }
+                    | Block::Image { .. }
+                    | Block::Chart { .. }
+                    | Block::Diagram { .. }
+                    | Block::ChartSpec { .. }
+                    | Block::Formula { .. }
+                    | Block::Quote { .. }
+                    | Block::BigNumber { .. }
+                    | Block::Cards { .. }
+                    | Block::Price { .. }
+                    | Block::Cta { .. } => {}
                 }
             }
             out.push(item);
@@ -476,6 +491,29 @@ fn quote_item<'a>(runs: &'a [Run], author: Option<&'a str>, pal: &'a Palette) ->
     }
 }
 
+fn as_stat(block: &Block) -> Option<(&str, &str)> {
+    match block {
+        Block::Stat { value, label } => Some((value.as_str(), label.as_str())),
+        Block::Heading { .. }
+        | Block::Paragraph { .. }
+        | Block::List { .. }
+        | Block::Toc { .. }
+        | Block::Figures { .. }
+        | Block::PageBreak
+        | Block::Table { .. }
+        | Block::Image { .. }
+        | Block::Chart { .. }
+        | Block::Diagram { .. }
+        | Block::ChartSpec { .. }
+        | Block::Formula { .. }
+        | Block::Quote { .. }
+        | Block::BigNumber { .. }
+        | Block::Cards { .. }
+        | Block::Price { .. }
+        | Block::Cta { .. } => None,
+    }
+}
+
 fn stats_row<'a>(stats: &'a [Block], pal: &'a Palette, big: bool) -> Item<'a> {
     let value_tier = if big {
         TIER_STAT_VALUE_BIG
@@ -493,9 +531,8 @@ fn stats_row<'a>(stats: &'a [Block], pal: &'a Palette, big: bool) -> Item<'a> {
         let want = size_at(value_tier, s);
         let widest = stats
             .iter()
-            .filter_map(|b| match b {
-                Block::Stat { value, .. } => Some(text_width(value, want, true, SLIDE_FONT, 0.0)),
-                _ => None,
+            .filter_map(|b| {
+                as_stat(b).map(|(value, _)| text_width(value, want, true, SLIDE_FONT, 0.0))
             })
             .fold(0.0f32, f32::max);
         let fit = if widest * 1.02 <= cw {
@@ -541,11 +578,9 @@ fn stats_row<'a>(stats: &'a [Block], pal: &'a Palette, big: bool) -> Item<'a> {
             let cw = cell_w(w, s);
             stats
                 .iter()
-                .filter_map(|b| match b {
-                    Block::Stat { value, label } => {
-                        Some(paras_height(&make_cell(value, label, s, cw), cw))
-                    }
-                    _ => None,
+                .filter_map(|b| {
+                    as_stat(b)
+                        .map(|(value, label)| paras_height(&make_cell(value, label, s, cw), cw))
                 })
                 .fold(0.0f32, f32::max)
         }),
@@ -553,26 +588,25 @@ fn stats_row<'a>(stats: &'a [Block], pal: &'a Palette, big: bool) -> Item<'a> {
             let cw = cell_w(w, s);
             let h = stats
                 .iter()
-                .filter_map(|b| match b {
-                    Block::Stat { value, label } => {
-                        Some(paras_height(&make_cell(value, label, s, cw), cw))
-                    }
-                    _ => None,
+                .filter_map(|b| {
+                    as_stat(b)
+                        .map(|(value, label)| paras_height(&make_cell(value, label, s, cw), cw))
                 })
                 .fold(0.0f32, f32::max);
             stats
                 .iter()
                 .enumerate()
-                .filter_map(|(i, b)| match b {
-                    Block::Stat { value, label } => Some(text_frame(
-                        x + (i as f32) * (cw + gap_of(s)),
-                        y,
-                        cw,
-                        h,
-                        make_cell(value, label, s, cw),
-                        "stat",
-                    )),
-                    _ => None,
+                .filter_map(|(i, b)| {
+                    as_stat(b).map(|(value, label)| {
+                        text_frame(
+                            x + (i as f32) * (cw + gap_of(s)),
+                            y,
+                            cw,
+                            h,
+                            make_cell(value, label, s, cw),
+                            "stat",
+                        )
+                    })
                 })
                 .collect()
         }),

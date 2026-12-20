@@ -150,13 +150,25 @@ fn streaming_text(kind: &TimelineEntryKind, turn_active: bool) -> Option<(u64, &
         TimelineEntryKind::Thinking {
             cell_id,
             text,
-            complete: false,
+            complete,
             ..
-        } if turn_active => Some((*cell_id, text)),
-        TimelineEntryKind::Tool { cell_id, row, .. } if row.awaits_diff(turn_active) => {
-            Some((*cell_id, row.output.as_str()))
-        }
-        _ => None,
+        } => (!complete && turn_active).then_some((*cell_id, text.as_str())),
+        TimelineEntryKind::Tool { cell_id, row, .. } => row
+            .awaits_diff(turn_active)
+            .then_some((*cell_id, row.output.as_str())),
+        TimelineEntryKind::HistoryBanner { .. }
+        | TimelineEntryKind::User { .. }
+        | TimelineEntryKind::Assistant { .. }
+        | TimelineEntryKind::ToolGroup { .. }
+        | TimelineEntryKind::Permission { .. }
+        | TimelineEntryKind::PendingQuestions { .. }
+        | TimelineEntryKind::AnsweredQuestion { .. }
+        | TimelineEntryKind::Notice { .. }
+        | TimelineEntryKind::WarnBlock { .. }
+        | TimelineEntryKind::BackgroundResult { .. }
+        | TimelineEntryKind::AgentMessage { .. }
+        | TimelineEntryKind::TurnEnd { .. }
+        | TimelineEntryKind::Working { .. } => None,
     }
 }
 
@@ -174,7 +186,20 @@ impl TranscriptView {
             // A thought only needs frames while its block is open.
             let displayed = match entry.kind {
                 TimelineEntryKind::Thinking { .. } => self.thinking.is_open(id),
-                _ => true,
+                TimelineEntryKind::HistoryBanner { .. }
+                | TimelineEntryKind::User { .. }
+                | TimelineEntryKind::Assistant { .. }
+                | TimelineEntryKind::Tool { .. }
+                | TimelineEntryKind::ToolGroup { .. }
+                | TimelineEntryKind::Permission { .. }
+                | TimelineEntryKind::PendingQuestions { .. }
+                | TimelineEntryKind::AnsweredQuestion { .. }
+                | TimelineEntryKind::Notice { .. }
+                | TimelineEntryKind::WarnBlock { .. }
+                | TimelineEntryKind::BackgroundResult { .. }
+                | TimelineEntryKind::AgentMessage { .. }
+                | TimelineEntryKind::TurnEnd { .. }
+                | TimelineEntryKind::Working { .. } => true,
             };
             self.reveal.observe(id, text, displayed, now);
         }

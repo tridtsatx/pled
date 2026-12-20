@@ -2268,7 +2268,12 @@ async fn cancelled_pending_message_is_filtered_but_kept_in_audit() {
         .await
         .unwrap();
     store
-        .mark_message_admission_terminal(&session_id, "cancelled-pending", Some("interrupted"))
+        .mark_message_admission_terminal(
+            &session_id,
+            "cancelled-pending",
+            Some("interrupted"),
+            None,
+        )
         .await
         .unwrap();
     drop(store);
@@ -3029,6 +3034,163 @@ async fn acp_duplicate_replays_durable_turn_boundary_after_core_restart() {
         }
     }
     assert_eq!(mock.requests().len(), 1);
+    second_core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_admission_recovery_preserves_original_error_after_restart() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let db_path = temp_dir.path().join("failed-admission-restart.db");
+    let mock = Arc::new(MockProvider::new("mock"));
+    let first_core = build_test_core(Store::open(&db_path).unwrap(), &temp_dir, mock.clone()).await;
+    let session_id = first_core
+        .open_session(Attach::New {
+            cwd: temp_dir.path().to_path_buf(),
+            model: Some(ModelRoute::new("mock", "mock-model")),
+            effort: None,
+            mode: None,
+        })
+        .await
+        .unwrap();
+    let mut first_events = first_core.subscribe(&session_id).unwrap();
+    let request = Request::UserMessage {
+        text: "trigger provider failure".into(),
+        images: Vec::new(),
+        message_id: Some("acp-failed-restart".into()),
+        attachments: Vec::new(),
+        files: Vec::new(),
+    };
+    mock.push(MockResponse::Error("upstream quota exceeded: 429".into()));
+    assert!(matches!(
+        first_core.handle(&session_id, request.clone()).await,
+        Reply::Ok
+    ));
+    let original_error = match wait_main_turn_end(&mut first_events).await {
+        TurnStop::Failed { message } => {
+            assert!(
+                message.contains("upstream quota exceeded: 429"),
+                "unexpected error: {message}"
+            );
+            message
+        }
+        other => panic!("expected Failed, got {other:?}"),
+    };
+    let persisted = store_for_test(&first_core, &session_id, "acp-failed-restart").await;
+    assert_eq!(
+        persisted.state,
+        pled_harness_store::MessageAdmissionState::Terminal
+    );
+    assert_eq!(persisted.terminal_stop.as_deref(), Some("failed"));
+    assert_eq!(
+        persisted.terminal_error.as_deref(),
+        Some(original_error.as_str())
+    );
+    first_core.shutdown().await;
+
+    let second_core =
+        build_test_core(Store::open(&db_path).unwrap(), &temp_dir, mock.clone()).await;
+    second_core
+        .open_session(Attach::Resume {
+            session: session_id.clone(),
+        })
+        .await
+        .unwrap();
+    let restored_snapshot = second_core.snapshot(&session_id).unwrap();
+    assert_eq!(
+        restored_snapshot.terminal_turn,
+        Some(TurnId::new("trn_acp-failed-restart"))
+    );
+    assert_eq!(
+        restored_snapshot.terminal_error.as_deref(),
+        Some(original_error.as_str())
+    );
+
+    // Replaying the failed ACP admission after restart surfaces the original error.
+    let mut events = second_core.subscribe(&session_id).unwrap();
+    assert!(matches!(
+        second_core.handle(&session_id, request).await,
+        Reply::Ok
+    ));
+    let expected_turn = TurnId::new("trn_acp-failed-restart");
+    let replayed_stop = {
+        let timeout = tokio::time::sleep(Duration::from_secs(2));
+        tokio::pin!(timeout);
+        loop {
+            tokio::select! {
+                _ = &mut timeout => panic!("missing replayed failed TurnEnded"),
+                result = events.recv() => {
+                    if let Ok((_seq, Event::TurnEnded { agent, turn, stop, .. })) = result
+                        && agent.is_main()
+                        && turn == expected_turn
+                    {
+                        break stop;
+                    }
+                }
+            }
+        }
+    };
+    assert_eq!(
+        replayed_stop,
+        TurnStop::Failed {
+            message: original_error,
+        }
+    );
+    assert_eq!(mock.requests().len(), 1);
+    second_core.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn legacy_failed_admission_without_terminal_error_falls_back_on_resume() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let db_path = temp_dir.path().join("legacy-failed-admission.db");
+    let mock = Arc::new(MockProvider::new("mock"));
+    let first_core = build_test_core(Store::open(&db_path).unwrap(), &temp_dir, mock.clone()).await;
+    let session_id = first_core
+        .open_session(Attach::New {
+            cwd: temp_dir.path().to_path_buf(),
+            model: Some(ModelRoute::new("mock", "mock-model")),
+            effort: None,
+            mode: None,
+        })
+        .await
+        .unwrap();
+    let store = first_core.session(&session_id).unwrap().store.clone();
+    store
+        .append_user_message_with_turn(
+            &session_id,
+            &AgentId::main(),
+            0,
+            "legacy-failed",
+            7,
+            Some("trn_legacy-failed"),
+            &Message::user("legacy row"),
+        )
+        .await
+        .unwrap();
+    store
+        .mark_message_admission_terminal(&session_id, "legacy-failed", Some("failed"), None)
+        .await
+        .unwrap();
+    drop(store);
+    first_core.shutdown().await;
+
+    let second_core =
+        build_test_core(Store::open(&db_path).unwrap(), &temp_dir, mock.clone()).await;
+    second_core
+        .open_session(Attach::Resume {
+            session: session_id.clone(),
+        })
+        .await
+        .unwrap();
+    let restored_snapshot = second_core.snapshot(&session_id).unwrap();
+    assert_eq!(
+        restored_snapshot.terminal_turn,
+        Some(TurnId::new("trn_legacy-failed"))
+    );
+    assert_eq!(
+        restored_snapshot.terminal_error.as_deref(),
+        Some("admitted turn failed")
+    );
     second_core.shutdown().await;
 }
 

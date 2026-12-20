@@ -285,3 +285,62 @@ async fn a_first_install_reports_its_progress_in_order() {
         "{seen:?}"
     );
 }
+
+#[tokio::test]
+async fn a_stalled_download_times_out_per_chunk() {
+    use std::time::{Duration, Instant};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = tokio::spawn(async move {
+        let Ok((mut socket, _)) = listener.accept().await else {
+            return;
+        };
+        let mut request = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            match socket.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => request.extend_from_slice(&buf[..n]),
+            }
+        }
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npartial";
+        let _ = socket.write_all(raw).await;
+        let _ = socket.flush().await;
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    });
+
+    // `client()` has no per-read timeout, so `stream_download`'s own stall cap must fire.
+    let mut response = client()
+        .get(format!("http://{addr}/download/{NAME}"))
+        .send()
+        .await
+        .expect("headers arrive");
+    let mut temp = tempfile::tempfile().expect("tempfile");
+    let started = Instant::now();
+    let err = crate::install::stream_download(
+        &mut response,
+        Some(1000),
+        &mut temp,
+        &mut |_| {},
+        Duration::from_millis(100),
+        Duration::from_secs(10),
+    )
+    .await
+    .expect_err("stalled download must time out");
+    let elapsed = started.elapsed();
+    server.abort();
+
+    assert!(
+        matches!(err, UpdateError::Timeout),
+        "expected UpdateError::Timeout, got {err:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "stalled download must fail at chunk timeout, took {elapsed:?}"
+    );
+}

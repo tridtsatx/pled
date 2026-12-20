@@ -71,7 +71,20 @@ pub fn own_messages(entries: &[TimelineEntry]) -> Vec<(usize, usize, &str)> {
             TimelineEntryKind::User {
                 turn_number, text, ..
             } => Some((ix, *turn_number, text.as_str())),
-            _ => None,
+            TimelineEntryKind::HistoryBanner { .. }
+            | TimelineEntryKind::Assistant { .. }
+            | TimelineEntryKind::Thinking { .. }
+            | TimelineEntryKind::Tool { .. }
+            | TimelineEntryKind::ToolGroup { .. }
+            | TimelineEntryKind::Permission { .. }
+            | TimelineEntryKind::PendingQuestions { .. }
+            | TimelineEntryKind::AnsweredQuestion { .. }
+            | TimelineEntryKind::Notice { .. }
+            | TimelineEntryKind::WarnBlock { .. }
+            | TimelineEntryKind::BackgroundResult { .. }
+            | TimelineEntryKind::AgentMessage { .. }
+            | TimelineEntryKind::TurnEnd { .. }
+            | TimelineEntryKind::Working { .. } => None,
         })
         .collect()
 }
@@ -89,8 +102,23 @@ pub fn neighbour_message(user_ixs: &[usize], top: usize, forward: bool) -> Optio
 /// Text of the newest assistant reply that has any.
 pub fn last_reply(entries: &[TimelineEntry]) -> Option<&str> {
     entries.iter().rev().find_map(|entry| match &entry.kind {
-        TimelineEntryKind::Assistant { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
-        _ => None,
+        TimelineEntryKind::Assistant { text, .. } => {
+            (!text.trim().is_empty()).then_some(text.as_str())
+        }
+        TimelineEntryKind::HistoryBanner { .. }
+        | TimelineEntryKind::User { .. }
+        | TimelineEntryKind::Thinking { .. }
+        | TimelineEntryKind::Tool { .. }
+        | TimelineEntryKind::ToolGroup { .. }
+        | TimelineEntryKind::Permission { .. }
+        | TimelineEntryKind::PendingQuestions { .. }
+        | TimelineEntryKind::AnsweredQuestion { .. }
+        | TimelineEntryKind::Notice { .. }
+        | TimelineEntryKind::WarnBlock { .. }
+        | TimelineEntryKind::BackgroundResult { .. }
+        | TimelineEntryKind::AgentMessage { .. }
+        | TimelineEntryKind::TurnEnd { .. }
+        | TimelineEntryKind::Working { .. } => None,
     })
 }
 

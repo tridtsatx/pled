@@ -143,9 +143,12 @@ fn plan_section(plan: &Plan) -> String {
             PlanStatus::Pending => "[ ]",
             PlanStatus::Cancelled => "[-]",
         };
-        let progress = match (item.status, item.progress) {
-            (PlanStatus::Active, Some(p)) => format!(" ({p}%)"),
-            _ => String::new(),
+        let progress = match item.status {
+            PlanStatus::Active => match item.progress {
+                Some(p) => format!(" ({p}%)"),
+                None => String::new(),
+            },
+            PlanStatus::Done | PlanStatus::Pending | PlanStatus::Cancelled => String::new(),
         };
         let content: String = item.content.chars().take(PLAN_ITEM_CHARS).collect();
         out.push_str(&format!("\n{mark}{progress} {}: {content}", item.id));

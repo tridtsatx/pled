@@ -91,7 +91,7 @@ async fn seeded_store() -> (Store, SessionId, AgentId) {
         .await
         .unwrap();
     store
-        .mark_message_admission_terminal(&session, "m2", Some("interrupted"))
+        .mark_message_admission_terminal(&session, "m2", Some("interrupted"), None)
         .await
         .unwrap();
     store

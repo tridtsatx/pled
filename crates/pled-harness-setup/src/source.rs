@@ -106,26 +106,19 @@ async fn read_body(mut response: reqwest::Response) -> Result<String, SetupError
     if !status.is_success() {
         return Err(SetupError::Download(format!("server answered {status}")));
     }
-    let too_large = SetupError::TooLarge {
-        max: MAX_BUNDLE_BYTES,
-    };
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_BUNDLE_BYTES as u64)
-    {
-        return Err(too_large);
-    }
-    let mut buf = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| SetupError::Download(e.without_url().to_string()))?
-    {
-        if buf.len() + chunk.len() > MAX_BUNDLE_BYTES {
-            return Err(too_large);
+    let buf = pled_harness_net::read_body_capped_with_timeout(
+        &mut response,
+        MAX_BUNDLE_BYTES,
+        FETCH_TIMEOUT,
+    )
+    .await
+    .map_err(|err| match err {
+        pled_harness_net::ReadBodyError::TooLarge { limit } => SetupError::TooLarge { max: limit },
+        pled_harness_net::ReadBodyError::Read(e) => {
+            SetupError::Download(e.without_url().to_string())
         }
-        buf.extend_from_slice(&chunk);
-    }
+        pled_harness_net::ReadBodyError::TimedOut { .. } => SetupError::Download(err.to_string()),
+    })?;
     let text = String::from_utf8(buf).map_err(|_| SetupError::NotUtf8)?;
     if looks_like_html(&text) {
         return Err(SetupError::Html);

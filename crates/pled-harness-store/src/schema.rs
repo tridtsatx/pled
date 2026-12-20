@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, params};
 
 use crate::StoreError;
 
-pub const SCHEMA_VERSION: i32 = 22;
+pub const SCHEMA_VERSION: i32 = 23;
 
 const MESSAGE_TEXT_CHUNK: usize = 64;
 
@@ -271,6 +271,7 @@ pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
                 message_id TEXT NOT NULL,
                 fingerprint TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
+                terminal_error TEXT,
                 PRIMARY KEY(session_id, message_id)
             );
 
@@ -729,6 +730,14 @@ pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
              ) WITHOUT ROWID;
              PRAGMA user_version = 22;",
         )?;
+        tx.commit()?;
+    }
+    if current_version < 23 {
+        // Persist the failure detail alongside `terminal_stop = 'failed'` so
+        // restart recovery reports the original error instead of a generic one.
+        let tx = conn.transaction()?;
+        add_column_if_missing(&tx, "message_admissions", "terminal_error", "TEXT")?;
+        tx.execute_batch("PRAGMA user_version = 23;")?;
         tx.commit()?;
     }
     Ok(())

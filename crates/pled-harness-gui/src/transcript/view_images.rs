@@ -73,8 +73,27 @@ impl TranscriptView {
                 cell_id: id,
                 images,
                 ..
-            } if *id == cell_id => images.get(index).cloned(),
-            _ => None,
+            } => {
+                if *id == cell_id {
+                    images.get(index).cloned()
+                } else {
+                    None
+                }
+            }
+            TimelineEntryKind::HistoryBanner { .. }
+            | TimelineEntryKind::Assistant { .. }
+            | TimelineEntryKind::Thinking { .. }
+            | TimelineEntryKind::Tool { .. }
+            | TimelineEntryKind::ToolGroup { .. }
+            | TimelineEntryKind::Permission { .. }
+            | TimelineEntryKind::PendingQuestions { .. }
+            | TimelineEntryKind::AnsweredQuestion { .. }
+            | TimelineEntryKind::Notice { .. }
+            | TimelineEntryKind::WarnBlock { .. }
+            | TimelineEntryKind::BackgroundResult { .. }
+            | TimelineEntryKind::AgentMessage { .. }
+            | TimelineEntryKind::TurnEnd { .. }
+            | TimelineEntryKind::Working { .. } => None,
         });
         let Some(image) = image else { return };
         self.open_stored_image(&image, index, window, cx);

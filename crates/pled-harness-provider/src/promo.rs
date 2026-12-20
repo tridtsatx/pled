@@ -290,7 +290,6 @@ fn with_note(promo: &Promo, provider: &str) -> Promo {
 /// GET one page and read its windows; `None` when the page is not the one we
 /// mean (no anchor text), so its silence is not read as "no promos".
 async fn fetch(setup: &Setup, source: &PromoSource) -> Result<Option<Fetched>, PromoError> {
-    let transport = |err: reqwest::Error| PromoError::Transport(err.to_string());
     let body = tokio::time::timeout(FETCH_TIMEOUT, async {
         let mut response = setup
             .client
@@ -298,24 +297,21 @@ async fn fetch(setup: &Setup, source: &PromoSource) -> Result<Option<Fetched>, P
             .header("Accept", "text/markdown, text/html;q=0.9")
             .send()
             .await
-            .map_err(transport)?;
+            .map_err(|err| PromoError::Transport(err.to_string()))?;
         if !response.status().is_success() {
             return Err(PromoError::Status(response.status().as_u16()));
         }
-        if response
-            .content_length()
-            .is_some_and(|len| len > MAX_PAGE_BYTES as u64)
-        {
-            return Err(PromoError::TooLarge(MAX_PAGE_BYTES));
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(transport)? {
-            if body.len() + chunk.len() > MAX_PAGE_BYTES {
-                return Err(PromoError::TooLarge(MAX_PAGE_BYTES));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
+        pled_harness_net::read_body_capped_with_timeout(
+            &mut response,
+            MAX_PAGE_BYTES,
+            FETCH_TIMEOUT,
+        )
+        .await
+        .map_err(|err| match err {
+            pled_harness_net::ReadBodyError::TooLarge { limit } => PromoError::TooLarge(limit),
+            pled_harness_net::ReadBodyError::TimedOut { .. }
+            | pled_harness_net::ReadBodyError::Read(_) => PromoError::Transport(err.to_string()),
+        })
     })
     .await
     .map_err(|_| {

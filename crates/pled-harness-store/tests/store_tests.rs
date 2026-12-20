@@ -849,6 +849,7 @@ async fn w128_admissions_are_atomic_and_ordered_across_restart() {
                         &session,
                         &format!("w128-{seq}"),
                         Some("completed"),
+                        None,
                     )
                     .await
                     .unwrap()
@@ -1149,13 +1150,18 @@ async fn message_admission_state_transitions_are_durable() {
     );
     assert!(
         store
-            .mark_message_admission_terminal(&session, "msg-state", Some("completed"))
+            .mark_message_admission_terminal(&session, "msg-state", Some("completed"), None)
             .await
             .unwrap()
     );
     assert!(
         !store
-            .mark_message_admission_terminal(&session, "msg-state", Some("failed"))
+            .mark_message_admission_terminal(
+                &session,
+                "msg-state",
+                Some("failed"),
+                Some("should not overwrite"),
+            )
             .await
             .unwrap()
     );
@@ -1171,6 +1177,118 @@ async fn message_admission_state_transitions_are_durable() {
         Some("trn_state")
     );
     assert_eq!(admission.terminal_stop.as_deref(), Some("completed"));
+    assert_eq!(admission.terminal_error, None);
+}
+
+#[tokio::test]
+async fn message_admission_terminal_error_round_trips_and_truncates() {
+    let store = Store::open_in_memory().unwrap();
+    let session = SessionId::new("ses_terminal_error");
+    store
+        .upsert_session(&sample_meta(session.as_str(), "/tmp", 1))
+        .await
+        .unwrap();
+
+    for (seq, id) in [(0, "msg-err"), (1, "msg-empty"), (2, "msg-long")] {
+        assert_eq!(
+            store
+                .append_user_message_with_turn(
+                    &session,
+                    &AgentId::main(),
+                    seq,
+                    id,
+                    seq + 1,
+                    Some(&format!("trn_{id}")),
+                    &Message::user(id),
+                )
+                .await
+                .unwrap(),
+            MessageAdmissionResult::Appended
+        );
+    }
+
+    assert!(
+        store
+            .mark_message_admission_terminal(
+                &session,
+                "msg-err",
+                Some("failed"),
+                Some("upstream 429: rate limit exceeded"),
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .mark_message_admission_terminal(
+                &session,
+                "msg-err",
+                Some("failed"),
+                Some("later error must not win"),
+            )
+            .await
+            .unwrap()
+    );
+    let failed = store
+        .get_message_admission(&session, "msg-err")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(failed.state, MessageAdmissionState::Terminal);
+    assert_eq!(failed.terminal_stop.as_deref(), Some("failed"));
+    assert_eq!(
+        failed.terminal_error.as_deref(),
+        Some("upstream 429: rate limit exceeded")
+    );
+
+    // Empty error is normalized to NULL so recovery applies the default message.
+    assert!(
+        store
+            .mark_message_admission_terminal(&session, "msg-empty", Some("failed"), Some(""))
+            .await
+            .unwrap()
+    );
+    let empty = store
+        .get_message_admission(&session, "msg-empty")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(empty.terminal_stop.as_deref(), Some("failed"));
+    assert_eq!(empty.terminal_error, None);
+
+    // Oversized multibyte UTF-8 error is truncated safely at TERMINAL_ERROR_MAX_CHARS.
+    let oversized = "🦀".repeat(queries::TERMINAL_ERROR_MAX_CHARS + 50);
+    assert!(
+        store
+            .mark_message_admission_terminal(&session, "msg-long", Some("failed"), Some(&oversized))
+            .await
+            .unwrap()
+    );
+    let long = store
+        .get_message_admission(&session, "msg-long")
+        .await
+        .unwrap()
+        .unwrap();
+    let stored_error = long.terminal_error.as_deref().unwrap();
+    assert_eq!(
+        stored_error.chars().count(),
+        queries::TERMINAL_ERROR_MAX_CHARS
+    );
+    assert!(oversized.starts_with(stored_error));
+
+    // Session-scoped list query reads the same terminal_error column back.
+    let listed = store
+        .load_message_admissions_for_session(&session)
+        .await
+        .unwrap();
+    let listed_err = listed
+        .iter()
+        .find(|row| row.message_id == "msg-err")
+        .unwrap();
+    assert_eq!(
+        listed_err.terminal_error.as_deref(),
+        Some("upstream 429: rate limit exceeded")
+    );
 }
 
 #[tokio::test]
@@ -1704,7 +1822,8 @@ fn scoped_admission_loads_cover_only_their_session_and_agent() {
         &Message::user("sub"),
     )
     .unwrap();
-    queries::mark_message_admission_terminal(&conn, &first, "a-1", Some("completed")).unwrap();
+    queries::mark_message_admission_terminal(&conn, &first, "a-1", Some("completed"), None)
+        .unwrap();
     queries::mark_message_admission_running(&conn, &first, "a-2", "trn_running").unwrap();
 
     let scoped = queries::load_message_admissions_for_session(&conn, &first).unwrap();
@@ -2420,6 +2539,7 @@ fn message_window_refills_past_cancelled_admissions() {
                 &session,
                 &format!("row-{seq}"),
                 Some("interrupted"),
+                None,
             )
             .unwrap()
         );

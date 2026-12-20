@@ -128,7 +128,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
-        let transcript = cx.new(TranscriptView::new);
+        let uploads_dir = app.read(cx).core.paths.uploads_dir();
+        let transcript = cx.new(|cx| {
+            let mut view = TranscriptView::new(cx);
+            view.set_uploads_dir(uploads_dir);
+            view
+        });
         let local_files = app.read(cx).remote().is_none();
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(window, cx);

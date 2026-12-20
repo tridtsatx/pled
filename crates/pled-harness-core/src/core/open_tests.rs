@@ -177,7 +177,7 @@ async fn prompt_fallback_skips_an_agent_whose_rows_were_all_cancelled() {
         .await
         .unwrap();
     store
-        .mark_message_admission_terminal(&session_id, "msg-cancelled", Some("interrupted"))
+        .mark_message_admission_terminal(&session_id, "msg-cancelled", Some("interrupted"), None)
         .await
         .unwrap();
 

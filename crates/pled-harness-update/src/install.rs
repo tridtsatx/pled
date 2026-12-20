@@ -12,7 +12,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
@@ -24,6 +24,8 @@ use crate::{UpdateError, join};
 const DOWNLOAD_MAX_BYTES: u64 = 1 << 30;
 /// The whole download, from the request to the last byte.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// Per-chunk stall cap so a silent server fails even on a client without a read timeout.
+const CHUNK_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// `--version` of the new binary must answer within this.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 /// `<hex>  <name>` plus slack.
@@ -260,26 +262,70 @@ async fn download(
     if !response.status().is_success() {
         return Err(UpdateError::Status(response.status().as_u16()));
     }
-    let cap = release
-        .size
+    stream_download(
+        &mut response,
+        release.size,
+        file,
+        progress,
+        CHUNK_STALL_TIMEOUT,
+        DOWNLOAD_TIMEOUT,
+    )
+    .await
+}
+
+/// Streams `response` directly to `file` while hashing SHA-256 and reporting progress,
+/// bounding each chunk read by `stall_timeout` and the overall stream by `total_timeout`.
+pub(crate) async fn stream_download(
+    response: &mut reqwest::Response,
+    listed_size: Option<u64>,
+    file: &mut std::fs::File,
+    progress: &mut (impl FnMut(Progress) + Send),
+    stall_timeout: Duration,
+    total_timeout: Duration,
+) -> Result<String, UpdateError> {
+    let cap = listed_size
         .unwrap_or(DOWNLOAD_MAX_BYTES)
         .min(DOWNLOAD_MAX_BYTES);
+    if response.content_length().is_some_and(|len| len > cap) {
+        return Err(UpdateError::Mismatch(format!("more than {cap} bytes")));
+    }
+    let deadline = Instant::now().checked_add(total_timeout);
     let mut hasher = Sha256::new();
     let mut total = 0u64;
-    while let Some(chunk) = response.chunk().await? {
-        total += chunk.len() as u64;
-        if total > cap {
+    loop {
+        let wait = match deadline {
+            Some(deadline) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(UpdateError::Timeout);
+                }
+                remaining.min(stall_timeout)
+            }
+            None => stall_timeout,
+        };
+        if wait.is_zero() {
+            return Err(UpdateError::Timeout);
+        }
+        let Some(chunk) = tokio::time::timeout(wait, response.chunk())
+            .await
+            .map_err(|_| UpdateError::Timeout)??
+        else {
+            break;
+        };
+        // `total <= cap` holds, so `cap - total` cannot underflow.
+        if chunk.len() as u64 > cap - total {
             return Err(UpdateError::Mismatch(format!("more than {cap} bytes")));
         }
+        total += chunk.len() as u64;
         hasher.update(&chunk);
         file.write_all(&chunk)
             .map_err(|err| UpdateError::io("writing the download", err))?;
         progress(Progress::Download {
             done: total,
-            total: release.size,
+            total: listed_size,
         });
     }
-    if let Some(size) = release.size
+    if let Some(size) = listed_size
         && total != size
     {
         return Err(UpdateError::Mismatch(format!(

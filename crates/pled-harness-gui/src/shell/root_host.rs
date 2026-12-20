@@ -1,11 +1,14 @@
 //! Shell side of what a host can ask of an embedded panel: opening links, adding context.
 
+use std::path::Path;
+
 use gpui::{Context, Window};
+use pled_harness_config::registry::SettingsTab;
 use pled_harness_i18n::t;
 use pled_harness_types::ToastLevel;
 
 use crate::app::AppUpdate;
-use crate::embed::{Attachment, HostCall, block_in, file_link, submission};
+use crate::embed::{Attachment, FileTarget, HostCall, block_in, file_link, submission};
 use crate::files::links::{FileKind, file_kind, file_target};
 
 use super::layout::RailDetail;
@@ -73,10 +76,42 @@ impl Shell {
         self.open_rail_detail(RailDetail::File(path), cx);
     }
 
+    /// Opens a local file path requested by the transcript (a sent file chip or PDF/Office
+    /// `Open`): hands it to [`crate::embed::EmbedHost::open_file`] when embedded, or to the
+    /// system viewer when standalone.
+    pub(crate) fn open_abs_file(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.app.read(cx).remote().is_some() {
+            return;
+        }
+        if let Some(host) = self.hosting.host().cloned() {
+            host.open_file(
+                FileTarget {
+                    path: path.to_path_buf(),
+                    line: None,
+                },
+                window,
+                cx,
+            );
+            return;
+        }
+        cx.open_with_system(path);
+    }
+
     /// The app model behind the shell.
     #[cfg(test)]
     pub(crate) fn app(&self) -> &gpui::Entity<crate::app::AppModel> {
         &self.app
+    }
+
+    /// The transcript view behind the shell.
+    #[cfg(test)]
+    pub(crate) fn transcript(&self) -> &gpui::Entity<crate::transcript::TranscriptView> {
+        &self.transcript
     }
 
     /// The composer's draft text.
@@ -105,6 +140,9 @@ impl Shell {
             HostCall::ProjectRoot(root) => {
                 self.app
                     .update(cx, |app, cx| app.set_project_root(root, cx));
+            }
+            HostCall::OpenSettings => {
+                self.open_settings(SettingsTab::Appearance, window, cx);
             }
         }
     }
@@ -141,15 +179,20 @@ impl Shell {
     ) {
         match attachment {
             Attachment::Path(path) => {
-                let added = self
+                let outcome = self
                     .composer
                     .update(cx, |composer, cx| composer.attach_path_chip(&path, cx));
-                if !added {
-                    self.toast_error(
-                        &t!("shell-attach-failed"),
-                        Some(path.display().to_string()),
-                        cx,
-                    );
+                match outcome {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.toast_error(
+                            &t!("shell-attach-failed"),
+                            Some(path.display().to_string()),
+                            cx,
+                        );
+                    }
+                    // `ComposerEvent::AttachRejected` already toasted the specific reason.
+                    Err(_) => {}
                 }
             }
             Attachment::Selection { path, lines, text } => {
@@ -183,15 +226,14 @@ impl Shell {
             self.toast_error(&t!("shell-attach-not-sent"), Some(why), cx);
             return;
         }
-        let cwd = self.app.read(cx).core.cwd();
-        let (text, images, files) = match submission(&attachment, message, &cwd) {
+        let (cwd, local_files) = {
+            let app = self.app.read(cx);
+            (app.core.cwd(), app.remote().is_none())
+        };
+        let (text, images, files) = match submission(&attachment, message, &cwd, local_files) {
             Ok(sent) => sent,
-            Err(path) => {
-                self.toast_error(
-                    &t!("shell-attach-failed"),
-                    Some(path.display().to_string()),
-                    cx,
-                );
+            Err(rejection) => {
+                self.toast_error(&t!("shell-attach-failed"), Some(rejection.message()), cx);
                 return;
             }
         };

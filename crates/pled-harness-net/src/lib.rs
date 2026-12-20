@@ -25,8 +25,8 @@ mod state_file;
 mod tls;
 
 pub use body::{
-    MAX_CATALOG_BODY_BYTES, MAX_ERROR_BODY_BYTES, MAX_JSON_BODY_BYTES, read_body_capped,
-    read_error_text,
+    MAX_CATALOG_BODY_BYTES, MAX_ERROR_BODY_BYTES, MAX_JSON_BODY_BYTES, ReadBodyError,
+    read_body_capped, read_body_capped_with_timeout, read_error_text, read_error_text_with_timeout,
 };
 pub use client::{ClientError, HttpClient};
 pub use http1_hosts::StallWatch;

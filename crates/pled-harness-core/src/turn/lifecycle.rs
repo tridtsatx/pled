@@ -14,8 +14,6 @@ use tokio_util::sync::CancellationToken;
 use crate::admission_stop::AdmissionStop;
 use crate::agent::{Agent, TurnGuard};
 use crate::session::Session;
-#[cfg(test)]
-use admission::terminal_stop;
 use admission::{
     claim_admission_for_turn, park_admission_for_recovery, persisted_terminal_stop,
     remove_user_admission, restore_admission_message, spawn_mark_admissions_terminal,
@@ -393,12 +391,14 @@ pub(crate) fn start_claimed_turn(
         if let Some(admission) = completed_admission {
             if admission.terminal || agent.stop_requested() {
                 let fenced = agent.admission_is_cancelled(&admission.message_id);
+                let persisted = persisted_terminal_stop(fenced, &stop);
                 if let Err(error) = session
                     .store
                     .mark_message_admission_terminal(
                         &session.id,
                         &admission.message_id,
-                        Some(persisted_terminal_stop(fenced, &stop)),
+                        Some(persisted.as_str()),
+                        persisted.error_message(),
                     )
                     .await
                 {
@@ -425,6 +425,7 @@ pub(crate) fn start_claimed_turn(
                         &session.id,
                         &admission,
                         Some(AdmissionStop::Interrupted.as_str()),
+                        None,
                     )
                     .await
                 {
@@ -436,16 +437,25 @@ pub(crate) fn start_claimed_turn(
                     .restore(vec![crate::inject::Injection::UserSteer {
                         admission: Some(admission.clone()),
                     }]);
-            } else if let Err(error) = session
-                .store
-                .mark_message_admission_terminal(
-                    &session.id,
-                    &admission,
-                    Some(AdmissionStop::Failed.as_str()),
-                )
-                .await
-            {
-                log::warn!("failed to persist admission {admission}: {error}");
+            } else {
+                let failed = match &stop {
+                    TurnStop::Failed { message } => AdmissionStop::failed(message),
+                    TurnStop::Completed | TurnStop::Interrupted => {
+                        AdmissionStop::Failed(String::new())
+                    }
+                };
+                if let Err(error) = session
+                    .store
+                    .mark_message_admission_terminal(
+                        &session.id,
+                        &admission,
+                        Some(failed.as_str()),
+                        failed.error_message(),
+                    )
+                    .await
+                {
+                    log::warn!("failed to persist admission {admission}: {error}");
+                }
             }
         }
         agent.set_terminal_turn(&turn_id, &stop);
@@ -504,6 +514,7 @@ pub(crate) fn start_claimed_turn(
                         &session.id,
                         &admission,
                         Some(AdmissionStop::Interrupted.as_str()),
+                        None,
                     )
                     .await
                 {

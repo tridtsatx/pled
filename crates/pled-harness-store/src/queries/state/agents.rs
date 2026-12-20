@@ -134,11 +134,15 @@ pub fn create_agent_with_history(
             .parent
             .as_ref()
             .ok_or_else(|| StoreError::Invalid("cannot copy a history without a parent".into()))?;
+        let start = i64::try_from(*window.start())
+            .map_err(|_| StoreError::Invalid("message seq overflows i64".into()))?;
+        let end = i64::try_from(*window.end())
+            .map_err(|_| StoreError::Invalid("message seq overflows i64".into()))?;
         let copied = tx.execute(
             "INSERT INTO messages (session_id, agent_id, seq, role, content_json, text, hidden, created_at)
              SELECT session_id, ?1, seq, role, content_json, text, hidden, created_at
              FROM messages WHERE session_id = ?2 AND agent_id = ?3 AND seq BETWEEN ?4 AND ?5",
-            params![info.id.as_str(), session.as_str(), parent.as_str(), window.start(), window.end()],
+            params![info.id.as_str(), session.as_str(), parent.as_str(), start, end],
         )?;
         if window.is_empty() || copied as u64 != window.end() - window.start() + 1 {
             return Ok(false);

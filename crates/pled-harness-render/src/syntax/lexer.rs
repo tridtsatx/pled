@@ -81,7 +81,28 @@ impl Lexer {
     pub fn for_fragment(lang: Lang, sample: &str) -> Self {
         let block = match lang {
             Lang::Html => crate::syntax::fragment::html_start(sample),
-            _ => None,
+            Lang::Rust
+            | Lang::Python
+            | Lang::TypeScript
+            | Lang::Json
+            | Lang::Toml
+            | Lang::Yaml
+            | Lang::Bash
+            | Lang::Markdown
+            | Lang::Java
+            | Lang::Kotlin
+            | Lang::C
+            | Lang::Cpp
+            | Lang::CSharp
+            | Lang::Go
+            | Lang::Swift
+            | Lang::Scala
+            | Lang::Dart
+            | Lang::Php
+            | Lang::Groovy
+            | Lang::Css
+            | Lang::Ruby
+            | Lang::Sql => None,
         };
         Self { lang, block }
     }

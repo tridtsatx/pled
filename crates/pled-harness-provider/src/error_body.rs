@@ -7,7 +7,7 @@
 //! body into one bounded, readable line. The untouched body still goes to
 //! `log::warn!`/`log::trace!` at the call sites (through [`crate::redact`]).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -18,8 +18,10 @@ mod error_body_tests;
 /// Cap for the surfaced text — everything that can reach the chat UI or the model
 /// context is bounded (spec §6.4).
 const MAX_ERROR_BODY_CHARS: usize = 300;
-pub(crate) const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_ERROR_BODY_BYTES: usize = pled_harness_net::MAX_ERROR_BODY_BYTES;
 pub(crate) const ERROR_BODY_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// Total deadline for reading a `/models` catalog response body.
+pub(crate) const CATALOG_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Distil an HTTP error response body into a short human-readable message.
 ///
@@ -162,23 +164,34 @@ pub(crate) async fn read_error_body(response: &mut reqwest::Response) -> String 
     read_response_body_with_limits(response, MAX_ERROR_BODY_BYTES, ERROR_BODY_READ_TIMEOUT).await
 }
 
-/// A successful `/models` body as text, bounded by [`MAX_CATALOG_BODY_BYTES`]: the
-/// endpoint is the user's own, so an oversized or broken body is an error, not an
-/// empty catalog.
+/// A successful `/models` body as text, bounded by [`MAX_CATALOG_BODY_BYTES`]
+/// and [`CATALOG_READ_TIMEOUT`]: the endpoint is the user's own, so an
+/// oversized, stalled, or broken body is an error, not an empty catalog.
 ///
 /// [`MAX_CATALOG_BODY_BYTES`]: pled_harness_net::MAX_CATALOG_BODY_BYTES
 pub(crate) async fn read_catalog_body(
     response: &mut reqwest::Response,
 ) -> Result<String, crate::ProviderError> {
-    use pled_harness_net::ClientError;
-    match pled_harness_net::read_body_capped(response, pled_harness_net::MAX_CATALOG_BODY_BYTES)
-        .await
+    read_catalog_body_with_timeout(response, CATALOG_READ_TIMEOUT).await
+}
+
+pub(crate) async fn read_catalog_body_with_timeout(
+    response: &mut reqwest::Response,
+    timeout: Duration,
+) -> Result<String, crate::ProviderError> {
+    use pled_harness_net::ReadBodyError;
+    match pled_harness_net::read_body_capped_with_timeout(
+        response,
+        pled_harness_net::MAX_CATALOG_BODY_BYTES,
+        timeout,
+    )
+    .await
     {
         Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-        Err(err @ ClientError::BodyTooLarge { .. }) => {
+        Err(err @ ReadBodyError::TooLarge { .. }) => {
             Err(crate::ProviderError::Malformed(err.to_string()))
         }
-        Err(err @ (ClientError::BodyRead(_) | ClientError::Proxy(_) | ClientError::Build(_))) => {
+        Err(err @ (ReadBodyError::TimedOut { .. } | ReadBodyError::Read(_))) => {
             Err(crate::ProviderError::Transport(err.to_string()))
         }
     }
@@ -189,31 +202,9 @@ pub(crate) async fn read_response_body_with_limits(
     max_bytes: usize,
     read_timeout: Duration,
 ) -> String {
-    let mut body = Vec::with_capacity(max_bytes.min(8192));
-    let deadline = Instant::now().checked_add(read_timeout);
-    while body.len() < max_bytes {
-        let next = if let Some(deadline) = deadline {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            match tokio::time::timeout(remaining, response.chunk()).await {
-                Ok(result) => result,
-                Err(_) => break,
-            }
-        } else {
-            response.chunk().await
-        };
-
-        match next {
-            Ok(Some(chunk)) => {
-                append_response_body_chunk(&mut body, &chunk, max_bytes);
-            }
-            Ok(None) | Err(_) => break,
-        }
-    }
-    let decoded = String::from_utf8_lossy(&body);
-    truncate_bytes(&decoded, max_bytes)
+    let text =
+        pled_harness_net::read_error_text_with_timeout(response, max_bytes, read_timeout).await;
+    truncate_bytes(&text, max_bytes)
 }
 
 fn truncate_bytes(input: &str, max_bytes: usize) -> String {
@@ -225,12 +216,6 @@ fn truncate_bytes(input: &str, max_bytes: usize) -> String {
         end -= 1;
     }
     input[..end].to_string()
-}
-
-fn append_response_body_chunk(body: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) {
-    let remaining = max_bytes.saturating_sub(body.len());
-    let take = chunk.len().min(remaining);
-    body.extend_from_slice(&chunk[..take]);
 }
 
 /// Truncate to `max_chars` on a char boundary, appending `…` when truncated.

@@ -114,6 +114,12 @@ fn first_data_offset(file: &tokio::fs::File, offset: u64) -> u64 {
         return offset;
     };
     let original = u64::try_from(offset).unwrap_or_default();
+    // SAFETY: `file` is a live `tokio::fs::File` with no concurrent I/O in
+    // flight, so `as_raw_fd()` returns a valid open descriptor for the duration
+    // of the syscall. `libc::lseek` takes only scalar arguments (`offset` was
+    // validated to fit in `libc::off_t`), dereferences no pointers, and errors
+    // (negative return, e.g. `ENXIO`) are handled by falling back to `original`.
+    // The caller seeks explicitly via `file.seek(...)` before reading.
     let data_offset = unsafe { libc::lseek(file.as_raw_fd(), offset, libc::SEEK_DATA) };
     if data_offset < 0 {
         original

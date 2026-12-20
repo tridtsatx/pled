@@ -14,11 +14,12 @@ pub(crate) mod tool_inspection;
 pub use clear::clear_context;
 pub use cron::{delete_cron_job, list_cron_jobs, sessions_with_enabled_cron, upsert_cron_job};
 pub use message::{
-    DEFAULT_ADMISSION_PAGE, DEFAULT_MESSAGE_PAGE, append_message, append_user_message,
-    append_user_message_with_turn, cancelled_message_seqs, get_message_admission,
-    load_message_admissions, load_message_admissions_for_session, load_message_admissions_page,
-    load_messages, load_messages_after, load_messages_before, load_unresolved_message_admissions,
-    mark_message_admission_running, mark_message_admission_terminal, max_message_seq, search,
+    DEFAULT_ADMISSION_PAGE, DEFAULT_MESSAGE_PAGE, TERMINAL_ERROR_MAX_CHARS, append_message,
+    append_user_message, append_user_message_with_turn, cancelled_message_seqs,
+    get_message_admission, load_message_admissions, load_message_admissions_for_session,
+    load_message_admissions_page, load_messages, load_messages_after, load_messages_before,
+    load_unresolved_message_admissions, mark_message_admission_running,
+    mark_message_admission_terminal, max_message_seq, search,
 };
 pub use search::search_sessions;
 pub use session::{
@@ -137,6 +138,7 @@ pub struct MessageAdmission {
     pub state: MessageAdmissionState,
     pub turn_id: Option<TurnId>,
     pub terminal_stop: Option<String>,
+    pub terminal_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

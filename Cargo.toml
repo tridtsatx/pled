@@ -190,7 +190,7 @@ similar = "2"
 dirs = "5"
 
 # storage
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 # i18n: Fluent messages (plurals, placeables), language ids, the OS language, lock-free bundle swap
 fluent-bundle = "0.16.0"
@@ -236,8 +236,8 @@ pretty_assertions = "1"
 
 # plugins
 mlua = { version = "0.12", features = ["lua54", "vendored", "send", "serialize"] }
-wasmtime = { version = "48", default-features = false, features = ["component-model", "cranelift", "runtime", "async", "wat"] }
-wasmtime-wasi = "48"
+wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "async", "wat"] }
+wasmtime-wasi = "51"
 
 [profile.dev]
 debug = 0

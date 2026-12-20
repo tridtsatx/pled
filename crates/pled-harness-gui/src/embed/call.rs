@@ -22,4 +22,6 @@ pub(crate) enum HostCall {
     NewSession,
     /// [`HarnessPanel::set_project_root`](super::HarnessPanel::set_project_root).
     ProjectRoot(PathBuf),
+    /// [`HarnessPanel::open_settings`](super::HarnessPanel::open_settings).
+    OpenSettings,
 }

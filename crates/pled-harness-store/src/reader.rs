@@ -73,14 +73,18 @@ impl Reader {
             empty => empty.insert(self.open()?),
         };
         let deadline = Instant::now() + budget;
-        conn.progress_handler(PROGRESS_STEPS, Some(move || Instant::now() >= deadline));
+        conn.progress_handler(PROGRESS_STEPS, Some(move || Instant::now() >= deadline))?;
         let result = f(conn);
-        conn.progress_handler(PROGRESS_STEPS, None::<fn() -> bool>);
+        let clear = conn.progress_handler(PROGRESS_STEPS, None::<fn() -> bool>);
         match result {
-            Ok(value) => Ok(ReadOutcome::Done(value)),
+            Ok(value) => {
+                clear?;
+                Ok(ReadOutcome::Done(value))
+            }
             Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(error, _)))
                 if error.code == rusqlite::ErrorCode::OperationInterrupted =>
             {
+                clear?;
                 Ok(ReadOutcome::OutOfTime)
             }
             Err(error) => Err(error),

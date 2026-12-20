@@ -363,16 +363,33 @@ pub fn extract_plain_text(doc: &MarkdownDocument, range: DocRange) -> String {
 }
 
 fn plain_separator(prev: &LeafKind, next: &LeafKind) -> &'static str {
-    match (prev, next) {
-        (LeafKind::TableCell { row: r1, .. }, LeafKind::TableCell { row: r2, .. }) => {
-            if r1 == r2 {
-                "\t"
-            } else {
-                "\n"
+    match prev {
+        LeafKind::TableCell { row: r1, .. } => match next {
+            LeafKind::TableCell { row: r2, .. } => {
+                if r1 == r2 {
+                    "\t"
+                } else {
+                    "\n"
+                }
             }
-        }
-        (LeafKind::ListItem { .. }, LeafKind::ListItem { .. }) => "\n",
-        _ => "\n\n",
+            LeafKind::Paragraph
+            | LeafKind::Heading { .. }
+            | LeafKind::ListItem { .. }
+            | LeafKind::BlockQuote { .. }
+            | LeafKind::Code { .. } => "\n\n",
+        },
+        LeafKind::ListItem { .. } => match next {
+            LeafKind::ListItem { .. } => "\n",
+            LeafKind::Paragraph
+            | LeafKind::Heading { .. }
+            | LeafKind::BlockQuote { .. }
+            | LeafKind::Code { .. }
+            | LeafKind::TableCell { .. } => "\n\n",
+        },
+        LeafKind::Paragraph
+        | LeafKind::Heading { .. }
+        | LeafKind::BlockQuote { .. }
+        | LeafKind::Code { .. } => "\n\n",
     }
 }
 

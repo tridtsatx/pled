@@ -272,31 +272,25 @@ async fn fetch(source: &Source) -> Result<ReferenceIndex, ReferenceError> {
 }
 
 async fn download(source: &Source) -> Result<Vec<u8>, ReferenceError> {
-    let transport = |err: reqwest::Error| ReferenceError::Transport(err.to_string());
     let mut response = source
         .client
         .get(&source.url)
         .header("Accept", "application/zstd, application/json")
         .send()
         .await
-        .map_err(transport)?;
+        .map_err(|err| ReferenceError::Transport(err.to_string()))?;
     if !response.status().is_success() {
         return Err(ReferenceError::Status(response.status().as_u16()));
     }
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_BLOB_BYTES as u64)
-    {
-        return Err(ReferenceError::TooLarge(MAX_BLOB_BYTES));
-    }
-    let mut blob = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(transport)? {
-        if blob.len() + chunk.len() > MAX_BLOB_BYTES {
-            return Err(ReferenceError::TooLarge(MAX_BLOB_BYTES));
-        }
-        blob.extend_from_slice(&chunk);
-    }
-    Ok(blob)
+    pled_harness_net::read_body_capped_with_timeout(&mut response, MAX_BLOB_BYTES, FETCH_TIMEOUT)
+        .await
+        .map_err(|err| match err {
+            pled_harness_net::ReadBodyError::TooLarge { limit } => ReferenceError::TooLarge(limit),
+            pled_harness_net::ReadBodyError::TimedOut { .. }
+            | pled_harness_net::ReadBodyError::Read(_) => {
+                ReferenceError::Transport(err.to_string())
+            }
+        })
 }
 
 /// The index in a blob as served: a zstd frame (sniffed by its magic, not by

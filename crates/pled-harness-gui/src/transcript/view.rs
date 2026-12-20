@@ -41,6 +41,8 @@ use super::web_previews::WebPreviews;
 pub enum TranscriptViewEvent {
     SelectionContextMenu(SelectionContextMenuEvent),
     LinkClicked(SharedString),
+    /// A local file path to open (attached file chip or PDF/Office `Open`).
+    OpenFile(PathBuf),
     PermissionDecision {
         id: PermissionId,
         decision: PermissionDecision,
@@ -142,6 +144,9 @@ pub struct TranscriptView {
     pub(super) remote: bool,
     /// The session's folder: relative paths of tool calls resolve against it.
     pub(super) cwd: PathBuf,
+    /// The daemon's upload store: files inside it came from a paired device and are only
+    /// revealed in the file manager, never opened.
+    pub(super) uploads_dir: PathBuf,
 }
 
 impl EventEmitter<TranscriptViewEvent> for TranscriptView {}
@@ -228,7 +233,14 @@ impl TranscriptView {
             _previews_sub: previews_sub,
             remote: false,
             cwd: PathBuf::new(),
+            uploads_dir: PathBuf::new(),
         }
+    }
+
+    /// Sets the daemon's upload store path so sent file chips inside it are revealed in the
+    /// file manager rather than opened.
+    pub fn set_uploads_dir(&mut self, uploads_dir: PathBuf) {
+        self.uploads_dir = uploads_dir;
     }
 
     /// The screenshots taken of web pages (the rail's file viewer shows an HTML file's).
@@ -336,6 +348,7 @@ impl TranscriptView {
 
         self.remote = app.remote().is_some();
         self.cwd = app.core.cwd();
+        self.uploads_dir = app.core.paths.uploads_dir();
         for call_id in take_finished(&mut self.details_after_finish, &next_entries) {
             cx.emit(TranscriptViewEvent::ShowToolDetails(call_id));
         }
@@ -710,7 +723,21 @@ fn take_finished(pending: &mut HashSet<u64>, entries: &[TimelineEntry]) -> Vec<C
             } if row.status != ToolRowStatus::Running && pending.remove(cell_id) => {
                 Some(call_id.clone())
             }
-            _ => None,
+            TimelineEntryKind::HistoryBanner { .. }
+            | TimelineEntryKind::User { .. }
+            | TimelineEntryKind::Assistant { .. }
+            | TimelineEntryKind::Thinking { .. }
+            | TimelineEntryKind::Tool { .. }
+            | TimelineEntryKind::ToolGroup { .. }
+            | TimelineEntryKind::Permission { .. }
+            | TimelineEntryKind::PendingQuestions { .. }
+            | TimelineEntryKind::AnsweredQuestion { .. }
+            | TimelineEntryKind::Notice { .. }
+            | TimelineEntryKind::WarnBlock { .. }
+            | TimelineEntryKind::BackgroundResult { .. }
+            | TimelineEntryKind::AgentMessage { .. }
+            | TimelineEntryKind::TurnEnd { .. }
+            | TimelineEntryKind::Working { .. } => None,
         })
         .collect()
 }

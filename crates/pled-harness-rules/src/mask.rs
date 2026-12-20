@@ -288,7 +288,7 @@ pub fn mask_code(text: &str, syntax: Syntax) -> String {
                 blank(&mut out, i + 1, end);
                 i = end + 1;
             }
-            _ => i += 1,
+            Syntax::Rust | Syntax::CLike | Syntax::Go | Syntax::Python | Syntax::Hash => i += 1,
         }
     }
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())

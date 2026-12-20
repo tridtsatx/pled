@@ -112,11 +112,22 @@ pub fn streaming_thought(entries: &[TimelineEntry], turn_active: bool) -> Option
         .find(|entry| !matches!(entry.kind, TimelineEntryKind::Working { .. }))?;
     match last.kind {
         TimelineEntryKind::Thinking {
-            cell_id,
-            complete: false,
-            ..
-        } => Some(cell_id),
-        _ => None,
+            cell_id, complete, ..
+        } => (!complete).then_some(cell_id),
+        TimelineEntryKind::HistoryBanner { .. }
+        | TimelineEntryKind::User { .. }
+        | TimelineEntryKind::Assistant { .. }
+        | TimelineEntryKind::Tool { .. }
+        | TimelineEntryKind::ToolGroup { .. }
+        | TimelineEntryKind::Permission { .. }
+        | TimelineEntryKind::PendingQuestions { .. }
+        | TimelineEntryKind::AnsweredQuestion { .. }
+        | TimelineEntryKind::Notice { .. }
+        | TimelineEntryKind::WarnBlock { .. }
+        | TimelineEntryKind::BackgroundResult { .. }
+        | TimelineEntryKind::AgentMessage { .. }
+        | TimelineEntryKind::TurnEnd { .. }
+        | TimelineEntryKind::Working { .. } => None,
     }
 }
 
@@ -133,11 +144,22 @@ pub fn streaming_answer(entries: &[TimelineEntry], turn_active: bool) -> Option<
         .find(|entry| !matches!(entry.kind, TimelineEntryKind::Working { .. }))?;
     match last.kind {
         TimelineEntryKind::Assistant {
-            cell_id,
-            complete: false,
-            ..
-        } => Some(cell_id),
-        _ => None,
+            cell_id, complete, ..
+        } => (!complete).then_some(cell_id),
+        TimelineEntryKind::HistoryBanner { .. }
+        | TimelineEntryKind::User { .. }
+        | TimelineEntryKind::Thinking { .. }
+        | TimelineEntryKind::Tool { .. }
+        | TimelineEntryKind::ToolGroup { .. }
+        | TimelineEntryKind::Permission { .. }
+        | TimelineEntryKind::PendingQuestions { .. }
+        | TimelineEntryKind::AnsweredQuestion { .. }
+        | TimelineEntryKind::Notice { .. }
+        | TimelineEntryKind::WarnBlock { .. }
+        | TimelineEntryKind::BackgroundResult { .. }
+        | TimelineEntryKind::AgentMessage { .. }
+        | TimelineEntryKind::TurnEnd { .. }
+        | TimelineEntryKind::Working { .. } => None,
     }
 }
 

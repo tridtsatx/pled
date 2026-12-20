@@ -142,7 +142,15 @@ pub fn delete_empty_prompt(empty: &[SessionId]) -> String {
 fn counted(action: SessionMenuAction, count: usize) -> SharedString {
     let text = match action {
         SessionMenuAction::Archive => t!("shell-menu-archive-count", count = count),
-        _ => t!("shell-menu-delete-count", count = count),
+        SessionMenuAction::Delete
+        | SessionMenuAction::Rename
+        | SessionMenuAction::Pin
+        | SessionMenuAction::Unpin
+        | SessionMenuAction::CopyId
+        | SessionMenuAction::OpenFolder
+        | SessionMenuAction::DeleteEmpty
+        | SessionMenuAction::PinProject
+        | SessionMenuAction::UnpinProject => t!("shell-menu-delete-count", count = count),
     };
     SharedString::from(text)
 }

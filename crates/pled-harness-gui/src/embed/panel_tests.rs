@@ -459,3 +459,160 @@ fn submitting_without_a_daemon_says_so_and_leaves_the_draft(cx: &mut TestAppCont
     assert_eq!(draft, "");
     assert!(toasts.iter().any(|title| title == "not sent"), "{toasts:?}");
 }
+
+#[gpui::test]
+fn transcript_file_chips_and_tool_open_route_through_host_and_respect_uploads_dir(
+    cx: &mut TestAppContext,
+) {
+    let scratch = Scratch::new();
+    let recorder = Rc::new(Recorder::default());
+    let host: Rc<dyn EmbedHost> = Rc::new(recorder.clone());
+    let window = cx.add_window(|window, cx| HarnessPanel::new(scratch.options(), host, window, cx));
+
+    let ide_uploads = Paths::under(scratch.dir.path()).uploads_dir();
+    let uploaded_dir = ide_uploads.join("ab".repeat(32));
+    std::fs::create_dir_all(&uploaded_dir).expect("uploads dir");
+    let uploaded = uploaded_dir.join("untrusted.pdf");
+    std::fs::write(&uploaded, b"%PDF").expect("uploaded");
+
+    let local_file = scratch.dir.path().join("project/notes.pdf");
+    std::fs::write(&local_file, b"%PDF").expect("local");
+    let office_doc = scratch.dir.path().join("project/deck.pptx");
+    std::fs::write(&office_doc, b"PK").expect("office");
+
+    let files = vec![pled_harness_types::FileRef {
+        path: local_file.to_string_lossy().into_owned(),
+        name: "notes.pdf".to_owned(),
+        size: 4,
+        kind: pled_harness_types::FileKind::Pdf,
+    }];
+
+    window
+        .update(cx, |panel, window, cx| {
+            let transcript = panel.shell().expect("ready").read(cx).transcript().clone();
+            // Untrusted uploads under the embedded panel's custom uploads_dir are revealed,
+            // never opened; local files outside it open through EmbedHost::open_file.
+            assert_eq!(
+                transcript.read(cx).user_file_click(&uploaded),
+                crate::files::attach_chip::ChipClick::Reveal
+            );
+            assert_eq!(
+                transcript.read(cx).user_file_click(&local_file),
+                crate::files::attach_chip::ChipClick::Open
+            );
+
+            let on_chip_open = transcript
+                .update(cx, |view, cx| view.user_file_on_open(&files, cx))
+                .expect("local chip click handler");
+            on_chip_open(0, window, cx);
+
+            let on_tool_open = transcript
+                .update(cx, |view, cx| view.tool_extras(0, cx).on_open_file)
+                .expect("local tool open handler");
+            on_tool_open(&office_doc.to_string_lossy(), window, cx);
+        })
+        .expect("window is open");
+
+    assert_eq!(
+        *recorder.files.borrow(),
+        vec![
+            FileTarget {
+                path: local_file,
+                line: None,
+            },
+            FileTarget {
+                path: office_doc,
+                line: None,
+            },
+        ]
+    );
+}
+
+#[gpui::test]
+fn add_attachment_shows_one_toast_on_rejection_and_one_when_full(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let host: Rc<dyn EmbedHost> = Rc::new(Rc::new(Recorder::default()));
+    let mut options = scratch.options().into_gui_options(Config::default());
+    options.remote =
+        Some(crate::remote::RemoteHost::new(&options.client.paths, "test").expect("host"));
+    let folder = scratch.dir.path().join("project/inbox");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let file = scratch.dir.path().join("project/note.txt");
+    std::fs::write(&file, "hi").expect("file");
+
+    let window = cx.add_window(|window, cx| {
+        HarnessPanel::build(
+            options,
+            scratch.runtime.handle().clone(),
+            Hosting::Embedded(host),
+            None,
+            window,
+            cx,
+        )
+    });
+
+    let attach_title = pled_harness_i18n::t!("shell-attach-failed");
+    let clear_toasts = |cx: &mut TestAppContext| {
+        window
+            .update(cx, |panel, _, cx| {
+                let app = panel.shell().expect("ready").read(cx).app().clone();
+                app.update(cx, |app, _| app.core.toasts.clear());
+            })
+            .expect("clear toasts");
+    };
+    let attach_toasts = |cx: &mut TestAppContext| -> Vec<Option<String>> {
+        window
+            .read_with(cx, |panel, cx| {
+                panel
+                    .shell()
+                    .expect("ready")
+                    .read(cx)
+                    .app()
+                    .read(cx)
+                    .core
+                    .toasts
+                    .iter()
+                    .filter(|toast| toast.title == attach_title)
+                    .map(|toast| toast.detail.clone())
+                    .collect()
+            })
+            .expect("read toasts")
+    };
+
+    // Rejected remote folder: ComposerEvent::AttachRejected toasts the specific reason, and
+    // Shell::add_attachment must not push a second generic fallback toast.
+    clear_toasts(cx);
+    window
+        .update(cx, |panel, window, cx| {
+            panel.add_attachment(Attachment::Path(folder.clone()), window, cx);
+        })
+        .expect("add folder");
+    assert_eq!(
+        attach_toasts(cx),
+        vec![Some(
+            crate::composer::AttachRejection::Folder {
+                name: "inbox".to_owned(),
+            }
+            .message()
+        )]
+    );
+
+    // Filling the composer to MAX_ATTACHMENTS succeeds silently; one more produces a single
+    // fallback toast naming the path.
+    clear_toasts(cx);
+    window
+        .update(cx, |panel, window, cx| {
+            for _ in 0..crate::composer::chips::MAX_ATTACHMENTS {
+                panel.add_attachment(Attachment::Path(file.clone()), window, cx);
+            }
+        })
+        .expect("fill chips");
+    assert!(attach_toasts(cx).is_empty());
+
+    window
+        .update(cx, |panel, window, cx| {
+            panel.add_attachment(Attachment::Path(file.clone()), window, cx);
+        })
+        .expect("overflow chips");
+    assert_eq!(attach_toasts(cx), vec![Some(file.display().to_string())]);
+}

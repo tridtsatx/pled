@@ -33,7 +33,23 @@ pub fn figure_entries(children: &[Block]) -> Vec<FigureEntry> {
                     text: text.to_string(),
                 })
             }
-            _ => None,
+            Block::Heading { .. }
+            | Block::List { .. }
+            | Block::Toc { .. }
+            | Block::Figures { .. }
+            | Block::PageBreak
+            | Block::Table { .. }
+            | Block::Image { .. }
+            | Block::Chart { .. }
+            | Block::Diagram { .. }
+            | Block::ChartSpec { .. }
+            | Block::Formula { .. }
+            | Block::Quote { .. }
+            | Block::Stat { .. }
+            | Block::BigNumber { .. }
+            | Block::Cards { .. }
+            | Block::Price { .. }
+            | Block::Cta { .. } => None,
         })
         .collect()
 }

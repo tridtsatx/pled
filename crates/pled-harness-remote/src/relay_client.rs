@@ -45,6 +45,9 @@ pub fn tls_config() -> Result<Arc<rustls::ClientConfig>, RemoteError> {
     if roots.is_empty() {
         return Err(RemoteError::Relay("no root certificates".into()));
     }
+    // `ring` is kept intentionally for static musl, Android, and Windows xwin builds without
+    // aws-lc-sys's CMake/NASM toolchain.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

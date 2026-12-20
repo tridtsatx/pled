@@ -56,7 +56,11 @@ fn load() -> Result<Arc<rustls::ClientConfig>, String> {
             errors.join("; ")
         ));
     }
-    rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    // `ring` is kept intentionally for static musl, Android, and Windows xwin builds without
+    // aws-lc-sys's CMake/NASM toolchain.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map(|builder| Arc::new(builder.with_root_certificates(roots).with_no_client_auth()))
         .map_err(|err| format!("TLS setup failed: {err}"))

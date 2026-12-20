@@ -200,7 +200,20 @@ pub fn build_timeline(input: &TimelineBuildInput<'_>) -> Vec<TimelineEntry> {
                         CellKind::Item(TranscriptKind::Files { files: next }) => {
                             files = next.clone();
                         }
-                        _ => break,
+                        CellKind::Item(
+                            TranscriptKind::User { .. }
+                            | TranscriptKind::Assistant { .. }
+                            | TranscriptKind::Reasoning { .. }
+                            | TranscriptKind::ToolCall { .. }
+                            | TranscriptKind::Notice { .. }
+                            | TranscriptKind::Permission(_)
+                            | TranscriptKind::Question { .. }
+                            | TranscriptKind::BashCommand { .. }
+                            | TranscriptKind::AgentMessage { .. },
+                        )
+                        | CellKind::Gap
+                        | CellKind::BackgroundResult(_)
+                        | CellKind::WarnBlock(_) => break,
                     }
                     version = mix_hash(version, next_cell.id ^ u64::from(next_cell.version));
                     idx += 1;

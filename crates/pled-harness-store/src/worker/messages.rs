@@ -165,16 +165,20 @@ impl Store {
         session: &SessionId,
         message_id: &str,
         terminal_stop: Option<&str>,
+        terminal_error: Option<&str>,
     ) -> Result<bool, StoreError> {
         let session = session.clone();
         let message_id = message_id.to_string();
         let terminal_stop = terminal_stop.map(str::to_string);
+        let terminal_error =
+            queries::message::bound_terminal_error(terminal_error).map(str::to_string);
         self.call(move |conn| {
             queries::mark_message_admission_terminal(
                 conn,
                 &session,
                 &message_id,
                 terminal_stop.as_deref(),
+                terminal_error.as_deref(),
             )
         })
         .await

@@ -167,7 +167,7 @@ pub(crate) fn usage_with_requests(
         let last_activity: i64 = row.get(9)?;
         let warm_pings: i64 = row.get(10)?;
         let unpriced: i64 = row.get(11)?;
-        let requests: u64 = row.get(12)?;
+        let requests: i64 = row.get(12)?;
 
         let cost_usd = if cost_count > 0 { sum_cost } else { None };
 
@@ -187,7 +187,7 @@ pub(crate) fn usage_with_requests(
                 started_at_ms: started_at as u64,
                 last_activity_ms: last_activity as u64,
             },
-            requests,
+            requests.max(0) as u64,
         ))
     })?;
 

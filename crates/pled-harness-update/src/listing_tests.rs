@@ -138,3 +138,74 @@ fn the_windows_installer_is_never_an_update_candidate() {
         );
     }
 }
+
+#[tokio::test]
+async fn read_capped_enforces_byte_cap_and_read_deadline() {
+    use std::time::{Duration, Instant};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn serve_once(
+        raw: Vec<u8>,
+        stall: bool,
+    ) -> (reqwest::Response, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let task = tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match socket.read(&mut buf).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            let _ = socket.write_all(&raw).await;
+            let _ = socket.flush().await;
+            if stall {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            } else {
+                let _ = socket.shutdown().await;
+            }
+        });
+        let response = crate::testing::client()
+            .get(format!("http://{addr}/downloads.json"))
+            .send()
+            .await
+            .expect("response");
+        (response, task)
+    }
+
+    let oversized = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+                      6\r\n123456\r\n6\r\n789012\r\n0\r\n\r\n"
+        .to_vec();
+    let (mut response, server) = serve_once(oversized, false).await;
+    let err = super::listing::read_capped_with_timeout(&mut response, 10, Duration::from_secs(5))
+        .await
+        .expect_err("oversized body must fail");
+    server.abort();
+    assert!(
+        matches!(&err, super::UpdateError::Listing(msg) if msg.contains("more than 10 bytes")),
+        "expected Listing cap error, got {err:?}"
+    );
+
+    let stalled = b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{\"files\":[".to_vec();
+    let (mut response, server) = serve_once(stalled, true).await;
+    let started = Instant::now();
+    let err =
+        super::listing::read_capped_with_timeout(&mut response, 1024, Duration::from_millis(100))
+            .await
+            .expect_err("stalled listing must time out");
+    let elapsed = started.elapsed();
+    server.abort();
+    assert!(
+        matches!(err, super::UpdateError::Timeout),
+        "expected Timeout, got {err:?}"
+    );
+    assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+}

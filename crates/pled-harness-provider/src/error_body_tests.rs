@@ -1,6 +1,14 @@
 //! Tests for [`error_body_message`]: JSON error shapes, plain text, HTML, caps.
 
-use super::{append_response_body_chunk, error_body_message, truncate_bytes};
+use std::time::{Duration, Instant};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::{
+    CATALOG_READ_TIMEOUT, error_body_message, read_catalog_body, read_catalog_body_with_timeout,
+    read_response_body_with_limits, truncate_bytes,
+};
+use crate::ProviderError;
 
 #[test]
 fn test_anthropic_error_shape() {
@@ -149,11 +157,120 @@ fn test_extracted_message_is_trimmed() {
     assert_eq!(error_body_message(body), "spaced out");
 }
 
-#[test]
-fn test_response_body_bytes_are_bounded() {
-    let mut body = Vec::new();
-    append_response_body_chunk(&mut body, b"abc", 5);
-    append_response_body_chunk(&mut body, b"defghij", 5);
-    assert_eq!(body, b"abcde");
+async fn serve_raw(raw: Vec<u8>, stall: bool) -> (reqwest::Response, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let task = tokio::spawn(async move {
+        let Ok((mut socket, _)) = listener.accept().await else {
+            return;
+        };
+        let mut request = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            match socket.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => request.extend_from_slice(&buf[..n]),
+            }
+        }
+        let _ = socket.write_all(&raw).await;
+        let _ = socket.flush().await;
+        if stall {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        } else {
+            let _ = socket.shutdown().await;
+        }
+    });
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("client")
+        .get(format!("http://{addr}/models"))
+        .send()
+        .await
+        .expect("response");
+    (response, task)
+}
+
+#[tokio::test]
+async fn test_response_body_bytes_are_bounded() {
     assert!(truncate_bytes("ю", 1).is_empty());
+
+    let raw = b"HTTP/1.1 500 Internal Server Error\r\nTransfer-Encoding: chunked\r\n\r\n\
+                3\r\nabc\r\n7\r\ndefghij\r\n0\r\n\r\n"
+        .to_vec();
+    let (mut response, server) = serve_raw(raw, false).await;
+    let body = read_response_body_with_limits(&mut response, 5, Duration::from_secs(5)).await;
+    server.abort();
+    assert_eq!(body, "abcde");
+    assert!(body.len() <= 5);
+}
+
+#[tokio::test]
+async fn test_response_body_with_limits_times_out_on_stalled_server() {
+    let raw = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 1000\r\n\r\npartial".to_vec();
+    let (mut response, server) = serve_raw(raw, true).await;
+    let started = Instant::now();
+    let body =
+        read_response_body_with_limits(&mut response, 1024, Duration::from_millis(100)).await;
+    let elapsed = started.elapsed();
+    server.abort();
+
+    assert!(body.starts_with("partial "), "{body}");
+    assert!(body.contains("timed out"), "{body}");
+    assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+}
+
+#[tokio::test]
+async fn test_read_catalog_body_times_out_on_stalled_server() {
+    assert_eq!(CATALOG_READ_TIMEOUT, Duration::from_secs(30));
+
+    let raw = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                Content-Length: 1000\r\n\r\n{\"data\":["
+        .to_vec();
+    let (mut response, server) = serve_raw(raw, true).await;
+    let started = Instant::now();
+    let err = read_catalog_body_with_timeout(&mut response, Duration::from_millis(100))
+        .await
+        .expect_err("stalled catalog endpoint must time out");
+    let elapsed = started.elapsed();
+    server.abort();
+
+    assert!(
+        matches!(&err, ProviderError::Transport(message) if message.contains("timed out")),
+        "expected Transport timeout, got {err:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "stalled catalog read must stop at deadline, took {elapsed:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_read_catalog_body_reads_valid_body_and_rejects_oversized() {
+    let ok_body = r#"{"data":[{"id":"m1"}]}"#;
+    let ok_raw = format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{ok_body}",
+        ok_body.len()
+    )
+    .into_bytes();
+    let (mut ok_response, server) = serve_raw(ok_raw, false).await;
+    let text = read_catalog_body(&mut ok_response)
+        .await
+        .expect("valid catalog");
+    server.abort();
+    assert_eq!(text, ok_body);
+
+    let too_big = pled_harness_net::MAX_CATALOG_BODY_BYTES + 1;
+    let big_raw = format!("HTTP/1.1 200 OK\r\nContent-Length: {too_big}\r\n\r\n").into_bytes();
+    let (mut big_response, server) = serve_raw(big_raw, true).await;
+    let err = read_catalog_body(&mut big_response)
+        .await
+        .expect_err("oversized catalog must fail");
+    server.abort();
+    assert!(
+        matches!(err, ProviderError::Malformed(_)),
+        "expected Malformed for oversized catalog, got {err:?}"
+    );
 }

@@ -234,12 +234,18 @@ fn validate_schema_version_accepts_supported_and_missing_version() {
     validate_schema_version(&conn).unwrap();
 }
 
-fn agent_columns(conn: &Connection) -> Vec<String> {
-    let mut stmt = conn.prepare("PRAGMA table_info(agents)").unwrap();
+fn table_columns(conn: &Connection, table: &str) -> Vec<String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .unwrap();
     stmt.query_map([], |row| row.get::<_, String>(1))
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap()
+}
+
+fn agent_columns(conn: &Connection) -> Vec<String> {
+    table_columns(conn, "agents")
 }
 
 /// A v9 agents table gains the stop origin and the spawn-time tool set as
@@ -302,6 +308,11 @@ fn migrate_from_every_version_boundary_is_idempotent() {
                 "boundary {start} is missing agents.{expected}"
             );
         }
+        let admission_columns = table_columns(&conn, "message_admissions");
+        assert!(
+            admission_columns.iter().any(|c| c == "terminal_error"),
+            "boundary {start} is missing message_admissions.terminal_error"
+        );
         let indices = index_names(&conn);
         for expected in [
             "idx_usage_legacy_turn",
@@ -770,4 +781,36 @@ fn migrate_v13_persists_and_clears_agent_external_session() {
         crate::queries::agent_restore(&conn, &session, &pled_harness_types::AgentId::main())
             .unwrap();
     assert_eq!(restore.external_session, None);
+}
+
+#[test]
+fn migrate_v23_adds_terminal_error_column_idempotently() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    migrate(&mut conn).unwrap();
+    conn.execute_batch(
+        r#"
+        ALTER TABLE message_admissions DROP COLUMN terminal_error;
+        INSERT INTO sessions (id, cwd, created_at, updated_at, model, effort, mode)
+        VALUES ('ses_v22', '.', 0, 0, 'mock/mock', 'low', 'build');
+        INSERT INTO message_admissions (
+            session_id, message_id, fingerprint, agent_id, message_seq, state, turn_id, terminal_stop, created_at
+        )
+        VALUES ('ses_v22', 'msg-v22', '42', 'main', 0, 'terminal', 'trn_v22', 'failed', 0);
+        PRAGMA user_version = 22;
+        "#,
+    )
+    .unwrap();
+
+    migrate(&mut conn).unwrap();
+    migrate(&mut conn).unwrap();
+
+    assert_eq!(schema_version(&conn).unwrap(), SCHEMA_VERSION);
+    let columns = table_columns(&conn, "message_admissions");
+    assert!(columns.iter().any(|c| c == "terminal_error"), "{columns:?}");
+    let session = pled_harness_types::SessionId::new("ses_v22");
+    let legacy = crate::queries::get_message_admission(&conn, &session, "msg-v22")
+        .unwrap()
+        .unwrap();
+    assert_eq!(legacy.terminal_stop.as_deref(), Some("failed"));
+    assert_eq!(legacy.terminal_error, None);
 }

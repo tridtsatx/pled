@@ -124,8 +124,12 @@ pub(crate) async fn run_external_turn(
             }
             EnsureOutcome::Failed(message) => {
                 finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed)
-                    .await;
+                mark_consumed_admissions(
+                    &session,
+                    &consumed_admissions,
+                    AdmissionStop::failed(&message),
+                )
+                .await;
                 return TurnEnd::new(
                     lifecycle::finish_failed_turn(&session, &agent, message),
                     turn_usage,
@@ -160,10 +164,15 @@ pub(crate) async fn run_external_turn(
                 active.finish_failed().await;
                 crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
                 finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed)
-                    .await;
+                let message = err.to_string();
+                mark_consumed_admissions(
+                    &session,
+                    &consumed_admissions,
+                    AdmissionStop::failed(&message),
+                )
+                .await;
                 return TurnEnd::new(
-                    lifecycle::finish_failed_turn(&session, &agent, err.to_string()),
+                    lifecycle::finish_failed_turn(&session, &agent, message),
                     turn_usage,
                 );
             }
@@ -266,7 +275,12 @@ pub(crate) async fn run_external_turn(
             active.finish_failed().await;
             crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
             finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed).await;
+            mark_consumed_admissions(
+                &session,
+                &consumed_admissions,
+                AdmissionStop::failed(&message),
+            )
+            .await;
             return TurnEnd::new(
                 lifecycle::finish_failed_turn(&session, &agent, message),
                 turn_usage,
@@ -279,9 +293,15 @@ pub(crate) async fn run_external_turn(
             active.finish_failed().await;
             crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
             finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed).await;
+            let message = err.to_string();
+            mark_consumed_admissions(
+                &session,
+                &consumed_admissions,
+                AdmissionStop::failed(&message),
+            )
+            .await;
             return TurnEnd::new(
-                lifecycle::finish_failed_turn(&session, &agent, err.to_string()),
+                lifecycle::finish_failed_turn(&session, &agent, message),
                 turn_usage,
             );
         }
@@ -379,10 +399,15 @@ pub(crate) async fn run_external_turn(
             Ok(false) => break,
             Err(err) => {
                 finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Failed)
-                    .await;
+                let message = err.to_string();
+                mark_consumed_admissions(
+                    &session,
+                    &consumed_admissions,
+                    AdmissionStop::failed(&message),
+                )
+                .await;
                 return TurnEnd::new(
-                    lifecycle::finish_failed_turn(&session, &agent, err.to_string()),
+                    lifecycle::finish_failed_turn(&session, &agent, message),
                     turn_usage,
                 );
             }

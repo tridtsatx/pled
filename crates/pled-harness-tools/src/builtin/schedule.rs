@@ -296,7 +296,9 @@ impl Tool for MonitorTool {
                     MonitorCondition::CommandSucceeds { command } => {
                         pled_harness_risk::classify(command, &ctx.cwd).level
                     }
-                    _ => SCHEDULE_RISK,
+                    MonitorCondition::ProcessGone { .. }
+                    | MonitorCondition::FileExists { .. }
+                    | MonitorCondition::FileMatches { .. } => SCHEDULE_RISK,
                 };
                 require_schedule_permission(
                     ctx,

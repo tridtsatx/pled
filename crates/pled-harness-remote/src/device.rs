@@ -320,7 +320,9 @@ pub async fn pair(
     match transport.open(&confirmation)? {
         Received::Paired => {}
         Received::Close(reason) => return Err(RemoteError::PairingRefused(reason)),
-        _ => return Err(RemoteError::Protocol("unexpected answer to pairing")),
+        Received::Data(_) | Received::Ready | Received::Rekeyed => {
+            return Err(RemoteError::Protocol("unexpected answer to pairing"));
+        }
     }
     let identity = DeviceIdentity {
         name,

@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use crate::composer::chips::AttachmentList;
-use crate::composer::{ComposerFile, ComposerImage};
+use crate::composer::{AttachRejection, Composer, ComposerFile, ComposerImage};
 
 /// Selected text longer than this is cut (it goes into the model's context).
 pub const MAX_SELECTION_BYTES: usize = 64 * 1024;
@@ -41,16 +41,23 @@ pub(crate) fn block_in(
 
 /// The message, images and files that send `attachment` on its own, with `message` as the
 /// instruction: a path is attached as a file or folder (an image as an image), a selection
-/// is a fenced block after the message. `Err` names a path that cannot be attached.
+/// is a fenced block after the message. `Err` explains why a path cannot be attached
+/// (missing/unreadable, or in a remote window where `local_files` is `false`, a folder or
+/// an oversized file).
 pub(crate) fn submission(
     attachment: &Attachment,
     message: &str,
     cwd: &Path,
-) -> Result<(String, Vec<ComposerImage>, Vec<ComposerFile>), PathBuf> {
+    local_files: bool,
+) -> Result<(String, Vec<ComposerImage>, Vec<ComposerFile>), AttachRejection> {
     match attachment {
         Attachment::Path(path) => {
             let mut chips = AttachmentList::new();
-            chips.push_path(path).ok_or_else(|| path.clone())?;
+            if Composer::push_validated_path(&mut chips, path, local_files)?.is_none() {
+                return Err(AttachRejection::Unreadable {
+                    name: path.display().to_string(),
+                });
+            }
             Ok(chips.compose_submit_payload(message))
         }
         Attachment::Selection { path, lines, text } => {

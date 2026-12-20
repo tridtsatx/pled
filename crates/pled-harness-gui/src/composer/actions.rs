@@ -8,7 +8,9 @@ use gpui::{ClipboardEntry, Context, ExternalPaths, KeyDownEvent, Window};
 use pled_harness_i18n::t;
 
 use super::action_state::{UpArrowAction, merge_recalled_text, up_arrow_action};
-use super::chips::{AttachmentChip, remote_rejection};
+use super::chips::{
+    AttachmentChip, AttachmentKind, AttachmentList, MAX_ATTACHMENTS, remote_rejection,
+};
 use super::logic::{
     CommandAccept, MAX_POPUP_ITEMS, TriggerKind, apply_mention_completion, can_submit,
     command_accept_behavior, filter_commands, highlight_file_candidates, mention_popup_limit,
@@ -462,38 +464,80 @@ impl Composer {
         attached
     }
 
-    /// Adds `path` as a chip above the draft (an image as an image); `false` when the chip list
-    /// is full.
-    pub(crate) fn attach_path_chip(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+    /// Adds `path` as a chip above the draft (an image as an image).
+    ///
+    /// Returns `Ok(true)` when added, `Ok(false)` when the chip list is full, or
+    /// `Err(rejection)` after emitting [`ComposerEvent::AttachRejected`].
+    pub(crate) fn attach_path_chip(
+        &mut self,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, AttachRejection> {
         match self.attach_path(path) {
             Ok(true) => {
                 cx.notify();
-                true
+                Ok(true)
             }
-            Ok(false) => false,
+            Ok(false) => Ok(false),
             Err(rejection) => {
-                cx.emit(ComposerEvent::AttachRejected(rejection));
-                false
+                cx.emit(ComposerEvent::AttachRejected(rejection.clone()));
+                Err(rejection)
             }
         }
     }
 
-    /// Adds `path` as a chip. `Ok(false)` when the chip list is full; `Err` for a path a
-    /// remote window cannot send: this computer's files reach the host as uploads, which
-    /// takes a file of at most [`MAX_UPLOAD_BYTES`], not a folder.
-    fn attach_path(&mut self, path: &Path) -> Result<bool, AttachRejection> {
-        let Some(id) = self.attachments.push_path(path) else {
-            return Ok(false);
+    /// Validates and appends `path` to `attachments`.
+    ///
+    /// Returns `Ok(Some(id))` on success, `Ok(None)` when the chip list is already at
+    /// [`MAX_ATTACHMENTS`], or `Err(rejection)` when `path` cannot be read (missing, no
+    /// permission, empty image) or — when `local_files` is `false` — violates remote upload
+    /// limits (folders, oversized files).
+    pub(crate) fn push_validated_path(
+        attachments: &mut AttachmentList,
+        path: &Path,
+        local_files: bool,
+    ) -> Result<Option<u64>, AttachRejection> {
+        if attachments.len() >= MAX_ATTACHMENTS {
+            return Ok(None);
+        }
+        let Some(id) = attachments.push_path(path) else {
+            return Err(AttachRejection::Unreadable {
+                name: path_display_name(path),
+            });
         };
-        if !self.local_files
-            && let Some(rejection) = self
-                .attachments
-                .get(id)
-                .and_then(|chip| remote_rejection(chip, self.attachments.upload_bytes()))
-        {
-            self.attachments.remove_by_id(id);
+        let rejection = attachments.get(id).and_then(|chip| {
+            match &chip.kind {
+                AttachmentKind::File {
+                    name,
+                    size_bytes: None,
+                    is_dir: false,
+                    ..
+                } => return Some(AttachRejection::Unreadable { name: name.clone() }),
+                AttachmentKind::File { .. }
+                | AttachmentKind::Image(_)
+                | AttachmentKind::Uploaded { .. } => {}
+            }
+            if local_files {
+                None
+            } else {
+                remote_rejection(chip, attachments.upload_bytes())
+            }
+        });
+        if let Some(rejection) = rejection {
+            attachments.remove_by_id(id);
             return Err(rejection);
         }
+        Ok(Some(id))
+    }
+
+    /// Adds `path` as a chip. `Ok(false)` when the chip list is full; `Err` for a path that
+    /// cannot be read or that a remote window cannot send (folders and files over the upload
+    /// limit).
+    fn attach_path(&mut self, path: &Path) -> Result<bool, AttachRejection> {
+        let Some(id) = Self::push_validated_path(&mut self.attachments, path, self.local_files)?
+        else {
+            return Ok(false);
+        };
         let preview = self
             .attachments
             .get(id)
@@ -505,3 +549,14 @@ impl Composer {
         Ok(true)
     }
 }
+
+fn path_display_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .map_or_else(|| path.display().to_string(), ToOwned::to_owned)
+}
+
+#[cfg(test)]
+#[path = "actions_tests.rs"]
+mod actions_tests;

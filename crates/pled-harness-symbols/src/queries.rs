@@ -48,7 +48,20 @@ pub fn method_parents(lang: Language) -> &'static [SymbolKind] {
 pub fn name_sep(lang: Language) -> &'static str {
     match lang {
         Language::Rust | Language::Cpp | Language::Scala => "::",
-        _ => ".",
+        Language::Python
+        | Language::JavaScript
+        | Language::TypeScript
+        | Language::Tsx
+        | Language::Go
+        | Language::C
+        | Language::Java
+        | Language::CSharp
+        | Language::Ruby
+        | Language::Php
+        | Language::Swift
+        | Language::Kotlin
+        | Language::Lua
+        | Language::Bash => ".",
     }
 }
 
@@ -56,17 +69,38 @@ pub fn name_sep(lang: Language) -> &'static str {
 /// `init`/`deinit`/`constructor`). Falls back to the node kind stripped of the
 /// usual `_declaration`/`_definition` suffix.
 pub fn fallback_name(lang: Language, node_kind: &str) -> String {
-    let fixed = match (lang, node_kind) {
-        (Language::Swift, "init_declaration") => Some("init"),
-        (Language::Swift, "deinit_declaration") => Some("deinit"),
-        (Language::Kotlin, "secondary_constructor") => Some("constructor"),
-        (Language::Kotlin, "primary_constructor") => Some("constructor"),
-        (Language::CSharp, "indexer_declaration") => Some("this"),
-        (Language::CSharp, "constructor_declaration")
-        | (Language::CSharp, "destructor_declaration") => Some("ctor"),
-        (Language::Java, "constructor_declaration")
-        | (Language::Java, "compact_constructor_declaration") => Some("ctor"),
-        _ => None,
+    let fixed = match lang {
+        Language::Swift => match node_kind {
+            "init_declaration" => Some("init"),
+            "deinit_declaration" => Some("deinit"),
+            _ => None,
+        },
+        Language::Kotlin => match node_kind {
+            "secondary_constructor" | "primary_constructor" => Some("constructor"),
+            _ => None,
+        },
+        Language::CSharp => match node_kind {
+            "indexer_declaration" => Some("this"),
+            "constructor_declaration" | "destructor_declaration" => Some("ctor"),
+            _ => None,
+        },
+        Language::Java => match node_kind {
+            "constructor_declaration" | "compact_constructor_declaration" => Some("ctor"),
+            _ => None,
+        },
+        Language::Rust
+        | Language::Python
+        | Language::JavaScript
+        | Language::TypeScript
+        | Language::Tsx
+        | Language::Go
+        | Language::C
+        | Language::Cpp
+        | Language::Ruby
+        | Language::Php
+        | Language::Scala
+        | Language::Lua
+        | Language::Bash => None,
     };
     if let Some(name) = fixed {
         return name.to_string();

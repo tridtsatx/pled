@@ -135,25 +135,32 @@ impl FakeCache {
             }
             let reasoning = m.content.iter().find_map(|b| match b {
                 ContentBlock::Reasoning { signature, .. } => Some(signature.clone()),
-                _ => None,
+                ContentBlock::Text { .. }
+                | ContentBlock::ToolUse { .. }
+                | ContentBlock::ToolResult { .. }
+                | ContentBlock::Image { .. } => None,
             });
-            match (self.reasons, reasoning) {
-                (Reasons::Required, None) if probe.effort.is_some() => {
-                    return Err(SendError::Rejected {
-                        status: 400,
-                        message: "the reasoning of every assistant message must be passed back"
-                            .into(),
-                    });
+            match self.reasons {
+                Reasons::Required => {
+                    if reasoning.is_none() && probe.effort.is_some() {
+                        return Err(SendError::Rejected {
+                            status: 400,
+                            message: "the reasoning of every assistant message must be passed back"
+                                .into(),
+                        });
+                    }
                 }
-                (Reasons::Bound, Some(Some(sig)))
-                    if sig != format!("sig-{:x}", prefix_hash(probe, i)) =>
-                {
-                    return Err(SendError::Rejected {
-                        status: 400,
-                        message: "invalid signature in thinking block".into(),
-                    });
+                Reasons::Bound => {
+                    if let Some(Some(sig)) = reasoning
+                        && sig != format!("sig-{:x}", prefix_hash(probe, i))
+                    {
+                        return Err(SendError::Rejected {
+                            status: 400,
+                            message: "invalid signature in thinking block".into(),
+                        });
+                    }
                 }
-                _ => {}
+                Reasons::Never | Reasons::Counted | Reasons::Dropped => {}
             }
         }
         Ok(())
@@ -235,14 +242,15 @@ impl Target for FakeCache {
         tokio::time::sleep(wait).await;
         let reasoning = match self.reasons {
             Reasons::Never => None,
-            _ if probe.effort.is_none() => None,
-            _ => Some(Reasoning {
-                text: "so think about it carefully ".repeat(8),
-                signature: Some(format!(
-                    "sig-{:x}",
-                    prefix_hash(probe, probe.messages.len())
-                )),
-            }),
+            Reasons::Counted | Reasons::Dropped | Reasons::Bound | Reasons::Required => {
+                probe.effort.is_some().then(|| Reasoning {
+                    text: "so think about it carefully ".repeat(8),
+                    signature: Some(format!(
+                        "sig-{:x}",
+                        prefix_hash(probe, probe.messages.len())
+                    )),
+                })
+            }
         };
         Ok(Reading {
             usage: Usage {

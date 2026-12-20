@@ -108,7 +108,7 @@ impl std::error::Error for PreviewError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(err) => Some(err),
-            _ => None,
+            Self::NoBrowser | Self::Timeout | Self::NoScreenshot => None,
         }
     }
 }

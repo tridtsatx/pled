@@ -1,7 +1,6 @@
 //! What a transcript's tool rows get from the view: details of a grouped call, the lightbox for
 //! the images a call returned, and `Open` for the source file of a PDF or Office read.
 
-use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{Context, Window};
@@ -13,7 +12,7 @@ use super::view::{TranscriptView, TranscriptViewEvent};
 
 impl TranscriptView {
     /// The hooks of the tool row or group at list index `ix`.
-    pub(super) fn tool_extras(&self, ix: usize, cx: &Context<Self>) -> ToolExtras {
+    pub(crate) fn tool_extras(&self, ix: usize, cx: &Context<Self>) -> ToolExtras {
         let weak = cx.weak_entity();
         let on_open_image = {
             let weak = weak.clone();
@@ -36,7 +35,9 @@ impl TranscriptView {
                         path,
                         cfg!(windows),
                     );
-                    cx.open_with_system(Path::new(&full));
+                    view.update(cx, |_, cx| {
+                        cx.emit(TranscriptViewEvent::OpenFile(full));
+                    });
                 }
             }) as Rc<dyn Fn(&str, &mut Window, &mut gpui::App)>
         });

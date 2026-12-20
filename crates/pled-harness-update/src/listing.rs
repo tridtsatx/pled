@@ -1,5 +1,7 @@
 //! `/downloads.json`: which release files the server has.
 
+use std::time::Duration;
+
 use pled_harness_types::parse_version;
 use serde::Deserialize;
 
@@ -7,6 +9,8 @@ use crate::{UpdateError, join};
 
 /// The listing is a few KiB; anything bigger is not the listing.
 const LISTING_MAX_BYTES: usize = 1 << 20;
+/// Total deadline for reading a small metadata response (`/downloads.json` or `.sha256`).
+const METADATA_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Releases kept from one listing (the newest of a variant is all that is used).
 const RELEASES_MAX: usize = 512;
 /// A Windows release is a bare executable.
@@ -131,17 +135,26 @@ pub async fn fetch_listing(
     parse(&String::from_utf8_lossy(&body))
 }
 
-/// The body of `response`, failing once it passes `cap` bytes.
+/// The body of `response`, failing once it passes `cap` bytes or [`METADATA_READ_TIMEOUT`].
 pub(crate) async fn read_capped(
     mut response: reqwest::Response,
     cap: usize,
 ) -> Result<Vec<u8>, UpdateError> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        if body.len() + chunk.len() > cap {
-            return Err(UpdateError::Listing(format!("more than {cap} bytes")));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+    read_capped_with_timeout(&mut response, cap, METADATA_READ_TIMEOUT).await
+}
+
+pub(crate) async fn read_capped_with_timeout(
+    response: &mut reqwest::Response,
+    cap: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>, UpdateError> {
+    pled_harness_net::read_body_capped_with_timeout(response, cap, timeout)
+        .await
+        .map_err(|err| match err {
+            pled_harness_net::ReadBodyError::TooLarge { limit } => {
+                UpdateError::Listing(format!("more than {limit} bytes"))
+            }
+            pled_harness_net::ReadBodyError::TimedOut { .. } => UpdateError::Timeout,
+            pled_harness_net::ReadBodyError::Read(source) => UpdateError::Http(source),
+        })
 }
