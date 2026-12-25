@@ -307,6 +307,51 @@ pub enum Command {
         action: RemoteAction,
     },
 
+    /// Send an anonymous, privacy-checked bug report (or preview the exact payload with `--dry-run`).
+    Bugreport {
+        /// Short summary of the bug.
+        #[arg(short = 't', long, value_name = "TEXT")]
+        title: Option<String>,
+
+        /// Bug description; `-` or omitted reads piped stdin until EOF.
+        #[arg(short = 'd', long, value_name = "TEXT")]
+        description: Option<String>,
+
+        /// Bug category.
+        #[arg(long, value_enum, default_value_t = BugCategoryArg::General)]
+        category: BugCategoryArg,
+
+        /// Omit system metadata, tool buckets, crashes, and scrubbed logs.
+        #[arg(long)]
+        no_diagnostics: bool,
+
+        /// Build and privacy-check the payload without sending it.
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Output the result or preview as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Send anonymous feature or improvement feedback (or preview with `--dry-run`).
+    Feedback {
+        /// Feedback message; `-` or omitted reads piped stdin until EOF.
+        message: Option<String>,
+
+        /// Feedback category.
+        #[arg(long, value_enum, default_value_t = FeedbackCategoryArg::Improvement)]
+        category: FeedbackCategoryArg,
+
+        /// Build and privacy-check the payload without sending it.
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Output the result or preview as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Start the daemon with your user: a systemd user service on Linux, a logon task
     /// in Task Scheduler on Windows.
     Service {
@@ -366,6 +411,56 @@ pub enum SessionsAction {
         /// Identifier of the session to delete.
         id: String,
     },
+}
+
+/// Bug report categories exposed on `pled bugreport --category`.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BugCategoryArg {
+    General,
+    Crash,
+    Ui,
+    Tools,
+    Provider,
+    Remote,
+    Performance,
+    Other,
+}
+
+impl From<BugCategoryArg> for pled_harness_types::BugCategory {
+    fn from(value: BugCategoryArg) -> Self {
+        match value {
+            BugCategoryArg::General => Self::General,
+            BugCategoryArg::Crash => Self::Crash,
+            BugCategoryArg::Ui => Self::Ui,
+            BugCategoryArg::Tools => Self::Tools,
+            BugCategoryArg::Provider => Self::Provider,
+            BugCategoryArg::Remote => Self::Remote,
+            BugCategoryArg::Performance => Self::Performance,
+            BugCategoryArg::Other => Self::Other,
+        }
+    }
+}
+
+/// Feedback categories exposed on `pled feedback --category`.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeedbackCategoryArg {
+    Feature,
+    Improvement,
+    Ux,
+    Performance,
+    Other,
+}
+
+impl From<FeedbackCategoryArg> for pled_harness_types::FeedbackCategory {
+    fn from(value: FeedbackCategoryArg) -> Self {
+        match value {
+            FeedbackCategoryArg::Feature => Self::Feature,
+            FeedbackCategoryArg::Improvement => Self::Improvement,
+            FeedbackCategoryArg::Ux => Self::Ux,
+            FeedbackCategoryArg::Performance => Self::Performance,
+            FeedbackCategoryArg::Other => Self::Other,
+        }
+    }
 }
 
 /// The published builds of `pled update --variant`.

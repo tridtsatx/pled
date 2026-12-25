@@ -93,6 +93,44 @@ impl Request {
             | Self::DiskDeleteOldLogs
             | Self::ShutdownIfIdle
             | Self::Shutdown { .. } => Ok(()),
+            Self::PreviewBugReport {
+                session,
+                title,
+                description,
+                ..
+            }
+            | Self::SubmitBugReport {
+                session,
+                title,
+                description,
+                ..
+            } => {
+                if let Some(sid) = session {
+                    check_id("bug report session", sid.as_str())?;
+                }
+                check_chars(
+                    "bug report title",
+                    title,
+                    crate::reports::REPORT_TITLE_MAX_CHARS,
+                )?;
+                check_chars(
+                    "bug report description",
+                    description,
+                    crate::reports::REPORT_BODY_MAX_CHARS,
+                )
+            }
+            Self::SubmitFeedback {
+                session, message, ..
+            } => {
+                if let Some(sid) = session {
+                    check_id("feedback session", sid.as_str())?;
+                }
+                check_chars(
+                    "feedback message",
+                    message,
+                    crate::reports::REPORT_BODY_MAX_CHARS,
+                )
+            }
             Self::Subscribe { agents, .. } => {
                 check_count("subscribed agents", agents.len(), SUBSCRIBE_MAX_AGENTS)?;
                 for agent in agents {

@@ -21,6 +21,7 @@ use crate::download::{self, Downloads};
 use crate::hub::{CLOSE_HOST_ALREADY_CONNECTED, Hub, Refuse, Role, close_message};
 use crate::latest;
 use crate::proxy::forwarded_for;
+use crate::reports::{self, Reports};
 use crate::telemetry::{self, Telemetry};
 use crate::{conn, landing};
 
@@ -41,6 +42,7 @@ pub(crate) struct App {
     pub(crate) downloads: Option<Arc<Downloads>>,
     pub(crate) telemetry: Option<Arc<Telemetry>>,
     pub(crate) alive: Option<Arc<AliveCounter>>,
+    pub(crate) reports: Option<Arc<Reports>>,
 }
 
 pub fn valid_room(id: &str) -> bool {
@@ -77,7 +79,9 @@ fn router(app: App) -> Router {
             )
             .route("/telemetry/{id}", get(telemetry::show_page))
             .route("/telemetry/{id}/delete", post(telemetry::delete_form))
-            .route("/v1/alive", post(alive::post_alive).get(alive::get_alive));
+            .route("/v1/alive", post(alive::post_alive).get(alive::get_alive))
+            .route("/v1/bugreport", post(reports::post_bug_report))
+            .route("/v1/feedback", post(reports::post_feedback));
     }
     router.with_state(app)
 }
@@ -105,12 +109,17 @@ pub async fn serve(
         a.spawn_snapshots(hub.shutdown.clone());
         a
     });
+    let reports = cfg
+        .telemetry_dir
+        .clone()
+        .map(|dir| Arc::new(Reports::new(dir)));
     let app = router(App {
         hub: Arc::clone(&hub),
         cfg,
         downloads,
         telemetry,
         alive: alive.clone(),
+        reports,
     });
     let stop = hub.shutdown.clone();
     let result = axum::serve(

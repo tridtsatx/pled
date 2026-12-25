@@ -272,6 +272,9 @@ impl Core {
             | Request::TelemetrySetEnabled { .. }
             | Request::TelemetryNewId
             | Request::TelemetryDeleteData => self.handle_telemetry(req).await,
+            Request::PreviewBugReport { .. }
+            | Request::SubmitBugReport { .. }
+            | Request::SubmitFeedback { .. } => self.handle_reports(req).await,
             Request::Login { provider } => Some(self.handle_login(provider.clone()).await),
             Request::CancelLogin { provider } => {
                 Some(self.handle_cancel_login(provider.clone()).await)

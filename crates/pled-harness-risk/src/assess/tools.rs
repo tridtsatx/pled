@@ -58,6 +58,12 @@ impl Assessor<'_> {
                     "`pled mcp` calls an MCP tool or changes the MCP server config".to_string(),
                 ));
             }
+            "pled" if crate::mcp_cli::sends_report_args(&args) => {
+                self.findings.push(confirm(
+                    "`pled bugreport` / `pled feedback` sends an anonymous report to the pled server"
+                        .to_string(),
+                ));
+            }
             "cargo" if args.contains(&"clean") => self.findings.push(RiskFinding {
                 level: RiskLevel::Low,
                 reason: "`cargo clean` deletes all build artifacts".to_string(),

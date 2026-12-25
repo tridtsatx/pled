@@ -35,6 +35,8 @@ impl NetworkMode {
                     | Request::SetApiKey { .. }
                     | Request::SetAuthAccount { .. }
                     | Request::Logout { .. }
+                    | Request::SubmitBugReport { .. }
+                    | Request::SubmitFeedback { .. }
             )
     }
 

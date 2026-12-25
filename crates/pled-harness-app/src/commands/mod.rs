@@ -69,6 +69,14 @@ pub enum UiCommand {
     OpenSettings,
     /// Open the remote-control pairing page (`/remote`).
     OpenRemote,
+    /// Open the anonymous bug-report dialog (`/bug [description]`).
+    OpenBugReport {
+        initial_text: Option<String>,
+    },
+    /// Open the anonymous feedback dialog (`/feedback [message]`).
+    OpenFeedback {
+        initial_text: Option<String>,
+    },
     /// `/instructions enable`: add `files` to `[context] instruction_files` and, with
     /// `foreign`, turn on `discover_foreign_instructions`; see
     /// [`instructions::enable_writes`].
@@ -183,6 +191,12 @@ pub fn execute<T: TranscriptRender, D>(
         "config" | "settings" => vec![CommandEffect::Ui(UiCommand::OpenSettings)],
         "remote" => vec![CommandEffect::Ui(UiCommand::OpenRemote)],
         "telemetry" => telemetry::run(state, &arg),
+        "bug" => vec![CommandEffect::Ui(UiCommand::OpenBugReport {
+            initial_text: (!raw_arg.is_empty()).then(|| raw_arg.to_owned()),
+        })],
+        "feedback" => vec![CommandEffect::Ui(UiCommand::OpenFeedback {
+            initial_text: (!raw_arg.is_empty()).then(|| raw_arg.to_owned()),
+        })],
         "instructions" => instructions::run(state, &arg),
         "reset-usage" => reset_usage::run(state, &arg),
         "sessions" => vec![CommandEffect::Ui(UiCommand::OpenMenu(MenuTarget::Sessions))],
@@ -361,3 +375,7 @@ fn clone_or_branch_session<T: TranscriptRender, D>(
 #[cfg(test)]
 #[path = "clone_tests.rs"]
 mod clone_tests;
+
+#[cfg(test)]
+#[path = "reports_tests.rs"]
+mod reports_tests;

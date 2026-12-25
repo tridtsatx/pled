@@ -43,6 +43,8 @@ mod remote_host_cmd;
 mod remote_host_logic;
 #[cfg(feature = "gui")]
 mod remote_ui;
+#[path = "report_cmd.rs"]
+mod report_cmd;
 #[path = "run.rs"]
 mod run;
 #[path = "run_wait.rs"]
@@ -267,6 +269,42 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
             sessions::run(action, Some(socket), paths)
         }
         Some(Command::Remote { action }) => remote_host_cmd::run(action, Some(socket), paths),
+        Some(Command::Bugreport {
+            title,
+            description,
+            category,
+            no_diagnostics,
+            dry_run,
+            json,
+        }) => report_cmd::run_bugreport(
+            report_cmd::BugreportArgs {
+                title,
+                description,
+                category: category.into(),
+                no_diagnostics,
+                dry_run,
+                json,
+            },
+            Some(socket),
+            &paths,
+            &config,
+        ),
+        Some(Command::Feedback {
+            message,
+            category,
+            dry_run,
+            json,
+        }) => report_cmd::run_feedback(
+            report_cmd::FeedbackArgs {
+                message,
+                category: category.into(),
+                dry_run,
+                json,
+            },
+            Some(socket),
+            &paths,
+            &config,
+        ),
         Some(Command::Service { action }) => service_cmd::run(action, socket, paths),
         Some(Command::I18n { action }) => i18n_cmd::run(action, &config.ui.language, &paths),
         Some(Command::Doc { action }) => doc_cmd::run(action),

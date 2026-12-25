@@ -125,6 +125,10 @@ impl FileLedger {
         self.state().tracked_count()
     }
 
+    pub(crate) fn tracked_paths(&self) -> Vec<PathBuf> {
+        self.state().tracked_paths()
+    }
+
     pub fn is_tracked(&self, key: &Path) -> bool {
         self.state().is_tracked(key)
     }

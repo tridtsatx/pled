@@ -139,7 +139,47 @@ fn list_and_describe_stay_safe_and_read_only_even_in_a_chain() {
         "pled mcp describe $X",
         "pled",
         "pled run",
+        "pled bugreport --title x --description y",
+        "pled feedback 'nice app'",
     ] {
         assert!(!is_read_only(line), "{line:?}");
     }
+    for line in [
+        "pled bugreport --dry-run --title x",
+        "pled feedback --dry-run 'idea'",
+        "pled bugreport --help",
+    ] {
+        assert!(is_read_only(line), "{line:?}");
+    }
+    assert!(crate::mcp_cli::sends_report_args(&[
+        "bugreport",
+        "--title",
+        "x"
+    ]));
+    assert!(crate::mcp_cli::sends_report_args(&["feedback", "idea"]));
+    assert!(!crate::mcp_cli::sends_report_args(&[
+        "bugreport",
+        "--dry-run"
+    ]));
+    assert!(!crate::mcp_cli::sends_report_args(&["feedback", "--help"]));
+
+    // Flag-spoofing regression cases: option values and post-`--` words are not flags.
+    for line in [
+        "pled bugreport --title --dry-run --description real",
+        "pled feedback -- --dry-run",
+    ] {
+        assert!(!is_read_only(line), "{line:?}");
+    }
+    assert!(crate::mcp_cli::sends_report_args(&[
+        "bugreport",
+        "--title",
+        "--dry-run",
+        "--description",
+        "real",
+    ]));
+    assert!(crate::mcp_cli::sends_report_args(&[
+        "feedback",
+        "--",
+        "--dry-run"
+    ]));
 }

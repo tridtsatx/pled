@@ -502,6 +502,37 @@ pub enum Request {
     /// Delete everything the server holds under the current id (`Reply::TelemetryStatus`
     /// once it is gone, `Reply::Error` when the server cannot be reached).
     TelemetryDeleteData,
+    /// Build and privacy-audit an anonymous bug report without sending (`Reply::BugReportPreview`).
+    /// Local connections only; needs no session.
+    PreviewBugReport {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+        source: crate::reports::ReportSource,
+        category: crate::reports::BugCategory,
+        title: String,
+        description: String,
+        include_diagnostics: bool,
+    },
+    /// Build, privacy-audit, and send an anonymous bug report (`Reply::ReportSubmitted`).
+    /// Local connections only; needs no session.
+    SubmitBugReport {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+        source: crate::reports::ReportSource,
+        category: crate::reports::BugCategory,
+        title: String,
+        description: String,
+        include_diagnostics: bool,
+    },
+    /// Build, privacy-audit, and send anonymous product feedback (`Reply::ReportSubmitted`).
+    /// Local connections only; needs no session.
+    SubmitFeedback {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+        source: crate::reports::ReportSource,
+        category: crate::reports::FeedbackCategory,
+        message: String,
+    },
     /// What Pled Harness occupies on disk, by part (`Reply::DiskUsage`). Needs no session.
     DiskUsage,
     /// Empty the cache directory while no turn runs (`Reply::DiskUsage` after the clear, its

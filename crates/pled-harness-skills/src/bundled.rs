@@ -2,10 +2,13 @@
 
 use crate::{SEARCH_HEADINGS_MAX, Skill, SkillRegistry, parse_frontmatter, sections};
 
-const BUNDLED_SKILLS: &[(&str, &str)] = &[(
-    "office-documents",
-    include_str!("../bundled/office-documents/SKILL.md"),
-)];
+const BUNDLED_SKILLS: &[(&str, &str)] = &[
+    (
+        "office-documents",
+        include_str!("../bundled/office-documents/SKILL.md"),
+    ),
+    ("bug-report", include_str!("../bundled/bug-report/SKILL.md")),
+];
 
 impl SkillRegistry {
     /// Registry containing the built-in skills bundled with Pled Harness.

@@ -165,19 +165,22 @@ pub const VOICE_PROMPT_MAX_CHARS: usize = 1_000;
 /// `VoiceChunk`, `VoiceFinish`, `VoiceCancel`, `Reply::VoiceStarted`/`VoiceFinished`,
 /// `Event::VoiceTranscript`/`VoiceError`, `VoiceStreamMode`); v36 adds session cloning
 /// (`CloneSession`, `Reply::SessionCloned`, `SessionMeta.parent_session`/`branched_from_seq`),
-/// local-only remote pairing (`RemoteStartLocalPairing`), and `RemoteStatus.local_listen`.
+/// local-only remote pairing (`RemoteStartLocalPairing`), and `RemoteStatus.local_listen`;
+/// v37 adds anonymous bug-report and feedback RPCs (`PreviewBugReport`, `SubmitBugReport`,
+/// `SubmitFeedback`, `Reply::BugReportPreview`/`ReportSubmitted`, `BugCategory`,
+/// `FeedbackCategory`, `ReportSource`).
 ///
 /// A client and a daemon of different builds that agree on this number trust
 /// each other's wire, so a forgotten bump turns into a request the daemon cannot
 /// parse and a client that waits for a reply that never comes. The guard test
 /// next to [`PROTOCOL_SURFACE`] fails when the variant set changes without one.
-pub const PROTOCOL_VERSION: u32 = 36;
+pub const PROTOCOL_VERSION: u32 = 37;
 
 /// `(PROTOCOL_VERSION, hash of the variant names of Request/Reply/Event and of
 /// every enum they carry)` as of the last bump. Changing a variant set fails
 /// `protocol_surface_tests`, whose message gives the new value; bump
 /// [`PROTOCOL_VERSION`] together with it. A new wire enum belongs in that test's list.
-pub const PROTOCOL_SURFACE: (u32, u64) = (36, 0x7dd8_0e5d_8795_c0c2);
+pub const PROTOCOL_SURFACE: (u32, u64) = (37, 0xe231_24c3_fe04_5053);
 
 /// Message of the `Reply::Error` a daemon sends to a `Hello` with another protocol.
 /// Clients of later builds read `daemon requires N` out of it to talk to an older
@@ -334,6 +337,9 @@ impl Request {
             Request::TelemetrySetEnabled { .. } => "telemetry_set_enabled",
             Request::TelemetryNewId => "telemetry_new_id",
             Request::TelemetryDeleteData => "telemetry_delete_data",
+            Request::PreviewBugReport { .. } => "preview_bug_report",
+            Request::SubmitBugReport { .. } => "submit_bug_report",
+            Request::SubmitFeedback { .. } => "submit_feedback",
             Request::DiskUsage => "disk_usage",
             Request::DiskClearCache => "disk_clear_cache",
             Request::DiskDeleteOldLogs => "disk_delete_old_logs",

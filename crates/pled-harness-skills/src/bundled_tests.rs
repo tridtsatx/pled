@@ -79,3 +79,26 @@ fn user_skill_shadows_bundled_and_policy_can_disable_it() {
     let disabled = SkillRegistry::bundled().with_policy(vec![], vec!["office-documents".into()]);
     assert!(disabled.get("office-documents").is_none());
 }
+
+#[test]
+fn bug_report_bundled_skill_loads_inline_and_is_searchable() {
+    let reg = SkillRegistry::bundled();
+    let skill = reg.get("bug-report").expect("bundled skill exists");
+    assert!(skill.is_bundled());
+    let opened = reg
+        .open(
+            "bug-report",
+            None,
+            LoadLimits {
+                max_bytes: 16_384,
+                inline_bytes: 4096,
+            },
+        )
+        .expect("open bundled skill");
+    assert!(
+        opened.contains("\"$PLED_EXE\" bugreport --dry-run"),
+        "{opened}"
+    );
+    let hits = reg.search("bugreport feedback anonymous", 5);
+    assert!(hits.iter().any(|h| h.name == "bug-report"));
+}

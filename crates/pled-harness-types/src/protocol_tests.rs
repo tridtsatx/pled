@@ -680,6 +680,28 @@ fn requests_a_client_can_send_validate() {
         Request::TelemetrySetEnabled { enabled: true },
         Request::TelemetryNewId,
         Request::TelemetryDeleteData,
+        Request::PreviewBugReport {
+            session: Some(SessionId::new("sess_1")),
+            source: crate::reports::ReportSource::SlashCommand,
+            category: crate::reports::BugCategory::Ui,
+            title: "Clipped label".into(),
+            description: "Label clips on narrow window widths.".into(),
+            include_diagnostics: true,
+        },
+        Request::SubmitBugReport {
+            session: None,
+            source: crate::reports::ReportSource::Cli,
+            category: crate::reports::BugCategory::General,
+            title: "Crash on startup".into(),
+            description: "Exits immediately when config is missing.".into(),
+            include_diagnostics: false,
+        },
+        Request::SubmitFeedback {
+            session: None,
+            source: crate::reports::ReportSource::Agent,
+            category: crate::reports::FeedbackCategory::Feature,
+            message: "Add keyboard navigation in context view.".into(),
+        },
         Request::DiskUsage,
         Request::DiskClearCache,
         Request::DiskDeleteOldLogs,
@@ -692,6 +714,26 @@ fn requests_a_client_can_send_validate() {
 #[test]
 fn a_request_past_a_cap_names_the_field() {
     let cases: Vec<(Request, &'static str)> = vec![
+        (
+            Request::SubmitBugReport {
+                session: None,
+                source: crate::reports::ReportSource::Cli,
+                category: crate::reports::BugCategory::General,
+                title: "t".repeat(crate::reports::REPORT_TITLE_MAX_CHARS + 1),
+                description: "valid description here".into(),
+                include_diagnostics: false,
+            },
+            "bug report title",
+        ),
+        (
+            Request::SubmitFeedback {
+                session: None,
+                source: crate::reports::ReportSource::Cli,
+                category: crate::reports::FeedbackCategory::Feature,
+                message: "m".repeat(crate::reports::REPORT_BODY_MAX_CHARS + 1),
+            },
+            "feedback message",
+        ),
         (
             Request::RemoteRenameDevice {
                 device: "0123456789abcdef".into(),

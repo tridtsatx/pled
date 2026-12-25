@@ -3,7 +3,7 @@
  * Verified directly against `crates/pled-harness-types/src/protocol/{request,reply,event,session}.rs`.
  */
 
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 37;
 export const UPLOAD_CHUNK_BYTES = 384 * 1024;
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 export const MAX_FILES_PER_MESSAGE = 16;

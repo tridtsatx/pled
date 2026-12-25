@@ -559,6 +559,7 @@ impl Render for Shell {
         let eviction_el = self.eviction_dialog.clone().map(|d| d.into_any_element());
         let cli_el = self.cli_dialog.clone().map(|d| d.into_any_element());
         let setup_el = self.setup_dialog.clone().map(|d| d.into_any_element());
+        let report_el = self.report_dialog.clone().map(|d| d.into_any_element());
         let session_menu_el = self.session_menu.clone().map(|m| m.into_any_element());
         let message_jump_el = self.message_jump.clone().map(|m| m.into_any_element());
         let (bg, fg, ui_font) = {
@@ -633,6 +634,7 @@ impl Render for Shell {
             .children(eviction_el)
             .children(cli_el)
             .children(setup_el)
+            .children(report_el)
     }
 }
 

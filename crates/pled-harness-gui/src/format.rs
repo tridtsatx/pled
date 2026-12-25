@@ -302,6 +302,14 @@ pub fn gui_slash_command_meta(name: &str) -> Option<GuiSlashMeta> {
             description: key!("transcript-slash-remote"),
             keys: &[],
         },
+        "bug" => GuiSlashMeta {
+            description: key!("transcript-slash-bug"),
+            keys: &[],
+        },
+        "feedback" => GuiSlashMeta {
+            description: key!("transcript-slash-feedback"),
+            keys: &[],
+        },
         "clear" => GuiSlashMeta {
             description: key!("transcript-slash-clear"),
             keys: &[],

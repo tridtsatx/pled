@@ -118,16 +118,43 @@ fn parse_command(command: &SimpleCommand) -> Option<McpCli> {
 }
 
 /// Whether the arguments of a `pled` command (the words after the program)
-/// make it `mcp list` or `mcp describe <server> [<tool>]`: reads of the schemas
-/// the pool holds, nothing more.
+/// make it `mcp list`, `mcp describe <server> [<tool>]`, or a `--dry-run` / help
+/// invocation of `bugreport` / `feedback`.
 pub(crate) fn is_read_only_args(args: &[&str]) -> bool {
     match args {
         ["mcp", "list"] => true,
         ["mcp", "describe", names @ ..] => {
             matches!(names.len(), 1 | 2) && names.iter().all(|n| literal(n))
         }
+        ["bugreport" | "feedback", rest @ ..] => {
+            !rest.iter().any(|w| is_computed_word(w)) && has_report_read_only_flag(rest)
+        }
         _ => false,
     }
+}
+
+/// Whether `pled <args>` sends an anonymous bug report or feedback payload over the network.
+pub(crate) fn sends_report_args(args: &[&str]) -> bool {
+    matches!(args, ["bugreport" | "feedback", rest @ ..] if !has_report_read_only_flag(rest))
+}
+
+/// Whether `bugreport`/`feedback` arguments contain a real `--dry-run`, `-h`, or `--help` flag,
+/// stopping at `--` and skipping option values so `--title --dry-run` cannot spoof a dry run.
+fn has_report_read_only_flag(args: &[&str]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        match args[i] {
+            "--" => return false,
+            "--dry-run" | "-h" | "--help" => return true,
+            "-t" | "--title" | "-d" | "--description" | "--category" => {
+                i += 2;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether `pled <args>` can run an MCP tool or edit the server config:

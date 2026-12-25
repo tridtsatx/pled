@@ -38,6 +38,9 @@ pub(super) fn allowed_for_origin(request: &Request, origin: &ConnectionOrigin) -
         | Request::TelemetrySetEnabled { .. }
         | Request::TelemetryNewId
         | Request::TelemetryDeleteData
+        | Request::PreviewBugReport { .. }
+        | Request::SubmitBugReport { .. }
+        | Request::SubmitFeedback { .. }
         | Request::DiskClearCache
         | Request::DiskDeleteOldLogs
         | Request::Shutdown { .. }

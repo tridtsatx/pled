@@ -14,6 +14,7 @@ use crate::message::{ContentBlock, ImageSource, MessageKind, Role};
 use crate::model::{Effort, ModelKind};
 use crate::path_read::PathKind;
 use crate::remote::RemoteLinkState;
+use crate::reports::{BugCategory, FeedbackCategory, ReportSource};
 use crate::schedule::{CronSchedule, MonitorCondition, MonitorStatus};
 use crate::state::{
     AgentKind, AgentStatus, PermissionDecision, PlanStatus, ProgressSource, RiskLevel, TaskStatus,
@@ -114,6 +115,9 @@ fn surface() -> String {
         FileKind => External,
         FileAttachment => Internal("kind"),
         VoiceStreamMode => External,
+        BugCategory => External,
+        FeedbackCategory => External,
+        ReportSource => External,
     ];
     let mut out = String::new();
     for (kind, names) in enums {

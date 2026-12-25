@@ -455,6 +455,12 @@ impl Shell {
             },
             UiCommand::OpenSettings => self.open_settings(SettingsTab::Appearance, window, cx),
             UiCommand::OpenRemote => self.open_settings(SettingsTab::Remote, window, cx),
+            UiCommand::OpenBugReport { initial_text } => {
+                self.open_bug_report_dialog(initial_text.clone(), window, cx);
+            }
+            UiCommand::OpenFeedback { initial_text } => {
+                self.open_feedback_dialog(initial_text.clone(), window, cx);
+            }
             UiCommand::Quit => cx.quit(),
             UiCommand::SessionLeft => {
                 self.rail_detail = None;
@@ -506,6 +512,8 @@ impl Shell {
                     });
                 }
                 super::root_remote::CONNECT_REMOTE => self.open_connect_remote(cx),
+                "report_bug" => self.open_bug_report_dialog(None, window, cx),
+                "send_feedback" => self.open_feedback_dialog(None, window, cx),
                 "shortcuts" => self.open_shortcuts(window, cx),
                 "toggle_sidebar" => self.toggle_sidebar_inner(window, cx),
                 "toggle_rail" => self.toggle_rail_inner(cx),

@@ -16,7 +16,7 @@ pub use pairing::PairingCode;
 pub use url::{validate_local_listen, validate_relay_url, validate_remote_url};
 
 /// Daemon wire protocol version spoken over established remote-control sessions.
-pub const PROTOCOL_VERSION: u32 = 36;
+pub const PROTOCOL_VERSION: u32 = 37;
 /// Longest device name kept (characters).
 pub const REMOTE_DEVICE_NAME_MAX_CHARS: usize = 48;
 /// Most devices one Pled Harness installation pairs with.

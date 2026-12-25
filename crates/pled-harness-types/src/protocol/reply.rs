@@ -312,6 +312,12 @@ pub enum Reply {
     UpdateStatus(Box<crate::update::UpdateStatus>),
     /// Answer to every `Request::Telemetry*`: the state after the change.
     TelemetryStatus(Box<crate::telemetry::TelemetryStatus>),
+    /// Answer to `Request::PreviewBugReport`: exact JSON payload and privacy audit result.
+    BugReportPreview(Box<crate::reports::BugReportPreview>),
+    /// Answer to `Request::SubmitBugReport` and `Request::SubmitFeedback`.
+    ReportSubmitted {
+        id: String,
+    },
     /// Answer to `Request::DiskUsage`, `DiskClearCache` and `DiskDeleteOldLogs`.
     DiskUsage(Box<crate::disk::DiskUsage>),
     /// Answer to `Request::ResetCredits`.

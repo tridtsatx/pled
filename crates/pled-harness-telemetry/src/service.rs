@@ -296,6 +296,13 @@ impl Telemetry {
         result
     }
 
+    pub fn errors_snapshot(&self) -> Vec<pled_harness_telemetry_wire::ErrorCount> {
+        if !self.is_enabled() {
+            return Vec::new();
+        }
+        self.lock().state.counters.errors.clone()
+    }
+
     pub fn status(&self) -> TelemetryStatus {
         let inner = self.lock();
         TelemetryStatus {

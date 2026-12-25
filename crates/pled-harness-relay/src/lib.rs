@@ -33,6 +33,7 @@ mod limit;
 mod post_limit;
 mod product;
 pub mod proxy;
+mod reports;
 mod server;
 mod site;
 mod telemetry;

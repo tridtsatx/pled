@@ -11,6 +11,10 @@ use pled_harness_workspace_hack as _;
 
 use serde::{Deserialize, Serialize};
 
+pub mod reports;
+
+pub use reports::*;
+
 #[cfg(test)]
 mod lib_tests;
 
@@ -81,7 +85,7 @@ pub struct Report {
     pub crashes: Vec<Crash>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct App {
     /// `CARGO_PKG_VERSION`, e.g. `1.2.0`.
@@ -96,7 +100,7 @@ pub struct App {
     pub frontends: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct System {
     /// `linux`, `macos`, `android`, ...
@@ -134,7 +138,7 @@ pub struct ModelUse {
 }
 
 /// Calls of one built-in tool (MCP and plugin tools are counted as `mcp` / `plugin`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolUse {
     pub tool: String,
@@ -151,7 +155,7 @@ pub struct Counts {
 
 /// How often an error of one kind happened: a stable kind name (an error enum
 /// variant such as `provider_rate_limited`), never its message.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ErrorCount {
     pub kind: String,
@@ -160,12 +164,55 @@ pub struct ErrorCount {
 
 /// A panic: where in Pled Harness's own source it happened (`crates/x/src/y.rs:12`), in which
 /// version, and when. No message (it can hold paths or user text).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Crash {
     pub at: u64,
     pub location: String,
     pub version: String,
+}
+
+pub(crate) fn check_app(app: &App) -> Result<(), String> {
+    if app.frontends.len() > MAX_LIST {
+        return Err(format!("frontends has more than {MAX_LIST} entries"));
+    }
+    check_strs(
+        [
+            app.version.as_str(),
+            app.commit.as_str(),
+            app.variant.as_str(),
+        ]
+        .into_iter()
+        .chain(app.frontends.iter().map(String::as_str)),
+    )
+}
+
+pub(crate) fn check_system(system: &System) -> Result<(), String> {
+    if system.cpu_features.len() > MAX_LIST {
+        return Err(format!("cpu_features has more than {MAX_LIST} entries"));
+    }
+    check_strs(
+        [
+            system.os.as_str(),
+            system.kernel.as_str(),
+            system.libc.as_str(),
+            system.display.as_str(),
+            system.cpu_level.as_str(),
+        ]
+        .into_iter()
+        .chain(system.distro.as_deref())
+        .chain(system.libc_version.as_deref())
+        .chain(system.cpu_features.iter().map(String::as_str)),
+    )
+}
+
+fn check_strs<'a>(strs: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    for s in strs {
+        if s.len() > MAX_STR {
+            return Err(format!("a value is longer than {MAX_STR} bytes: {s:.24}…"));
+        }
+    }
+    Ok(())
 }
 
 impl Report {
@@ -174,33 +221,18 @@ impl Report {
         if self.schema != SCHEMA {
             return Err(format!("schema {} is not {SCHEMA}", self.schema));
         }
+        check_app(&self.app)?;
+        check_system(&self.system)?;
         let lists = [
             ("models", self.models.len()),
             ("tools", self.tools.len()),
             ("errors", self.errors.len()),
             ("crashes", self.crashes.len()),
-            ("frontends", self.app.frontends.len()),
-            ("cpu_features", self.system.cpu_features.len()),
         ];
         if let Some((name, _)) = lists.iter().find(|(_, n)| *n > MAX_LIST) {
             return Err(format!("{name} has more than {MAX_LIST} entries"));
         }
-        let mut strs: Vec<&str> = [
-            &self.app.version,
-            &self.app.commit,
-            &self.app.variant,
-            &self.system.os,
-            &self.system.kernel,
-            &self.system.libc,
-            &self.system.display,
-            &self.system.cpu_level,
-        ]
-        .map(String::as_str)
-        .to_vec();
-        strs.extend(self.system.distro.as_deref());
-        strs.extend(self.system.libc_version.as_deref());
-        strs.extend(self.app.frontends.iter().map(String::as_str));
-        strs.extend(self.system.cpu_features.iter().map(String::as_str));
+        let mut strs: Vec<&str> = Vec::new();
         for m in &self.models {
             strs.extend([m.provider.as_str(), m.model.as_str()]);
         }
@@ -209,9 +241,6 @@ impl Report {
         for c in &self.crashes {
             strs.extend([c.location.as_str(), c.version.as_str()]);
         }
-        match strs.iter().find(|s| s.len() > MAX_STR) {
-            Some(s) => Err(format!("a value is longer than {MAX_STR} bytes: {s:.24}…")),
-            None => Ok(()),
-        }
+        check_strs(strs)
     }
 }

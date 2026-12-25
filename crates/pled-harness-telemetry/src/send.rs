@@ -4,8 +4,14 @@
 use std::time::Duration;
 
 use pled_harness_net::{HttpClient, ProxySetting};
-use pled_harness_telemetry_wire::{Alive, Report, valid_alive_token, valid_id};
+use pled_harness_telemetry_wire::{
+    Alive, BugReport, FeedbackReport, Report, ReportReceipt, valid_alive_token, valid_id,
+};
 use url::Url;
+
+use crate::bugreport_privacy::{
+    AuditContext, PrivacyViolation, verify_bug_report, verify_feedback,
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -26,6 +32,8 @@ pub enum SendError {
     Io(#[from] std::io::Error),
     #[error("telemetry is off")]
     Off,
+    #[error("privacy check blocked the report: {0}")]
+    Privacy(#[from] PrivacyViolation),
 }
 
 /// The base URL, checked: `https`, or `http` to this machine (tests, a local server).
@@ -130,6 +138,67 @@ pub async fn delete(base: &str, proxy: Option<&str>, id: &str) -> Result<(), Sen
         .await
         .map_err(|e| SendError::Http(e.without_url().to_string()))?;
     ok(response.status())
+}
+
+/// `POST {base}/v1/bugreport` after unconditionally running [`verify_bug_report`].
+pub async fn post_bug_report(
+    base: &str,
+    proxy: Option<&str>,
+    report: &BugReport,
+    ctx: &AuditContext,
+) -> Result<ReportReceipt, SendError> {
+    verify_bug_report(report, ctx)?;
+    let url = join(base, "/v1/bugreport")?;
+    let body = serde_json::to_vec(report).map_err(|e| SendError::BadReport(e.to_string()))?;
+    post_report_json(&url, proxy, body, &report.report_id).await
+}
+
+/// `POST {base}/v1/feedback` after unconditionally running [`verify_feedback`].
+pub async fn post_feedback(
+    base: &str,
+    proxy: Option<&str>,
+    report: &FeedbackReport,
+    ctx: &AuditContext,
+) -> Result<ReportReceipt, SendError> {
+    verify_feedback(report, ctx)?;
+    let url = join(base, "/v1/feedback")?;
+    let body = serde_json::to_vec(report).map_err(|e| SendError::BadReport(e.to_string()))?;
+    post_report_json(&url, proxy, body, &report.report_id).await
+}
+
+async fn post_report_json(
+    url: &str,
+    proxy: Option<&str>,
+    body: Vec<u8>,
+    fallback_id: &str,
+) -> Result<ReportReceipt, SendError> {
+    let response = client(proxy, true)?
+        .post(url)
+        .header("content-type", "application/json")
+        .header("user-agent", pled_harness_types::user_agent())
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| SendError::Http(e.without_url().to_string()))?;
+    let status = response.status();
+    ok(status)?;
+    if status.as_u16() == 204 {
+        return Ok(ReportReceipt {
+            id: fallback_id.to_owned(),
+        });
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| SendError::Http(e.without_url().to_string()))?;
+    if bytes.is_empty() {
+        return Ok(ReportReceipt {
+            id: fallback_id.to_owned(),
+        });
+    }
+    serde_json::from_slice(&bytes).map_err(|_| {
+        SendError::BadReport("server returned an unexpected report receipt".to_owned())
+    })
 }
 
 fn ok(status: impl Into<u16>) -> Result<(), SendError> {

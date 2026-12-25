@@ -93,6 +93,10 @@ impl LedgerState {
         self.entries.len()
     }
 
+    pub(crate) fn tracked_paths(&self) -> Vec<PathBuf> {
+        self.entries.keys().cloned().collect()
+    }
+
     pub fn is_tracked(&self, path: &Path) -> bool {
         self.entries.contains_key(path)
     }

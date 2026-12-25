@@ -1072,6 +1072,9 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::TelemetrySetEnabled { .. }
         | Request::TelemetryNewId
         | Request::TelemetryDeleteData
+        | Request::PreviewBugReport { .. }
+        | Request::SubmitBugReport { .. }
+        | Request::SubmitFeedback { .. }
         | Request::DiskUsage
         | Request::DiskClearCache
         | Request::DiskDeleteOldLogs

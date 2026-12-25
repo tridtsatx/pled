@@ -327,6 +327,11 @@ impl Shell {
     }
 
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.report_dialog.is_some() {
+            self.close_report_dialog(window, cx);
+            self.reset_escape_arming(cx);
+            return true;
+        }
         if self.setup_dialog.is_some() {
             self.close_setup_passphrase_dialog(window, cx);
             self.reset_escape_arming(cx);

@@ -111,6 +111,18 @@ pub const COMMANDS: &[SlashCommand] = &[
         arg_hint: Cow::Borrowed("[on|off]"),
     },
     SlashCommand {
+        name: Cow::Borrowed("bug"),
+        usage: Cow::Borrowed("/bug [description]"),
+        help: Cow::Borrowed(key!("app-cmd-bug-help")),
+        arg_hint: Cow::Borrowed("[description]"),
+    },
+    SlashCommand {
+        name: Cow::Borrowed("feedback"),
+        usage: Cow::Borrowed("/feedback [message]"),
+        help: Cow::Borrowed(key!("app-cmd-feedback-help")),
+        arg_hint: Cow::Borrowed("[message]"),
+    },
+    SlashCommand {
         name: Cow::Borrowed("instructions"),
         usage: Cow::Borrowed("/instructions"),
         help: Cow::Borrowed(key!("app-cmd-instructions-help")),

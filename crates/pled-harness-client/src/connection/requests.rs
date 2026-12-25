@@ -73,6 +73,9 @@ fn requires_session(req: &Request) -> bool {
             | Request::TelemetrySetEnabled { .. }
             | Request::TelemetryNewId
             | Request::TelemetryDeleteData
+            | Request::PreviewBugReport { .. }
+            | Request::SubmitBugReport { .. }
+            | Request::SubmitFeedback { .. }
             | Request::DiskUsage
             | Request::DiskClearCache
             | Request::DiskDeleteOldLogs

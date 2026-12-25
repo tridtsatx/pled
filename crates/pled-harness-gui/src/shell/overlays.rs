@@ -126,6 +126,18 @@ pub fn build_palette_items(app: &AppModel) -> Vec<PaletteItem> {
         .keys(["Ctrl", "/"])
         .description(t!("overlay-palette-action-shortcuts-desc")),
         PaletteItem::new(
+            "action:report_bug",
+            t!("overlay-palette-action-report-bug"),
+            PaletteCategory::Action,
+        )
+        .description(t!("overlay-palette-action-report-bug-desc")),
+        PaletteItem::new(
+            "action:send_feedback",
+            t!("overlay-palette-action-send-feedback"),
+            PaletteCategory::Action,
+        )
+        .description(t!("overlay-palette-action-send-feedback-desc")),
+        PaletteItem::new(
             "action:toggle_sidebar",
             t!("overlay-palette-action-toggle-sidebar"),
             PaletteCategory::Action,

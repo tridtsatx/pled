@@ -13,6 +13,7 @@ mod messages;
 pub mod network;
 pub(crate) mod open;
 pub(crate) mod process_stats;
+pub(crate) mod reports;
 pub(crate) mod reset_credits;
 pub(crate) mod router;
 mod schedule;

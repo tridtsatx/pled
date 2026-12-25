@@ -453,3 +453,9 @@ overlay-question-dismissed = Dismissed
 ## Beginner mode toggle
 overlay-palette-action-toggle-beginner = Toggle Beginner Mode
 overlay-palette-action-toggle-beginner-desc = Switch between simplified Beginner Mode and the full interface
+
+## Bug reports and feedback
+overlay-palette-action-report-bug = Report a Bug
+overlay-palette-action-report-bug-desc = Send an anonymous, privacy-checked bug report
+overlay-palette-action-send-feedback = Send Feedback
+overlay-palette-action-send-feedback-desc = Suggest a feature or improvement anonymously

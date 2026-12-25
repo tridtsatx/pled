@@ -18,17 +18,31 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use bugreport::{
+    app_from_version, build_bug_report, build_feedback, canonical_tool_name, generate_report_id,
+};
+pub use bugreport_privacy::{
+    AuditContext, PrivacyReport, PrivacyViolation, scrub_log_files, verify_bug_report,
+    verify_bug_report_preview, verify_bug_report_with_counts, verify_feedback,
+};
 pub use counters::{Counters, ToolClass};
 pub use crash::{HookEnv, install_panic_hook};
+pub use pled_harness_telemetry_wire::{
+    BugCategory, BugDiagnostics, BugReport, ErrorCount, FeedbackCategory, FeedbackReport,
+    ReportReceipt, ReportSource, SessionDiag, ToolTraceEntry, ToolUse,
+};
 pub use report::AppFacts;
 pub use send::SendError;
 pub use service::Telemetry;
 
+pub mod bugreport;
+pub mod bugreport_privacy;
 pub mod counters;
 pub mod crash;
 pub mod files;
 pub mod heartbeat;
 pub mod id;
+mod privacy_scan;
 pub mod report;
 pub mod send;
 pub mod service;

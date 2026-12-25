@@ -373,6 +373,20 @@ impl AppModel {
         self.core.config.ui.beginner_mode
     }
 
+    /// Sends one daemon request on the bridge runtime and resolves the reply via oneshot.
+    pub fn request_daemon(
+        &self,
+        req: pled_harness_types::Request,
+    ) -> Option<tokio::sync::oneshot::Receiver<Result<pled_harness_types::Reply, String>>> {
+        let client = self.client.clone()?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.rt_handle.spawn(async move {
+            let res = client.request(req).await.map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        Some(rx)
+    }
+
     /// Computes the Beginner Mode locked effort for `route` using the loaded model catalog.
     pub(crate) fn beginner_effort_for_route(
         &self,

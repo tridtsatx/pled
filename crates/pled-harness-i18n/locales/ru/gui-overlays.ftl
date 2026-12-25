@@ -472,3 +472,9 @@ overlay-question-dismissed = Пропущено
 ## Переключение режима новичка
 overlay-palette-action-toggle-beginner = Переключить режим новичка
 overlay-palette-action-toggle-beginner-desc = Переключиться между упрощённым режимом новичка и полным интерфейсом
+
+## Баг-репорты и обратная связь
+overlay-palette-action-report-bug = Сообщить о баге
+overlay-palette-action-report-bug-desc = Отправить анонимный баг-репорт с проверкой приватности
+overlay-palette-action-send-feedback = Отправить отзыв
+overlay-palette-action-send-feedback-desc = Анонимно предложить функцию или улучшение
