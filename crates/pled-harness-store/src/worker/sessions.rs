@@ -158,6 +158,25 @@ impl Store {
         Ok((waiting, release))
     }
 
+    /// Clones or branches `source` into `new_id` in one transaction — see
+    /// [`queries::clone_session`] for the exact copy/drop invariants.
+    pub async fn clone_session(
+        &self,
+        source: &SessionId,
+        new_id: &SessionId,
+        upto_seq: Option<u64>,
+        exclusive: bool,
+        name: Option<&str>,
+    ) -> Result<SessionMeta, StoreError> {
+        let source = source.clone();
+        let new_id = new_id.clone();
+        let name = name.map(str::to_string);
+        self.call(move |conn| {
+            queries::clone_session(conn, &source, &new_id, upto_seq, exclusive, name.as_deref())
+        })
+        .await
+    }
+
     /// Deletes the session and everything owned by it; `false` when there
     /// was no such session.
     pub async fn delete_session(&self, id: &SessionId) -> Result<bool, StoreError> {

@@ -30,7 +30,22 @@ pub fn prompt_gate_open<T: TranscriptRender, D>(state: &ClientState<T, D>) -> bo
         && !state.turn_active
         && state.user_msgs_in_flight == 0
         && !state.turn_boundary_pending
+        && !state.steer_turn_pending
         && !state.prompt_path_held()
+}
+
+/// Gate for sending a mid-turn steer (`Action::SendNow`): unlike [`prompt_gate_open`],
+/// allows `turn_active` and `turn_boundary_pending` so the daemon receives the message
+/// right away and handles it at the next step via `DeferredAdmission`.
+pub fn prompt_steer_gate_open<T: TranscriptRender, D>(state: &ClientState<T, D>) -> bool {
+    state.meta.is_some()
+        && matches!(state.connection, crate::state::Connection::Connected)
+        && !state.awaiting_snapshot
+        && !state.resync_want
+        && state.user_msgs_in_flight == 0
+        && !state.prompt_path_held()
+        && state.initial_prompt.is_none()
+        && !state.has_retry_request()
 }
 
 pub fn queue_user_message_request<T: TranscriptRender, D>(

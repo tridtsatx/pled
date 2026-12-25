@@ -13,6 +13,9 @@ use pled_harness_types::{Effort, ModelInfo, ModelKind, ModelRoute, prettify_mode
 use crate::{CompletionRequest, EventStream, Provider, ProviderError};
 
 #[cfg(test)]
+#[path = "transport_fallback_tests.rs"]
+mod transport_fallback_tests;
+#[cfg(test)]
 #[path = "transport_tests.rs"]
 mod transport_tests;
 
@@ -141,6 +144,53 @@ impl Provider for TransportProvider {
             *cache = next_cache;
         }
         Ok(infos)
+    }
+
+    /// Models restored from `catalog.json` at startup: serve their per-model
+    /// metadata (efforts, windows) before the CLI has been asked. A list the
+    /// provider already fetched itself wins over the persisted one.
+    fn restore_catalog(&self, models: &[ModelInfo]) {
+        let Ok(mut cache) = self.cached_models.write() else {
+            return;
+        };
+        if !cache.is_empty() {
+            return;
+        }
+        let defaults: BTreeMap<String, Option<Effort>> = self
+            .transport
+            .static_models()
+            .into_iter()
+            .map(|m| (m.id, m.default_effort))
+            .collect();
+        for info in models.iter().take(MAX_CACHED_MODELS) {
+            let default_effort = defaults.get(&info.route.model).copied().flatten();
+            cache.insert(
+                info.route.model.clone(),
+                CachedModel {
+                    info: info.clone(),
+                    default_effort,
+                },
+            );
+        }
+    }
+
+    /// What the picker shows before the first `list_models`: the transport's pure
+    /// static list (Claude; same rows and order `list_models` returns, never a
+    /// subprocess spawn), else the models of the last listing or of the restored
+    /// `catalog.json` (Antigravity, whose CLI alone can enumerate them).
+    fn fallback_models(&self) -> Vec<ModelInfo> {
+        let statics = self.transport.static_models();
+        if !statics.is_empty() {
+            return statics
+                .iter()
+                .take(MAX_CACHED_MODELS)
+                .map(|m| Self::model_from_transport(&self.id, m))
+                .collect();
+        }
+        self.cached_models
+            .read()
+            .map(|cache| cache.values().map(|m| m.info.clone()).collect())
+            .unwrap_or_default()
     }
 
     fn model_info(&self, model: &str) -> ModelInfo {

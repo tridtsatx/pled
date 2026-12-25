@@ -20,10 +20,12 @@ mod project;
 mod remote;
 pub mod render_cache;
 pub mod session_commands;
+mod setup;
 mod stepping;
 pub mod task_tails;
 mod theme_files;
 mod theme_runtime;
+pub mod voice;
 
 #[cfg(test)]
 #[path = "app_tests.rs"]
@@ -66,7 +68,8 @@ pub use render_cache::{
     MAX_TOOL_DETAILS_IN_FLIGHT, PeekTranscriptCache, SessionStatusMap, ToolDetailsCache,
     map_session_status,
 };
-pub use task_tails::{TaskTail, TaskTailCache};
+pub use task_tails::{TaskTail, TaskTailCache, TaskTailState};
+pub use voice::{VoiceReadyPayload, VoiceStartFailure, VoiceTranscriptUpdate};
 
 use crate::GuiOptions;
 use crate::overlays::sessions::SessionStatus;
@@ -126,6 +129,8 @@ pub struct AppUpdate {
     pub ui_commands: Vec<UiCommand>,
     pub prompt_insertions: Vec<String>,
     pub auth_save_outcomes: Vec<crate::views::AuthSaveOutcome>,
+    pub voice: bool,
+    pub voice_transcript: Option<VoiceTranscriptUpdate>,
 }
 
 impl AppUpdate {
@@ -147,6 +152,8 @@ impl AppUpdate {
             && !self.turn_completed
             && !self.onboarding_started
             && !self.pick_folder
+            && !self.voice
+            && self.voice_transcript.is_none()
             && self.eviction_notice.is_none()
             && self.ui_commands.is_empty()
             && self.prompt_insertions.is_empty()
@@ -171,6 +178,10 @@ impl AppUpdate {
         self.turn_completed |= other.turn_completed;
         self.onboarding_started |= other.onboarding_started;
         self.pick_folder |= other.pick_folder;
+        self.voice |= other.voice;
+        if other.voice_transcript.is_some() {
+            self.voice_transcript = other.voice_transcript;
+        }
         if self.eviction_notice.is_none() {
             self.eviction_notice = other.eviction_notice;
         }
@@ -198,6 +209,8 @@ impl AppUpdate {
             turn_completed: false,
             onboarding_started: false,
             pick_folder: false,
+            voice: false,
+            voice_transcript: None,
             eviction_notice: None,
             ui_commands: Vec::new(),
             prompt_insertions: Vec::new(),
@@ -243,6 +256,8 @@ pub struct AppModel {
     /// Onboarding was finished without a provider (`gui_prefs.json`): with no model the shell
     /// shows its no-model state instead of the first-run screen.
     pub onboarding_skipped: bool,
+    /// Desktop voice capture & STT streaming state.
+    pub voice: crate::voice::VoiceState,
     pub(crate) client: Option<Arc<Client>>,
     pub(crate) bridge: Option<DaemonBridge>,
     pub(crate) rt_handle: Handle,
@@ -257,6 +272,33 @@ pub struct AppModel {
     pub(crate) theme_rt: theme_runtime::ThemeRuntime,
     /// The paired host this window drives; `None` for the local daemon.
     remote: Option<RemoteHost>,
+    /// Tracks the last `(session, model, effort)` enforced for Beginner Mode so we never loop.
+    pub(crate) last_enforced_beginner_effort: Option<(
+        pled_harness_types::SessionId,
+        pled_harness_types::ModelRoute,
+        pled_harness_types::Effort,
+    )>,
+}
+
+/// Picks the reasoning effort locked by Beginner Mode: `xhigh`, falling back to `high`,
+/// or the highest supported level (or `None` when the model has no effort control).
+pub fn beginner_locked_effort(
+    supported: Option<&[pled_harness_types::Effort]>,
+) -> Option<pled_harness_types::Effort> {
+    use pled_harness_types::Effort;
+    match supported {
+        None => Some(Effort::XHigh),
+        Some([]) => None,
+        Some(levels) => {
+            if levels.contains(&Effort::XHigh) {
+                Some(Effort::XHigh)
+            } else if levels.contains(&Effort::High) {
+                Some(Effort::High)
+            } else {
+                levels.iter().copied().max_by_key(|e| e.rank())
+            }
+        }
+    }
 }
 
 impl EventEmitter<AppUpdate> for AppModel {}
@@ -278,6 +320,7 @@ impl AppModel {
         let mut core: GuiClientState =
             ClientState::with_paths(opts.config, opts.app_version, paths.clone());
         let project_root = opts.cwd.clone();
+        core.launch_cwd = opts.cwd.clone();
         core.cwd = opts.cwd;
         core.cache = pled_harness_app::cache::DiskCache::new(paths.cache_dir.clone());
         core.connection = Connection::Connecting;
@@ -307,6 +350,7 @@ impl AppModel {
             eviction_state: EvictionNoticeState::new(eviction_dismissed),
             picker_view: gui_prefs::load_model_picker_view(&paths),
             onboarding_skipped: gui_prefs::load_onboarding_skipped(&paths),
+            voice: crate::voice::VoiceState::Idle,
             client: None,
             bridge: None,
             rt_handle,
@@ -320,7 +364,55 @@ impl AppModel {
             shutdown_done: false,
             theme_rt: theme_runtime::ThemeRuntime::default(),
             remote,
+            last_enforced_beginner_effort: None,
         }
+    }
+
+    /// Whether Beginner Mode (`ui.beginner_mode`) is enabled.
+    pub fn is_beginner_mode(&self) -> bool {
+        self.core.config.ui.beginner_mode
+    }
+
+    /// Computes the Beginner Mode locked effort for `route` using the loaded model catalog.
+    pub(crate) fn beginner_effort_for_route(
+        &self,
+        route: &pled_harness_types::ModelRoute,
+    ) -> Option<pled_harness_types::Effort> {
+        let supported = self
+            .core
+            .models
+            .iter()
+            .find(|m| &m.route == route)
+            .and_then(|m| m.supported_efforts.as_deref());
+        beginner_locked_effort(supported)
+    }
+
+    /// Sends `Request::SetEffort` to lock reasoning effort to `xhigh` (fallback `high`) when
+    /// Beginner Mode is active and the session is idle.
+    pub(crate) fn enforce_beginner_effort(&mut self, update: &mut AppUpdate) {
+        if !self.is_beginner_mode() || self.core.session.turn_active {
+            return;
+        }
+        let Some(meta) = self.core.session.meta.as_ref() else {
+            return;
+        };
+        let Some(target) = beginner_locked_effort(self.core.supported_efforts()) else {
+            return;
+        };
+        if meta.effort == target {
+            self.last_enforced_beginner_effort =
+                Some((meta.id.clone(), meta.model.clone(), target));
+            return;
+        }
+        let stamp = (meta.id.clone(), meta.model.clone(), target);
+        if self.last_enforced_beginner_effort.as_ref() == Some(&stamp) {
+            return;
+        }
+        self.last_enforced_beginner_effort = Some(stamp);
+        self.dispatch_ui_action_into(
+            Action::Send(pled_harness_types::Request::SetEffort { effort: target }),
+            update,
+        );
     }
 
     /// Creates the GUI application model from `config`, `paths`, initial working directory,
@@ -397,6 +489,7 @@ impl AppModel {
             return;
         }
         self.shutdown_done = true;
+        self.abort_voice_capture_on_shutdown();
         if let Some(delta) = self.core.take_prefs_write() {
             self.core.prefs_outbox.post(delta);
         }

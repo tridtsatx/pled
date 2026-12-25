@@ -22,14 +22,15 @@ pub fn load_existing(dir: &Path) -> Result<Option<KeyPair>, RemoteError> {
         return Ok(None);
     };
     let bytes = Zeroizing::new(bytes);
-    let private: [u8; KEY_LEN] = bytes
-        .as_slice()
-        .try_into()
-        .map_err(|_| RemoteError::Store {
-            path: path.clone(),
+    if bytes.len() != KEY_LEN {
+        return Err(RemoteError::Store {
+            path,
             reason: format!("expected {KEY_LEN} bytes, found {}", bytes.len()),
-        })?;
-    KeyPair::from_private(private).map(Some)
+        });
+    }
+    let mut private = Zeroizing::new([0u8; KEY_LEN]);
+    private.copy_from_slice(&bytes);
+    KeyPair::from_private(private).map(Some).map_err(Into::into)
 }
 
 /// Loads the host key, creating (and persisting) it when there is none.

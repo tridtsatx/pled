@@ -352,18 +352,42 @@ async fn the_host_answers_the_relays_pings_while_otherwise_idle() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_second_host_with_the_same_key_replaces_the_first_and_the_first_backs_off() {
+async fn a_second_host_without_matching_token_is_refused_and_matching_token_replaces() {
     use futures::StreamExt;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
 
     let rig = Rig::connected().await;
     let room = rig.handle.status().room_id.expect("room id");
     let url = format!("{}?room={room}&role=host", rig.relay.url());
-    // An impostor with the same key takes the room: the relay closes the real host with 4002.
-    let (mut other, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+
+    // Impostor without the host token is rejected with 4003 and leaves the real host connected.
+    let (mut impostor, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+    let msg = tokio::time::timeout(Duration::from_secs(5), impostor.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(&msg, tokio_tungstenite::tungstenite::Message::Close(Some(frame)) if u16::from(frame.code) == 4003),
+        "expected close 4003, got {msg:?}"
+    );
+    assert_eq!(rig.handle.status().link, RemoteLinkState::Connected);
+
+    // A host with the real host token (same host.key) replaces the first with 4002.
+    let key_bytes = std::fs::read(rig.dir.path().join("remote").join("host.key")).unwrap();
+    let priv_key: [u8; keys::KEY_LEN] = key_bytes.try_into().unwrap();
+    let token = keys::host_auth_token(&priv_key);
+    let mut req = url.into_client_request().unwrap();
+    req.headers_mut().insert(
+        keys::HOST_TOKEN_HEADER,
+        HeaderValue::from_str(&token).unwrap(),
+    );
+    let (mut other, _) = tokio_tungstenite::connect_async(req).await.unwrap();
     let status = rig.wait_link(RemoteLinkState::Retrying).await;
     let detail = status.detail.unwrap_or_default();
     assert!(detail.contains("another host"), "{detail}");
-    // The room stays with the impostor (the real host waits about a minute to retry).
+    // The room stays with the replacement (the real host waits about a minute to retry).
     let hello = other.next().await.unwrap().unwrap();
     assert!(hello.is_binary());
     let mut changes = rig.handle.subscribe();
@@ -373,5 +397,21 @@ async fn a_second_host_with_the_same_key_replaces_the_first_and_the_first_backs_
     )
     .await;
     assert!(back.is_err(), "the host retook the room at once");
+    rig.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_double_pair_allows_only_one_device() {
+    let rig = Rig::connected().await;
+    let offer = rig.handle.start_pairing().unwrap();
+    let c1 = PairingCode::parse(&offer.code).unwrap();
+    let c2 = PairingCode::parse(&offer.code).unwrap();
+    let (r1, r2) = tokio::join!(
+        device::pair(&c1, "First", now()),
+        device::pair(&c2, "Second", now())
+    );
+    let successes = usize::from(r1.is_ok()) + usize::from(r2.is_ok());
+    assert_eq!(successes, 1, "r1={} r2={}", r1.is_ok(), r2.is_ok());
+    assert_eq!(rig.handle.status().devices.len(), 1);
     rig.finish().await;
 }

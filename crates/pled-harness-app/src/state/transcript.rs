@@ -28,7 +28,7 @@ pub use tool_stream::{MAX_TOOL_STREAM_CHARS, MAX_TOOL_STREAMS, ToolStreamView, T
 use transcript_cell::cell_bytes;
 pub use transcript_cell::{
     BackgroundKind, BackgroundOutcome, BackgroundResult, Cell, CellKind, PermExplain,
-    explain_level_name,
+    explain_level_name, is_persisted_item_seq, latest_persisted_item_seq,
 };
 
 #[cfg(test)]

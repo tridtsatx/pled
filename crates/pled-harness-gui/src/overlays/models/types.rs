@@ -217,15 +217,32 @@ pub enum ModelUseFor {
     Session,
     Subagents,
     Compaction,
+    Voice,
 }
 
 impl ModelUseFor {
     /// All target roles in display order.
-    pub const ALL: [ModelUseFor; 3] = [
+    pub const ALL: [ModelUseFor; 4] = [
         ModelUseFor::Session,
         ModelUseFor::Subagents,
         ModelUseFor::Compaction,
+        ModelUseFor::Voice,
     ];
+
+    /// Target roles applicable to `model`.
+    pub fn for_model(model: &ModelInfo) -> &'static [ModelUseFor] {
+        if model.kind == ModelKind::Stt {
+            &[ModelUseFor::Voice]
+        } else if model.is_stt_capable() {
+            &Self::ALL
+        } else {
+            &[
+                ModelUseFor::Session,
+                ModelUseFor::Subagents,
+                ModelUseFor::Compaction,
+            ]
+        }
+    }
 
     /// Segmented control label.
     pub fn label(self) -> String {
@@ -233,6 +250,7 @@ impl ModelUseFor {
             ModelUseFor::Session => t!("overlay-models-use-for-session"),
             ModelUseFor::Subagents => t!("overlay-models-use-for-subagents"),
             ModelUseFor::Compaction => t!("overlay-models-use-for-compaction"),
+            ModelUseFor::Voice => t!("overlay-models-use-for-voice"),
         }
     }
 
@@ -242,6 +260,7 @@ impl ModelUseFor {
             ModelUseFor::Session => t!("overlay-models-use-for-session-hint"),
             ModelUseFor::Subagents => t!("overlay-models-use-for-subagents-hint"),
             ModelUseFor::Compaction => t!("overlay-models-use-for-compaction-hint"),
+            ModelUseFor::Voice => t!("overlay-models-use-for-voice-hint"),
         }
     }
 }

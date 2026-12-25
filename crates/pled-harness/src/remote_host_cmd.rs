@@ -50,7 +50,11 @@ pub fn run(action: RemoteAction, socket: Option<PathBuf>, paths: Paths) -> anyho
     rt.block_on(async move {
         let mut host = Host::connect(socket, &paths).await?;
         match action {
-            RemoteAction::Pair => pair(&mut host, &paths).await,
+            RemoteAction::Pair { local: true, json } => pair_local(&mut host, json).await,
+            RemoteAction::Pair {
+                local: false,
+                json: _,
+            } => pair(&mut host, &paths).await,
             RemoteAction::Devices => {
                 let status = host.status().await?;
                 print!("{}", devices_text(&status.devices, unix_now()));
@@ -117,6 +121,40 @@ impl Host {
             }
         }
     }
+}
+
+async fn pair_local(host: &mut Host, json: bool) -> anyhow::Result<()> {
+    let status = host.status().await?;
+    let Reply::RemotePairing(offer) = host.call(Request::RemoteStartLocalPairing).await? else {
+        bail!("{}", t!("cli-remote-no-offer"));
+    };
+    if json {
+        println!("{}", serde_json::to_string(&*offer)?);
+        return Ok(());
+    }
+    let mut interrupt =
+        pled_harness_sys::ShutdownSignals::install(&[pled_harness_sys::ShutdownReason::Interrupt])
+            .context("failed to listen for Ctrl-C")?;
+    let columns = super::console::columns();
+    print!("{}", offer_text(&offer, columns, unix_now()));
+
+    let known: Vec<String> = status.devices.iter().map(|d| d.id.clone()).collect();
+    let remaining = u64::try_from(offer.expires_at - unix_now()).unwrap_or(0);
+    let deadline = Instant::now() + Duration::from_secs(remaining) + EXPIRY_GRACE;
+    let outcome = tokio::select! {
+        outcome = wait_for_device(host, &known, deadline) => outcome,
+        _ = interrupt.recv() => {
+            let _ = host.call(Request::RemoteCancelPairing).await;
+            println!("{}", t!("cli-remote-pair-cancelled"));
+            return Ok(());
+        }
+    };
+    let device = outcome?;
+    println!(
+        "{}",
+        t!("cli-remote-paired", name = &device.name, id = &device.id)
+    );
+    Ok(())
 }
 
 async fn pair(host: &mut Host, paths: &Paths) -> anyhow::Result<()> {

@@ -19,9 +19,24 @@ fn failed(text: impl Into<String>) -> Reply {
     })
 }
 
+fn valid_blob_session_id(raw: &str) -> bool {
+    if raw.is_empty() || raw == "." || raw == ".." {
+        return false;
+    }
+    let mut components = std::path::Path::new(raw).components();
+    matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none()
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
 impl Core {
     pub(crate) async fn mcp_cli_reply(&self, session: &SessionId, op: &McpCliOp) -> Reply {
         let session_id = session;
+        if !valid_blob_session_id(session_id.as_str()) {
+            return failed(format!("invalid session id: {session_id}"));
+        }
         let Some(session) = self.session(session_id) else {
             return failed(format!("session {session_id} is not open in this daemon"));
         };
@@ -43,3 +58,7 @@ impl Core {
         Reply::McpCli(self.deps.mcp.run_cli(op, out_dir, cap).await)
     }
 }
+
+#[cfg(test)]
+#[path = "mcp_cli_tests.rs"]
+mod mcp_cli_tests;

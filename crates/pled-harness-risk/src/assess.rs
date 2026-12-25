@@ -269,14 +269,9 @@ impl<'a> Assessor<'a> {
         if is_safe_redirect_sink_on(self.platform, &target.text) {
             return;
         }
-        if let Some(finding) = paths::classify_target_on(
-            self.platform,
-            &target.text,
-            false,
-            self.cwd,
-            self.home,
-            true,
-        ) && (keep_bounded || finding.level >= RiskLevel::Confirm)
+        if let Some(finding) =
+            paths::classify_write_target_on(self.platform, &target.text, self.cwd, self.home, true)
+            && (keep_bounded || finding.level >= RiskLevel::Confirm)
         {
             self.findings.push(finding);
         }
@@ -472,6 +467,10 @@ impl<'a> Assessor<'a> {
             return;
         }
         let name = program.command_name(self.platform);
+        if !self.platform.is_windows() {
+            self.findings
+                .extend(crate::android::classify(&name, words, self.cwd, self.home));
+        }
         self.known_tool(&name, words, depth);
         self.runners(&name, words, depth);
         self.handed_over(&name, words, receives_pipe, via, depth);
@@ -518,7 +517,7 @@ impl<'a> Assessor<'a> {
             return;
         }
         if let Some(finding) =
-            paths::classify_target_on(self.platform, dest, false, self.cwd, self.home, false)
+            paths::classify_write_target_on(self.platform, dest, self.cwd, self.home, false)
             && finding.level >= RiskLevel::Confirm
         {
             self.findings.push(finding);

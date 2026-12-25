@@ -216,6 +216,8 @@ shell-shortcut-redo = Redo
 shell-shortcut-paste-plain = Paste as plain text
 shell-shortcut-slash-commands = Slash commands
 shell-shortcut-mention-files = Mention project files
+shell-shortcut-voice-input = Voice input
+shell-shortcut-note-voice-input = Tap to toggle, hold for push-to-talk.
 shell-shortcut-quit = Quit Pled Harness
 
 ## Go-to-message modal.
@@ -383,3 +385,23 @@ shell-cli-install-user = Install for me only
 shell-cli-user-done = Installed at { $path }. If Terminal does not find pled, add this line to ~/.zshrc and open a new window:
 shell-cli-copy-line = Copy line
 shell-cli-ok = OK
+
+## Voice input toasts
+shell-voice-start-failed = Could not start voice input
+shell-voice-mic-failed = Could not open microphone
+shell-voice-error = Voice input error
+shell-voice-too-short = Recording too short
+shell-voice-empty = No speech detected
+
+## Shortcuts and setup file import
+shell-shortcut-send-now = Send now (next step; press twice to interrupt and run)
+shell-setup-import-dialog-title = Choose a Pled setup file (.toml)
+shell-setup-import-remote = Setup files can only be imported on the local machine
+shell-setup-import-not-setup = That file is not a Pled setup file
+shell-setup-import-failed = Could not read setup file
+shell-setup-import-applied = Setup applied ({ $count } items)
+shell-setup-import-partial = Setup applied: { $applied } succeeded, { $failed } failed
+shell-setup-passphrase-title = Encrypted setup file
+shell-setup-passphrase-desc = Enter the passphrase to decrypt and apply this setup file.
+shell-setup-passphrase-placeholder = Passphrase
+shell-setup-passphrase-apply = Decrypt and apply

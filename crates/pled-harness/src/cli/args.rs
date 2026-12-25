@@ -95,6 +95,14 @@ pub enum Command {
         /// Path to listen on for client connections.
         #[arg(long, value_name = "PATH")]
         socket: Option<PathBuf>,
+
+        /// Loopback TCP address (`ip:port`, port `0` allowed) for local pairing/control.
+        #[arg(long = "local-listen", env = "PLED_LOCAL_LISTEN", value_name = "ADDR")]
+        local_listen: Option<String>,
+
+        /// Force using the embedded shell worker (`rush-p` + coreutils) on Android.
+        #[arg(long = "embedded-shell", env = "PLED_EMBEDDED_SHELL")]
+        embedded_shell: bool,
     },
 
     /// Execute one prompt without opening the desktop app.
@@ -196,9 +204,9 @@ pub enum Command {
         action: Option<I18nAction>,
     },
 
-    /// Build or validate Office documents (.docx, .pptx, .xlsx) from Pled's XML DSL.
+    /// Build, validate, or read PDF and Office documents (`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xlsm`, `.xls`, `.ods`, `.csv`).
     Doc {
-        /// Action to perform (`build` or `check`).
+        /// Action to perform (`build`, `check`, or `read`).
         #[command(subcommand)]
         action: DocAction,
     },
@@ -322,7 +330,7 @@ pub enum Command {
         socket: PathBuf,
     },
 
-    /// Run one command in the embedded shell: the `bash` tool's worker on Windows.
+    /// Run one command in the embedded shell: the `bash` tool's worker on Windows and Android.
     #[command(hide = true, name = "shell-worker")]
     ShellWorker {
         /// The command line, as for `bash -c`.
@@ -393,9 +401,17 @@ pub enum DaemonAction {
 
 #[derive(Subcommand, Debug, PartialEq)]
 pub enum RemoteAction {
-    /// Pair a phone: turn remote control on if needed, wait for the relay, then show a QR
-    /// code and a pairing code until a device uses it.
-    Pair,
+    /// Pair a phone: turn remote control on if needed, wait for the relay (or open a local
+    /// loopback offer with `--local`), then show a QR code and pairing code until used.
+    Pair {
+        /// Open a local loopback pairing offer instead of using the external relay.
+        #[arg(long)]
+        local: bool,
+
+        /// Emit the local pairing offer as JSON and exit immediately.
+        #[arg(long, requires = "local")]
+        json: bool,
+    },
 
     /// List the paired devices.
     Devices,

@@ -80,7 +80,7 @@ pub async fn run(
                 }
                 Ok(Received::Close(reason)) => return End::PeerClosed(reason),
                 Ok(Received::Paired | Received::Ready | Received::Rekeyed) => {}
-                Err(error) => return End::Failed(error),
+                Err(error) => return End::Failed(error.into()),
             }
         }
     };
@@ -101,7 +101,7 @@ pub async fn run(
                         }
                     }
                 }
-                Err(error) => return End::Failed(error),
+                Err(error) => return End::Failed(error.into()),
             }
         }
     };

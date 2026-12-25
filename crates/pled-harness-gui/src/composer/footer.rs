@@ -13,9 +13,11 @@ use pled_harness_i18n::t;
 use pled_harness_types::Mode;
 
 use crate::icons::{
-    alert_triangle_icon, bolt_icon, enter_icon, eye_icon, stop_icon, terminal_icon, tool_icon,
+    alert_triangle_icon, bolt_icon, enter_icon, eye_icon, mic_icon, stop_icon, terminal_icon,
+    tool_icon,
 };
 use crate::theme::{Theme, accent_hover_fill, mix};
+use crate::voice::{VOICE_METER_BARS, VoiceUiState};
 use crate::widgets::{Kbd, Tooltip};
 
 use super::Composer;
@@ -31,6 +33,7 @@ const MODE_ICON_SIZE: f32 = 14.0;
 /// bindings live in `shell/keymap.rs` (`shift-tab`, `alt-e`) and the composer's key handler.
 const MODE_SHORTCUT: &str = "Shift+Tab";
 const EFFORT_SHORTCUT: &str = "Alt+E";
+const VOICE_SHORTCUT: &str = "Alt+V";
 
 /// Visual inputs required to render the composer footer row.
 pub(super) struct FooterState<'a> {
@@ -41,6 +44,9 @@ pub(super) struct FooterState<'a> {
     pub(super) action: FooterAction,
     /// The draft is a `!` shell command: the mode chip reads `Shell` and stops cycling.
     pub(super) shell_mode: bool,
+    pub(super) voice_state: &'a VoiceUiState,
+    /// Beginner mode hides mode and reasoning effort controls.
+    pub(super) beginner_mode: bool,
 }
 
 /// Renders the footer row inside the composer card (no `@` button).
@@ -180,6 +186,7 @@ pub(super) fn render_footer(
         }))
     });
 
+    let voice_el = render_voice_control(state.voice_state, theme, cx);
     let action_btn = render_action_button(state.action, theme, cx);
 
     div()
@@ -192,19 +199,42 @@ pub(super) fn render_footer(
         .pr(theme.spacing.s6)
         .pb(theme.spacing.s6)
         .pl(theme.spacing.s8)
-        .child(mode_chip)
+        .when(!state.beginner_mode || shell_mode, |this| {
+            this.child(mode_chip)
+        })
         .children(shell_hint)
         .child(div().flex_1().min_w(theme.spacing.s8))
         .child(model_btn)
-        .children(effort_btn)
+        .when(!state.beginner_mode, |this| this.children(effort_btn))
+        .child(voice_el)
         .child(action_btn)
         .into_any_element()
 }
 
-/// The line under the composer card: only the "press Esc again" warning while
-/// a stop is armed (no permanent key hints).
-pub(super) fn render_hint_line(esc_armed: bool, theme: &Theme) -> Option<AnyElement> {
-    esc_armed.then(|| {
+/// The line under the composer card: "press Esc again" while stop is armed, or
+/// "press Ctrl+Enter again" while immediate interrupt is armed.
+pub(super) fn render_hint_line(
+    esc_armed: bool,
+    ctrl_enter_armed: bool,
+    theme: &Theme,
+) -> Option<AnyElement> {
+    if esc_armed {
+        return Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme.spacing.s4)
+                .h(px(22.0))
+                .px(theme.spacing.s4)
+                .text_size(theme.font_sizes.fs_11)
+                .text_color(theme.yellow)
+                .child(Kbd::new("Esc"))
+                .child(t!("composer-esc-stop-hint"))
+                .into_any_element(),
+        );
+    }
+    ctrl_enter_armed.then(|| {
         div()
             .flex()
             .flex_row()
@@ -214,8 +244,8 @@ pub(super) fn render_hint_line(esc_armed: bool, theme: &Theme) -> Option<AnyElem
             .px(theme.spacing.s4)
             .text_size(theme.font_sizes.fs_11)
             .text_color(theme.yellow)
-            .child(Kbd::new("Esc"))
-            .child(t!("composer-esc-stop-hint"))
+            .child(Kbd::new("Ctrl+Enter"))
+            .child(t!("composer-ctrl-enter-interrupt-hint"))
             .into_any_element()
     })
 }
@@ -303,6 +333,178 @@ fn action_button_base(
         .rounded(theme.radii.sm)
 }
 
+fn render_voice_control(
+    voice: &VoiceUiState,
+    theme: &Theme,
+    cx: &mut Context<Composer>,
+) -> AnyElement {
+    let entity_id = cx.entity_id();
+    match voice {
+        VoiceUiState::Idle => action_button_base("composer-voice-btn", theme, cx)
+            .w(px(ACTION_BTN_SIZE))
+            .border(theme.borders.thin)
+            .border_color(theme.line_strong)
+            .bg(transparent_black())
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.hover))
+            .role(Role::Button)
+            .aria_label(t!("composer-voice-tooltip-title"))
+            .aria_keyshortcuts(VOICE_SHORTCUT)
+            .tooltip(Tooltip::build(
+                t!("composer-voice-tooltip-title"),
+                vec![SharedString::from(t!("composer-voice-tooltip-desc"))],
+                Some(SharedString::new_static(VOICE_SHORTCUT)),
+            ))
+            .on_click(cx.listener(|_composer, _, _window, cx| {
+                cx.emit(ComposerEvent::VoiceToggle);
+            }))
+            .child(mic_icon(theme.fg_dim, px(ACTION_ICON_SIZE)))
+            .into_any_element(),
+        VoiceUiState::Connecting => div()
+            .id(("composer-voice-connecting", entity_id))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(theme.spacing.s4)
+            .h(px(ACTION_BTN_SIZE))
+            .px(theme.spacing.s8)
+            .rounded(theme.radii.sm)
+            .border(theme.borders.thin)
+            .border_color(theme.line)
+            .bg(theme.surface)
+            .text_size(theme.font_sizes.fs_11)
+            .text_color(theme.fg_dim)
+            .whitespace_nowrap()
+            .child(mic_icon(theme.fg_faint, px(12.0)))
+            .child(t!("composer-voice-connecting"))
+            .into_any_element(),
+        VoiceUiState::Recording {
+            elapsed_secs,
+            live,
+            levels,
+            ..
+        } => {
+            let mins = elapsed_secs / 60;
+            let secs = elapsed_secs % 60;
+            let timer = format!("{mins:02}:{secs:02}");
+            let start_idx = levels.len().saturating_sub(VOICE_METER_BARS);
+            let bar_levels: Vec<f32> = if levels.is_empty() {
+                vec![0.1; 8]
+            } else {
+                levels[start_idx..].to_vec()
+            };
+            let bars = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(2.0))
+                .h(px(16.0))
+                .children(bar_levels.into_iter().map(|lvl| {
+                    let h = 3.0 + lvl.clamp(0.0, 1.0) * 13.0;
+                    div()
+                        .w(px(2.0))
+                        .h(px(h))
+                        .rounded(theme.radii.sm)
+                        .bg(theme.red)
+                }));
+            let hover_bg = accent_hover_fill(cx);
+            div()
+                .id(("composer-voice-recording", entity_id))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme.spacing.s6)
+                .h(px(ACTION_BTN_SIZE))
+                .pl(theme.spacing.s8)
+                .pr(px(2.0))
+                .rounded(theme.radii.sm)
+                .border(theme.borders.thin)
+                .border_color(mix(theme.line_strong, theme.red, 0.45))
+                .bg(theme.surface)
+                .child(bars)
+                .child(
+                    div()
+                        .font_family(theme.fonts.mono.clone())
+                        .text_size(theme.font_sizes.fs_11)
+                        .text_color(theme.fg_strong)
+                        .whitespace_nowrap()
+                        .child(timer),
+                )
+                .when(*live, |this| {
+                    this.child(
+                        div()
+                            .px(px(4.0))
+                            .py(px(1.0))
+                            .rounded(theme.radii.sm)
+                            .bg(theme.accent_soft)
+                            .text_size(theme.font_sizes.fs_11)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.accent_text)
+                            .whitespace_nowrap()
+                            .child(t!("composer-voice-live")),
+                    )
+                })
+                .child(
+                    div()
+                        .id(("composer-voice-cancel", entity_id))
+                        .cursor_pointer()
+                        .px(theme.spacing.s6)
+                        .h(px(22.0))
+                        .flex()
+                        .items_center()
+                        .rounded(theme.radii.sm)
+                        .text_size(theme.font_sizes.fs_11)
+                        .text_color(theme.fg_dim)
+                        .whitespace_nowrap()
+                        .hover(|s| s.bg(theme.hover).text_color(theme.fg))
+                        .on_click(cx.listener(|_composer, _, _window, cx| {
+                            cx.emit(ComposerEvent::VoiceCancel);
+                        }))
+                        .child(t!("composer-voice-cancel")),
+                )
+                .child(
+                    div()
+                        .id(("composer-voice-done", entity_id))
+                        .cursor_pointer()
+                        .px(theme.spacing.s8)
+                        .h(px(22.0))
+                        .flex()
+                        .items_center()
+                        .rounded(theme.radii.sm)
+                        .bg(theme.accent)
+                        .text_size(theme.font_sizes.fs_11)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.on_accent)
+                        .whitespace_nowrap()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(cx.listener(|_composer, _, _window, cx| {
+                            cx.emit(ComposerEvent::VoiceFinish);
+                        }))
+                        .child(t!("composer-voice-done")),
+                )
+                .into_any_element()
+        }
+        VoiceUiState::Transcribing { .. } => div()
+            .id(("composer-voice-transcribing", entity_id))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(theme.spacing.s4)
+            .h(px(ACTION_BTN_SIZE))
+            .px(theme.spacing.s8)
+            .rounded(theme.radii.sm)
+            .border(theme.borders.thin)
+            .border_color(theme.line)
+            .bg(theme.surface)
+            .text_size(theme.font_sizes.fs_11)
+            .text_color(theme.fg_dim)
+            .whitespace_nowrap()
+            .child(mic_icon(theme.accent_text, px(12.0)))
+            .child(t!("composer-voice-transcribing"))
+            .into_any_element(),
+    }
+}
+
 fn render_action_button(
     action: FooterAction,
     theme: &Theme,
@@ -321,7 +523,26 @@ fn render_action_button(
             .into_any_element(),
         FooterAction::Queue => {
             let hover_bg = accent_hover_fill(cx);
-            action_button_base("composer-queue-btn", theme, cx)
+            let send_now = action_button_base("composer-send-now-btn", theme, cx)
+                .px(theme.spacing.s8)
+                .border(theme.borders.thin)
+                .border_color(theme.line_strong)
+                .bg(transparent_black())
+                .text_color(theme.fg)
+                .text_size(theme.font_sizes.fs_12)
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.hover))
+                .tooltip(Tooltip::build(
+                    t!("composer-action-send-now"),
+                    vec![SharedString::from(t!("composer-action-send-now-tooltip"))],
+                    Some(SharedString::new_static("Ctrl+Enter")),
+                ))
+                .on_click(cx.listener(|composer, _, window, cx| {
+                    composer.submit_now(window, cx);
+                }))
+                .child(t!("composer-action-send-now"));
+            let queue = action_button_base("composer-queue-btn", theme, cx)
                 .gap(theme.spacing.s4)
                 .pl(theme.spacing.s6)
                 .pr(theme.spacing.s8)
@@ -336,7 +557,15 @@ fn render_action_button(
                     composer.submit(window, cx);
                 }))
                 .child(enter_icon(theme.on_accent, px(ACTION_ICON_SIZE)))
-                .child(t!("composer-action-queue"))
+                .child(t!("composer-action-queue"));
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme.spacing.s4)
+                .flex_shrink_0()
+                .child(send_now)
+                .child(queue)
                 .into_any_element()
         }
         FooterAction::Send { enabled } => {

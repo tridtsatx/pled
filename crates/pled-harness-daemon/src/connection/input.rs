@@ -10,6 +10,7 @@ use super::{MAX_NDJSON_LINE, ServerControl, wire::WireSender};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
+#[derive(Debug)]
 pub(super) enum InputLineError {
     Closed,
     Overflow,
@@ -131,8 +132,22 @@ pub(super) async fn decode_request(
     if line.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
-    match serde_json::from_slice(line) {
-        Ok(envelope) => Ok(Some(envelope)),
+    match serde_json::from_slice::<AttachEnvelope>(line) {
+        Ok(envelope) => {
+            if let Err(error) = envelope.validate() {
+                let id = envelope.envelope.id;
+                log::warn!("protocol error: request failed validation: {error}");
+                let reply = Reply::Error {
+                    message: error.to_string(),
+                };
+                return if wire.send_reply(id, reply).await {
+                    Ok(None)
+                } else {
+                    Err(InputLineError::Io)
+                };
+            }
+            Ok(Some(envelope))
+        }
         Err(error) => {
             // Answer requests from a newer client by id so the caller does not wait forever.
             let id = std::str::from_utf8(line).map(request_id).unwrap_or(0);
@@ -208,12 +223,11 @@ pub(super) async fn handshake<R: AsyncBufRead + Unpin>(
             return None;
         }
     };
-    let env = envelope.envelope;
-    let Request::Hello(hello) = env.req else {
+    let Request::Hello(ref hello) = envelope.envelope.req else {
         log::warn!("protocol error: first request must be Hello");
         let _ = wire
             .send_reply(
-                env.id,
+                envelope.envelope.id,
                 Reply::Error {
                     message: "first request must be Hello".to_string(),
                 },
@@ -225,9 +239,28 @@ pub(super) async fn handshake<R: AsyncBufRead + Unpin>(
         // Clients of other builds parse this text (`daemon requires N`).
         let message = pled_harness_types::protocol_mismatch_message(hello.protocol);
         log::warn!("{message}");
-        let _ = wire.send_reply(env.id, Reply::Error { message }).await;
+        let _ = wire
+            .send_reply(envelope.envelope.id, Reply::Error { message })
+            .await;
         return None;
     }
+    if let Err(error) = envelope.validate() {
+        log::warn!("protocol error: Hello failed validation: {error}");
+        let _ = wire
+            .send_reply(
+                envelope.envelope.id,
+                Reply::Error {
+                    message: error.to_string(),
+                },
+            )
+            .await;
+        return None;
+    }
+    let env = envelope.envelope;
+    let Request::Hello(hello) = env.req else {
+        // Verified above before validating `envelope`.
+        return None;
+    };
     if !wire
         .send_reply(
             env.id,
@@ -235,6 +268,7 @@ pub(super) async fn handshake<R: AsyncBufRead + Unpin>(
                 daemon_version: control.app_version.clone(),
                 protocol: PROTOCOL_VERSION,
                 pid: control.pid,
+                host_name: control.host_name.clone(),
             },
         )
         .await

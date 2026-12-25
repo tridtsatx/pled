@@ -239,3 +239,10 @@ fn shown_paths_carry_no_windows_verbatim_prefix() {
     );
     assert_eq!(shown(Path::new("/work/a.html")), "/work/a.html");
 }
+
+#[cfg(unix)]
+#[test]
+fn read_window_rejects_non_regular_files() {
+    let err = read_window(Path::new("/dev/zero"), 0, 64).expect_err("device node must fail");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+}

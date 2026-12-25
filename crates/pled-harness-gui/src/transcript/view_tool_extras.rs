@@ -41,12 +41,28 @@ impl TranscriptView {
                 }
             }) as Rc<dyn Fn(&str, &mut Window, &mut gpui::App)>
         });
+        let expand_key = self.entries.get(ix).map(|e| e.key.clone());
         let on_expand = Rc::new(move |call_id: &str, _: &mut Window, cx: &mut gpui::App| {
             if let Some(view) = weak.upgrade() {
                 view.update(cx, |this, cx| {
                     cx.emit(TranscriptViewEvent::ShowToolDetails(CallId::new(call_id)));
+                    if let Some(task_id) = this.entries.iter().find_map(|entry| {
+                        let TimelineEntryKind::ToolGroup { group, .. } = &entry.kind else {
+                            return None;
+                        };
+                        group
+                            .items
+                            .iter()
+                            .find(|item| item.id == call_id)
+                            .and_then(|item| item.background_task.as_ref())
+                            .map(|task| pled_harness_types::TaskId::new(&task.id))
+                    }) {
+                        cx.emit(TranscriptViewEvent::ShowTaskTail(task_id));
+                    }
                     // The expanded row is taller than the group was measured.
-                    this.list_state.remeasure_items(ix..ix + 1);
+                    if let Some(key) = &expand_key {
+                        this.remeasure_key(key);
+                    }
                     cx.notify();
                 });
             }

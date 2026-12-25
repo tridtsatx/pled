@@ -151,6 +151,8 @@ pub enum Reply {
         daemon_version: String,
         protocol: u32,
         pid: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host_name: Option<String>,
     },
     Attached(SessionSnapshot),
     Snapshot(SessionSnapshot),
@@ -215,6 +217,10 @@ pub enum Reply {
     },
     /// The session as stored after a `RenameSession`.
     SessionRenamed {
+        meta: SessionMeta,
+    },
+    /// The newly created session header after a `CloneSession`.
+    SessionCloned {
         meta: SessionMeta,
     },
     /// `SearchSessions` hits; `query` and `cwd` echo the request so a client
@@ -300,7 +306,7 @@ pub enum Reply {
     /// Answer to `Request::RemoteStatus`, `RemoteCancelPairing`, `RemoteRenameDevice`
     /// and `RemoteRevokeDevice`: the state after the change.
     RemoteStatus(Box<crate::remote::RemoteStatus>),
-    /// Answer to `Request::RemoteStartPairing`.
+    /// Answer to `Request::RemoteStartPairing` and `Request::RemoteStartLocalPairing`.
     RemotePairing(Box<crate::remote::RemotePairing>),
     /// Answer to `Request::UpdateStatus`, `UpdateCheck` and `UpdateInstall`.
     UpdateStatus(Box<crate::update::UpdateStatus>),
@@ -312,4 +318,17 @@ pub enum Reply {
     ResetCredits(Box<crate::reset_credits::ResetCredits>),
     /// Answer to `Request::RedeemResetCredit`.
     ResetRedeemed(Box<crate::reset_credits::ResetRedeemed>),
+    /// Answer to `Request::VoiceStart`.
+    VoiceStarted {
+        stream_id: String,
+        mode: super::VoiceStreamMode,
+        model: String,
+        sample_rate: u32,
+    },
+    /// Answer to `Request::VoiceFinish`.
+    VoiceFinished {
+        stream_id: String,
+        text: String,
+        model: String,
+    },
 }

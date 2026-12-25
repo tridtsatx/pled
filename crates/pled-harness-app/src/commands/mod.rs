@@ -207,6 +207,8 @@ pub fn execute<T: TranscriptRender, D>(
         // clear must leave the transcript as it was, next to the error.
         "clear" => vec![CommandEffect::Action(Action::Send(Request::ClearContext))],
         "new" => new_session(state),
+        "clone" => clone_or_branch_session(state, &arg, false),
+        "branch" | "fork" => clone_or_branch_session(state, &arg, true),
         "export" => export::run(state, &arg)
             .into_iter()
             .map(CommandEffect::Action)
@@ -307,7 +309,16 @@ fn send_text(text: String) -> Vec<CommandEffect> {
 /// in place of this one. The old session is detached, not closed: a turn
 /// running there keeps running, and `/sessions` resumes it.
 fn new_session<T: TranscriptRender, D>(state: &mut ClientState<T, D>) -> Vec<CommandEffect> {
-    let attach = state.new_session_attach(state.cwd(), None);
+    let dir = {
+        let candidate = state.default_new_session_cwd();
+        if candidate.is_dir() {
+            candidate
+        } else {
+            state.cwd()
+        }
+    };
+    state.cwd = dir.clone();
+    let attach = state.new_session_attach(dir, None);
     // Before leaving: the pair lives in the session's meta.
     let fusion = state.new_session_fusion(None);
     log::debug!("new session from /new");
@@ -321,3 +332,32 @@ fn new_session<T: TranscriptRender, D>(state: &mut ClientState<T, D>) -> Vec<Com
     effects.extend(fusion.map(CommandEffect::Action));
     effects
 }
+
+/// `/clone [name]` copies the full active session (including compaction and plan);
+/// `/branch [name]` and `/fork [name]` branch from the latest persisted message.
+fn clone_or_branch_session<T: TranscriptRender, D>(
+    state: &mut ClientState<T, D>,
+    arg: &str,
+    from_latest: bool,
+) -> Vec<CommandEffect> {
+    let Some(session) = state.meta.as_ref().map(|meta| meta.id.clone()) else {
+        state.push_notice_with_level(ToastLevel::Warn, "no active session to clone".to_owned());
+        return vec![];
+    };
+    let name = (!arg.is_empty()).then(|| arg.to_owned());
+    let upto_item_seq = if from_latest {
+        crate::state::latest_persisted_item_seq(&state.transcript.cells)
+    } else {
+        None
+    };
+    vec![CommandEffect::Action(Action::Send(Request::CloneSession {
+        session,
+        upto_item_seq,
+        exclusive: false,
+        name,
+    }))]
+}
+
+#[cfg(test)]
+#[path = "clone_tests.rs"]
+mod clone_tests;

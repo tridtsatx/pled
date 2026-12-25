@@ -73,3 +73,17 @@ fn a_request_that_reports_no_prompt_clears_the_observation() {
     agent.note_request_usage(&Usage::default());
     assert_eq!(agent.context_tokens(), estimate(&agent));
 }
+
+#[test]
+fn observed_prompt_never_drops_below_cached_tokens() {
+    let agent = agent_with_history("hello there");
+    agent.note_request_usage(&Usage {
+        input_tokens: 10_000,
+        output_tokens: 400,
+        reasoning_tokens: 0,
+        cache_read_tokens: 90_000,
+        cache_write_tokens: 5_000,
+    });
+    assert_eq!(agent.observed_prompt_tokens(), Some(95_000));
+    assert_eq!(agent.context_tokens(), 95_400);
+}

@@ -14,7 +14,7 @@
 set -eu
 
 BASE=${PLED_INSTALL_BASE:-https://pled.sh}
-TMP='' FLAGS='' LISTING='' LIBC='' PROG='' BDIR='' MNT='' MAC=0
+TMP='' FLAGS='' LISTING='' LIBC='' PROG='' BDIR='' MNT='' MAC=0 ANDROID=0
 APPNAME='Pled Harness.app'
 CMD=install BUILD=0 PEEK=0 YES=0 PURGE=0 REMOVED=0
 # Fancy output (colour, step lines, progress bar) only when stderr is a terminal; everything else
@@ -232,11 +232,12 @@ pick_variant() {
 
 # The highest published version in the site's listing ($LISTING = /downloads.json): of
 # pled-harness-<version>-x86_64-linux-$1 for a variant, of pled-harness-<version>-aarch64-macos.dmg for
-# `macos`, of pled-harness-src-<version>.tar.gz for `src`.
+# `macos`, of pled-harness-<version>-aarch64-android for `android`, of pled-harness-src-<version>.tar.gz for `src`.
 newest_version() {
     case $1 in
         src) pre='pled-harness-src-' post='\.tar\.gz' ;;
         macos) pre='pled-harness-' post='-aarch64-macos\.dmg' ;;
+        android) pre='pled-harness-' post='-aarch64-android' ;;
         *) pre='pled-harness-' post="-x86_64-linux-$1" ;;
     esac
     printf '%s\n' "$LISTING" |
@@ -338,11 +339,13 @@ xdg_dir() {
     esac
 }
 
-# Sets dir: PLED_INSTALL_DIR, else /usr/local/bin as root, else ~/.local/bin.
+# Sets dir: PLED_INSTALL_DIR, else $PREFIX/bin on Termux, else /usr/local/bin as root, else ~/.local/bin.
 pick_dir() {
     dir=${PLED_INSTALL_DIR:-}
     if [ -z "$dir" ]; then
-        if [ "$(id -u)" = 0 ]; then
+        if [ -n "${TERMUX_VERSION:-}" ] && [ -n "${PREFIX:-}" ]; then
+            dir=$PREFIX/bin
+        elif [ "$(id -u)" = 0 ]; then
             dir=/usr/local/bin
         else
             [ -n "${HOME:-}" ] || die "HOME is not set; set PLED_INSTALL_DIR"
@@ -427,7 +430,7 @@ write_desktop_file() {
 # pairing link a phone or a web page shows) run `pled open-url`. The binary is already
 # installed: a failure here only warns.
 install_desktop_entry() {
-    [ "$variant" != musl ] || return 0
+    [ "$variant" != musl ] && [ "$variant" != android ] || return 0
     case ${PLED_DESKTOP:-} in
         0) return 0 ;;
         1) ;;
@@ -505,7 +508,7 @@ finish() {
     if [ "$onpath" = 0 ]; then
         printf '    export PATH="%s:$PATH"  %s# add to your shell profile%s\n' "$1" "$DIM" "$RST" >&2
     fi
-    if [ "$variant" = musl ]; then
+    if [ "$variant" = musl ] || [ "$variant" = android ]; then
         printf '    %s%-20s%s %s# %s%s\n' "$BLD" 'pled run "prompt"' "$RST" "$DIM" 'run one turn' "$RST" >&2
     else
         printf '    %s%-20s%s %s# %s%s\n' "$BLD" pled "$RST" "$DIM" 'open the desktop app' "$RST" >&2
@@ -695,6 +698,12 @@ install_mac() {
     info "installed $installed at $appdir/$APPNAME, linked $dest"
 }
 
+# True on Android / Termux aarch64.
+is_android() {
+    [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = aarch64 ] &&
+        { [ -n "${TERMUX_VERSION:-}" ] || [ -e /system/bin/app_process ]; }
+}
+
 # --- install / update -------------------------------------------------------------------------
 
 do_install() {
@@ -715,9 +724,12 @@ do_install() {
         mac_arm64 || die "only Apple Silicon (arm64) builds exist for macOS; this is $(uname -m)"
         MAC=1 variant=macos why="Apple Silicon $ARROW app bundle"
         src=macos
+    elif is_android; then
+        ANDROID=1 variant=android why="Android aarch64 $ARROW headless build"
+        src=android
     else
         [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] ||
-            die "only Linux x86_64 and macOS arm64 builds exist (Linux: v4, v3 and a static musl one); this is $(uname -s) $(uname -m); try --build"
+            die "only Linux x86_64, macOS arm64 and Android aarch64 builds exist; this is $(uname -s) $(uname -m); try --build"
         variant=${PLED_VARIANT:-}
         case $variant in
             '') pick_variant ;;
@@ -726,7 +738,9 @@ do_install() {
         esac
         src=$variant
     fi
-    if [ "$MAC" = 1 ]; then sys='macOS arm64'; else sys="Linux $(uname -m)"; fi
+    if [ "$MAC" = 1 ]; then sys='macOS arm64'
+    elif [ "$ANDROID" = 1 ]; then sys='Android aarch64'
+    else sys="Linux $(uname -m)"; fi
     if [ -n "$LIBC" ]; then sys="$sys $DOT $LIBC"; fi
     ok System "$sys"
     ok Build "$why"
@@ -747,6 +761,7 @@ do_install() {
     esac
     if [ "$BUILD" = 1 ]; then name=pled-harness-$version-src
     elif [ "$MAC" = 1 ]; then name=pled-harness-$version-aarch64-macos.dmg
+    elif [ "$ANDROID" = 1 ]; then name=pled-harness-$version-aarch64-android
     else name=pled-harness-$version-x86_64-linux-$variant; fi
     ok Version "$version ($found_by)"
 
@@ -805,7 +820,7 @@ do_install() {
         chmod 755 "$TMP"
         # Catches an illegal-instruction build, or a noexec mount, before anything is replaced.
         installed=$("$TMP" --version </dev/null 2>&1) ||
-            die "the new $name does not run on this machine$([ "$BUILD" = 1 ] || echo "; try PLED_VARIANT=musl")"
+            die "the new $name does not run on this machine$([ "$BUILD" = 1 ] || [ "$ANDROID" = 1 ] || echo "; try PLED_VARIANT=musl")"
         installed=$(printf '%s\n' "$installed" | head -n 1)
         ok Check "$installed runs on this machine"
 
@@ -825,8 +840,8 @@ do_install() {
         rm -rf "$BDIR"; rmdir "${BDIR%/*}" 2>/dev/null || true
     fi
 
-    if [ "$MAC" = 1 ]; then
-        : # the app is the launcher entry
+    if [ "$MAC" = 1 ] || [ "$ANDROID" = 1 ]; then
+        : # the app is the launcher entry; Android is headless
     elif [ "$(id -u)" = 0 ]; then
         install_desktop_entry /usr/local/share "$dest"
     elif [ -n "${XDG_DATA_HOME:-}" ] || [ -n "${HOME:-}" ]; then
@@ -966,6 +981,8 @@ pled_dirs() {
         /*) profile_dir "$1" run "$XDG_RUNTIME_DIR/pled" ;;
         *) if [ "$(uname -s)" = Darwin ]; then
                if [ -n "$state" ] && [ ! -L "$state/pled" ]; then profile_dir "$1" run "$state/pled/run"; fi
+           elif [ -n "${TMPDIR:-}" ]; then
+               profile_dir "$1" run "${TMPDIR%/}/pled-$(id -u)"
            else
                profile_dir "$1" run "/tmp/pled-$(id -u)"
            fi ;;

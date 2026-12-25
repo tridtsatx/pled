@@ -23,12 +23,28 @@ pub struct UiConfig {
     /// Open reasoning as it streams, instead of leaving it collapsed.
     #[serde(default)]
     pub show_thinking: bool,
+    /// Simplified interface for newcomers (`ui.beginner_mode`): hides technical panels,
+    /// meters and advanced settings, and locks reasoning effort to xhigh (fallback high).
+    #[serde(default)]
+    pub beginner_mode: bool,
     /// Rare decorations in the GUI (`ui.easter_eggs`); off keeps the window plain.
     #[serde(default = "default_easter_eggs")]
     pub easter_eggs: bool,
     /// Which picker "Open folder" shows (GUI).
     #[serde(default)]
     pub folder_picker: FolderPicker,
+    /// Where a new session starts when no folder is explicitly chosen.
+    #[serde(default)]
+    pub new_session_dir: NewSessionDir,
+    /// Custom folder used when `ui.new_session_dir = "custom"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_session_custom_dir: Option<String>,
+    /// Which model a new session starts with when none is explicitly picked.
+    #[serde(default)]
+    pub new_session_model: NewSessionModel,
+    /// Custom `provider/model` route used when `ui.new_session_model = "custom"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_session_custom_model: Option<String>,
     /// Ceiling for one tool process, in percent of machine RAM. `0` disables
     /// the ceiling entirely. The runtime is the authority on what it can
     /// actually enforce; this is the number it is given.
@@ -87,6 +103,74 @@ impl FolderPicker {
     }
 }
 
+/// `[ui] new_session_dir`: where a new session starts when no folder is explicitly chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewSessionDir {
+    /// Start in the user's home directory (`~`).
+    #[default]
+    Home,
+    /// Start in the folder of the current or most recent session.
+    Last,
+    /// Start in the folder Pled Harness was launched from.
+    Launch,
+    /// Start in `ui.new_session_custom_dir` (falling back to home if empty).
+    Custom,
+}
+
+impl NewSessionDir {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Home => "home",
+            Self::Last => "last",
+            Self::Launch => "launch",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "home" => Some(Self::Home),
+            "last" => Some(Self::Last),
+            "launch" => Some(Self::Launch),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+}
+
+/// `[ui] new_session_model`: which model a new session starts on when none is explicitly chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewSessionModel {
+    /// Inherit from the current session (or the last remembered choice in `prefs.toml`).
+    #[default]
+    Last,
+    /// Use `provider.default` (or the daemon's default chat model).
+    Default,
+    /// Use `ui.new_session_custom_model` (falling back to `last` when unset or invalid).
+    Custom,
+}
+
+impl NewSessionModel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Last => "last",
+            Self::Default => "default",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "last" => Some(Self::Last),
+            "default" => Some(Self::Default),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+}
+
 /// `[ui] fusion`: a second, cheaper model that implements what the primary one
 /// planned. A pipeline, not a preference: the planner reads the repository and
 /// returns a plan, the implementer turns that plan into edits.
@@ -116,8 +200,13 @@ impl Default for UiConfig {
             auto_copy: true,
             transcript_cells: 500,
             show_thinking: false,
+            beginner_mode: false,
             easter_eggs: true,
             folder_picker: FolderPicker::default(),
+            new_session_dir: NewSessionDir::default(),
+            new_session_custom_dir: None,
+            new_session_model: NewSessionModel::default(),
+            new_session_custom_model: None,
             tool_memory_percent: default_tool_memory_percent(),
             tool_memory_split_sessions: true,
             fusion: None,

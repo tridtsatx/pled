@@ -12,7 +12,7 @@ use pled_harness_i18n::t;
 use crate::files::attach_chip::{KindMark, kind_of_path, mark_of, render_mark};
 use crate::icons::x_icon;
 use crate::theme::Theme;
-use crate::widgets::{Chip, ChipTone, IconButton};
+use crate::widgets::{Button, Chip, ChipTone, IconButton, Tooltip};
 
 use super::Composer;
 use super::chips::{AttachmentChip, AttachmentKind};
@@ -21,15 +21,39 @@ const THUMB_EDGE: f32 = 40.0;
 const MAX_STEER_PREVIEW_CHARS: usize = 64;
 
 /// Renders the queued "steer" chips strip shown above the composer while a turn is running.
-pub(super) fn render_queued_steers(steers: &[String], theme: &Theme) -> Option<AnyElement> {
+pub(super) fn render_queued_steers(
+    steers: &[String],
+    theme: &Theme,
+    cx: &mut Context<Composer>,
+) -> Option<AnyElement> {
     if steers.is_empty() {
         return None;
     }
 
     let chips = steers.iter().map(|steer| {
         let preview = truncate_steer_label(steer);
-        Chip::new(t!("composer-steer-queued", preview = preview)).tone(ChipTone::Cyan)
+        Chip::new(t!("composer-steer-queued", preview = preview)).tone(ChipTone::Strong)
     });
+
+    let send_now_btn = div()
+        .id(("composer-queued-send-now-wrap", cx.entity_id()))
+        .tooltip(Tooltip::build(
+            t!("composer-action-send-now"),
+            vec![gpui::SharedString::from(t!(
+                "composer-action-send-now-tooltip"
+            ))],
+            Some(gpui::SharedString::new_static("Ctrl+Enter")),
+        ))
+        .child(
+            Button::new(
+                ("composer-queued-send-now", cx.entity_id()),
+                t!("composer-action-send-now"),
+            )
+            .small()
+            .on_click(cx.listener(|composer, _, _window, cx| {
+                composer.send_queued_now(cx);
+            })),
+        );
 
     Some(
         div()
@@ -46,6 +70,7 @@ pub(super) fn render_queued_steers(steers: &[String], theme: &Theme) -> Option<A
                     .text_color(theme.fg_faint)
                     .child(t!("composer-steer-delivered-hint")),
             )
+            .child(send_now_btn)
             .into_any_element(),
     )
 }

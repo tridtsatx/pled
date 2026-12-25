@@ -1,16 +1,20 @@
-//! The first screen: pair this phone with the computer that shows a pairing code.
+//! The first screen: pair this phone with Termux, Shizuku, or a remote PC.
+//!
+//! Deep links (`pled://pair/...`) are ALWAYS confirmation-gated: they display a confirmation card
+//! and NEVER trigger pairing automatically.
 
 use gpui::{Autocapitalize, Context, Entity, Window, div, prelude::*, px};
 
 use pled_harness_i18n::t;
 use pled_harness_types::time::now_ms;
 
-use crate::app::Root;
+use crate::app::{Root, Screen};
+use crate::hosts::{LOCAL_SHIZUKU_ID, LOCAL_TERMUX_ID, next_remote_host_id};
 use crate::pairing::{self, PairIssue};
 
 use super::text_field::{FieldConfig, TextField, field};
 use super::theme;
-use super::widgets::{Tone, button, label};
+use super::widgets::{Tone, button, card, label};
 
 /// The device name the computer lists the phone under, until the user types another.
 const DEFAULT_DEVICE_NAME: &str = "Android";
@@ -19,6 +23,10 @@ pub struct PairForm {
     scan_label: gpui::SharedString,
     pub code: Entity<TextField>,
     pub name: Entity<TextField>,
+    /// Target host directory ID for the next pairing attempt.
+    pub target_host_id: Option<String>,
+    /// Validated `pled://pair/...` link received via OS deep link, waiting for explicit tap.
+    pub pending_link: Option<String>,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -50,6 +58,8 @@ impl PairForm {
                 cx,
             ),
             name,
+            target_host_id: None,
+            pending_link: None,
             busy: false,
             error: None,
         }
@@ -102,8 +112,22 @@ impl Root {
         cx.notify();
     }
 
+    pub(crate) fn confirm_pending_deep_link(&mut self, cx: &mut Context<Self>) {
+        if self.pair.busy {
+            return;
+        }
+        let Some(code) = self.pair.pending_link.take() else {
+            return;
+        };
+        self.start_pair(pairing::parse(&code, (now_ms() / 1000) as i64), cx);
+    }
+
     pub(crate) fn pair_now(&mut self, cx: &mut Context<Self>) {
         if self.pair.busy {
+            return;
+        }
+        if self.pair.pending_link.is_some() {
+            self.confirm_pending_deep_link(cx);
             return;
         }
         let code = self.pair.code.read(cx).text().trim();
@@ -115,7 +139,7 @@ impl Root {
         self.start_pair(pairing::parse(code, (now_ms() / 1000) as i64), cx);
     }
 
-    fn start_pair(
+    pub(crate) fn start_pair(
         &mut self,
         code: Result<pled_harness_remote_client::PairingCode, PairIssue>,
         cx: &mut Context<Self>,
@@ -128,6 +152,13 @@ impl Root {
                 return;
             }
         };
+        let target_id = self
+            .pair
+            .target_host_id
+            .take()
+            .unwrap_or_else(|| self.infer_pair_target_id(&code));
+        self.active_host_id = target_id.clone();
+
         let name = self.pair.name.read(cx).text().trim().to_string();
         let name = if name.is_empty() {
             DEFAULT_DEVICE_NAME.to_string()
@@ -136,8 +167,19 @@ impl Root {
         };
         self.pair.busy = true;
         self.pair.error = None;
-        self.net.pair(self.state_dir.clone(), code, name);
+        self.pair.pending_link = None;
+        let target_dir = crate::hosts::host_dir(&self.state_dir, &target_id);
+        self.net.pair(target_dir, code, name);
         cx.notify();
+    }
+
+    fn infer_pair_target_id(&self, code: &pled_harness_remote_client::PairingCode) -> String {
+        if code.relay_url.starts_with("tcp://")
+            && (self.active_host_id == LOCAL_TERMUX_ID || self.active_host_id == LOCAL_SHIZUKU_ID)
+        {
+            return self.active_host_id.clone();
+        }
+        next_remote_host_id(&self.state_dir)
     }
 
     pub(crate) fn render_pair(
@@ -146,6 +188,15 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let busy = self.pair.busy;
+        let can_back = !self.hosts.is_empty();
+        let target_label = match self.pair.target_host_id.as_deref() {
+            Some(LOCAL_TERMUX_ID) => "Termux".to_string(),
+            Some(LOCAL_SHIZUKU_ID) => "Shizuku".to_string(),
+            Some(other) => other.to_string(),
+            None => "host".to_string(),
+        };
+        let pending_link = self.pair.pending_link.is_some();
+
         div()
             .id("pair")
             .size_full()
@@ -155,6 +206,21 @@ impl Root {
             .flex()
             .flex_col()
             .gap(px(16.))
+            .when(can_back, |col| {
+                col.child(
+                    button("pair-back", "‹ Back to hosts", Tone::Quiet, !busy)
+                        .self_start()
+                        .when(!busy, |back| {
+                            back.on_click(cx.listener(|this, _, _, cx| {
+                                this.pair.pending_link = None;
+                                this.pair.target_host_id = None;
+                                this.pair.error = None;
+                                this.screen = Screen::Sessions;
+                                cx.notify();
+                            }))
+                        }),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -164,7 +230,7 @@ impl Root {
                         div()
                             .text_size(px(28.))
                             .text_color(theme::strong())
-                            .child("Pled Remote"),
+                            .child("Pled"),
                     )
                     .child(
                         div()
@@ -172,6 +238,58 @@ impl Root {
                             .child(t!("shell-remote-pair-instructions")),
                     ),
             )
+            .when(pending_link, |col| {
+                col.child(
+                    card()
+                        .border_color(theme::cyan())
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .text_color(theme::strong())
+                                .child(format!("Pairing link received for {target_label}")),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(theme::SMALL_SIZE))
+                                .text_color(theme::dim())
+                                .child(
+                                    "For your security, pairing links never connect automatically. \
+                                     Tap Confirm & Pair only if you generated this link yourself.",
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(10.))
+                                .child(
+                                    button("pair-link-dismiss", "Dismiss", Tone::Secondary, !busy)
+                                        .flex_1()
+                                        .when(!busy, |btn| {
+                                            btn.on_click(cx.listener(|this, _, _, cx| {
+                                                this.pair.pending_link = None;
+                                                cx.notify();
+                                            }))
+                                        }),
+                                )
+                                .child(
+                                    button(
+                                        "pair-link-confirm",
+                                        "Confirm & Pair",
+                                        Tone::Primary,
+                                        !busy,
+                                    )
+                                    .flex_1()
+                                    .when(!busy, |btn| {
+                                        btn.on_click(cx.listener(|this, _, _, cx| {
+                                            this.confirm_pending_deep_link(cx);
+                                        }))
+                                    }),
+                                ),
+                        ),
+                )
+            })
             .child(
                 button(
                     "pair-scan",

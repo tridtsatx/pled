@@ -16,6 +16,9 @@ use crate::{Provider, ProviderError};
 #[path = "catalog_cache_tests.rs"]
 mod catalog_cache_tests;
 #[cfg(test)]
+#[path = "catalog_empty_tests.rs"]
+mod catalog_empty_tests;
+#[cfg(test)]
 #[path = "catalog_fallback_tests.rs"]
 mod catalog_fallback_tests;
 #[cfg(test)]
@@ -417,6 +420,16 @@ impl CatalogCache {
                 "model catalog request timed out after {}s",
                 REFRESH_TIMEOUT.as_secs()
             ))),
+        };
+        // An empty answer is a transient failure until proven otherwise (a CLI
+        // not signed in yet, a gateway hiccup): it never replaces a populated
+        // entry and is never stored, so it cannot pin an empty picker for the
+        // whole TTL. It backs off like an error instead.
+        let fetched = match fetched {
+            Ok(models) if models.is_empty() => Err(ProviderError::Transport(
+                "provider returned an empty model list".to_owned(),
+            )),
+            other => other,
         };
         match fetched {
             Ok(mut models) => {

@@ -116,25 +116,30 @@ fn every_spelling_round_trips() {
 }
 
 #[test]
-fn freehand_is_opt_in_and_round_trips_through_the_config() {
-    // No built-in tier runs it.
-    for tier in ModelTier::ALL {
+fn freehand_defaults_on_frontier_and_round_trips_through_the_config() {
+    // Only Frontier defaults to freehand; the other built-in tiers do not.
+    assert!(
+        ModelProfile::builtin(ModelTier::Frontier)
+            .prompt
+            .is_freehand()
+    );
+    for tier in [ModelTier::Standard, ModelTier::Flash, ModelTier::Nano] {
         assert!(
             !ModelProfile::builtin(tier).prompt.is_freehand(),
             "{tier:?}"
         );
     }
-    let cfg = config(json!({ "profiles": { "frontier": { "prompt": "freehand" } } }));
+    let cfg = config(json!({ "profiles": { "standard": { "prompt": "freehand" } } }));
     assert_eq!(
-        cfg.model_profile(ModelTier::Frontier).prompt,
+        cfg.model_profile(ModelTier::Standard).prompt,
         PromptVariant::Freehand
     );
     // Only the tier that named it changes.
-    for tier in [ModelTier::Standard, ModelTier::Flash, ModelTier::Nano] {
+    for tier in [ModelTier::Frontier, ModelTier::Flash, ModelTier::Nano] {
         assert_eq!(cfg.model_profile(tier), ModelProfile::builtin(tier));
     }
     let written = serde_json::to_value(&cfg.profiles).unwrap();
-    assert_eq!(written["frontier"], json!({ "prompt": "freehand" }));
+    assert_eq!(written["standard"], json!({ "prompt": "freehand" }));
     let back: ProfilesConfig = serde_json::from_value(written).unwrap();
     assert_eq!(back, cfg.profiles);
 }

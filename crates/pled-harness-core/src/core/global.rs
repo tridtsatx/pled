@@ -35,6 +35,15 @@ impl Core {
             Request::RenameSession { session, name } => {
                 Some(self.rename_session_reply(session, name.as_deref()).await)
             }
+            Request::CloneSession {
+                session,
+                upto_item_seq,
+                exclusive,
+                name,
+            } => Some(
+                self.clone_session_reply(session, *upto_item_seq, *exclusive, name.as_deref())
+                    .await,
+            ),
             Request::ArchiveSession { session, archived } => {
                 Some(self.archive_session_reply(session, *archived).await)
             }
@@ -94,13 +103,17 @@ impl Core {
                         let (models, _) = core.providers().list_models_nowait();
                         if models != known {
                             core.refresh_context_windows();
-                            core.broadcast_event(Event::ModelsUpdated { models });
+                            // Global: a client that has not attached a session
+                            // (the picker before the first open) gets it too.
+                            core.emit_global(Event::ModelsUpdated { models });
                         }
                     });
-                    // Nothing known at all (first start): fast catalogs get a
-                    // moment to land so the first answer is not an empty
-                    // picker. A slow one is left to the push.
-                    if models.is_empty() {
+                    // Nothing known at all (first start), or an HTTP provider
+                    // with no list yet whose first fetch is running (a partial
+                    // answer would overwrite the client's cache and the picker
+                    // would pop providers in): fast catalogs get a moment to
+                    // land. A slow one is left to the push.
+                    if models.is_empty() || providers.has_cold_catalog_in_flight() {
                         let _ = tokio::time::timeout(EMPTY_LIST_GRACE, done_rx).await;
                         models = providers.list_models_nowait().0;
                     }
@@ -108,11 +121,14 @@ impl Core {
                 Some(Reply::Models { models })
             }
             Request::RefreshModels => {
+                // "Check again" also re-probes the CLI transports (a stale
+                // install/sign-in status is what the user is trying to fix).
+                self.invalidate_transport_statuses();
                 let models = self.providers().refresh_all_models().await;
                 self.refresh_context_windows();
                 // Attached clients that did not ask keep their cached copy
                 // otherwise — push the fresh catalog to them too.
-                self.broadcast_event(Event::ModelsUpdated {
+                self.emit_global(Event::ModelsUpdated {
                     models: models.clone(),
                 });
                 Some(Reply::Models { models })
@@ -242,6 +258,15 @@ impl Core {
             // daemon routes it there before this point, and nothing else may start an upload.
             Request::UploadChunk { .. } => Some(Reply::Error {
                 message: "an upload needs the connection it belongs to".to_owned(),
+            }),
+            Request::VoiceStart { .. }
+            | Request::VoiceChunk { .. }
+            | Request::VoiceFinish { .. }
+            | Request::VoiceCancel { .. } => Some(Reply::Error {
+                message: "voice requests need the connection they belong to".to_owned(),
+            }),
+            Request::RemoteStartLocalPairing => Some(Reply::Error {
+                message: "remote_start_local_pairing is handled by the daemon".to_owned(),
             }),
             Request::TelemetryStatus
             | Request::TelemetrySetEnabled { .. }

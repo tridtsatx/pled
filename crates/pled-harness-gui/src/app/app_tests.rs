@@ -553,6 +553,7 @@ fn model_unavailable_error_detection_and_first_run_model_selection() {
         privacy: Default::default(),
         price_kind: Default::default(),
         promo: None,
+        ..Default::default()
     };
     let models = vec![
         make_info("opencode", "big-pickle", "Big Pickle"),
@@ -672,6 +673,8 @@ fn clean_install_no_model_enters_onboarding_requests_auth_and_models_and_persist
             pinned: false,
             fusion: None,
             attached: Vec::new(),
+            parent_session: None,
+            branched_from_seq: None,
         },
         agents: Vec::new(),
         next_agent: None,
@@ -1080,4 +1083,30 @@ fn visible_session_turn_error_suppresses_toast_while_other_session_raises_toast(
 
     drop(model);
     rt.shutdown();
+}
+
+#[test]
+fn beginner_locked_effort_prefers_xhigh_then_high_then_highest() {
+    use pled_harness_types::Effort;
+
+    assert_eq!(
+        super::beginner_locked_effort(Some(&[
+            Effort::Low,
+            Effort::Medium,
+            Effort::High,
+            Effort::XHigh,
+            Effort::Max,
+        ])),
+        Some(Effort::XHigh)
+    );
+    assert_eq!(
+        super::beginner_locked_effort(Some(&[Effort::Low, Effort::Medium, Effort::High])),
+        Some(Effort::High)
+    );
+    assert_eq!(
+        super::beginner_locked_effort(Some(&[Effort::Low, Effort::Medium])),
+        Some(Effort::Medium)
+    );
+    assert_eq!(super::beginner_locked_effort(Some(&[])), None);
+    assert_eq!(super::beginner_locked_effort(None), Some(Effort::XHigh));
 }

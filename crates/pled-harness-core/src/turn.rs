@@ -557,6 +557,18 @@ pub(crate) async fn run_turn(
             return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
         }
 
+        // The model polled work that is still running and ignored the refusals:
+        // end the turn so it sleeps, and the work's end wakes it by injection.
+        if tools::should_sleep_for_wake(&session, &agent) {
+            log::info!(
+                "ending turn: repeated status polls of running work refused; agent sleeps \
+                 until woken: session={} agent={}",
+                session.id,
+                agent.id()
+            );
+            break;
+        }
+
         match drain_injections(&session, &agent, admission.as_deref(), true).await {
             // The user's message takes over before the model has seen the
             // results of this step: the turn ends, but not on its own terms.

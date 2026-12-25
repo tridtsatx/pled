@@ -246,6 +246,7 @@ pub(super) async fn scripted_session_state(
                         daemon_version: "t".to_string(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
                 Request::Attach(attach) => {
@@ -328,6 +329,7 @@ async fn serve_close_connection(
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             },
             Request::Attach(_) => ServerMessage::Reply {
@@ -447,6 +449,7 @@ async fn active_prompt_close_resolves_as_cancelled() {
                         daemon_version: "t".into(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
                 Request::Attach(_) => ServerMessage::Reply {
@@ -599,6 +602,7 @@ async fn event_pump_marks_source_close() {
                         daemon_version: "t".to_string(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
             )
@@ -698,6 +702,7 @@ async fn run_preflight_prompt(case: PromptCase) -> (Vec<String>, AcpStopReason) 
                         daemon_version: "t".to_string(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 }],
                 Request::Attach(_) => {
@@ -975,6 +980,7 @@ async fn handle_reconnect_idle_connection(
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             }],
             Request::Attach(_) => vec![ServerMessage::Reply {
@@ -1149,6 +1155,7 @@ async fn handle_idle_burst_connection(
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             }],
             Request::Attach(_) => vec![ServerMessage::Reply {
@@ -1329,6 +1336,7 @@ async fn handle_lagged_prompt_connection(
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             }],
             Request::Attach(_) => vec![ServerMessage::Reply {
@@ -2146,6 +2154,7 @@ async fn sequential_prompts_replay_only_new_transcript_items() {
                         daemon_version: "t".to_string(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 }],
                 Request::Attach(_) => vec![ServerMessage::Reply {
@@ -2547,6 +2556,7 @@ async fn divergent_snapshot_replay_closes_session_and_returns_explicit_error() {
                         daemon_version: "t".into(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
                 Request::Attach(_) => ServerMessage::Reply {
@@ -2948,6 +2958,7 @@ async fn resync_marker_recovers_prompt_snapshot_permissions_and_turn_end() {
                         daemon_version: "t".to_string(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
                 Request::Attach(_) => ServerMessage::Reply {
@@ -3174,6 +3185,7 @@ async fn handle_session_setup_connection(
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             },
             Request::Attach(_) => ServerMessage::Reply {
@@ -3358,6 +3370,7 @@ async fn handle_lost_user_message_connection(
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             }],
             Request::Attach(_) => vec![ServerMessage::Reply {
@@ -3538,6 +3551,7 @@ async fn handle_permission_reply_retry_connection(
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             },
             Request::Attach(_) => {
@@ -3683,6 +3697,7 @@ async fn serve_history(
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             },
             Request::Attach(_) => ServerMessage::Reply {
@@ -3896,6 +3911,7 @@ async fn cancel_during_prompt_submission_never_holds_the_submission_lock() {
                         daemon_version: "t".to_string(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
                 Request::Attach(_) => ServerMessage::Reply {
@@ -4058,6 +4074,7 @@ async fn prompt_snapshot_never_downgrades_the_stored_session_context() {
                         daemon_version: "t".to_string(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
                 Request::Attach(_) => ServerMessage::Reply {

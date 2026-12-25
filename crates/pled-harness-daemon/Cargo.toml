@@ -25,6 +25,7 @@ pled-harness-mcp = { workspace = true }
 pled-harness-plugin = { workspace = true }
 pled-harness-skills = { workspace = true }
 pled-harness-remote = { workspace = true }
+pled-harness-risk = { workspace = true }
 pled-harness-sys = { workspace = true }
 tokio = { workspace = true, features = ["rt", "net", "io-util", "sync", "time", "macros", "signal", "fs"] }
 tokio-util = { workspace = true }

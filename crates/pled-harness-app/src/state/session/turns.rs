@@ -90,6 +90,7 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
         self.active_turn = turn.cloned();
         self.terminal_turn_unknown = false;
         self.turn_active = true;
+        self.steer_turn_pending = false;
         self.advance_turn_generation();
         self.turn_cycle_observed = false;
         if self.resync_from_prompt {
@@ -146,6 +147,7 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
             self.observe_turn_ended();
         } else if self.user_msgs_in_flight == 0 {
             self.turn_boundary_pending = false;
+            self.steer_turn_pending = false;
             self.turn_cycle_observed = true;
         }
     }

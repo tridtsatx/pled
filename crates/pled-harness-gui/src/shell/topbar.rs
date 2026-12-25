@@ -53,6 +53,8 @@ pub struct TopBarModel<'a> {
     pub rate_limits: &'a [RateWindowInfo],
     /// `Update 1.2.0`: a newer release exists (or one was just installed). `None` hides the chip.
     pub update_chip: Option<String>,
+    /// Beginner Mode hides the git branch chip, context/speed meters, and rail toggle.
+    pub beginner_mode: bool,
 }
 
 impl<'a> TopBarModel<'a> {
@@ -80,6 +82,7 @@ impl<'a> TopBarModel<'a> {
                 tps: None,
                 rate_limits: &[],
                 update_chip: None,
+                beginner_mode: false,
             },
             None => Self {
                 project: None,
@@ -95,6 +98,7 @@ impl<'a> TopBarModel<'a> {
                 tps: None,
                 rate_limits: &[],
                 update_chip: None,
+                beginner_mode: false,
             },
         }
     }
@@ -121,8 +125,9 @@ pub fn render_topbar(model: TopBarModel<'_>, actions: TopBarActions, cx: &App) -
                 .last_activity_ms
                 .saturating_sub(model.usage.started_at_ms)
         });
-    let meter_parts =
-        MeterSummaryParts::from_usage(model.usage, elapsed_ms, model.layout.meter_compact);
+    let meter_parts = (!model.beginner_mode)
+        .then(|| MeterSummaryParts::from_usage(model.usage, elapsed_ms, model.layout.meter_compact))
+        .flatten();
     let fill_color = match ctx_pct {
         Some(p) if p >= 85 => theme.red,
         Some(p) if p >= 65 => theme.yellow,
@@ -204,29 +209,32 @@ pub fn render_topbar(model: TopBarModel<'_>, actions: TopBarActions, cx: &App) -
                                 .child(model.title),
                         ),
                 )
-                .when(model.layout.show_branch_chip, |this| {
-                    this.when_some(model.git_branch, |d, branch| {
-                        let dirty = model.git_dirty == Some(true);
-                        let label = if dirty {
-                            format!("{branch} *")
-                        } else {
-                            branch.to_owned()
-                        };
-                        d.child(
-                            Chip::new(label)
-                                .tone(if dirty {
-                                    ChipTone::Yellow
-                                } else {
-                                    ChipTone::Neutral
-                                })
-                                .mono(true)
-                                .leading(git_branch_icon(
-                                    if dirty { theme.yellow } else { theme.fg_dim },
-                                    px(11.0),
-                                )),
-                        )
-                    })
-                }),
+                .when(
+                    model.layout.show_branch_chip && !model.beginner_mode,
+                    |this| {
+                        this.when_some(model.git_branch, |d, branch| {
+                            let dirty = model.git_dirty == Some(true);
+                            let label = if dirty {
+                                format!("{branch} *")
+                            } else {
+                                branch.to_owned()
+                            };
+                            d.child(
+                                Chip::new(label)
+                                    .tone(if dirty {
+                                        ChipTone::Yellow
+                                    } else {
+                                        ChipTone::Neutral
+                                    })
+                                    .mono(true)
+                                    .leading(git_branch_icon(
+                                        if dirty { theme.yellow } else { theme.fg_dim },
+                                        px(11.0),
+                                    )),
+                            )
+                        })
+                    },
+                ),
         )
         .child(
             div()
@@ -352,7 +360,7 @@ pub fn render_topbar(model: TopBarModel<'_>, actions: TopBarActions, cx: &App) -
                     IconButton::new("topbar-settings-btn", settings_icon(theme.fg_dim, px(14.0)))
                         .on_click(move |_, window, cx| on_settings(window, cx)),
                 )
-                .when(model.show_rail_toggle, |this| {
+                .when(model.show_rail_toggle && !model.beginner_mode, |this| {
                     this.child(
                         IconButton::new(
                             "topbar-rail-toggle",

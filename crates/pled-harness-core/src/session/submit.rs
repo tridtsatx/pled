@@ -13,9 +13,15 @@ impl Session {
     /// Start a turn on the main agent, or queue a steer injection when a turn is
     /// running. Persists the user message. Returns immediately.
     pub async fn submit_user_message(self: &Arc<Self>, text: String) -> Result<(), CoreError> {
-        self.submit_user_message_inner(text, Vec::new(), Vec::new(), None)
-            .await
-            .map(|_| ())
+        self.submit_user_message_inner(
+            text,
+            Vec::new(),
+            Vec::new(),
+            None,
+            crate::path_read::Caller::Local,
+        )
+        .await
+        .map(|_| ())
     }
 
     /// `submit_user_message` with client attachments (base64 images). They are
@@ -84,9 +90,15 @@ impl Session {
         text: String,
         images: Vec<pled_harness_types::ImageSource>,
     ) -> Result<(), CoreError> {
-        self.submit_user_message_inner(text, images, Vec::new(), None)
-            .await
-            .map(|_| ())
+        self.submit_user_message_inner(
+            text,
+            images,
+            Vec::new(),
+            None,
+            crate::path_read::Caller::Local,
+        )
+        .await
+        .map(|_| ())
     }
 
     pub(crate) async fn submit_user_message_with_images_idempotent(
@@ -96,9 +108,15 @@ impl Session {
         message_id: String,
         fingerprint: u64,
     ) -> Result<(), CoreError> {
-        self.submit_user_message_inner(text, images, Vec::new(), Some((message_id, fingerprint)))
-            .await
-            .map(|_| ())
+        self.submit_user_message_inner(
+            text,
+            images,
+            Vec::new(),
+            Some((message_id, fingerprint)),
+            crate::path_read::Caller::Local,
+        )
+        .await
+        .map(|_| ())
     }
 
     /// The submit every path ends in. `files` are the attachments the daemon resolved: the
@@ -110,6 +128,7 @@ impl Session {
         images: Vec<pled_harness_types::ImageSource>,
         files: Vec<pled_harness_types::FileRef>,
         admission: Option<(String, u64)>,
+        caller: crate::path_read::Caller,
     ) -> Result<(), CoreError> {
         let _submit_guard = self.submit_lock.lock().await;
         // A message without an id of its own gets one nobody can retry, so what its
@@ -173,11 +192,18 @@ impl Session {
             .collect();
 
         let cwd = self.meta().cwd;
-        let expanded_text = crate::expand::expand_user_message(
-            &text,
-            &cwd,
-            self.config.context.tool_output_cap_chars,
-        );
+        let expanded_text = match caller {
+            crate::path_read::Caller::Remote => text.clone(),
+            crate::path_read::Caller::Local => {
+                let text_for_expand = text.clone();
+                let cap = self.config.context.tool_output_cap_chars;
+                tokio::task::spawn_blocking(move || {
+                    crate::expand::expand_user_message(&text_for_expand, &cwd, cap)
+                })
+                .await
+                .unwrap_or_else(|_| text.clone())
+            }
+        };
 
         let expanded_text = pled_harness_types::with_reference_block(expanded_text, &files);
         let mut content = vec![pled_harness_types::ContentBlock::Text {

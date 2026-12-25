@@ -24,6 +24,8 @@ use super::overlays::build_settings_input;
 pub enum SettingsPaneEvent {
     /// Leave the settings page (Esc, the close button, a slash command picked from it).
     Close,
+    /// User clicked "Import setup…" inside Settings › Providers.
+    ImportSetupFile,
 }
 
 /// The settings page and its wiring to the [`AppModel`].
@@ -276,6 +278,7 @@ impl SettingsPane {
             SettingsAction::SetModelPickerView(view) => {
                 self.app.update(cx, |app, _| app.set_picker_view(*view));
             }
+            SettingsAction::ImportSetupFile => cx.emit(SettingsPaneEvent::ImportSetupFile),
             SettingsAction::EditProvider(_)
             | SettingsAction::AddCustomProvider
             | SettingsAction::EditMcpServer(_)

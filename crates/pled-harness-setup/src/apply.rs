@@ -84,14 +84,15 @@ pub fn allowlist_conflict<'a>(bundle: &Bundle, current: &'a [String]) -> Option<
 
 /// Apply `bundle`. `send` delivers a request to the daemon; `choices` carries the
 /// answers to [`model_conflict`] and [`allowlist_conflict`].
-pub async fn apply<F>(
+pub async fn apply<F, Fut>(
     bundle: &Bundle,
     paths: &Paths,
     choices: ApplyChoices,
     mut send: F,
 ) -> Vec<ItemReport>
 where
-    F: AsyncFnMut(Request) -> Result<Reply, String>,
+    F: FnMut(Request) -> Fut,
+    Fut: std::future::Future<Output = Result<Reply, String>>,
 {
     let mut reports = Vec::new();
     let mut failed: Vec<&str> = Vec::new();
@@ -121,9 +122,10 @@ where
 
 /// Store one key (or Devin account) as a new active account of its provider (an
 /// account already holding the same credential is reused rather than duplicated).
-async fn apply_key<F>(entry: &ProviderKey, send: &mut F) -> ItemReport
+async fn apply_key<F, Fut>(entry: &ProviderKey, send: &mut F) -> ItemReport
 where
-    F: AsyncFnMut(Request) -> Result<Reply, String>,
+    F: FnMut(Request) -> Fut,
+    Fut: std::future::Future<Output = Result<Reply, String>>,
 {
     let name = shareable_provider(&entry.id).map_or(entry.id.as_str(), |p| p.display_name);
     let request = Request::SetApiKey {
@@ -288,6 +290,14 @@ fn apply_ui(paths: &Paths, ui: &UiPrefs) -> Vec<ItemReport> {
         items.push((
             t!("cli-setup-item-show-thinking"),
             "ui.show_thinking",
+            toml::Value::Boolean(on),
+            on_off(on).to_owned(),
+        ));
+    }
+    if let Some(on) = ui.beginner_mode {
+        items.push((
+            t!("cli-setup-item-beginner-mode"),
+            "ui.beginner_mode",
             toml::Value::Boolean(on),
             on_off(on).to_owned(),
         ));

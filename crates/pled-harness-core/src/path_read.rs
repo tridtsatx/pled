@@ -137,8 +137,10 @@ fn stat_one(cwd: &Path, asked: &str, caller: Caller) -> Option<PathStat> {
         let capped = counted > MAX_COUNTED_ENTRIES as usize;
         let entries = u32::try_from(counted.min(MAX_COUNTED_ENTRIES as usize)).unwrap_or(0);
         (PathKind::Dir, 0, entries, capped)
-    } else {
+    } else if meta.is_file() {
         (PathKind::File, meta.len(), 0, false)
+    } else {
+        return None;
     };
     Some(PathStat {
         asked: asked.to_owned(),
@@ -251,8 +253,22 @@ fn read_image(path: &Path) -> Result<(String, u64), String> {
 
 /// The window a page is cut from, where it starts and the file's size.
 fn read_window(path: &Path, offset: u64, size: usize) -> std::io::Result<(Vec<u8>, u64, u64)> {
+    let pre_meta = std::fs::metadata(path)?;
+    if !pre_meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
     let mut file = File::open(path)?;
-    let total = file.metadata()?.len();
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    let total = meta.len();
     let from = window_start(offset, total, size).min(total);
     file.seek(SeekFrom::Start(from))?;
     let mut window = Vec::with_capacity(read_len(offset, size).min(total as usize));

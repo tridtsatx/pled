@@ -25,6 +25,7 @@ pub(super) fn model(provider: &str, id: &str, name: &str, kind: ModelKind) -> Mo
         privacy: Default::default(),
         price_kind: Default::default(),
         promo: None,
+        ..Default::default()
     }
 }
 

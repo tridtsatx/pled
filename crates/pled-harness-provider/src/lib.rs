@@ -25,9 +25,11 @@ mod catalog_flight_tests;
 pub mod codex;
 pub mod compat;
 mod compat_cache;
+pub mod deepgram;
 pub mod devin;
 pub mod dialect;
 mod effort_fallback;
+pub mod elevenlabs;
 pub mod error_body;
 pub mod family;
 mod governor;
@@ -54,6 +56,7 @@ mod retry;
 pub mod sse;
 mod sse_typed;
 mod stream_error;
+pub mod stt;
 pub mod tier;
 mod timeouts;
 pub mod transport;
@@ -81,8 +84,9 @@ pub use error_body::error_body_message;
 pub use family::model_family;
 pub use mock::MockProvider;
 pub use openai_compat::{OpenAiCompat, redact};
-pub use registry::{ProviderRegistry, ReloadReport};
+pub use registry::{ProviderRegistry, ReloadReport, SttRoute};
 pub use retry::RetryBudget;
+pub use stt::{SttRequest, SttSession, SttStreamEvent, SttStreamInput};
 pub use transport::TransportProvider;
 pub use wait::WaitObserver;
 
@@ -501,5 +505,27 @@ pub trait Provider: Send + Sync {
         _credit_id: Option<&str>,
     ) -> Result<Option<pled_harness_types::ResetRedeemed>, ProviderError> {
         Ok(None)
+    }
+    /// Whether this provider accepts speech-to-text requests.
+    fn supports_stt(&self) -> bool {
+        false
+    }
+    /// Whether `model` supports real-time WebSocket STT streaming.
+    fn supports_stt_stream(&self, _model: &str) -> bool {
+        false
+    }
+    /// Batch speech-to-text transcription for PCM16 mono audio.
+    async fn transcribe(&self, _req: SttRequest) -> Result<String, ProviderError> {
+        Err(ProviderError::Config(format!(
+            "provider '{}' does not support speech-to-text",
+            self.id()
+        )))
+    }
+    /// Open a real-time WebSocket STT streaming session.
+    async fn start_stt_stream(&self, _req: SttRequest) -> Result<SttSession, ProviderError> {
+        Err(ProviderError::Config(format!(
+            "provider '{}' does not support streaming speech-to-text",
+            self.id()
+        )))
     }
 }

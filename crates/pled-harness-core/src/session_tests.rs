@@ -4854,3 +4854,31 @@ async fn cron_restore_leaves_interrupted_turns_to_the_first_client() {
     }
     assert_eq!(mock.requests().len(), 1, "recovered once");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_model_clamps_xhigh_to_model_ladder_and_accepts_max() {
+    let (core, mock, _tmp, session_id) = setup_test_session().await;
+    let session = core.session(&session_id).unwrap();
+    let target = ModelRoute::new("mock", "ds-tiered");
+    mock.set_models(vec![
+        model_with_efforts(
+            "mock-model",
+            &[Effort::Low, Effort::Medium, Effort::High, Effort::XHigh],
+        ),
+        model_with_efforts("ds-tiered", &[Effort::Low, Effort::High, Effort::Max]),
+    ]);
+    session.warm_efforts(&target).await;
+    session.set_effort(Effort::XHigh).await;
+    assert_eq!(session.meta().effort, Effort::XHigh);
+
+    session.set_model(target.clone()).await.unwrap();
+    assert_eq!(session.meta().model, target);
+    assert_eq!(
+        session.meta().effort,
+        Effort::High,
+        "xhigh must clamp to nearest lower supported effort (high)"
+    );
+
+    session.set_effort(Effort::Max).await;
+    assert_eq!(session.meta().effort, Effort::Max);
+}

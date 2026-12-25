@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use pled_harness_core::core::SessionLease;
+use pled_harness_core::path_read::Caller;
 use pled_harness_core::{Core, CoreError};
 use pled_harness_store::Store;
 use pled_harness_store::queries::{AttachAdmission, AttachAdmissionResult, SessionFilter};
@@ -10,15 +11,22 @@ use pled_harness_types::ids::ClientId;
 use pled_harness_types::{Attach, SessionId};
 
 use super::ServerControl;
+use crate::remote::ConnectionOrigin;
 
 const ATTACH_LEASE_ATTEMPTS: usize = 3;
 
 fn idempotent_session_id(client_id: &ClientId, idempotency_key: &str) -> SessionId {
+    let client_bytes = client_id.as_str().as_bytes();
+    let key_bytes = idempotency_key.as_bytes();
+    let digest = pled_harness_remote::keys::blake2s_chunks(&[
+        &(client_bytes.len() as u64).to_be_bytes(),
+        client_bytes,
+        &(key_bytes.len() as u64).to_be_bytes(),
+        key_bytes,
+    ]);
     SessionId::new(format!(
-        "pled-attach-{}-{}-{}-{idempotency_key}",
-        client_id.as_str().len(),
-        client_id.as_str(),
-        idempotency_key.len()
+        "pled-attach-{}",
+        pled_harness_remote::keys::hex(&digest)
     ))
 }
 
@@ -63,6 +71,7 @@ async fn open_recorded_attach(
     record: &AttachAdmission,
     attach: &Attach,
     idempotency_key: &str,
+    caller: Caller,
 ) -> Result<SessionId, AttachRefusal> {
     match core
         .open_session(Attach::Resume {
@@ -101,7 +110,7 @@ async fn open_recorded_attach(
                 }
             };
             let session = core
-                .open_session_with_id(new_attach, record.session_id.clone())
+                .open_session_with_id_from(new_attach, record.session_id.clone(), caller)
                 .await?;
             if session == record.session_id {
                 return Ok(session);
@@ -125,6 +134,7 @@ async fn open_idempotent_attach(
     client_id: &ClientId,
     idempotency_key: &str,
     attach: Attach,
+    caller: Caller,
 ) -> Result<SessionId, AttachRefusal> {
     let fingerprint = attach_fingerprint(&attach)?;
     if let Some(record) = store
@@ -145,7 +155,7 @@ async fn open_idempotent_attach(
                 record.session_id
             )));
         }
-        return open_recorded_attach(core, &record, &attach, idempotency_key).await;
+        return open_recorded_attach(core, &record, &attach, idempotency_key, caller).await;
     }
 
     let (session_id, allow_create) = match &attach {
@@ -213,7 +223,7 @@ async fn open_idempotent_attach(
             record.session_id
         )));
     }
-    open_recorded_attach(core, &record, &attach, idempotency_key).await
+    open_recorded_attach(core, &record, &attach, idempotency_key, caller).await
 }
 
 pub(super) type Attachment = (
@@ -233,10 +243,18 @@ async fn open_idempotent_attached(
     client_id: &ClientId,
     idempotency_key: &str,
     attach: Attach,
+    caller: Caller,
 ) -> Result<(SessionId, SessionLease), AttachRefusal> {
     for _ in 0..ATTACH_LEASE_ATTEMPTS {
-        let session =
-            open_idempotent_attach(core, store, client_id, idempotency_key, attach.clone()).await?;
+        let session = open_idempotent_attach(
+            core,
+            store,
+            client_id,
+            idempotency_key,
+            attach.clone(),
+            caller,
+        )
+        .await?;
         if let Ok(lease) = core.attach_lease(&session).await {
             return Ok((session, lease));
         }
@@ -246,6 +264,28 @@ async fn open_idempotent_attached(
     ))
 }
 
+fn validate_local_tcp_cwd(cwd: &std::path::Path) -> Result<(), String> {
+    if cwd.as_os_str().is_empty() || cwd == std::path::Path::new("/") {
+        return Err("local session directory cannot be empty or the root directory".to_owned());
+    }
+    let canonical = cwd
+        .canonicalize()
+        .map_err(|_| format!("session directory does not exist: {}", cwd.display()))?;
+    if canonical.parent().is_none() || !canonical.is_dir() {
+        return Err("session directory must be a non-root directory".to_owned());
+    }
+    let raw_str = cwd.to_string_lossy();
+    let canon_str = canonical.to_string_lossy();
+    if pled_harness_risk::is_protected_read(&raw_str)
+        || pled_harness_risk::is_protected_read(&canon_str)
+        || pled_harness_risk::is_never_attachable(&raw_str)
+        || pled_harness_risk::is_never_attachable(&canon_str)
+    {
+        return Err("session directory holds protected secrets".to_owned());
+    }
+    Ok(())
+}
+
 /// Reload configuration and open the requested session; shutdown interrupts either step.
 pub(super) async fn open(
     core: &Arc<Core>,
@@ -253,7 +293,45 @@ pub(super) async fn open(
     client_id: &ClientId,
     idempotency_key: Option<&str>,
     attach: Attach,
+    origin: &ConnectionOrigin,
 ) -> Option<Result<(SessionId, SessionLease), AttachRefusal>> {
+    let caller = match origin {
+        ConnectionOrigin::LocalSocket => Caller::Local,
+        ConnectionOrigin::LocalTcp(_) => {
+            match &attach {
+                Attach::New { cwd, .. } => {
+                    if let Err(message) = validate_local_tcp_cwd(cwd) {
+                        return Some(Err(AttachRefusal::Other(message)));
+                    }
+                }
+                Attach::Latest { cwd } => {
+                    if let Err(message) = validate_local_tcp_cwd(cwd) {
+                        return Some(Err(AttachRefusal::Other(message)));
+                    }
+                }
+                Attach::Resume { .. } => {}
+            }
+            // LocalTcp allows any valid non-root non-secret local cwd; core's Caller::Remote
+            // check restricts ExternalRemote to existing workspaces or configured allowed_roots.
+            Caller::Local
+        }
+        ConnectionOrigin::ExternalRemote(_) => {
+            match &attach {
+                Attach::New { cwd, .. } => {
+                    if let Err(error) = core.authorize_remote_cwd(cwd).await {
+                        return Some(Err(error.into()));
+                    }
+                }
+                Attach::Latest { cwd } => {
+                    if let Err(error) = core.authorize_remote_cwd(cwd).await {
+                        return Some(Err(error.into()));
+                    }
+                }
+                Attach::Resume { .. } => {}
+            }
+            Caller::Remote
+        }
+    };
     {
         let core = Arc::clone(core);
         let paths = control.paths.clone();
@@ -290,10 +368,11 @@ pub(super) async fn open(
                 client_id,
                 idempotency_key,
                 attach,
+                caller,
             )
             .await
         } else {
-            core.open_attached(attach)
+            core.open_attached_from(attach, caller)
                 .await
                 .map_err(AttachRefusal::from)
         }

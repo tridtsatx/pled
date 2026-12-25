@@ -1,15 +1,17 @@
-//! Pled Harness Remote Control for Android: a phone app that drives the Pled Harness daemon on your
-//! computer through the relay (end-to-end encrypted), built on GPUI's Android platform.
+//! Pled Harness Remote Control for Android: a phone app that drives the Pled Harness daemon on
+//! Termux, Shizuku, or a paired remote computer (end-to-end encrypted), built on GPUI's Android
+//! platform.
 //!
 //! The crate is a shared library that the Android wrapper app's `GameActivity` loads; `android_main`
-//! below is its entry point. Everything else is portable: the pure logic (`chat`, `markdown`,
-//! `list_patch`, `format`) is unit-tested on the host, and the UI type-checks there too, so
-//! `cargo check --workspace` on Linux covers the whole crate.
+//! below is its entry point. Everything else is portable: the pure logic (`chat`, `hosts`,
+//! `markdown`, `list_patch`, `format`) is unit-tested on the host, and the UI type-checks there
+//! too, so `cargo check --workspace` on Linux covers the whole crate.
 
 pub mod app;
 pub mod chat;
 pub mod conn;
 pub mod format;
+pub mod hosts;
 pub mod list_patch;
 pub mod markdown;
 pub mod net;

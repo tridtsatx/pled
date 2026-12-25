@@ -46,6 +46,19 @@ pub(crate) use evaluate::{after_step, at_turn_start};
 pub(crate) use hints::{hint, on_plan_change};
 pub(crate) use state::AgentEconomy;
 
+/// Dimensionless proxy weights for Devin subscription models without a public API price
+/// (such as `devin/swe-2-1`): 10:1 uncached/cached input ratio and 5:1 output/input ratio,
+/// used only inside the context-economy objective (never billed or shown as USD).
+fn devin_proxy_pricing() -> pled_harness_types::Pricing {
+    pled_harness_types::Pricing {
+        input_per_m: 1.0,
+        output_per_m: 5.0,
+        cache_read_per_m: Some(0.1),
+        cache_write_per_m: Some(1.0),
+        ..Default::default()
+    }
+}
+
 /// Use the same price precedence as billing. Only a verified plan allowance
 /// can be evaluated without a price; an opaque plan needs its reference tariff.
 fn tariff(session: &Session, route: &ModelRoute) -> Option<Tariff> {
@@ -63,7 +76,9 @@ fn tariff(session: &Session, route: &ModelRoute) -> Option<Tariff> {
     match plan.map_or(BillingUnit::Unknown, |plan| plan.billing_unit()) {
         BillingUnit::PlanRequests => Some(Tariff::Requests),
         BillingUnit::PlanTokens => Some(Tariff::Tokens),
-        BillingUnit::Unknown => reference.map(Tariff::Proxy),
+        BillingUnit::Unknown => reference.map(Tariff::Proxy).or_else(|| {
+            (route.provider == "devin").then(|| Tariff::Proxy(Prices(devin_proxy_pricing())))
+        }),
         BillingUnit::Money => None,
     }
 }
@@ -301,7 +316,7 @@ pub(crate) fn cache_milestones(
     if !matches!(granularity, CacheGranularity::Breakpoints { .. }) {
         return Vec::new();
     }
-    let (boundaries, prev_end) = {
+    let (boundaries, prev_end, density) = {
         let state = agent.economy.lock(agent.compaction_generation());
         let seqs: Vec<u64> = state.milestones.iter().copied().collect();
         let prev = state
@@ -309,15 +324,59 @@ pub(crate) fn cache_milestones(
             .as_ref()
             .filter(|last| last.route == *route)
             .map(|last| last.messages);
+        let density = state.basis(route).density;
         drop(state);
         let hist = agent.history.lock().unwrap_or_else(|p| p.into_inner());
-        (evaluate::wire_indices(&hist, messages, &seqs), prev)
+        (
+            evaluate::wire_indices(&hist, messages, &seqs),
+            prev,
+            density,
+        )
     };
     let blocks: Vec<u32> = messages
         .iter()
         .map(|m| cuts::lookback_positions(m))
         .collect();
-    milestones::place(&blocks, &boundaries, prev_end, granularity)
+    let tokens: Vec<u32> = messages
+        .iter()
+        .map(|m| (f64::from(m.estimate_tokens()) * density) as u32)
+        .collect();
+    let request_ends: Vec<bool> = messages.iter().map(|m| cuts::ends_request(m)).collect();
+    milestones::place_with_stride(
+        &blocks,
+        &tokens,
+        &request_ends,
+        &boundaries,
+        prev_end,
+        granularity,
+    )
+}
+
+/// Cumulative history token offsets (estimate units, matching `context_breakdown`)
+/// for the cache milestones placed on `agent`'s wire history for `route`.
+pub(crate) fn milestone_tokens(session: &Session, agent: &Agent, route: &ModelRoute) -> Vec<u32> {
+    let messages = {
+        let hist = agent.history.lock().unwrap_or_else(|p| p.into_inner());
+        hist.for_model()
+    };
+    let placed = cache_milestones(session, agent, route, &messages);
+    if placed.is_empty() {
+        return Vec::new();
+    }
+    let mut cum = 0u32;
+    let mut next = 0usize;
+    let mut out = Vec::with_capacity(placed.len());
+    for (i, msg) in messages.iter().enumerate() {
+        cum = cum.saturating_add(msg.estimate_tokens());
+        if placed[next] == i {
+            out.push(cum);
+            next += 1;
+            if next == placed.len() {
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// `CompletionRequest::history_cut_at` for a request to `route` carrying `messages`: the

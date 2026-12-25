@@ -15,6 +15,7 @@ impl ModelPicker {
                     step_selection(self.selected_route.as_ref(), &self.snapshot.rows, delta)
                 {
                     self.selected_route = Some(next);
+                    self.sync_use_for_selected();
                     self.scroll_to_selected();
                     cx.notify();
                 }

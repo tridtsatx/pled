@@ -1,4 +1,4 @@
-//! The chat screen: header, the list of rows, the composer, and what the buttons do.
+//! The chat screen: header with safety badge, history paging, rows list, and composer.
 
 use std::collections::HashSet;
 
@@ -11,9 +11,11 @@ use pled_harness_types::{
 };
 
 use crate::app::Root;
-use crate::chat::{ChatModel, RowKey};
+use crate::chat::{ChatModel, HISTORY_PAGE_SIZE, RowKey};
+use crate::hosts::safety_badge;
 use crate::list_patch::{Patch, diff};
 
+use super::sessions::badge_color;
 use super::text_field::{FieldConfig, TextField, field};
 use super::theme;
 use super::widgets::{Tone, button, dot};
@@ -33,7 +35,7 @@ pub struct ChatView {
     pub list_state: ListState,
     pub signature: Vec<(RowKey, u64)>,
     pub composer: Entity<TextField>,
-    /// Rows the user opened (long messages, tool output).
+    /// Rows the user opened (long messages, tool output, attachment badges).
     pub expanded: HashSet<RowKey>,
     pub banner: Option<String>,
     /// The question the composer's next Send answers (free text) instead of messaging the agent.
@@ -136,9 +138,10 @@ impl ChatView {
 
     /// A session event: applied now, or kept until the snapshot is in.
     pub fn event(&mut self, session: Option<SessionId>, seq: u64, event: Event) {
+        let is_global_model = matches!(event, Event::ModelsUpdated { .. });
         match &mut self.model {
             Some(model) => {
-                if session == self.session {
+                if is_global_model || session == self.session {
                     model.apply_at(seq, event);
                 }
             }
@@ -184,6 +187,27 @@ impl Root {
         if let Some(ix) = self.chat.signature.iter().position(|(row, _)| *row == key) {
             self.chat.list_state.remeasure_items(ix..ix + 1);
         }
+        cx.notify();
+    }
+
+    pub(crate) fn load_older_history(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let Some(model) = &mut self.chat.model else {
+            return;
+        };
+        if !model.has_more_history() || model.loading_history() {
+            return;
+        }
+        let before_seq = model.oldest_seq();
+        model.set_loading_history(true);
+        self.net.get_history(
+            client,
+            self.chat.session.clone(),
+            before_seq,
+            HISTORY_PAGE_SIZE,
+        );
         cx.notify();
     }
 
@@ -292,8 +316,20 @@ impl Root {
             None => (self.chat.title.clone(), String::new()),
         };
         let (status, tone) = self.conn_label();
+        let badge = safety_badge(self.active_host());
+        let badge_col = badge_color(badge.tone);
         let running = self.chat.model.as_ref().is_some_and(ChatModel::turn_active);
         let loading = self.chat.model.is_none();
+        let has_more_history = self
+            .chat
+            .model
+            .as_ref()
+            .is_some_and(ChatModel::has_more_history);
+        let loading_history = self
+            .chat
+            .model
+            .as_ref()
+            .is_some_and(ChatModel::loading_history);
         let has_text = !self.chat.composer.read(cx).text().trim().is_empty();
         let banner = self.chat.banner.clone();
         let behind = self.chat.behind_tail;
@@ -324,10 +360,27 @@ impl Root {
                     .child(div().truncate().text_color(theme::strong()).child(title))
                     .child(
                         div()
-                            .truncate()
-                            .text_size(px(12.))
-                            .text_color(theme::faint())
-                            .child(model_label),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .px(px(6.))
+                                    .py(px(1.))
+                                    .rounded(px(999.))
+                                    .border_1()
+                                    .border_color(badge_col)
+                                    .text_size(px(10.))
+                                    .text_color(badge_col)
+                                    .child(badge.label),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(theme::faint())
+                                    .child(model_label),
+                            ),
                     ),
             )
             .child(
@@ -335,14 +388,22 @@ impl Root {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .pr(px(12.))
+                    .gap(px(4.))
+                    .pr(px(4.))
                     .child(dot(tone))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(11.))
                             .text_color(theme::dim())
                             .child(status),
+                    )
+                    .child(
+                        button("chat-settings", "⚙", Tone::Quiet, self.client.is_some())
+                            .w(px(theme::TOUCH))
+                            .px(px(0.))
+                            .when(self.client.is_some(), |btn| {
+                                btn.on_click(cx.listener(|this, _, _, cx| this.open_settings(cx)))
+                            }),
                     ),
             );
 
@@ -362,29 +423,71 @@ impl Root {
                 .w_full()
                 .min_h(px(0.))
                 .overflow_hidden()
-                .child(
-                    list(
-                        self.chat.list_state.clone(),
-                        cx.processor(|this, ix, window, cx| this.render_row(ix, window, cx)),
-                    )
-                    .size_full()
-                    .py(px(12.)),
-                )
-                .when(behind, |body| {
+                .flex()
+                .flex_col()
+                .when(has_more_history, |body| {
                     body.child(
                         div()
-                            .absolute()
-                            .bottom(px(10.))
-                            .left_0()
-                            .right_0()
+                            .flex_none()
                             .flex()
                             .justify_center()
+                            .py(px(6.))
+                            .border_b_1()
+                            .border_color(theme::line())
                             .child(
-                                button("chat-tail", "Jump to latest", Tone::Primary, true)
-                                    .on_click(cx.listener(|this, _, _, cx| this.jump_to_tail(cx))),
+                                button(
+                                    "load-older-history",
+                                    if loading_history {
+                                        "Loading older…"
+                                    } else {
+                                        "Load older messages"
+                                    },
+                                    Tone::Secondary,
+                                    !loading_history,
+                                )
+                                .when(!loading_history, |btn| {
+                                    btn.on_click(cx.listener(|this, _, _, cx| {
+                                        this.load_older_history(cx);
+                                    }))
+                                }),
                             ),
                     )
                 })
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .w_full()
+                        .min_h(px(0.))
+                        .overflow_hidden()
+                        .child(
+                            list(
+                                self.chat.list_state.clone(),
+                                cx.processor(|this, ix, window, cx| {
+                                    this.render_row(ix, window, cx)
+                                }),
+                            )
+                            .size_full()
+                            .py(px(12.)),
+                        )
+                        .when(behind, |list_box| {
+                            list_box.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(10.))
+                                    .left_0()
+                                    .right_0()
+                                    .flex()
+                                    .justify_center()
+                                    .child(
+                                        button("chat-tail", "Jump to latest", Tone::Primary, true)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.jump_to_tail(cx);
+                                            })),
+                                    ),
+                            )
+                        }),
+                )
                 .into_any_element()
         };
 

@@ -3,6 +3,7 @@
 mod attach;
 mod events;
 mod input;
+mod remote_policy;
 mod requests;
 mod wire;
 
@@ -24,7 +25,7 @@ use events::SessionForwarder;
 use input::read_input_line;
 use requests::{
     ConnectionRequest, RequestJob, advance_attachment, into_connection_request, is_upload,
-    send_request_result, spawn_mcp_status_refresh, spawn_request,
+    is_voice, send_request_result, spawn_mcp_status_refresh, spawn_request,
 };
 use wire::stop_wire_writer;
 
@@ -37,6 +38,7 @@ pub struct ServerControl {
     pub connections: Arc<std::sync::atomic::AtomicUsize>,
     pub app_version: String,
     pub pid: u32,
+    pub host_name: Option<String>,
     pub paths: pled_harness_config::Paths,
     pub disconnected: Arc<tokio::sync::Notify>,
     pub attach_store: Store,
@@ -62,14 +64,68 @@ const MAX_PENDING_REQUESTS: usize = 64;
 const MAX_CONTROL_BURST: usize = 8;
 const MAX_NDJSON_LINE: usize = 8 * 1024 * 1024;
 
+/// Best-effort local machine hostname for `Reply::Hello.host_name`.
+pub(crate) fn system_hostname() -> Option<String> {
+    #[cfg(unix)]
+    let raw = {
+        let mut buf = [0u8; 256];
+        let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) };
+        if rc != 0 {
+            return None;
+        }
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len() - 1);
+        String::from_utf8_lossy(&buf[..end]).into_owned()
+    };
+    #[cfg(windows)]
+    let raw = std::env::var("COMPUTERNAME").ok()?;
+    #[cfg(not(any(unix, windows)))]
+    let raw = return None;
+
+    sanitize_host_name(&raw)
+}
+
+fn sanitize_host_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect();
+    let cleaned = cleaned.trim();
+    (!cleaned.is_empty()).then(|| cleaned.to_owned())
+}
+
 /// Serve one local connection until EOF or shutdown.
 pub async fn serve_connection(stream: Stream, core: Arc<Core>, control: ServerControl) {
     let (reader, writer) = stream.into_split();
-    serve_connection_inner(reader, writer, core, control, ConnectionOrigin::Local).await;
+    serve_connection_inner(reader, writer, core, control, ConnectionOrigin::LocalSocket).await;
+}
+
+/// Serve a paired local loopback TCP connection with `LocalTcp` origin policy.
+pub async fn serve_local_tcp<S>(
+    stream: S,
+    core: Arc<Core>,
+    control: ServerControl,
+    device: RemoteDevice,
+) where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (reader, writer) = tokio::io::split(stream);
+    serve_connection_inner(
+        reader,
+        writer,
+        core,
+        control,
+        ConnectionOrigin::LocalTcp(device),
+    )
+    .await;
 }
 
 /// Serve a remote device's session — the plaintext side of its Noise stream — until
-/// it ends, exactly like a local connection but with a remote origin.
+/// it ends, exactly like a local connection but with an external remote origin.
 pub async fn serve_remote<S>(
     stream: S,
     core: Arc<Core>,
@@ -84,7 +140,7 @@ pub async fn serve_remote<S>(
         writer,
         core,
         control,
-        ConnectionOrigin::Remote(device),
+        ConnectionOrigin::ExternalRemote(device),
     )
     .await;
 }
@@ -147,8 +203,22 @@ async fn serve_connection_inner<R, W>(
     // (a second connection of the same device shares its quota), and what a connection left
     // half-sent goes with it.
     let uploads = core.upload_scope(&match &origin {
-        ConnectionOrigin::Local => format!("local:{}", hello.client_id.as_str()),
-        ConnectionOrigin::Remote(device) => format!("remote:{}", device.id),
+        ConnectionOrigin::LocalSocket => format!("local:{}", hello.client_id.as_str()),
+        ConnectionOrigin::LocalTcp(device) | ConnectionOrigin::ExternalRemote(device) => {
+            format!("remote:{}", device.id)
+        }
+    });
+    let voice = core.voice_scope();
+    let (voice_events_tx, mut voice_events_rx) =
+        tokio::sync::mpsc::channel::<pled_harness_types::Event>(32);
+    let voice_wire = wire.clone();
+    let voice_dropped = Arc::clone(&dropped_events);
+    let voice_forwarder = tokio::spawn(async move {
+        while let Some(event) = voice_events_rx.recv().await {
+            if !voice_wire.send_event(0, event, &voice_dropped).await {
+                break;
+            }
+        }
     });
 
     let mut attached_session: Option<SessionId> = None;
@@ -225,13 +295,32 @@ async fn serve_connection_inner<R, W>(
                 };
                 // A connection can span a period boundary or an opt-in.
                 record_frontend();
+                let caller = if origin.is_remote() {
+                    Caller::Remote
+                } else {
+                    Caller::Local
+                };
+                if origin.is_remote()
+                    && let Err(message) =
+                        remote_policy::check_request(&envelope.envelope.req, &origin)
+                {
+                    if !wire
+                        .send_reply(envelope.envelope.id, Reply::Error { message })
+                        .await
+                    {
+                        break;
+                    }
+                    continue;
+                }
                 let idempotency_key = envelope.idempotency_key;
+                let history_limit = envelope.history_limit;
+                let after_item_seq = envelope.after_item_seq;
                 let id = envelope.envelope.id;
                 let request = match into_connection_request(envelope.envelope.req) {
                     Ok(request) => request,
                     Err(request) => {
-                        // An upload needs no session, so a re-attach never cancels it.
-                        let session = if is_upload(&request) {
+                        // Uploads and voice streams need no session, so a re-attach never cancels them.
+                        let session = if is_upload(&request) || is_voice(&request) {
                             None
                         } else {
                             attached_session.clone()
@@ -241,12 +330,11 @@ async fn serve_connection_inner<R, W>(
                             request: *request,
                             session,
                             generation: attachment_generation.load(Ordering::Acquire),
-                            caller: if origin.is_remote() {
-                                Caller::Remote
-                            } else {
-                                Caller::Local
-                            },
+                            caller,
+                            origin: origin.clone(),
                             uploads: uploads.clone(),
+                            voice: voice.clone(),
+                            voice_events: voice_events_tx.clone(),
                         };
                         if request_tasks.len() < MAX_IN_FLIGHT_REQUESTS {
                             spawn_request(
@@ -291,7 +379,12 @@ async fn serve_connection_inner<R, W>(
                         attached_session = None;
 
                         let Some(session) = attach::open(
-                            &core, &control, &hello.client_id, idempotency_key.as_deref(), attach,
+                            &core,
+                            &control,
+                            &hello.client_id,
+                            idempotency_key.as_deref(),
+                            attach,
+                            &origin,
                         ).await else {
                             break;
                         };
@@ -316,7 +409,13 @@ async fn serve_connection_inner<R, W>(
                                 );
 
                                 match events::subscribe_session(
-                                    &core, &session_id, &wire, &dropped_events, &interest,
+                                    &core,
+                                    &session_id,
+                                    &wire,
+                                    &dropped_events,
+                                    &interest,
+                                    history_limit,
+                                    after_item_seq,
                                 ).await {
                                     Err(message) => {
                                         release_attach_lease(&core, &mut attach_lease);
@@ -491,6 +590,8 @@ async fn serve_connection_inner<R, W>(
     if let Some(forwarder) = forwarder_handle.take() {
         forwarder.stop().await;
     }
+    voice_forwarder.abort();
+    let _ = voice_forwarder.await;
     global_handle.abort();
     let _ = global_handle.await;
     log::info!("client {} disconnected", hello.client_id);

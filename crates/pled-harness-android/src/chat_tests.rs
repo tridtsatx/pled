@@ -463,3 +463,101 @@ fn a_question_stays_until_the_daemon_resolves_it() {
     // Ticks of a question that is gone read as none.
     assert!(model.picks(&id).is_empty());
 }
+
+#[test]
+fn images_and_files_items_render_in_transcript() {
+    let img = pled_harness_types::ImageRef {
+        hash: "deadbeef".into(),
+        mime: "image/png".into(),
+        width: Some(1080),
+        height: Some(2400),
+        name: Some("screen.png".into()),
+    };
+    let file = pled_harness_types::FileRef {
+        path: "/sdcard/report.pdf".into(),
+        name: "report.pdf".into(),
+        size: 2048,
+        kind: pled_harness_types::FileKind::Pdf,
+    };
+    let model = ChatModel::new(snapshot(vec![
+        user(1, "See these"),
+        item(
+            2,
+            TranscriptKind::Images {
+                images: vec![img.clone()],
+            },
+        ),
+        item(
+            3,
+            TranscriptKind::Files {
+                files: vec![file.clone()],
+            },
+        ),
+    ]));
+    assert_eq!(model.len(), 3);
+    assert!(matches!(
+        model.row(1),
+        Some(Row::Item(TranscriptItem {
+            kind: TranscriptKind::Images { .. },
+            ..
+        }))
+    ));
+    assert!(matches!(
+        model.row(2),
+        Some(Row::Item(TranscriptItem {
+            kind: TranscriptKind::Files { .. },
+            ..
+        }))
+    ));
+    assert_eq!(
+        crate::ui::chat_rows::format_image_badge(&img),
+        "screen.png (1080×2400, image/png)"
+    );
+    assert_eq!(
+        crate::ui::chat_rows::format_file_badge(&file),
+        "report.pdf (2.0 KB, pdf)"
+    );
+}
+
+#[test]
+fn models_updated_event_updates_catalog_even_at_seq_zero() {
+    let mut model = ChatModel::new(snapshot(vec![user(1, "hi")]));
+    assert!(model.models().is_empty());
+    let updated = pled_harness_types::ModelInfo {
+        route: ModelRoute::new("openai", "gpt-5"),
+        display_name: "GPT 5".into(),
+        ..Default::default()
+    };
+    model.apply_at(
+        0,
+        Event::ModelsUpdated {
+            models: vec![updated.clone()],
+        },
+    );
+    assert_eq!(model.models(), &[updated]);
+}
+
+#[test]
+fn load_older_history_pages_beyond_max_items_without_evicting() {
+    let mut snap = snapshot(
+        (101..=(100 + MAX_ITEMS as u64))
+            .map(|seq| user(seq, "recent"))
+            .collect(),
+    );
+    snap.has_more_history = true;
+    let mut model = ChatModel::new(snap);
+    assert_eq!(model.len(), MAX_ITEMS);
+    assert!(model.has_more_history());
+    assert_eq!(model.oldest_seq(), Some(101));
+
+    let older: Vec<TranscriptItem> = (1..=100).map(|seq| user(seq, "older")).collect();
+    let added = model.prepend_history(older, false);
+    assert_eq!(added, 100);
+    assert_eq!(model.len(), MAX_ITEMS + 100);
+    assert!(!model.has_more_history());
+    assert_eq!(model.oldest_seq(), Some(1));
+
+    // Subsequent live items keep the expanded cap instead of dropping older paged items.
+    model.apply(Event::ItemAdded(user(101 + MAX_ITEMS as u64, "newest")));
+    assert_eq!(model.oldest_seq(), Some(2));
+}

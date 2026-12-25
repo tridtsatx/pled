@@ -145,6 +145,7 @@ async fn run_permission_headless_daemon(
                             daemon_version: "t".to_string(),
                             protocol: PROTOCOL_VERSION,
                             pid: 1,
+                            host_name: None,
                         },
                     },
                 )
@@ -265,6 +266,7 @@ async fn run_reconnect_headless_daemon(
                                 daemon_version: "t".to_string(),
                                 protocol: PROTOCOL_VERSION,
                                 pid: 1,
+                                host_name: None,
                             },
                         },
                     )
@@ -357,6 +359,7 @@ async fn run_error_headless_daemon(listener: Listener, interrupted: mpsc::Unboun
                             daemon_version: "t".to_string(),
                             protocol: PROTOCOL_VERSION,
                             pid: 1,
+                            host_name: None,
                         },
                     },
                 )
@@ -431,6 +434,7 @@ async fn run_timeout_headless_daemon(listener: Listener, interrupted: mpsc::Unbo
                             daemon_version: "t".to_string(),
                             protocol: PROTOCOL_VERSION,
                             pid: 1,
+                            host_name: None,
                         },
                     },
                 )
@@ -943,6 +947,7 @@ async fn resync_marker_requests_snapshot_with_current_context() {
                         daemon_version: "t".to_string(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 }],
                 Request::Attach(_) => vec![

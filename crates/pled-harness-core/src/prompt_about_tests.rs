@@ -6,7 +6,8 @@ use super::prompt_tests::{tool, tools_ctx};
 use super::*;
 
 // 3 100: the code-comment rule (owner request, 2026-12-09) did not fit in 3 000.
-const MAX_STATIC_BYTES: usize = 3_100;
+// 3 300: the anti-poll rule (never poll tasks or subagents; the end wakes you).
+const MAX_STATIC_BYTES: usize = 3_300;
 
 #[test]
 fn static_prompt_fits_its_budget_and_is_byte_stable() {

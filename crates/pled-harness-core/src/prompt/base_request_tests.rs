@@ -18,13 +18,14 @@ const TIERS: [ModelTier; 4] = [
 /// Chars of the base request each tier may send (wire JSON of the tools included). The
 /// bench (2026-12-11) measured ~3.5 chars per token; oh-my-pi's base is ~7.5K tokens
 /// (~26K chars). Before the lazy tools: 38.5K / 37.4K / 34.9K / 29.1K; now
-/// 19.6K / 16.8K / 12.1K / 7.5K. A regression fuse: growing past it is a decision.
+/// 19.6K / 16.8K / 12.1K / 7.5K. A regression fuse: growing past it is a decision (raised 2026-12-24 for
+/// grep `mode` and the never-poll-background-work rules).
 fn budget(tier: ModelTier) -> usize {
     match tier {
-        ModelTier::Frontier => 20_000,
-        ModelTier::Standard => 17_300,
-        ModelTier::Flash => 12_500,
-        ModelTier::Nano => 7_800,
+        ModelTier::Frontier => 20_400,
+        ModelTier::Standard => 17_700,
+        ModelTier::Flash => 12_800,
+        ModelTier::Nano => 8_100,
     }
 }
 
@@ -108,8 +109,14 @@ fn every_tier_fits_its_base_request_budget_and_shrinks_down_the_tiers() {
     for (tier, total) in TIERS.iter().zip(&totals) {
         assert!(*total <= budget(*tier), "{tier:?}: {total} chars");
     }
+    // Frontier defaults to Freehand (bash + context only), which is smaller than Standard.
+    // The full-tool tiers [Standard, Flash, Nano] still shrink monotonically.
     assert!(
-        totals.windows(2).all(|pair| pair[0] > pair[1]),
+        totals[0] < totals[1],
+        "Frontier (Freehand) should be smaller than Standard: {totals:?}"
+    );
+    assert!(
+        totals[1..].windows(2).all(|pair| pair[0] > pair[1]),
         "{totals:?}"
     );
 }
@@ -129,7 +136,20 @@ fn every_lazy_name_is_a_registered_tool() {
 #[test]
 fn the_core_tools_are_never_lazy() {
     for tier in TIERS {
+        let profile = ModelProfile::builtin(tier);
         let names: Vec<String> = base(tier).defs.into_iter().map(|d| d.name).collect();
+        if profile.prompt.is_freehand() {
+            for core in ["bash", "context"] {
+                assert!(names.iter().any(|n| n == core), "{tier:?}: {core}");
+            }
+            assert!(
+                !names
+                    .iter()
+                    .any(|n| n == pled_harness_tools::builtin::lazy::NAME),
+                "{tier:?}"
+            );
+            continue;
+        }
         for core in ["read", "write", "bash", "grep", "glob"] {
             assert!(names.iter().any(|n| n == core), "{tier:?}: {core}");
         }

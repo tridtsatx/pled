@@ -9,6 +9,9 @@ use crate::state::PromptBatch;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Send(Request),
+    /// Send a `Request::UserMessage` straight to the daemon even while a turn is active
+    /// (picked up at the next step via `DeferredAdmission`).
+    SendNow(Request),
     SendSequence {
         requests: Vec<Request>,
     },

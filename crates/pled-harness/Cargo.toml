@@ -49,6 +49,7 @@ pled-harness-telemetry = { workspace = true }
 pled-harness-acp = { workspace = true, optional = true }
 # The hidden worker is callable on every OS; only Windows selects it for tasks by default.
 pled-harness-shell = { workspace = true }
+pled-harness-exec = { workspace = true }
 # The hidden `doc-worker` subcommand: PDF and Office parsing in a sandboxed child.
 pled-harness-docworker = { workspace = true }
 toml_edit = { workspace = true }
@@ -65,7 +66,6 @@ tempfile = { workspace = true }
 pled-harness-workspace-hack.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-pled-harness-exec = { workspace = true }
 # The registry environment (src/login_env.rs): no login shell on Windows.
 winreg = "0.56"
 windows-sys = { workspace = true, features = ["Win32_System_Console", "Win32_System_Environment", "Win32_Security_Authentication_Identity"] }

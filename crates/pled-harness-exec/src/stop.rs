@@ -52,7 +52,8 @@ impl TaskManager {
         let Some(mut rx) = self.request_kill(id)? else {
             return Ok(());
         };
-        let timeout = Duration::from_secs(self.state.config.kill_grace_secs.saturating_add(2));
+        let timeout =
+            Duration::from_secs(self.state.exec_config().kill_grace_secs.saturating_add(2));
         wait_terminal_until(
             id,
             &self.state.tasks,
@@ -88,7 +89,8 @@ impl TaskManager {
                     .map(|rx| (id.clone(), rx))
             })
             .collect::<Vec<_>>();
-        let timeout = Duration::from_secs(self.state.config.kill_grace_secs.saturating_add(2));
+        let timeout =
+            Duration::from_secs(self.state.exec_config().kill_grace_secs.saturating_add(2));
         let deadline = tokio::time::Instant::now() + timeout;
         for (id, mut rx) in waiters {
             wait_terminal_until(&id, &self.state.tasks, &mut rx, deadline).await;
@@ -104,7 +106,7 @@ impl TaskManager {
             let _ = self.request_kill(&task.id);
         }
 
-        let grace = Duration::from_secs(self.state.config.kill_grace_secs)
+        let grace = Duration::from_secs(self.state.exec_config().kill_grace_secs)
             + crate::supervisor::DRAIN_GRACE
             + Duration::from_secs(2);
         let mut stuck = await_supervisors(live, tokio::time::Instant::now() + grace).await;

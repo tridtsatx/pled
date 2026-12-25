@@ -7,7 +7,10 @@ use std::sync::Arc;
 use gpui::{ClipboardEntry, Context, ExternalPaths, KeyDownEvent, Window};
 use pled_harness_i18n::t;
 
-use super::action_state::{UpArrowAction, merge_recalled_text, up_arrow_action};
+use super::action_state::{
+    CtrlEnterAction, DOUBLE_CTRL_ENTER_WINDOW_MS, UpArrowAction, ctrl_enter_action,
+    merge_recalled_text, up_arrow_action,
+};
 use super::chips::{
     AttachmentChip, AttachmentKind, AttachmentList, MAX_ATTACHMENTS, remote_rejection,
 };
@@ -93,7 +96,7 @@ impl Composer {
         }
     }
 
-    pub(super) fn submit(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn submit(&mut self, window: &Window, cx: &mut Context<Self>) {
         let (text, images, files) = self.attachments.compose_submit_payload(self.input.text());
         let attached = images.len() + files.len();
         if text.is_empty() && attached == 0 {
@@ -119,6 +122,7 @@ impl Composer {
         }
 
         self.input.clear(Some(window));
+        self.voice_span = None;
         self.clear_attachments(cx);
         self.menu_state.reset();
         self.popup_items = None;
@@ -132,6 +136,75 @@ impl Composer {
             steer,
         });
         cx.notify();
+    }
+
+    pub(super) fn is_ctrl_enter_armed(&self) -> bool {
+        self.ctrl_enter_armed_at.is_some_and(|at| {
+            at.elapsed() <= std::time::Duration::from_millis(DOUBLE_CTRL_ENTER_WINDOW_MS)
+        })
+    }
+
+    pub(crate) fn submit_now(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.submit_now_inner(window, cx, true);
+    }
+
+    fn submit_now_inner(&mut self, window: &Window, cx: &mut Context<Self>, arm: bool) {
+        let (text, images, files) = self.attachments.compose_submit_payload(self.input.text());
+        let attached = images.len() + files.len();
+        if (text.is_empty() && attached == 0) || !can_submit(&text, attached > 0) {
+            return;
+        }
+        if attached == 0 {
+            self.record_submit(&text, cx);
+        }
+        self.input.clear(Some(window));
+        self.voice_span = None;
+        self.clear_attachments(cx);
+        self.menu_state.reset();
+        self.popup_items = None;
+        self.popup_selected = 0;
+        self.clear_esc_armed();
+        self.ctrl_enter_armed_at = arm.then(std::time::Instant::now);
+
+        cx.emit(ComposerEvent::SendNow {
+            text,
+            images,
+            files,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn send_queued_now(&mut self, cx: &mut Context<Self>) {
+        if self.queued_steers.is_empty() {
+            return;
+        }
+        self.ctrl_enter_armed_at = Some(std::time::Instant::now());
+        cx.emit(ComposerEvent::SendQueuedNow);
+        cx.notify();
+    }
+
+    fn handle_ctrl_enter(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let can_send = can_submit(self.input.text(), !self.attachments.is_empty());
+        match ctrl_enter_action(
+            self.busy,
+            can_send,
+            self.queued_steers.len(),
+            self.ctrl_enter_armed_at,
+            std::time::Instant::now(),
+        ) {
+            CtrlEnterAction::SubmitIdle => self.submit(window, cx),
+            CtrlEnterAction::SendNow => self.submit_now(window, cx),
+            CtrlEnterAction::SendQueuedNow => self.send_queued_now(cx),
+            CtrlEnterAction::InterruptAndRunNow => {
+                self.ctrl_enter_armed_at = None;
+                if can_send {
+                    self.submit_now_inner(window, cx, false);
+                }
+                cx.emit(ComposerEvent::InterruptAndRunNow);
+                cx.notify();
+            }
+            CtrlEnterAction::Ignore => {}
+        }
     }
 
     /// Puts a queued message the host pulled out of its prompt queue (after
@@ -285,6 +358,11 @@ impl Composer {
             self.clear_esc_armed();
             cx.notify();
         }
+        let is_ctrl_enter = key == "enter" && primary_mod && !mods.shift && !mods.alt;
+        if !is_ctrl_enter && self.ctrl_enter_armed_at.is_some() {
+            self.ctrl_enter_armed_at = None;
+            cx.notify();
+        }
 
         // 1. Completion popup keyboard navigation.
         if self.menu_state.is_open() {
@@ -331,7 +409,14 @@ impl Composer {
 
         // 2. Composer-level shortcuts.
         if key == "tab" && mods.shift && !primary_mod && !mods.alt {
-            cx.emit(ComposerEvent::ModeCycle);
+            if !self.beginner_mode {
+                cx.emit(ComposerEvent::ModeCycle);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if is_ctrl_enter {
+            self.handle_ctrl_enter(window, cx);
             cx.stop_propagation();
             return;
         }
@@ -423,6 +508,10 @@ impl Composer {
     ) {
         let mut added = false;
         for path in paths.paths() {
+            if pled_harness_setup::is_setup_file_candidate(path) {
+                cx.emit(ComposerEvent::SetupFileDropped(path.to_path_buf()));
+                continue;
+            }
             match self.attach_path(path) {
                 Ok(true) => added = true,
                 Ok(false) => {}

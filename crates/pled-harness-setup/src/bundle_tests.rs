@@ -18,6 +18,7 @@ fn sample() -> Bundle {
         ui: Some(UiPrefs {
             theme: Some("graphite".into()),
             show_thinking: Some(true),
+            beginner_mode: None,
         }),
     }
 }
@@ -309,4 +310,58 @@ model = "opencode-go/kimi-k2.5"
 allowed = ["devin/swe-2-1"]
 "#;
     assert!(invalid_message(mismatch).contains("not included in [models].allowed"));
+}
+
+#[test]
+fn detects_setup_files_by_header_or_encryption_regardless_of_name() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let plain = dir.path().join("for_friend.toml");
+    let text = sample().to_toml().unwrap();
+    std::fs::write(&plain, &text).unwrap();
+    assert!(is_setup_file_candidate(&plain));
+    assert_eq!(
+        detect_setup_file(&plain).unwrap(),
+        Some(DetectedSetup::Plain(sample()))
+    );
+
+    let russian = dir.path().join("my-config.toml");
+    std::fs::write(
+        &russian,
+        "\u{feff}# сетап для пледа\nversion = 1\n[ui]\nbeginner_mode = true\n",
+    )
+    .unwrap();
+    assert!(is_setup_file_candidate(&russian));
+    match detect_setup_file(&russian).unwrap() {
+        Some(DetectedSetup::Plain(bundle)) => {
+            assert_eq!(bundle.ui.and_then(|u| u.beginner_mode), Some(true));
+        }
+        other => panic!("expected Plain bundle, got {other:?}"),
+    }
+
+    let encrypted = dir.path().join("secret.toml");
+    let armored = crate::crypto::encrypt(&text, "correct-horse-battery").unwrap();
+    std::fs::write(&encrypted, format!("# pled setup encrypted\n{armored}")).unwrap();
+    assert!(is_setup_file_candidate(&encrypted));
+    match detect_setup_file(&encrypted).unwrap() {
+        Some(DetectedSetup::Encrypted(body)) => {
+            assert!(crate::crypto::is_encrypted(&body));
+            let dec = crate::crypto::decrypt(&body, "correct-horse-battery").unwrap();
+            assert_eq!(Bundle::parse(&dec).unwrap(), sample());
+        }
+        other => panic!("expected Encrypted, got {other:?}"),
+    }
+
+    let cargo = dir.path().join("Cargo.toml");
+    std::fs::write(&cargo, "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n").unwrap();
+    assert!(!is_setup_file_candidate(&cargo));
+    assert_eq!(detect_setup_file(&cargo).unwrap(), None);
+
+    let broken = dir.path().join("broken_setup.toml");
+    std::fs::write(&broken, "# pled setup file\nversion = 1\nbad_key = true\n").unwrap();
+    assert!(is_setup_file_candidate(&broken));
+    assert!(matches!(
+        detect_setup_file(&broken),
+        Err(SetupError::Invalid(_))
+    ));
 }

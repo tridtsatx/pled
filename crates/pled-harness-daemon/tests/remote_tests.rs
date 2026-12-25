@@ -215,6 +215,22 @@ async fn a_paired_device_lists_sessions_and_streams_events_and_the_relay_sees_on
     let (mut lw, mut ll) = local(&daemon).await;
     wait_connected(&mut lw, &mut ll).await;
 
+    // Seed a local session in daemon.tmp.path() before pairing so the remote client
+    // may open a session inside an existing workspace (C1 confinement), and without
+    // consuming the pairing Event::RemoteStatus that arrives on `ll` below.
+    send(
+        &mut lw,
+        3,
+        Request::Attach(Attach::New {
+            cwd: daemon.tmp.path().to_path_buf(),
+            model: None,
+            effort: None,
+            mode: None,
+        }),
+    )
+    .await;
+    assert!(matches!(reply(&mut ll, 3).await, Reply::Attached(_)));
+
     // Pair from the daemon's own offer, like the GUI's QR code.
     send(&mut lw, 2, Request::RemoteStartPairing).await;
     let Reply::RemotePairing(offer) = reply(&mut ll, 2).await else {
@@ -242,6 +258,23 @@ async fn a_paired_device_lists_sessions_and_streams_events_and_the_relay_sees_on
     .await;
     assert!(matches!(reply(&mut lines, 2).await, Reply::Sessions { .. }));
 
+    // Remote clients may not open a session at `/`.
+    let root_attach = AttachEnvelope::new(
+        20,
+        Attach::New {
+            cwd: std::path::PathBuf::from("/"),
+            model: None,
+            effort: None,
+            mode: None,
+        },
+        "remote-root-denied",
+    );
+    let mut root_line = serde_json::to_string(&root_attach).unwrap();
+    root_line.push('\n');
+    writer.write_all(root_line.as_bytes()).await.unwrap();
+    writer.flush().await.unwrap();
+    assert!(matches!(reply(&mut lines, 20).await, Reply::Error { .. }));
+
     // A session, a prompt, and the streamed events.
     let attach = AttachEnvelope::new(
         3,
@@ -256,6 +289,7 @@ async fn a_paired_device_lists_sessions_and_streams_events_and_the_relay_sees_on
     let mut line = serde_json::to_string(&attach).unwrap();
     line.push('\n');
     writer.write_all(line.as_bytes()).await.unwrap();
+    writer.flush().await.unwrap();
     assert!(matches!(reply(&mut lines, 3).await, Reply::Attached(_)));
     send(
         &mut writer,

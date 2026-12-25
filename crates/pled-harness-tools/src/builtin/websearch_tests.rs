@@ -564,6 +564,7 @@ async fn test_websearch_tool_success_and_formatting() {
         WebConfig {
             default_num_results: 5,
             request_timeout_secs: 10,
+            ..WebConfig::default()
         },
     );
 
@@ -642,6 +643,7 @@ async fn test_tool_passes_config_to_backend() {
         WebConfig {
             default_num_results: 7,
             request_timeout_secs: 42,
+            ..WebConfig::default()
         },
     );
 
@@ -800,4 +802,323 @@ fn test_webfetch_extraction_fallback() {
         "expected fallback notice, got: {md}"
     );
     assert!(md.contains("You need JavaScript to run this app."));
+}
+
+#[test]
+fn test_parse_exa_mcp_sse_and_plain_json() {
+    let long_body = "A".repeat(750);
+    let text = format!(
+        "Title: First Result\nURL: https://example.com/one\nPublished: 2026-12-24\nAuthor: Alice\nHighlights:\n{long_body}\n\n\n---\n\nTitle: Second Result\nURL: https://example.com/two\nText:\nShort snippet.\n\n---\n\nTitle: Third Result\nURL: https://example.com/three\nHighlights:\nShould be truncated by max_results."
+    );
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "content": [{"type": "text", "text": text}]
+        }
+    });
+    let sse = format!("event: message\ndata: {}\n\n", payload);
+
+    for raw in [sse, payload.to_string()] {
+        let resp = parse_exa_mcp_response(&raw, 2).expect("parse succeeds");
+        assert!(resp.note.is_none());
+        assert_eq!(resp.results.len(), 2);
+        assert_eq!(resp.results[0].title, "First Result");
+        assert_eq!(resp.results[0].url, "https://example.com/one");
+        assert!(resp.results[0].snippet.ends_with('…'));
+        assert!(resp.results[0].snippet.chars().count() <= 601);
+        assert_eq!(resp.results[1].title, "Second Result");
+        assert_eq!(resp.results[1].url, "https://example.com/two");
+        assert_eq!(resp.results[1].snippet, "Short snippet.");
+    }
+}
+
+#[test]
+fn test_parse_exa_mcp_errors_and_empty() {
+    let rpc_err = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {"code": -32602, "message": "Invalid params"}
+    })
+    .to_string();
+    let err = parse_exa_mcp_response(&rpc_err, 5).unwrap_err();
+    assert!(matches!(err, WebSearchError::Network(msg) if msg.contains("Invalid params")));
+
+    let tool_err = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "isError": true,
+            "content": [{"type": "text", "text": "rate limit"}]
+        }
+    })
+    .to_string();
+    let err = parse_exa_mcp_response(&tool_err, 5).unwrap_err();
+    assert!(matches!(err, WebSearchError::Network(msg) if msg.contains("rate limit")));
+
+    let empty = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {"content": [{"type": "text", "text": "No results found."}]}
+    })
+    .to_string();
+    let resp = parse_exa_mcp_response(&empty, 5).unwrap();
+    assert!(resp.results.is_empty());
+    assert!(resp.note.is_none());
+}
+
+#[test]
+fn test_parse_exa_mcp_unstructured_fallback() {
+    let raw = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {"content": [{"type": "text", "text": "Some plain answer text."}]}
+    })
+    .to_string();
+    let resp = parse_exa_mcp_response(&raw, 5).unwrap();
+    assert_eq!(resp.results.len(), 1);
+    assert_eq!(resp.results[0].snippet, "Some plain answer text.");
+    assert!(resp.note.is_some());
+}
+
+#[tokio::test]
+async fn test_searxng_brave_tavily_parsing_and_guards() {
+    let searx_raw = json!({
+        "results": [
+            {"title": "Rust", "url": "https://www.rust-lang.org/", "content": "Systems language."},
+            {"title": "Skip", "url": "", "content": "Empty url"},
+            {"title": "Tokio", "url": "https://tokio.rs/", "content": "Async runtime."}
+        ]
+    })
+    .to_string();
+    let sr = parse_searxng_json(&searx_raw, 1).unwrap();
+    assert_eq!(sr.results.len(), 1);
+    assert_eq!(sr.results[0].title, "Rust");
+
+    let brave_raw = json!({
+        "web": {
+            "results": [
+                {"title": "Brave Hit", "url": "https://example.org/", "description": "Desc."}
+            ]
+        }
+    })
+    .to_string();
+    let br = parse_brave_json(&brave_raw, 5).unwrap();
+    assert_eq!(br.results[0].snippet, "Desc.");
+
+    let tavily_raw = json!({
+        "results": [
+            {"title": "Tavily Hit", "url": "https://tavily.com/", "content": "Snippet."}
+        ]
+    })
+    .to_string();
+    let tr = parse_tavily_json(&tavily_raw, 5).unwrap();
+    assert_eq!(tr.results[0].title, "Tavily Hit");
+
+    let missing_url = SearxngBackend::new(None)
+        .search("rust", 3, Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert!(matches!(missing_url, WebSearchError::InvalidInput(_)));
+
+    let missing_brave = BraveBackend::new()
+        .with_api_key(None)
+        .search("rust", 3, Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert!(matches!(missing_brave, WebSearchError::InvalidInput(_)));
+
+    let missing_tavily = TavilyBackend::new()
+        .with_api_key(None)
+        .search("rust", 3, Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert!(matches!(missing_tavily, WebSearchError::InvalidInput(_)));
+}
+
+#[tokio::test]
+async fn test_websearch_tool_with_config_selects_backend() {
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "content": [{"type": "text", "text": "Title: Exa Hit\nURL: https://exa.ai/\nHighlights:\nFast search."}]
+        }
+    })
+    .to_string();
+    let endpoint = serve_once("200 OK", &payload);
+    let cfg = WebConfig {
+        search_backend: pled_harness_types::WebSearchBackend::Exa,
+        search_url: Some(endpoint),
+        default_num_results: 5,
+        request_timeout_secs: 5,
+    };
+    let tool = WebSearchTool::with_config(cfg);
+    let out = tool
+        .call(json!({"query": "exa test"}), &dummy_ctx())
+        .await
+        .expect("exa search succeeds");
+    assert!(out.content.contains("Exa Hit"));
+    assert!(out.content.contains("https://exa.ai/"));
+}
+
+#[test]
+fn test_default_web_search_backend_is_auto() {
+    assert_eq!(
+        WebConfig::default().search_backend,
+        pled_harness_types::WebSearchBackend::Auto
+    );
+}
+
+#[test]
+fn test_parse_parallel_mcp_sse_json_errors_and_empty() {
+    let inner = json!({
+        "search_id": "search_123",
+        "results": [
+            {
+                "url": "https://rust-lang.org/",
+                "title": "\n  Rust Programming Language \n",
+                "excerpts": ["Reliable software.", "Fast and memory-safe."]
+            },
+            {
+                "url": "",
+                "title": "Skip",
+                "excerpts": ["ignored"]
+            },
+            {
+                "url": "https://tokio.rs/",
+                "title": "Tokio",
+                "excerpts": ["Async runtime."]
+            }
+        ]
+    })
+    .to_string();
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {"content": [{"type": "text", "text": inner}]}
+    });
+    let sse = format!("event: message\ndata: {payload}\n\n");
+
+    for raw in [sse, payload.to_string()] {
+        let resp = parse_parallel_mcp_response(&raw, 2).expect("parse succeeds");
+        assert!(resp.note.is_none());
+        assert_eq!(resp.results.len(), 2);
+        assert_eq!(resp.results[0].title, "Rust Programming Language");
+        assert_eq!(resp.results[0].url, "https://rust-lang.org/");
+        assert_eq!(
+            resp.results[0].snippet,
+            "Reliable software.\n\nFast and memory-safe."
+        );
+        assert_eq!(resp.results[1].url, "https://tokio.rs/");
+    }
+
+    let tool_err = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {"isError": true, "content": [{"type": "text", "text": "quota exceeded"}]}
+    })
+    .to_string();
+    let err = parse_parallel_mcp_response(&tool_err, 5).unwrap_err();
+    assert!(matches!(err, WebSearchError::Network(msg) if msg.contains("Parallel search error")));
+
+    let empty = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {"content": [{"type": "text", "text": ""}]}
+    })
+    .to_string();
+    let resp = parse_parallel_mcp_response(&empty, 5).unwrap();
+    assert!(resp.results.is_empty());
+    assert!(resp.note.is_none());
+}
+
+struct CountingMockBackend {
+    calls: std::sync::atomic::AtomicUsize,
+    outcome: Result<SearchResponse, WebSearchError>,
+}
+
+impl CountingMockBackend {
+    fn new(outcome: Result<SearchResponse, WebSearchError>) -> Arc<Self> {
+        Arc::new(Self {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            outcome,
+        })
+    }
+
+    fn count(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl SearchBackend for CountingMockBackend {
+    async fn search(
+        &self,
+        _query: &str,
+        _num_results: usize,
+        _timeout: Duration,
+    ) -> Result<SearchResponse, WebSearchError> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.outcome.clone()
+    }
+}
+
+fn sample_response(title: &str) -> SearchResponse {
+    SearchResponse {
+        results: vec![SearchResult {
+            title: title.to_string(),
+            url: "https://example.com/".to_string(),
+            snippet: "snippet".to_string(),
+        }],
+        note: None,
+    }
+}
+
+#[tokio::test]
+async fn test_fallback_search_backend_order_and_cooldown() {
+    // 1. DDG succeeds -> Parallel and Exa are skipped.
+    let ddg_ok = CountingMockBackend::new(Ok(sample_response("DDG")));
+    let par_ok = CountingMockBackend::new(Ok(sample_response("Parallel")));
+    let exa_ok = CountingMockBackend::new(Ok(sample_response("Exa")));
+    let fb = FallbackSearchBackend::new(ddg_ok.clone(), par_ok.clone(), exa_ok.clone());
+    let resp = fb.search("rust", 5, Duration::from_secs(5)).await.unwrap();
+    assert_eq!(resp.results[0].title, "DDG");
+    assert_eq!(ddg_ok.count(), 1);
+    assert_eq!(par_ok.count(), 0);
+    assert_eq!(exa_ok.count(), 0);
+
+    // 2. DDG challenge -> falls back to Parallel, and cooldown skips DDG next time.
+    let ddg_chal = CountingMockBackend::new(Err(WebSearchError::Challenge("HTTP 403".into())));
+    let par_hit = CountingMockBackend::new(Ok(sample_response("Parallel")));
+    let exa_unused = CountingMockBackend::new(Ok(sample_response("Exa")));
+    let fb = FallbackSearchBackend::new(ddg_chal.clone(), par_hit.clone(), exa_unused.clone())
+        .with_ddg_cooldown(Duration::from_secs(300));
+    let r1 = fb.search("rust", 5, Duration::from_secs(5)).await.unwrap();
+    let r2 = fb.search("tokio", 5, Duration::from_secs(5)).await.unwrap();
+    assert_eq!(r1.results[0].title, "Parallel");
+    assert_eq!(r2.results[0].title, "Parallel");
+    assert_eq!(ddg_chal.count(), 1, "DDG should be skipped during cooldown");
+    assert_eq!(par_hit.count(), 2);
+    assert_eq!(exa_unused.count(), 0);
+
+    // 3. DDG + Parallel fail -> falls back to Exa.
+    let ddg_fail = CountingMockBackend::new(Err(WebSearchError::Challenge("HTTP 202".into())));
+    let par_fail = CountingMockBackend::new(Err(WebSearchError::Network("par down".into())));
+    let exa_hit = CountingMockBackend::new(Ok(sample_response("Exa")));
+    let fb = FallbackSearchBackend::new(ddg_fail.clone(), par_fail.clone(), exa_hit.clone());
+    let r3 = fb.search("rust", 5, Duration::from_secs(5)).await.unwrap();
+    assert_eq!(r3.results[0].title, "Exa");
+    assert_eq!(ddg_fail.count(), 1);
+    assert_eq!(par_fail.count(), 1);
+    assert_eq!(exa_hit.count(), 1);
+
+    // 4. All fail -> returns Parallel error instead of DDG challenge.
+    let exa_fail = CountingMockBackend::new(Err(WebSearchError::Network("exa limit".into())));
+    let fb_err = FallbackSearchBackend::new(ddg_fail, par_fail, exa_fail);
+    let err = fb_err
+        .search("rust", 5, Duration::from_secs(5))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WebSearchError::Network(msg) if msg.contains("par down")));
 }

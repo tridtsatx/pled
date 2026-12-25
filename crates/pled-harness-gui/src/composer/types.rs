@@ -76,6 +76,20 @@ pub enum ComposerEvent {
         files: Vec<ComposerFile>,
         steer: bool,
     },
+    /// `Ctrl+Enter` or "Send now" while busy: deliver immediately to the daemon
+    /// without interrupting the running tool call (picked up at the next step).
+    SendNow {
+        text: String,
+        images: Vec<ComposerImage>,
+        files: Vec<ComposerFile>,
+    },
+    /// "Send now" on the queued strip (or `Ctrl+Enter` on an empty draft while busy):
+    /// pop the oldest queued message and deliver it immediately to the daemon.
+    SendQueuedNow,
+    /// Double `Ctrl+Enter` while busy: interrupt the active turn so the steered message runs now.
+    InterruptAndRunNow,
+    /// A dropped `.toml` file looks like a Pled setup bundle (never attach it to chat).
+    SetupFileDropped(PathBuf),
     /// A dropped or pasted path was not attached; the host says why.
     AttachRejected(AttachRejection),
     Stop,
@@ -95,6 +109,12 @@ pub enum ComposerEvent {
     MentionPopup {
         open: bool,
     },
+    /// Mic button or palette action toggled voice recording.
+    VoiceToggle,
+    /// User clicked Done while recording.
+    VoiceFinish,
+    /// User clicked Cancel while recording.
+    VoiceCancel,
 }
 
 /// Why a path did not become a chip.

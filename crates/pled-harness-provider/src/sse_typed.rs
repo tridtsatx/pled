@@ -210,8 +210,15 @@ pub(crate) fn stop_reason(finish_reason: &str) -> StopReason {
 }
 
 pub(crate) fn usage_event(input: u64, output: u64, reasoning: u64, cache_read: u64) -> StreamEvent {
+    // Standard OpenAI usage includes `cache_read` in `input`; only add when a proxy
+    // reports uncached-only `prompt_tokens` (`cache_read > input`).
+    let input_tokens = if cache_read > input {
+        input.saturating_add(cache_read)
+    } else {
+        input
+    };
     StreamEvent::Usage(Usage {
-        input_tokens: input,
+        input_tokens,
         output_tokens: output,
         reasoning_tokens: reasoning,
         cache_read_tokens: cache_read,

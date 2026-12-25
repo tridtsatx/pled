@@ -120,7 +120,19 @@ async fn a_remote_client_runs_a_turn_and_reconnects_through_the_relay() {
         matches!(event, ClientEvent::Connected { .. }).then_some(())
     })
     .await;
+    // Seed a local session in project.path() so the remote client is allowed to
+    // open a session inside that existing workspace (C1 confinement).
     assert_eq!(session_count(&client).await, 0);
+    local
+        .attach(Attach::New {
+            cwd: project.path().to_path_buf(),
+            model: None,
+            effort: None,
+            mode: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(session_count(&client).await, 1);
 
     // A turn with the mock provider, over the link.
     let snapshot = client
@@ -153,7 +165,7 @@ async fn a_remote_client_runs_a_turn_and_reconnects_through_the_relay() {
     })
     .await;
     assert!(matches!(stop, TurnStop::Completed), "{stop:?}");
-    assert_eq!(session_count(&client).await, 1);
+    assert_eq!(session_count(&client).await, 2);
 
     // The relay restarts: every link drops; the client re-dials through the connector,
     // resumes the saved identity and re-attaches its session.
@@ -167,7 +179,7 @@ async fn a_remote_client_runs_a_turn_and_reconnects_through_the_relay() {
     })
     .await;
     assert_eq!(client.session().as_ref(), Some(&session));
-    assert_eq!(session_count(&client).await, 1);
+    assert_eq!(session_count(&client).await, 2);
 
     // A fresh start from the saved identity (the app after a restart).
     let (resumed, mut resumed_events) = pled_harness_remote_client::connect(&state_dir, "test")
@@ -177,7 +189,7 @@ async fn a_remote_client_runs_a_turn_and_reconnects_through_the_relay() {
         matches!(event, ClientEvent::Connected { .. }).then_some(())
     })
     .await;
-    assert_eq!(session_count(&resumed).await, 1);
+    assert_eq!(session_count(&resumed).await, 2);
     resumed.close().await;
     client.close().await;
 

@@ -123,6 +123,11 @@ pub(super) fn apply(config: &mut Config, dotted_key: &str, value: &toml::Value) 
                 config.resources.min_free_disk_mb = *n as u64;
             }
         }
+        "resources.min_free_disk_percent" => {
+            if let toml::Value::Integer(n) = value {
+                config.resources.min_free_disk_percent = *n as u8;
+            }
+        }
         "resources.sample_ms_idle_headroom" => {
             if let toml::Value::Integer(n) = value {
                 config.resources.sample_ms_idle_headroom = *n as u64;

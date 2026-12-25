@@ -112,6 +112,9 @@ pub struct SessionState<T: TranscriptRender = (), D = ()> {
     turn_generation: u64,
     pub user_msgs_in_flight: usize,
     pub turn_boundary_pending: bool,
+    /// A mid-turn steer message (`Action::SendNow`) was sent during the active turn; holds
+    /// the remaining client-side `prompt_queue` across the `TurnEnded -> TurnStarted` handoff.
+    pub steer_turn_pending: bool,
     turn_cycle_observed: bool,
     /// Requests the prompt path waits behind (`state::barriers`).
     pub clear_in_flight: bool,
@@ -169,6 +172,7 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
             user_msgs_in_flight: 0,
 
             turn_boundary_pending: false,
+            steer_turn_pending: false,
             turn_cycle_observed: false,
             clear_in_flight: false,
             settings_in_flight: 0,
@@ -267,6 +271,7 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
         self.files.diff_in_flight = None;
         self.resync_in_flight = false;
         self.resync_from_prompt = false;
+        self.steer_turn_pending = false;
     }
 
     pub fn allocate_attach_token(&mut self) -> u64 {

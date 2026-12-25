@@ -479,7 +479,9 @@ impl Render for Shell {
                 ctx_pop_open,
                 self.meter_bounds.clone(),
             );
-            model.show_rail_toggle = show_rail && self.rail_available(&layout);
+            let beginner = app.is_beginner_mode();
+            model.beginner_mode = beginner;
+            model.show_rail_toggle = !beginner && show_rail && self.rail_available(&layout, cx);
             model.tps = super::usage_meters::topbar_tps(app, std::time::Instant::now());
             model.rate_limits = current_provider_rate_limits(app);
             // A paired device cannot install the host's update: no chip in a remote window.
@@ -556,6 +558,7 @@ impl Render for Shell {
         let toasts_el = self.render_toasts_element(cx);
         let eviction_el = self.eviction_dialog.clone().map(|d| d.into_any_element());
         let cli_el = self.cli_dialog.clone().map(|d| d.into_any_element());
+        let setup_el = self.setup_dialog.clone().map(|d| d.into_any_element());
         let session_menu_el = self.session_menu.clone().map(|m| m.into_any_element());
         let message_jump_el = self.message_jump.clone().map(|m| m.into_any_element());
         let (bg, fg, ui_font) = {
@@ -574,7 +577,9 @@ impl Render for Shell {
             .flex()
             .flex_row()
             .overflow_hidden()
+            .capture_key_down(cx.listener(Self::capture_root_key_down))
             .on_key_down(cx.listener(Self::handle_root_key_down))
+            .on_key_up(cx.listener(Self::handle_root_key_up))
             .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .on_action(cx.listener(Self::on_open_palette))
             .on_action(cx.listener(Self::on_open_model_picker))
@@ -588,6 +593,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_toggle_rail))
             .on_action(cx.listener(Self::on_cycle_mode))
             .on_action(cx.listener(Self::on_cycle_effort))
+            .on_action(cx.listener(Self::on_toggle_voice))
             .on_action(cx.listener(Self::on_toggle_last_tool))
             .on_action(cx.listener(Self::on_stop_or_escape))
             .on_action(cx.listener(Self::on_quit))
@@ -595,6 +601,7 @@ impl Render for Shell {
             .on_drop(cx.listener(Self::on_rail_resize_drop))
             .on_drag_move(cx.listener(Self::on_detail_resize_move))
             .on_drop(cx.listener(Self::on_detail_resize_drop))
+            .on_drop(cx.listener(Self::handle_root_external_paths_drop))
             .children(sidebar_docked)
             .child(
                 div()
@@ -625,6 +632,7 @@ impl Render for Shell {
             .children(message_jump_el)
             .children(eviction_el)
             .children(cli_el)
+            .children(setup_el)
     }
 }
 

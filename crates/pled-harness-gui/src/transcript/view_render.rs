@@ -12,14 +12,15 @@ use crate::theme::ActiveTheme as _;
 use crate::widgets::format_error_text;
 
 use super::cells::{
-    render_background_result_cell, render_notice_cell, render_user_cell, render_warn_block_cell,
+    can_branch_assistant, can_branch_user, render_background_result_cell, render_branch_button,
+    render_notice_cell, render_user_cell, render_warn_block_cell,
 };
 use super::cells_extra::{
     WorkingRow, render_agent_message_cell, render_answered_question_cell, render_history_banner,
     render_turn_end_cell, render_working_cell,
 };
 use super::diff::{ToolToggleTarget, last_toggleable_tool_target};
-use super::model::TimelineEntryKind;
+use super::model::{TimelineEntryKind, TimelineKey};
 use super::thinking::{ThinkingCell, instant_of, render_thinking_cell};
 use super::tools::{GroupRow, ToolRow, ToolRowStatus};
 use super::view::{CachedMarkdown, TranscriptView, TranscriptViewEvent};
@@ -197,6 +198,51 @@ impl TranscriptView {
                     .user_views
                     .get(cell_id)
                     .map(|cached| cached.entity.clone().into_any_element());
+                let branch_controls = can_branch_user(*cell_id).then(|| {
+                    let id = *cell_id;
+                    let weak_here = weak.clone();
+                    let weak_edit = weak.clone();
+                    let original_text = text.clone();
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(theme.spacing.s4)
+                        .child(render_branch_button(
+                            ("transcript-user-branch", id),
+                            "Branch from here",
+                            move |_, cx| {
+                                if let Some(view) = weak_here.upgrade() {
+                                    view.update(cx, |_, cx| {
+                                        cx.emit(TranscriptViewEvent::BranchFrom {
+                                            item_seq: id,
+                                            exclusive: false,
+                                            prefill: None,
+                                        });
+                                    });
+                                }
+                            },
+                            cx,
+                        ))
+                        .child(render_branch_button(
+                            ("transcript-user-branch-edit", id),
+                            "Branch before & edit",
+                            move |_, cx| {
+                                if let Some(view) = weak_edit.upgrade() {
+                                    let prefill = Some(original_text.clone());
+                                    view.update(cx, |_, cx| {
+                                        cx.emit(TranscriptViewEvent::BranchFrom {
+                                            item_seq: id,
+                                            exclusive: true,
+                                            prefill,
+                                        });
+                                    });
+                                }
+                            },
+                            cx,
+                        ))
+                        .into_any_element()
+                });
                 render_user_cell(
                     *cell_id,
                     *turn_number,
@@ -205,18 +251,47 @@ impl TranscriptView {
                     *ts_ms,
                     image_row,
                     file_row,
+                    branch_controls,
                     now,
                     cx,
                 )
             }
-            TimelineEntryKind::Assistant { cell_id, .. } => {
+            TimelineEntryKind::Assistant {
+                cell_id, complete, ..
+            } => {
                 if let Some(cached) = self.markdown_views.get(cell_id) {
+                    let branch_footer = can_branch_assistant(*cell_id, *complete).then(|| {
+                        let id = *cell_id;
+                        let weak_branch = weak.clone();
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .pt(theme.spacing.s2)
+                            .child(render_branch_button(
+                                ("transcript-assistant-branch", id),
+                                "Branch from here",
+                                move |_, cx| {
+                                    if let Some(view) = weak_branch.upgrade() {
+                                        view.update(cx, |_, cx| {
+                                            cx.emit(TranscriptViewEvent::BranchFrom {
+                                                item_seq: id,
+                                                exclusive: false,
+                                                prefill: None,
+                                            });
+                                        });
+                                    }
+                                },
+                                cx,
+                            ))
+                    });
                     div()
                         .id(("transcript-assistant", *cell_id))
                         .w_full()
                         .py(theme.spacing.s4)
                         .child(cached.entity.clone())
                         .children(link_strip)
+                        .children(branch_footer)
                         .into_any_element()
                 } else {
                     div().into_any_element()
@@ -253,7 +328,7 @@ impl TranscriptView {
                             view.update(cx, |this, cx| {
                                 this.thinking.toggle(id);
                                 this.track_reveals(cx);
-                                this.list_state.remeasure_items(ix..ix + 1);
+                                this.remeasure_key(&TimelineKey::Thinking(id));
                                 cx.notify();
                             });
                         }
@@ -302,7 +377,7 @@ impl TranscriptView {
                                     this.expanded_tools.remove(&id);
                                     this.details_after_finish.remove(&id);
                                 }
-                                this.list_state.remeasure_items(ix..ix + 1);
+                                this.remeasure_key(&TimelineKey::Tool(id));
                                 cx.notify();
                             });
                         }
@@ -344,7 +419,7 @@ impl TranscriptView {
                                 } else {
                                     this.expanded_groups.remove(&id);
                                 }
-                                this.list_state.remeasure_items(ix..ix + 1);
+                                this.remeasure_key(&TimelineKey::ToolGroup(id));
                                 cx.notify();
                             });
                         }
@@ -413,7 +488,7 @@ impl TranscriptView {
                                 if !this.expanded_notices.remove(&id) {
                                     this.expanded_notices.insert(id);
                                 }
-                                this.list_state.remeasure_items(ix..ix + 1);
+                                this.remeasure_key(&TimelineKey::Notice(id));
                                 cx.notify();
                             });
                         }
@@ -523,6 +598,12 @@ impl TranscriptView {
         if let Some(ix) = changed_ix {
             self.list_state.remeasure_items(ix..ix + 1);
             cx.notify();
+        }
+    }
+
+    pub(super) fn remeasure_key(&self, key: &TimelineKey) {
+        if let Some(ix) = self.entries.iter().position(|e| &e.key == key) {
+            self.list_state.remeasure_items(ix..ix + 1);
         }
     }
 

@@ -23,6 +23,7 @@ pub(crate) mod telemetry;
 pub(crate) mod transport_status;
 pub(crate) mod update;
 mod upload;
+pub mod voice;
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -137,6 +138,9 @@ impl Core {
             RwLock::new(Arc::new(crate::auth::DefaultAuthDriver));
         let user_message_ids = warm_message_admissions(&deps.store).await;
         let uploads = crate::uploads::UploadStore::new(deps.paths.uploads_dir());
+        // The last CLI probe, so the first `ListAuth` after a restart is not empty.
+        let config_for_statuses = Arc::clone(&deps.config);
+        let status_cache_path = deps.paths.transport_status_cache_file();
         let core = Arc::new(Core {
             network,
             deps,
@@ -162,7 +166,10 @@ impl Core {
             history_pages: AtomicU64::new(0),
             memory_leases: RwLock::new(BTreeMap::new()),
             deferred_recovery: std::sync::Mutex::new(HashSet::new()),
-            transport_statuses: std::sync::Mutex::new(Default::default()),
+            transport_statuses: std::sync::Mutex::new(Core::load_transport_statuses(
+                &config_for_statuses,
+                &status_cache_path,
+            )),
             transport_probe_running: AtomicBool::new(false),
             update: update::UpdateService::new(),
             uploads,
@@ -333,11 +340,36 @@ impl Core {
         let catalog_changed = previous.provider.allowed_models != config.provider.allowed_models
             || previous.privacy.zdr_only != config.privacy.zdr_only
             || previous.providers != config.providers;
+        let transports_sig = (previous.transports != config.transports)
+            .then(|| transport_status::config_sig(&config));
+        let beginner_mode = config.ui.beginner_mode;
+        if previous.resources != config.resources {
+            self.deps.tasks.reconfigure_resources(&config.resources);
+        }
+        if previous.exec != config.exec {
+            self.deps.tasks.reconfigure_exec(&config.exec);
+        }
+        if previous.ui.tool_memory_percent != config.ui.tool_memory_percent
+            || previous.ui.tool_memory_split_sessions != config.ui.tool_memory_split_sessions
+        {
+            self.deps.tasks.reconfigure_memory(&config.ui);
+        }
         if let Ok(mut c) = self.config.write() {
             *c = Arc::new(config);
         }
-        // A changed CLI command or a new transport changes what the probe sees.
-        self.invalidate_transport_statuses();
+        if let Ok(sessions) = self.sessions.read() {
+            for session in sessions.values() {
+                session
+                    .beginner_mode
+                    .store(beginner_mode, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        // A changed CLI command or a new transport changes what the probe sees;
+        // an unchanged `[transports]` keeps the probe it has (every `Attach`
+        // reloads the config, and a re-probe spawns the CLIs).
+        if let Some(sig) = transports_sig {
+            self.transports_config_changed(sig);
+        }
         if catalog_changed && let Ok(handle) = tokio::runtime::Handle::try_current() {
             let core = self.self_weak.get().cloned().unwrap_or_default();
             handle.spawn(async move {
@@ -345,7 +377,7 @@ impl Core {
                     return;
                 };
                 let models = core.providers().list_all_models().await;
-                core.broadcast_event(Event::ModelsUpdated { models });
+                core.emit_global(Event::ModelsUpdated { models });
             });
         }
         Ok(())
@@ -414,7 +446,7 @@ impl Core {
                     .await;
             }
             let models = core.providers().list_all_models().await;
-            core.broadcast_event(Event::ModelsUpdated { models });
+            core.emit_global(Event::ModelsUpdated { models });
         });
     }
 
@@ -457,6 +489,16 @@ impl Core {
 
     pub fn snapshot(&self, id: &SessionId) -> Option<SessionSnapshot> {
         self.session(id).map(|s| s.snapshot())
+    }
+
+    pub fn snapshot_window(
+        &self,
+        id: &SessionId,
+        history_limit: Option<u32>,
+        after_item_seq: Option<u64>,
+    ) -> Option<SessionSnapshot> {
+        self.session(id)
+            .map(|s| s.snapshot_window(history_limit, after_item_seq))
     }
 
     /// Resolves after a session's status changed since the last wait (see

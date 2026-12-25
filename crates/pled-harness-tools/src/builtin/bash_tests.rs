@@ -158,6 +158,37 @@ async fn an_in_place_edit_gets_the_edit_hint_and_a_plain_read_does_not() {
     assert!(!out.content.contains("Hint"), "{}", out.content);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn freehand_bash_omits_the_in_place_edit_hint() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(tmp.path().join("f.txt"), "a\n").expect("write");
+    let host = Arc::new(StubToolHost {
+        tasks: Some(pled_harness_exec::TaskManager::new(
+            tmp.path().join("spool"),
+            pled_harness_types::ExecConfig::default(),
+        )),
+        ..Default::default()
+    });
+    let mut ctx = stub_ctx(host);
+    ctx.cwd = tmp.path().to_path_buf();
+
+    let out = BashTool::freehand()
+        .call(json!({ "command": "sed -i.bak 's/a/b/' f.txt" }), &ctx)
+        .await
+        .expect("freehand sed runs");
+    assert!(
+        !out.content.contains(super::IN_PLACE_HINT),
+        "{}",
+        out.content
+    );
+    assert!(!out.content.contains("Prefer `edit`"), "{}", out.content);
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("f.txt")).expect("read"),
+        "b\n"
+    );
+}
+
 fn ctx_with_dedicated_tools(host: Arc<StubToolHost>) -> crate::ToolCtx {
     let mut ctx = stub_ctx(host);
     ctx.tools = crate::builtin::builtin_tools(&pled_harness_types::WebConfig::default());

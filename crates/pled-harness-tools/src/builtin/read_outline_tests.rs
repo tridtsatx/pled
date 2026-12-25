@@ -62,8 +62,7 @@ async fn big_file_reads_as_outline_with_anchors_only_on_shown_lines() {
     let rows: Vec<&str> = out.content.lines().collect();
     assert_eq!(
         rows[0],
-        "outline of big.rs (512 lines, 212 shown); use symbol:\"name\" or expand:[\"a-b\"] \
-         to see hidden code; mode:\"full\" for everything"
+        "[outline: big.rs (212/512 lines); expand:[\"a-b\"] | symbol:\"name\" | mode:\"full\"]"
     );
     let lines: Vec<&str> = src.lines().collect();
     let mut anchored = Vec::new();
@@ -98,18 +97,14 @@ async fn small_file_and_explicit_modes() {
     let forced = read(&ctx, json!({"path": "small.rs", "mode": "outline"}))
         .await
         .expect("read");
-    assert!(
-        forced
-            .content
-            .starts_with("outline of small.rs (3 lines, 3 shown)")
-    );
+    assert!(forced.content.starts_with("[outline: small.rs (3/3 lines)"));
 
     let src = big_rust();
     let (_tmp, ctx, _host) = setup("big.rs", &src).await;
     let full = read(&ctx, json!({"path": "big.rs", "mode": "full"}))
         .await
         .expect("read");
-    assert_eq!(full.content.lines().count(), 512);
+    assert_eq!(full.content.lines().count(), 401);
     let ranged = read(&ctx, json!({"path": "big.rs", "offset": 1, "limit": 600}))
         .await
         .expect("read");
@@ -134,7 +129,7 @@ async fn anchors_only_change_format_not_selection() {
             .map(|line| {
                 if is_anchored(line) {
                     let (number, rest) = line.split_once('#').unwrap();
-                    format!("{number:>6}\t{}", rest.split_once("| ").unwrap().1)
+                    format!("{number}\t{}", rest.split_once("| ").unwrap().1)
                 } else {
                     line.to_owned()
                 }
@@ -281,7 +276,7 @@ async fn crlf_file_outlines_with_the_same_anchors() {
     let (_tmp, ctx, _host) = setup("crlf.rs", &src).await;
     let out = read(&ctx, json!({"path": "crlf.rs"})).await.expect("read");
     let rows: Vec<&str> = out.content.lines().collect();
-    assert!(rows[0].starts_with("outline of crlf.rs (512 lines, 212 shown)"));
+    assert!(rows[0].starts_with("[outline: crlf.rs (212/512 lines)"));
     let sig = "pub fn f0(a: u32) -> u32 {";
     assert_eq!(rows[4], format!("4#{}| {sig}", line_hash(sig)));
 }
@@ -297,7 +292,7 @@ async fn configured_threshold_applies() {
         .call(json!({"path": "big.rs"}), &ctx)
         .await
         .expect("read");
-    assert_eq!(out.content.lines().count(), 512);
+    assert_eq!(out.content.lines().count(), 401);
     let high = ConfiguredRead::new(ReadConfig {
         outline_threshold: 600,
     });
@@ -305,7 +300,7 @@ async fn configured_threshold_applies() {
         .call(json!({"path": "big.rs"}), &ctx)
         .await
         .expect("read");
-    assert_eq!(out.content.lines().count(), 512);
+    assert_eq!(out.content.lines().count(), 401);
     let low = ConfiguredRead::new(ReadConfig {
         outline_threshold: 100,
     });
@@ -313,7 +308,7 @@ async fn configured_threshold_applies() {
         .call(json!({"path": "big.rs"}), &ctx)
         .await
         .expect("read");
-    assert!(out.content.starts_with("outline of big.rs"));
+    assert!(out.content.starts_with("[outline: big.rs"));
     assert_eq!(low.name(), "read");
 }
 

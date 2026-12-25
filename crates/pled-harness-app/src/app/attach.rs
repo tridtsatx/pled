@@ -178,6 +178,7 @@ pub fn fold_attach_finished<T: TranscriptRender, D>(
     match result {
         Ok(snapshot) => {
             let had_pending_attach = state.pending_attach.is_some();
+            let snapshot_id = snapshot.meta.id.clone();
             let Some(actions) = apply_attach_snapshot(
                 state,
                 snapshot,
@@ -200,6 +201,9 @@ pub fn fold_attach_finished<T: TranscriptRender, D>(
             );
             state.finish_onboarding();
             state.config_check_want = true;
+            if let Some(text) = state.take_branch_prefill_for(&snapshot_id) {
+                hooks.on_prompt_inserted(text);
+            }
             let mut ordered_actions = actions;
             ordered_actions.extend(flush_completed_attach(state, had_pending_attach, hooks));
             ordered_actions
@@ -227,6 +231,16 @@ pub fn fold_attach_finished<T: TranscriptRender, D>(
             if attach_error_is_transient(&err) {
                 log::warn!("session attach will retry after reconnect: {err}");
                 return Vec::new();
+            }
+            if matches!(
+                &attach,
+                Attach::Resume { session }
+                    if state
+                        .pending_branch_prefill
+                        .as_ref()
+                        .is_some_and(|p| p.session.as_ref() == Some(session))
+            ) {
+                state.clear_pending_branch_prefill();
             }
             // No model yet (a first run): onboarding, not an exit.
             if is_no_model(&err) {
@@ -361,6 +375,9 @@ fn post_attach_actions<T: TranscriptRender, D>(
             before: None,
         }),
         Action::Send(Request::ListModels),
+        // Which providers are usable decides which model rows the picker shows;
+        // asked up front (and cached on disk) so it does not fill in late.
+        Action::Send(Request::ListAuth),
         Action::Send(Request::UpdateStatus),
     ]);
     // No `BrowseMarketplace` here: the catalogue is a network fetch (a GitHub raw file by

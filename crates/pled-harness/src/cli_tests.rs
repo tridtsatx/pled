@@ -451,18 +451,32 @@ mod tests {
     fn parse_serve_shapes() {
         let cli = Cli::try_parse_from(["pled", "serve"]).expect("serve plain");
         match cli.command {
-            Some(Command::Serve { detach, socket }) => {
+            Some(Command::Serve {
+                detach,
+                socket,
+                local_listen,
+                embedded_shell,
+            }) => {
                 assert!(!detach);
                 assert!(socket.is_none());
+                assert!(local_listen.is_none());
+                assert!(!embedded_shell);
             }
             other => panic!("expected Serve, got {other:?}"),
         }
 
         let cli = Cli::try_parse_from(["pled", "serve", "--detach"]).expect("serve detach");
         match cli.command {
-            Some(Command::Serve { detach, socket }) => {
+            Some(Command::Serve {
+                detach,
+                socket,
+                local_listen,
+                embedded_shell,
+            }) => {
                 assert!(detach);
                 assert!(socket.is_none());
+                assert!(local_listen.is_none());
+                assert!(!embedded_shell);
             }
             other => panic!("expected Serve, got {other:?}"),
         }
@@ -470,19 +484,42 @@ mod tests {
         let cli = Cli::try_parse_from(["pled", "serve", "--socket", "/tmp/d.sock"])
             .expect("serve socket");
         match cli.command {
-            Some(Command::Serve { detach, socket }) => {
+            Some(Command::Serve {
+                detach,
+                socket,
+                local_listen,
+                embedded_shell,
+            }) => {
                 assert!(!detach);
                 assert_eq!(socket, Some(PathBuf::from("/tmp/d.sock")));
+                assert!(local_listen.is_none());
+                assert!(!embedded_shell);
             }
             other => panic!("expected Serve, got {other:?}"),
         }
 
-        let cli = Cli::try_parse_from(["pled", "serve", "--detach", "--socket", "/tmp/d.sock"])
-            .expect("serve detach socket");
+        let cli = Cli::try_parse_from([
+            "pled",
+            "serve",
+            "--detach",
+            "--socket",
+            "/tmp/d.sock",
+            "--local-listen",
+            "127.0.0.1:47321",
+            "--embedded-shell",
+        ])
+        .expect("serve detach socket local-listen embedded-shell");
         match cli.command {
-            Some(Command::Serve { detach, socket }) => {
+            Some(Command::Serve {
+                detach,
+                socket,
+                local_listen,
+                embedded_shell,
+            }) => {
                 assert!(detach);
                 assert_eq!(socket, Some(PathBuf::from("/tmp/d.sock")));
+                assert_eq!(local_listen.as_deref(), Some("127.0.0.1:47321"));
+                assert!(embedded_shell);
             }
             other => panic!("expected Serve, got {other:?}"),
         }
@@ -729,7 +766,28 @@ mod tests {
                 other => panic!("expected remote, got {other:?}"),
             }
         };
-        assert_eq!(action(&["pair"]), RemoteAction::Pair);
+        assert_eq!(
+            action(&["pair"]),
+            RemoteAction::Pair {
+                local: false,
+                json: false,
+            }
+        );
+        assert_eq!(
+            action(&["pair", "--local"]),
+            RemoteAction::Pair {
+                local: true,
+                json: false,
+            }
+        );
+        assert_eq!(
+            action(&["pair", "--local", "--json"]),
+            RemoteAction::Pair {
+                local: true,
+                json: true,
+            }
+        );
+        assert!(Cli::try_parse_from(["pled", "remote", "pair", "--json"]).is_err());
         assert_eq!(action(&["devices"]), RemoteAction::Devices);
         assert_eq!(
             action(&["revoke", "My phone"]),

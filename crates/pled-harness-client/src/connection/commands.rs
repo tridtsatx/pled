@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use pled_harness_types::model::ModelInfo;
 use pled_harness_types::state::SessionMeta;
-use pled_harness_types::{McpServerInfo, PluginCommandOutcome, PluginInfo, Reply, Request};
+use pled_harness_types::{
+    McpServerInfo, PluginCommandOutcome, PluginInfo, Reply, Request, SessionId,
+};
 
 use super::Client;
 use crate::ClientError;
@@ -131,6 +133,32 @@ impl Client {
             Reply::Error { message } => Err(ClientError::Daemon(message)),
             other => Err(ClientError::UnexpectedReply {
                 request: "list_sessions".into(),
+                reply: format!("{other:?}"),
+            }),
+        }
+    }
+
+    /// Clone or branch a stored session into a new session.
+    pub async fn clone_session(
+        &self,
+        session: SessionId,
+        upto_item_seq: Option<u64>,
+        exclusive: bool,
+        name: Option<String>,
+    ) -> Result<SessionMeta, ClientError> {
+        match self
+            .request(Request::CloneSession {
+                session,
+                upto_item_seq,
+                exclusive,
+                name,
+            })
+            .await?
+        {
+            Reply::SessionCloned { meta } => Ok(meta),
+            Reply::Error { message } => Err(ClientError::Daemon(message)),
+            other => Err(ClientError::UnexpectedReply {
+                request: "clone_session".into(),
                 reply: format!("{other:?}"),
             }),
         }

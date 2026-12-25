@@ -48,9 +48,9 @@ async fn run(
     choices: ApplyChoices,
 ) -> (Vec<ItemReport>, Vec<Request>) {
     let mut sent = Vec::new();
-    let reports = apply(bundle, paths, choices, async |request: Request| {
+    let reports = apply(bundle, paths, choices, |request: Request| {
         sent.push(request.clone());
-        match request {
+        let res = match request {
             Request::SetApiKey { provider, key, .. } if key == GOOD => {
                 Ok(auth_status(&provider, "opencode-go-api-key-2"))
             }
@@ -58,7 +58,8 @@ async fn run(
                 message: format!("API key validation failed: 401 for {key}"),
             }),
             other => Err(format!("unexpected request {}", other.name())),
-        }
+        };
+        std::future::ready(res)
     })
     .await;
     (reports, sent)
@@ -214,9 +215,9 @@ allowed = ["devin/swe-2-1"]
         &devin_bundle,
         &paths,
         ApplyChoices::default(),
-        async |request: Request| {
+        |request: Request| {
             sent.push(request.clone());
-            Ok(Reply::AuthStatus {
+            std::future::ready(Ok(Reply::AuthStatus {
                 providers: vec![ProviderAuthInfo {
                     id: "devin".into(),
                     display_name: "Devin".into(),
@@ -231,7 +232,7 @@ allowed = ["devin/swe-2-1"]
                     accounts: vec!["devin-1".into()],
                     active: Some("devin-1".into()),
                 }],
-            })
+            }))
         },
     )
     .await;
@@ -301,7 +302,7 @@ allowed = ["opencode-go/*"]
             replace_model: true,
             replace_allowlist: false,
         },
-        async |_| Err("should not call daemon".into()),
+        |_| std::future::ready(Err("should not call daemon".into())),
     )
     .await;
     assert_eq!(
@@ -310,4 +311,21 @@ allowed = ["opencode-go/*"]
     );
     let config = pled_harness_config::load(&paths).unwrap();
     assert_eq!(config.provider.allowed_models, vec!["devin/swe-2-1"]);
+}
+
+#[tokio::test]
+async fn beginner_mode_applies_from_setup_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::under(dir.path());
+    let bundle = Bundle::parse("version = 1\n[ui]\nbeginner_mode = true\n").unwrap();
+    let reports = apply(&bundle, &paths, ApplyChoices::default(), |_| {
+        std::future::ready(Err("should not call daemon".into()))
+    })
+    .await;
+    assert_eq!(
+        find(&reports, &t!("cli-setup-item-beginner-mode")).outcome,
+        Outcome::Applied
+    );
+    let config = pled_harness_config::load(&paths).unwrap();
+    assert!(config.ui.beginner_mode);
 }

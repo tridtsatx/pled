@@ -56,20 +56,36 @@ pub fn expand_user_message(text: &str, cwd: &Path, cap_chars: usize) -> String {
             continue;
         }
 
-        if is_image_path(&r.path) {
-            // Per spec §18.5, model vision is not supported in v1; image preview metadata is attached.
-            if let Ok(meta) = std::fs::metadata(&target_path) {
-                attachments.push(format!(
-                    "<attachment path=\"{}\">\n[image file: {} ({} bytes)]\n</attachment>",
-                    escape_attr(&r.path),
-                    escape_attr(&r.path),
-                    meta.len()
-                ));
-            }
+        // Never inline secret files or own credential files via `@path`.
+        let target_str = target_path.to_string_lossy();
+        let canonical_str = canonical_target.to_string_lossy();
+        if pled_harness_risk::is_protected_read(&r.path)
+            || pled_harness_risk::is_protected_read(&target_str)
+            || pled_harness_risk::is_protected_read(&canonical_str)
+            || pled_harness_risk::is_never_attachable(&r.path)
+            || pled_harness_risk::is_never_attachable(&target_str)
+            || pled_harness_risk::is_never_attachable(&canonical_str)
+        {
             continue;
         }
 
-        let bounded = match read_bounded(&target_path, cap_chars) {
+        let meta = match std::fs::metadata(&canonical_target) {
+            Ok(meta) if meta.is_file() => meta,
+            _ => continue,
+        };
+
+        if is_image_path(&r.path) {
+            // Per spec §18.5, model vision is not supported in v1; image preview metadata is attached.
+            attachments.push(format!(
+                "<attachment path=\"{}\">\n[image file: {} ({} bytes)]\n</attachment>",
+                escape_attr(&r.path),
+                escape_attr(&r.path),
+                meta.len()
+            ));
+            continue;
+        }
+
+        let bounded = match read_bounded(&canonical_target, cap_chars) {
             Ok(Some(b)) => b,
             // Binary or unreadable: stays plain text.
             Ok(None) | Err(_) => continue,
@@ -101,8 +117,16 @@ const COUNT_CHUNK_BYTES: usize = 64 * 1024;
 /// to `cap` whatever the file size. The result equals `truncate_head_tail` over the
 /// whole lossy text. `None` for a binary file (NUL in the first 8 KiB).
 fn read_bounded(path: &Path, cap: usize) -> std::io::Result<Option<String>> {
+    let pre_meta = std::fs::metadata(path)?;
+    if !pre_meta.is_file() {
+        return Ok(None);
+    }
     let mut file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let len = meta.len();
     // A char is at most 4 bytes, so a file this small may still fit the cap.
     let whole_limit = (cap as u64).saturating_mul(4).saturating_add(4);
     if len <= whole_limit.max(BINARY_SNIFF_BYTES as u64) {

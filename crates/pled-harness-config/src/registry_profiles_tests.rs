@@ -69,7 +69,7 @@ fn the_prompt_row_offers_freehand_and_shows_what_it_implies() {
     );
     assert!(entry.description.contains("freehand"));
     assert!(entry.description.contains("Changes panel"));
-    assert_eq!(entry.default_value, "full", "the default does not change");
+    assert_eq!(entry.default_value, "freehand");
 
     let mut config = Config::default();
     let value = validate("profiles.frontier.prompt", "freehand").expect("valid");
@@ -98,7 +98,7 @@ fn the_prompt_row_offers_freehand_and_shows_what_it_implies() {
     reset_in_config(&mut config, "profiles.frontier.prompt");
     assert_eq!(
         read_value(&config, "profiles.frontier.prompt").as_deref(),
-        Some("full")
+        Some("freehand")
     );
 }
 

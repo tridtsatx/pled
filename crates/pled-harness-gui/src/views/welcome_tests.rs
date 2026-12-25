@@ -212,6 +212,7 @@ fn chat_model(provider: &str, model: &str, kind: ModelKind) -> ModelInfo {
         privacy: Default::default(),
         price_kind: Default::default(),
         promo: None,
+        ..Default::default()
     }
 }
 

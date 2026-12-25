@@ -56,10 +56,31 @@ pub(crate) fn current_uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
-/// `/tmp/pled-<uid>`: short enough for any socket, private once created `0700`.
+/// `$TMPDIR/pled-<uid>` when absolute and short enough for a hashed socket path,
+/// else `/tmp/pled-<uid>`: short enough for any socket, private once created `0700`.
 #[cfg(unix)]
 pub fn short_private_dir() -> PathBuf {
-    PathBuf::from(format!("/tmp/pled-{}", current_uid()))
+    short_private_dir_from(
+        std::env::var_os("TMPDIR"),
+        current_uid(),
+        MAX_SOCKET_PATH_BYTES,
+    )
+}
+
+#[cfg(unix)]
+fn short_private_dir_from(
+    tmpdir: Option<std::ffi::OsString>,
+    uid: u32,
+    max_socket_bytes: usize,
+) -> PathBuf {
+    if let Some(dir) = tmpdir.map(PathBuf::from).filter(|dir| dir.is_absolute()) {
+        let candidate = dir.join(format!("pled-{uid}"));
+        let probe = candidate.join("0000000000000000.sock");
+        if check_with(&probe, max_socket_bytes).is_ok() {
+            return candidate;
+        }
+    }
+    PathBuf::from(format!("/tmp/pled-{uid}"))
 }
 
 /// `preferred` when it fits, else a socket in [`short_private_dir`] named after a stable hash

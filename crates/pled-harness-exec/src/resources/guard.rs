@@ -10,7 +10,7 @@
 //!   read) instead of trusting stale state; they never tick.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Instant;
 
@@ -58,7 +58,10 @@ struct Life {
 }
 
 struct Inner {
-    params: PolicyParams,
+    // Lock order: never hold `params` and `life` simultaneously.
+    params: Mutex<PolicyParams>,
+    enabled: AtomicBool,
+    params_version: AtomicU64,
     spool_dir: PathBuf,
     sampler: Arc<dyn ResourceSampler>,
     host: OnceLock<Weak<dyn GuardHost>>,
@@ -83,9 +86,13 @@ impl ResourceGuard {
         spool_dir: PathBuf,
         sampler: Arc<dyn ResourceSampler>,
     ) -> Self {
+        let params = PolicyParams::from(cfg);
+        let enabled = params.enabled;
         Self {
             inner: Arc::new(Inner {
-                params: PolicyParams::from(cfg),
+                params: Mutex::new(params),
+                enabled: AtomicBool::new(enabled),
+                params_version: AtomicU64::new(0),
                 spool_dir,
                 sampler,
                 host: OnceLock::new(),
@@ -106,7 +113,35 @@ impl ResourceGuard {
     }
 
     pub fn enabled(&self) -> bool {
-        self.inner.params.enabled
+        self.inner.enabled.load(Ordering::Acquire)
+    }
+
+    /// Replace resource-guard settings live without restarting the daemon.
+    pub fn reconfigure(&self, cfg: &ResourcesConfig) {
+        let next = PolicyParams::from(cfg);
+        let enabled = next.enabled;
+        {
+            *lock(&self.inner.params) = next;
+        }
+        self.inner.enabled.store(enabled, Ordering::Release);
+        self.inner.params_version.fetch_add(1, Ordering::Release);
+        if !enabled {
+            self.inner.spool_blocked.store(false, Ordering::Relaxed);
+        }
+        let mut life = lock(&self.inner.life);
+        if enabled
+            && self.inner.sampler.supported()
+            && life.live > 0
+            && !life.running
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            life.running = true;
+            drop(life);
+            handle.spawn(run(Arc::clone(&self.inner)));
+            return;
+        }
+        drop(life);
+        self.inner.wake.notify_one();
     }
 
     /// True while a sampling task exists (diagnostics and tests).
@@ -117,13 +152,17 @@ impl ResourceGuard {
     /// Refuse a new process when resources are low.
     pub fn admit(&self) -> Result<(), ExecError> {
         let inner = &self.inner;
-        if !inner.params.enabled || !inner.sampler.supported() {
+        if !inner.enabled.load(Ordering::Acquire) || !inner.sampler.supported() {
+            return Ok(());
+        }
+        let params = lock(&inner.params).clone();
+        if !params.enabled {
             return Ok(());
         }
         let Some(host) = inner.sampler.host(&inner.spool_dir) else {
             return Ok(());
         };
-        match refusal(&inner.params, &host) {
+        match refusal(&params, &host) {
             Some(msg) => Err(ExecError::LowResources(msg)),
             None => Ok(()),
         }
@@ -143,24 +182,24 @@ impl ResourceGuard {
     /// A supervised process started. Starts the sampling task on the first one.
     pub fn process_started(&self) {
         let inner = &self.inner;
-        if !inner.params.enabled {
-            return;
-        }
         if !inner.sampler.supported() {
-            if !inner.unsupported_logged.swap(true, Ordering::Relaxed) {
+            if inner.enabled.load(Ordering::Acquire)
+                && !inner.unsupported_logged.swap(true, Ordering::Relaxed)
+            {
                 log::warn!(
                     "resource guard disabled: memory sampling is unsupported on this platform"
                 );
             }
             return;
         }
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
         let mut life = lock(&inner.life);
         life.live += 1;
-        if !life.running {
+        if inner.enabled.load(Ordering::Acquire)
+            && !life.running
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
             life.running = true;
+            drop(life);
             handle.spawn(run(Arc::clone(inner)));
         }
     }
@@ -168,12 +207,15 @@ impl ResourceGuard {
     /// A supervised process ended. Wakes the task so it can exit at once on zero.
     pub fn process_ended(&self) {
         let inner = &self.inner;
-        if !inner.params.enabled || !inner.sampler.supported() {
+        if !inner.sampler.supported() {
             return;
         }
-        let mut life = lock(&inner.life);
-        life.live = life.live.saturating_sub(1);
-        if life.live == 0 {
+        let notify = {
+            let mut life = lock(&inner.life);
+            life.live = life.live.saturating_sub(1);
+            life.live == 0 && life.running
+        };
+        if notify {
             inner.wake.notify_one();
         }
     }
@@ -193,12 +235,14 @@ fn stop(inner: &Inner, policy: &Policy, host: Option<&Arc<dyn GuardHost>>) {
 }
 
 async fn run(inner: Arc<Inner>) {
-    let mut policy = Policy::new(inner.params.clone());
-    let mut interval = inner.params.idle_interval;
+    let mut version = inner.params_version.load(Ordering::Acquire);
+    let mut params = lock(&inner.params).clone();
+    let mut policy = Policy::new(params.clone());
+    let mut interval = params.idle_interval;
     loop {
         {
             let mut life = lock(&inner.life);
-            if life.live == 0 {
+            if life.live == 0 || !inner.enabled.load(Ordering::Acquire) {
                 life.running = false;
                 drop(life);
                 let host = inner.host.get().and_then(Weak::upgrade);
@@ -209,6 +253,25 @@ async fn run(inner: Arc<Inner>) {
         tokio::select! {
             _ = tokio::time::sleep(interval) => {}
             _ = inner.wake.notified() => {}
+        }
+        let cur_ver = inner.params_version.load(Ordering::Acquire);
+        if cur_ver != version {
+            version = cur_ver;
+            params = lock(&inner.params).clone();
+            let clear = policy.reconfigure(params.clone());
+            interval = params.idle_interval;
+            if clear.contains(&Decision::Clear)
+                && let Some(host) = inner.host.get().and_then(Weak::upgrade)
+            {
+                host.notice(ResourceNotice {
+                    level: NoticeLevel::Clear,
+                    free_percent: 100,
+                    message: String::new(),
+                });
+            }
+            if !params.enabled {
+                continue;
+            }
         }
         if lock(&inner.life).live == 0 {
             continue;
@@ -234,11 +297,17 @@ async fn run(inner: Arc<Inner>) {
         };
         let decisions = policy.step(Instant::now(), hs, &trees);
         interval = policy.sample_interval(&hs);
-        apply(&inner, &*host, &decisions, &hs);
+        apply(&inner, &params, &*host, &decisions, &hs);
     }
 }
 
-fn apply(inner: &Inner, host: &dyn GuardHost, decisions: &[Decision], hs: &HostSample) {
+fn apply(
+    inner: &Inner,
+    params: &PolicyParams,
+    host: &dyn GuardHost,
+    decisions: &[Decision],
+    hs: &HostSample,
+) {
     let mut disk_blocked = false;
     for d in decisions {
         match d {
@@ -248,7 +317,7 @@ fn apply(inner: &Inner, host: &dyn GuardHost, decisions: &[Decision], hs: &HostS
                     Level::Warn | Level::Ok => NoticeLevel::Warn,
                 },
                 free_percent: free_percent(hs),
-                message: memory_message(&inner.params, hs),
+                message: memory_message(params, hs),
             }),
             Decision::Refuse { kind, .. } => {
                 if *kind == RefuseKind::Disk {

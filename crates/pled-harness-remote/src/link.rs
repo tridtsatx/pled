@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::{SinkExt, StreamExt};
-use pled_harness_types::RemoteLinkState;
+use pled_harness_types::{REMOTE_MAX_DEVICES, RemoteLinkState};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::Message;
@@ -15,14 +15,14 @@ use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::RemoteError;
-use crate::keys::KeyPair;
+use crate::keys::{self, KeyPair};
 use crate::relay_client::{self, Socket};
 use crate::relay_wire::{
     DATA_HEADER, HostFrame, MAX_PAYLOAD, RelayFrame, Role, VERSION, close, endpoint,
     parse_relay_frame,
 };
-use crate::shared::{Settings, Shared};
-use crate::slot::{Acceptor, SlotEnv};
+use crate::shared::{SessionSlot, Settings, Shared};
+use crate::slot::{Acceptor, ConnOrigin, SessionSink, SlotEnv};
 
 /// A link that stayed up this long counts as healthy: the next failure starts the
 /// backoff over.
@@ -35,6 +35,10 @@ const OUTBOUND_FRAMES: usize = 64;
 const WIND_DOWN: Duration = Duration::from_secs(5);
 /// How long the relay has to say `HELLO` after the upgrade (it sends it at once).
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
+/// Close a silent host relay link so it redials promptly after half-open TCP drops.
+const HOST_IDLE_DEAD: Duration = Duration::from_secs(65);
+/// Upper bound on flushing a single frame over the host relay WebSocket.
+const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(15);
 
 const REPLACED_DETAIL: &str = "another host with the same key took the relay room";
 
@@ -114,7 +118,8 @@ async fn serve(
     tls: &Result<Arc<rustls::ClientConfig>, RemoteError>,
     settings_rx: &mut watch::Receiver<Settings>,
 ) -> Ended {
-    let connecting = relay_client::connect(url, tls);
+    let host_token = keys::host_auth_token(host.private());
+    let connecting = relay_client::connect_with_host_token(url, tls, Some(host_token.as_str()));
     let mut socket = tokio::select! {
         () = shared.shutdown.cancelled() => return Ended::Stop,
         _ = settings_rx.changed() => return Ended::Stop,
@@ -140,47 +145,79 @@ async fn serve(
     let (out_tx, mut out_rx) = mpsc::channel::<HostFrame>(OUTBOUND_FRAMES);
     let mut slots: HashMap<u8, SlotHandle> = HashMap::new();
     let mut tasks: JoinSet<(u8, u64)> = JoinSet::new();
+    let mut last_rx = tokio::time::Instant::now();
 
     let ended = loop {
         tokio::select! {
             biased;
             () = shared.shutdown.cancelled() => break Ended::Stop,
             _ = settings_rx.changed() => break Ended::Stop,
+            () = tokio::time::sleep_until(last_rx + HOST_IDLE_DEAD) => {
+                break Ended::Down("relay link timed out (no keepalive)".into());
+            }
             message = socket.next() => match message {
                 None => break Ended::Down("the relay closed the connection".into()),
                 Some(Err(error)) => break Ended::Down(error.to_string()),
                 Some(Ok(Message::Close(frame))) => break closed(frame),
                 Some(Ok(Message::Binary(bytes))) if bytes.len() <= MAX_PAYLOAD + DATA_HEADER => {
+                    last_rx = tokio::time::Instant::now();
                     let frame = match parse_relay_frame(&bytes) {
                         Ok(frame) => frame,
                         Err(error) => break Ended::Down(format!("bad frame from the relay: {error}")),
                     };
-                    let env = || SlotEnv {
+                    let env = |slot: u8| SlotEnv {
                         shared: Arc::clone(shared),
                         host: Arc::clone(host),
                         acceptor: Arc::clone(acceptor),
-                        out: out_tx.clone(),
+                        out: SessionSink::Relay {
+                            slot,
+                            tx: out_tx.clone(),
+                        },
+                        origin: ConnOrigin::ExternalRemote,
+                        silent_drop: false,
                     };
-                    if let Err(error) = on_frame(shared, &limits, frame, &mut slots, &mut tasks, env, &mut socket).await {
+                    if let Err(error) = on_frame(shared, &limits, frame, &mut slots, &mut tasks, env, &mut socket, &mut out_rx).await {
                         break Ended::Down(error);
                     }
                 }
-                // Pings are answered by the socket layer; text and oversized frames are not ours.
-                Some(Ok(_)) => {}
+                Some(Ok(Message::Text(_))) => {
+                    break Ended::Down("unexpected text frame from the relay".into());
+                }
+                // Pings and pongs are handled by the socket layer; oversized frames are dropped.
+                Some(Ok(_)) => {
+                    last_rx = tokio::time::Instant::now();
+                }
             },
             Some(message) = out_rx.recv() => {
-                if let Err(error) = socket.send(Message::Binary(message.encode())).await {
-                    break Ended::Down(error.to_string());
+                match tokio::time::timeout(
+                    WS_WRITE_TIMEOUT,
+                    socket.send(Message::Binary(message.encode())),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => break Ended::Down(error.to_string()),
+                    Err(_) => break Ended::Down("relay write timed out".into()),
                 }
             }
             Some(done) = tasks.join_next(), if !tasks.is_empty() => {
                 if let Ok((slot, generation)) = done {
-                    shared.unregister_session(slot, generation);
-                    // A session that ended by itself: tell the relay to drop its device.
+                    shared.unregister_session(SessionSlot::Relay(slot), generation);
+                    // A session that ended by itself: flush queued data (e.g. refusal/close) before KICK.
                     if slots.get(&slot).is_some_and(|handle| handle.generation == generation) {
                         slots.remove(&slot);
-                        if let Err(error) = socket.send(Message::Binary(HostFrame::Kick { slot }.encode())).await {
-                            break Ended::Down(error.to_string());
+                        if let Err(error) = drain_outbound(&mut out_rx, &mut socket).await {
+                            break Ended::Down(error);
+                        }
+                        match tokio::time::timeout(
+                            WS_WRITE_TIMEOUT,
+                            socket.send(Message::Binary(HostFrame::Kick { slot }.encode())),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => break Ended::Down(error.to_string()),
+                            Err(_) => break Ended::Down("relay write timed out".into()),
                         }
                     }
                 }
@@ -191,7 +228,7 @@ async fn serve(
     for handle in slots.values() {
         handle.cancel.cancel();
     }
-    shared.cancel_all_sessions();
+    shared.cancel_relay_sessions();
     // The sessions say goodbye (a Close frame each) before the socket goes.
     let _ = tokio::time::timeout(WIND_DOWN, async {
         loop {
@@ -205,7 +242,7 @@ async fn serve(
     })
     .await;
     tasks.abort_all();
-    shared.clear_sessions();
+    shared.clear_relay_sessions();
     let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
     ended
 }
@@ -227,9 +264,10 @@ async fn await_hello(
                         Ok(RelayFrame::Hello {
                             version,
                             max_devices,
-                        }) if version == VERSION && max_devices > 0 => {
-                            Ok(RoomLimits { max_devices })
-                        }
+                        }) if version == VERSION && max_devices > 0 => Ok(RoomLimits {
+                            max_devices: max_devices
+                                .min(u8::try_from(REMOTE_MAX_DEVICES).unwrap_or(u8::MAX)),
+                        }),
                         Ok(RelayFrame::Hello { version, .. }) if version != VERSION => {
                             Err(Ended::Down(format!(
                                 "the relay speaks wire version {version}, this daemon {VERSION}"
@@ -240,6 +278,9 @@ async fn await_hello(
                             Err(Ended::Down(format!("bad frame from the relay: {error}")))
                         }
                     };
+                }
+                Some(Ok(Message::Text(_))) => {
+                    return Err(Ended::Down("unexpected text frame from the relay".into()));
                 }
                 Some(Ok(_)) => {}
             }
@@ -268,14 +309,32 @@ fn closed(frame: Option<CloseFrame>) -> Ended {
     })
 }
 
+async fn drain_outbound(
+    out_rx: &mut mpsc::Receiver<HostFrame>,
+    socket: &mut Socket,
+) -> Result<(), String> {
+    while let Ok(message) = out_rx.try_recv() {
+        tokio::time::timeout(
+            WS_WRITE_TIMEOUT,
+            socket.send(Message::Binary(message.encode())),
+        )
+        .await
+        .map_err(|_| "relay write timed out".to_string())?
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn on_frame(
     shared: &Arc<Shared>,
     limits: &RoomLimits,
     frame: RelayFrame,
     slots: &mut HashMap<u8, SlotHandle>,
     tasks: &mut JoinSet<(u8, u64)>,
-    env: impl FnOnce() -> SlotEnv,
+    env: impl FnOnce(u8) -> SlotEnv,
     socket: &mut Socket,
+    out_rx: &mut mpsc::Receiver<HostFrame>,
 ) -> Result<(), String> {
     let slot = match &frame {
         RelayFrame::Hello { .. } => return Err("a second HELLO from the relay".into()),
@@ -292,14 +351,49 @@ async fn on_frame(
     match frame {
         RelayFrame::Hello { .. } => {}
         RelayFrame::Joined { .. } => {
-            let cancel = CancellationToken::new();
+            // Reap finished session tasks before enforcing the concurrent task bound.
+            while let Some(done) = tasks.try_join_next() {
+                if let Ok((done_slot, done_gen)) = done {
+                    shared.unregister_session(SessionSlot::Relay(done_slot), done_gen);
+                    if slots
+                        .get(&done_slot)
+                        .is_some_and(|handle| handle.generation == done_gen)
+                    {
+                        slots.remove(&done_slot);
+                        drain_outbound(out_rx, socket).await?;
+                        tokio::time::timeout(
+                            WS_WRITE_TIMEOUT,
+                            socket.send(Message::Binary(
+                                HostFrame::Kick { slot: done_slot }.encode(),
+                            )),
+                        )
+                        .await
+                        .map_err(|_| "relay write timed out".to_string())?
+                        .map_err(|error| error.to_string())?;
+                    }
+                }
+            }
             let cap = usize::from(limits.max_devices);
-            let Some(generation) = shared.register_session(slot, cancel.clone(), cap) else {
+            if tasks.len() >= cap.saturating_mul(2) {
+                log::warn!("remote: session task cap reached, turning device slot {slot} away");
+                return tokio::time::timeout(
+                    WS_WRITE_TIMEOUT,
+                    socket.send(Message::Binary(HostFrame::Kick { slot }.encode())),
+                )
+                .await
+                .map_err(|_| "relay write timed out".to_string())?
+                .map_err(|error| error.to_string());
+            }
+            let cancel = CancellationToken::new();
+            let Some(generation) = shared.register_relay_session(slot, cancel.clone(), cap) else {
                 log::warn!("remote: too many sessions, turning device slot {slot} away");
-                return socket
-                    .send(Message::Binary(HostFrame::Kick { slot }.encode()))
-                    .await
-                    .map_err(|error| error.to_string());
+                return tokio::time::timeout(
+                    WS_WRITE_TIMEOUT,
+                    socket.send(Message::Binary(HostFrame::Kick { slot }.encode())),
+                )
+                .await
+                .map_err(|_| "relay write timed out".to_string())?
+                .map_err(|error| error.to_string());
             };
             let (tx, rx) = mpsc::channel(INBOUND_FRAMES);
             if let Some(old) = slots.insert(
@@ -312,9 +406,9 @@ async fn on_frame(
             ) {
                 old.cancel.cancel();
             }
-            let env = env();
+            let env = env(slot);
             tasks.spawn(async move {
-                crate::slot::run(env, slot, rx, cancel).await;
+                crate::slot::run(env, SessionSlot::Relay(slot), generation, rx, cancel, None).await;
                 (slot, generation)
             });
         }

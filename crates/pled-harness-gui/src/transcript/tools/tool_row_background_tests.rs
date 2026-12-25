@@ -36,14 +36,14 @@ fn the_chip_follows_the_task_not_the_recorded_status() {
     );
 }
 
-fn tail(text: &str, cut: bool) -> Option<TaskTail> {
-    Some(TaskTail {
+fn tail(text: &str, cut: bool) -> Option<TaskTailState> {
+    Some(TaskTailState::Loaded(TaskTail {
         text: text.to_owned(),
         cut,
-    })
+    }))
 }
 
-fn meta(outcome: Option<TaskOutcome>, tail: Option<TaskTail>) -> BackgroundTaskMeta {
+fn meta(outcome: Option<TaskOutcome>, tail: Option<TaskTailState>) -> BackgroundTaskMeta {
     let mut task = BackgroundTaskMeta::new("tsk_a84200000014");
     task.outcome = outcome;
     task.tail = tail;
@@ -106,6 +106,22 @@ fn an_ended_task_that_printed_nothing_says_so() {
         BackgroundBody::Ended {
             outcome: "exit 0".to_owned(),
             output: EndedOutput::Empty,
+        }
+    );
+}
+
+#[test]
+fn an_unavailable_tail_does_not_spin_on_loading() {
+    assert_eq!(
+        background_body(&meta(
+            ended(TaskStatus::Completed, Some(0)),
+            Some(TaskTailState::Unavailable(Some(
+                "task not found".to_owned()
+            )))
+        )),
+        BackgroundBody::Ended {
+            outcome: "exit 0".to_owned(),
+            output: EndedOutput::Unavailable,
         }
     );
 }

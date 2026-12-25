@@ -55,7 +55,19 @@ fn busy_sessions_cannot_be_archived_or_deleted() {
     assert!(!enabled(&current, SessionMenuAction::Delete));
     assert!(!enabled(&current, SessionMenuAction::Archive));
     assert!(enabled(&current, SessionMenuAction::Rename));
+    assert!(enabled(&current, SessionMenuAction::Clone));
     assert!(enabled(&current, SessionMenuAction::DeleteEmpty));
+}
+
+#[test]
+fn clone_is_available_on_idle_and_busy_sessions() {
+    let idle = menu_items(&MenuTarget::session(&entry("a", Some("x"), None)), 0, true);
+    assert!(enabled(&idle, SessionMenuAction::Clone));
+    assert!(labels(&idle).iter().any(|label| label == "Clone"));
+
+    let running = entry("b", Some("x"), None).status(SessionStatus::Running);
+    let busy = menu_items(&MenuTarget::session(&running), 0, false);
+    assert!(enabled(&busy, SessionMenuAction::Clone));
 }
 
 #[test]

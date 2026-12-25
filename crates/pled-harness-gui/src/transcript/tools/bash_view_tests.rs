@@ -62,6 +62,27 @@ fn a_header_keeps_the_first_line_and_marks_the_rest() {
     assert_eq!(bash_text("ls\n", true).text, "ls");
     assert_eq!(bash_text("  \n ls -la \n", true).text, "ls -la");
     assert_eq!(bash_text("set -e\nls", false).text, "set -e\nls");
+    assert_eq!(bash_text("echo a\recho b", true).text, "echo a …");
+}
+
+#[test]
+fn multiline_cd_and_env_values_stay_on_one_line_in_header_mode() {
+    for cmd in [
+        "cd 'dir\nline2' && ls",
+        "cd \"dir\nline2\" && ls",
+        "cd 'dir\rline2' && ls",
+        "FOO='val\nline2' cargo test",
+        "FOO=\"val\nline2\" cargo test",
+        "FOO=\"val\rline2\" cargo test",
+        "cd /tmp && MSG='hello\nworld' echo $MSG",
+        "cd /tmp && MSG=\"hello\\\nworld\" echo $MSG",
+    ] {
+        let shown = bash_text(cmd, true);
+        assert!(!shown.text.contains('\n'), "{cmd:?} -> {:?}", shown.text);
+        assert!(!shown.text.contains('\r'), "{cmd:?} -> {:?}", shown.text);
+        assert!(shown.text.ends_with(" …"), "{cmd:?} -> {:?}", shown.text);
+        assert_runs_are_sound(&shown);
+    }
 }
 
 #[test]

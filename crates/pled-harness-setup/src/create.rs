@@ -181,6 +181,7 @@ pub fn current_ui(config: &Config) -> UiPrefs {
     UiPrefs {
         theme: is_builtin_theme(theme).then(|| theme.to_owned()),
         show_thinking: Some(config.ui.show_thinking),
+        beginner_mode: config.ui.beginner_mode.then_some(true),
     }
 }
 

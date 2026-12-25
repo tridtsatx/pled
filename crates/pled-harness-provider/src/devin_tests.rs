@@ -591,7 +591,7 @@ async fn test_full_streamed_turn_text_thinking_usage_stop() {
     assert_eq!(
         events[4],
         StreamEvent::Usage(Usage {
-            input_tokens: 100,
+            input_tokens: 110,
             output_tokens: 25,
             reasoning_tokens: 0,
             cache_read_tokens: 10,
@@ -2306,4 +2306,78 @@ fn test_devin_model_info_vision_and_config_efforts() {
         "config efforts win over family metadata"
     );
     assert_eq!(provider.model_info("swe-1-5").supported_efforts, None);
+}
+
+#[tokio::test]
+async fn test_devin_usage_adds_cached_input_tokens_to_total_prompt() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = socket.read(&mut buf).await.unwrap();
+
+        let header = "HTTP/1.1 200 OK\r\ncontent-type: application/connect+proto\r\nconnection: close\r\n\r\n";
+        socket.write_all(header.as_bytes()).await.unwrap();
+
+        let mut meta = Writer::new();
+        meta.write_varint(2, 10_000);
+        meta.write_varint(3, 400);
+        meta.write_varint(5, 90_000);
+        meta.write_string(9, "swe-2-1");
+
+        let mut f1 = Writer::new();
+        f1.write_string(1, "bot-cache");
+        f1.write_message(7, &meta);
+        socket
+            .write_all(&encode_connect_frame(0x00, f1.as_bytes()))
+            .await
+            .unwrap();
+
+        let mut f2 = Writer::new();
+        f2.write_string(1, "bot-cache");
+        f2.write_varint(5, 2);
+        socket
+            .write_all(&encode_connect_frame(0x00, f2.as_bytes()))
+            .await
+            .unwrap();
+
+        socket
+            .write_all(&encode_connect_frame(CONNECT_FLAG_END_STREAM, b"{}"))
+            .await
+            .unwrap();
+        socket.shutdown().await.unwrap();
+    });
+
+    let provider = make_test_provider(
+        &format!("http://127.0.0.1:{port}"),
+        Some("my-api-key"),
+        Some("my-session-token"),
+    );
+    let req = CompletionRequest {
+        model: "swe-2-1".to_string(),
+        messages: shared(vec![Message::user("hi")]),
+        ..Default::default()
+    };
+
+    let mut stream = provider.complete(req).await.expect("complete succeeds");
+    server.await.unwrap();
+
+    let mut usage = None;
+    while let Some(res) = stream.next().await {
+        if let StreamEvent::Usage(u) = res.expect("stream event ok") {
+            usage = Some(u);
+        }
+    }
+    assert_eq!(
+        usage,
+        Some(Usage {
+            input_tokens: 100_000,
+            output_tokens: 400,
+            reasoning_tokens: 0,
+            cache_read_tokens: 90_000,
+            cache_write_tokens: 0,
+        })
+    );
 }

@@ -443,3 +443,6 @@ cli-run-override-failed = ошибка { $name }: { $error }
 cli-run-stream-closed = поток событий закрылся до завершения запроса
 cli-run-stream-closed-after-disconnect = после разрыва связи поток событий закрылся до завершения запроса
 cli-run-snapshot-recovery-error = ошибка восстановления из снимка: { $error }
+
+## pled setup items
+cli-setup-item-beginner-mode = Режим новичка

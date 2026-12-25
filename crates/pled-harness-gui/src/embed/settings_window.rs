@@ -42,9 +42,15 @@ impl SettingsWindow {
         let app_id = app.entity_id();
         let pane = cx.new(|cx| SettingsPane::new(app, tab, window, cx));
         let subscriptions = vec![
-            cx.subscribe_in(&pane, window, |_, _, _: &SettingsPaneEvent, window, _| {
-                window.remove_window()
-            }),
+            cx.subscribe_in(
+                &pane,
+                window,
+                |_, _, event: &SettingsPaneEvent, window, _| {
+                    if matches!(event, SettingsPaneEvent::Close) {
+                        window.remove_window();
+                    }
+                },
+            ),
             cx.on_release(move |_, cx| {
                 if cx.has_global::<OpenWindows>() {
                     cx.global_mut::<OpenWindows>().open.remove(&app_id);

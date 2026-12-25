@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 
-use super::sampler::{HostSample, ResourceSampler, TreeRoot, TreeSample, disk_free_bytes};
+use super::sampler::{HostSample, ResourceSampler, TreeRoot, TreeSample, disk_space};
 
 /// Pages that can be reclaimed without swapping, from `vm_stat` output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,11 +97,13 @@ impl ResourceSampler for MacSampler {
     fn host(&self, spool_dir: &Path) -> Option<HostSample> {
         let total: u64 = run("sysctl", &["-n", "hw.memsize"])?.trim().parse().ok()?;
         let vm = parse_vm_stat(&run("vm_stat", &[])?)?;
+        let disk = disk_space(spool_dir);
         Some(HostSample {
             total,
             available: vm.available_bytes().min(total),
             swap_used: 0,
-            disk_free: disk_free_bytes(spool_dir),
+            disk_free: disk.map(|d| d.free),
+            disk_total: disk.map(|d| d.total),
         })
     }
 

@@ -17,6 +17,7 @@ fn host(avail_mb: u64) -> HostSample {
         available: avail_mb * MB,
         swap_used: 0,
         disk_free: None,
+        disk_total: None,
     }
 }
 
@@ -63,9 +64,12 @@ fn warn_zone_refuses_but_never_kills() {
         _ => None,
     });
     let msg = msg.unwrap_or_default();
-    assert!(msg.starts_with("low resources: "), "{msg}");
-    assert!(msg.contains("reserve is 20%"), "{msg}");
-    assert!(msg.ends_with("(see /bg)"), "{msg}");
+    assert!(msg.starts_with("low resources: memory (RAM) "), "{msg}");
+    assert!(
+        msg.contains("reserve is 20% (resources.min_free_percent)"),
+        "{msg}"
+    );
+    assert!(msg.contains("Settings › Shell › Resource guard"), "{msg}");
     for s in 4..120 {
         let ds = p.step(secs(t0, s), host(1800), &trees);
         assert!(kills(&ds).is_empty());
@@ -108,7 +112,7 @@ fn sustained_breach_kills_largest_with_term_then_kill() {
     });
     let reason = reason.unwrap_or_default();
     assert!(
-        reason.starts_with("killed by Pled Harness resource guard: process tree used 2.9 GB; host had 1000 MB (10%) free, reserve is 20%."),
+        reason.starts_with("killed by Pled Harness resource guard: process tree used 2.9 GB; host had 1000 MB (10%) RAM free, reserve is 20% (resources.min_free_percent)."),
         "{reason}"
     );
     for s in 14..18 {
@@ -234,7 +238,7 @@ fn per_process_cap_uses_grace_and_overshoot() {
     let ds = p.step(secs(t0, 50), host(8000), &over);
     assert_eq!(kills(&ds), vec![("a".to_string(), KillSignal::Term)]);
     let text = format!("{ds:?}");
-    assert!(text.contains("per-process limit"), "{text}");
+    assert!(text.contains("per-process RAM limit"), "{text}");
 }
 
 #[test]
@@ -267,7 +271,101 @@ fn refusal_text_is_stable() {
     let msg = refusal(&params(), &host(1000)).unwrap_or_default();
     assert_eq!(
         msg,
-        "low resources: 1000 MB free of 9.8 GB (10%), reserve is 20%; wait for running commands to finish or stop one (see /bg)"
+        "low resources: memory (RAM) 1000 MB free of 9.8 GB (10%), reserve is 20% (resources.min_free_percent); wait for running commands to finish, stop one (see /bg), or adjust/disable in Settings › Shell › Resource guard"
     );
     assert_eq!(refusal(&params(), &host(2500)), None);
+}
+
+#[test]
+fn zero_min_free_percent_disables_memory_reserve_but_keeps_disk_check() {
+    let t0 = Instant::now();
+    let cfg = ResourcesConfig {
+        min_free_percent: 0,
+        min_free_disk_mb: 512,
+        ..ResourcesConfig::default()
+    };
+    let p_params = PolicyParams::from(&cfg);
+    let mut h = host(100);
+    assert_eq!(refusal(&p_params, &h), None);
+    let mut p = Policy::new(p_params.clone());
+    assert!(p.step(secs(t0, 1), h, &[]).is_empty());
+
+    h.disk_free = Some(100 * MB);
+    let msg = refusal(&p_params, &h).expect("disk check still active");
+    assert!(msg.contains("resources.min_free_disk_mb"), "{msg}");
+    let ds = p.step(secs(t0, 2), h, &[]);
+    assert!(ds.iter().any(|d| matches!(
+        d,
+        Decision::Refuse {
+            kind: RefuseKind::Disk,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn min_free_disk_percent_refuses_and_reports_disk_percent_message() {
+    let t0 = Instant::now();
+    let cfg = ResourcesConfig {
+        min_free_disk_mb: 0,
+        min_free_disk_percent: 20,
+        ..ResourcesConfig::default()
+    };
+    let p_params = PolicyParams::from(&cfg);
+    let mut h = host(8000);
+    h.disk_total = Some(1000 * MB);
+    h.disk_free = Some(150 * MB);
+    let msg = refusal(&p_params, &h).expect("disk percent refusal");
+    assert!(msg.starts_with("low resources: disk "), "{msg}");
+    assert!(msg.contains("15%"), "{msg}");
+    assert!(
+        msg.contains("reserve is 20% (resources.min_free_disk_percent)"),
+        "{msg}"
+    );
+    assert!(msg.contains("Settings › Disk"), "{msg}");
+
+    let mut p = Policy::new(p_params.clone());
+    let ds = p.step(secs(t0, 1), h, &[]);
+    assert!(ds.iter().any(|d| matches!(
+        d,
+        Decision::Refuse {
+            kind: RefuseKind::Disk,
+            ..
+        }
+    )));
+
+    h.disk_free = Some(250 * MB);
+    assert_eq!(refusal(&p_params, &h), None);
+}
+
+#[test]
+fn reconfigure_disabling_or_zeroing_clears_active_breach() {
+    let t0 = Instant::now();
+    let mut p = Policy::new(params());
+    let trees = [tree("a", 5000, t0)];
+    let _ = p.step(secs(t0, 1), host(1000), &trees);
+    assert_eq!(p.level(), Level::Breach);
+
+    let zero_mem = ResourcesConfig {
+        min_free_percent: 0,
+        ..ResourcesConfig::default()
+    };
+    assert_eq!(
+        p.reconfigure(PolicyParams::from(&zero_mem)),
+        vec![Decision::Clear]
+    );
+    assert_eq!(p.level(), Level::Ok);
+
+    p.reconfigure(params());
+    let _ = p.step(secs(t0, 2), host(1000), &trees);
+    assert_eq!(p.level(), Level::Breach);
+    let disabled = ResourcesConfig {
+        enabled: false,
+        ..ResourcesConfig::default()
+    };
+    assert_eq!(
+        p.reconfigure(PolicyParams::from(&disabled)),
+        vec![Decision::Clear]
+    );
+    assert_eq!(p.level(), Level::Ok);
 }

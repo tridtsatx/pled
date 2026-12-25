@@ -37,6 +37,7 @@ pub struct RefModel {
     /// The effort dial most hosts publish, in [`Effort::ALL`] order.
     pub efforts: Option<Box<[Effort]>>,
     pub vision: bool,
+    pub audio: bool,
     /// Stated only for what is not a chat model.
     pub kind: Option<ModelKind>,
     pub intelligence: Option<f32>,
@@ -200,6 +201,7 @@ struct Votes {
     rows: u32,
     reasoning: u32,
     vision: u32,
+    audio: u32,
     names: Vec<(String, u32)>,
     context: Vec<(u32, u32)>,
     output: Vec<(u32, u32)>,
@@ -216,8 +218,11 @@ impl Votes {
         if row.reasoning == Some(true) || row.ladder.is_some() {
             self.reasoning += 1;
         }
-        if row.vision {
+        if row.has_input_modality("image") {
             self.vision += 1;
+        }
+        if row.has_input_modality("audio") {
+            self.audio += 1;
         }
         if let Some(name) = row.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
             vote(&mut self.names, name.chars().take(MAX_NAME_CHARS).collect());
@@ -264,6 +269,7 @@ impl Votes {
             reasoning: majority(self.reasoning),
             efforts: winner(self.ladders, |a, b| a.len() > b.len()).map(Vec::into_boxed_slice),
             vision: majority(self.vision),
+            audio: majority(self.audio),
             kind: winner(self.kinds, |_, _| false).filter(|kind| *kind != ModelKind::Chat),
             intelligence: self.intelligence,
             tokens_per_sec: self.tokens_per_sec,
@@ -337,10 +343,18 @@ struct RawModel {
     ladder: Option<Vec<Effort>>,
     limit: Option<RawLimit>,
     cost: Option<RawCost>,
-    #[serde(rename = "modalities", deserialize_with = "read_vision")]
-    vision: bool,
+    modalities: Option<RawModalities>,
     int: Option<f64>,
     tps: Option<f64>,
+}
+
+impl RawModel {
+    fn has_input_modality(&self, needle: &str) -> bool {
+        self.modalities
+            .as_ref()
+            .and_then(|m| m.input.as_ref())
+            .is_some_and(|input| input.iter().any(|kind| kind.as_str() == Some(needle)))
+    }
 }
 
 // Compact the arrays before keeping rows for the deterministic host/id sort.
@@ -362,12 +376,6 @@ fn read_ladder<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<Effort>>, D
         })
         .collect();
     Ok((!ladder.is_empty()).then_some(ladder))
-}
-
-fn read_vision<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-    Ok(Option::<RawModalities>::deserialize(d)?
-        .and_then(|m| m.input)
-        .is_some_and(|input| input.iter().any(|kind| kind.as_str() == Some("image"))))
 }
 
 #[derive(Deserialize, Default)]

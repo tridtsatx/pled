@@ -49,7 +49,7 @@ pub(super) async fn do_reconnect_hello(
     client_id: &ClientId,
     opts: &ClientOptions,
     cancel_token: &CancellationToken,
-) -> Result<(String, u32, BufferedEvents), HandshakeFailure> {
+) -> Result<(String, u32, Option<String>, BufferedEvents), HandshakeFailure> {
     let hello = hello::envelope(opts, client_id);
     let timeout = opts.request_timeout;
     write_handshake(write_half, &hello, timeout, cancel_token)
@@ -61,7 +61,8 @@ pub(super) async fn do_reconnect_hello(
             daemon_version,
             protocol,
             pid,
-        } if protocol == PROTOCOL_VERSION => Ok((daemon_version, pid, events)),
+            host_name,
+        } if protocol == PROTOCOL_VERSION => Ok((daemon_version, pid, host_name, events)),
         Reply::Hello { protocol, .. } => Err(HandshakeFailure::new(
             HandshakeError::Protocol { daemon: protocol },
             events,
@@ -239,7 +240,8 @@ async fn do_reconnect_attach(
         attempt.request_id,
         attempt.target.clone(),
         attempt.idempotency_key.clone(),
-    );
+    )
+    .with_history_window(attempt.history_limit, None);
     if let Err(kind) = write_attach_handshake(write_half, &envelope, timeout, cancel_token).await {
         return if is_terminal_handshake_error(&kind) {
             ReconnectAttachOutcome::Fatal(HandshakeFailure::new(kind, BufferedEvents::default()))

@@ -31,7 +31,7 @@ fn baseline() -> Announced {
 }
 
 fn compose(announced: &Announced, mode: Mode, plan: &Plan, date: &str) -> Option<String> {
-    super::compose(announced, ENV, Some((mode, plan)), date, None)
+    super::compose(announced, ENV, Some((mode, plan, false)), date, None, false)
 }
 
 #[test]
@@ -48,7 +48,15 @@ fn nothing_changed_nothing_to_say() {
 fn a_new_history_starts_with_the_environment() {
     let fresh = Announced::baseline(0, 0);
     let p = plan(1, vec![item("p1", "x", PlanStatus::Active)]);
-    let main = super::compose(&fresh, ENV, Some((Mode::Plan, &p)), "2026-12-08", None).unwrap();
+    let main = super::compose(
+        &fresh,
+        ENV,
+        Some((Mode::Plan, &p, false)),
+        "2026-12-08",
+        None,
+        false,
+    )
+    .unwrap();
     assert!(
         main.starts_with(&format!("<state_update>\n{ENV}\n")),
         "{main}"
@@ -57,7 +65,7 @@ fn a_new_history_starts_with_the_environment() {
     assert!(main.contains("[*] p1: x"), "{main}");
     assert_eq!(main.matches("Date:").count(), 1, "{main}");
 
-    let sub = super::compose(&fresh, ENV, None, "2026-12-08", None).unwrap();
+    let sub = super::compose(&fresh, ENV, None, "2026-12-08", None, false).unwrap();
     assert_eq!(sub, format!("<state_update>\n{ENV}\n</state_update>"));
 }
 
@@ -81,13 +89,44 @@ fn a_mode_change_names_the_mode_and_what_it_allows() {
 
 #[test]
 fn every_mode_has_its_own_line() {
-    let lines: Vec<&str> = Mode::CYCLE.iter().map(|mode| mode_line(*mode)).collect();
+    let lines: Vec<&str> = Mode::CYCLE
+        .iter()
+        .map(|mode| mode_line(*mode, false))
+        .collect();
     for (mode, line) in Mode::CYCLE.iter().zip(&lines) {
         assert!(
             line.starts_with(&format!("Mode: {}.", mode.as_str())),
             "{line}"
         );
     }
+}
+
+#[test]
+fn plan_mode_line_omits_absent_tools_under_freehand() {
+    let standard = mode_line(Mode::Plan, false);
+    assert!(standard.contains("read-only tools"), "{standard}");
+    assert!(standard.contains("network tools"), "{standard}");
+    assert!(standard.contains("`plan`"), "{standard}");
+
+    let freehand = mode_line(Mode::Plan, true);
+    assert_eq!(
+        freehand,
+        "Mode: plan. Only read-only `bash` commands run; nothing is edited."
+    );
+    assert!(!freehand.contains("network tools"), "{freehand}");
+    assert!(!freehand.contains("`plan`"), "{freehand}");
+    assert!(!freehand.contains("read-only tools"), "{freehand}");
+
+    let composed = super::compose(
+        &baseline(),
+        ENV,
+        Some((Mode::Plan, &Plan::default(), false)),
+        "2026-12-08",
+        None,
+        true,
+    )
+    .unwrap();
+    assert!(composed.contains(freehand), "{composed}");
 }
 
 #[test]
@@ -269,4 +308,64 @@ async fn a_compaction_makes_the_mode_be_announced_again() {
         .filter(|m| m.text().contains("Working directory: "))
         .count();
     assert_eq!(environments, 1);
+}
+
+#[test]
+fn beginner_mode_notifies_main_agent_on_transitions_only() {
+    let base = baseline();
+    let empty = Plan::default();
+    assert_eq!(
+        super::compose(
+            &base,
+            ENV,
+            Some((Mode::Build, &empty, false)),
+            "2026-12-08",
+            None,
+            false,
+        ),
+        None
+    );
+
+    let on = super::compose(
+        &base,
+        ENV,
+        Some((Mode::Build, &empty, true)),
+        "2026-12-08",
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(on.contains("User mode: beginner."), "{on}");
+    assert!(on.contains("plain everyday language"), "{on}");
+    assert!(on.contains("everyday (non-coding)"), "{on}");
+
+    let sub = super::compose(&base, ENV, None, "2026-12-08", None, false);
+    assert_eq!(sub, None, "subagents do not receive beginner mode");
+
+    let mut active = baseline();
+    active.beginner_mode = true;
+    assert_eq!(
+        super::compose(
+            &active,
+            ENV,
+            Some((Mode::Build, &empty, true)),
+            "2026-12-08",
+            None,
+            false,
+        ),
+        None
+    );
+    let off = super::compose(
+        &active,
+        ENV,
+        Some((Mode::Build, &empty, false)),
+        "2026-12-08",
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(
+        off.contains("User mode: standard (beginner mode off)."),
+        "{off}"
+    );
 }

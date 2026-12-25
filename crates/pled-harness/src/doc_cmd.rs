@@ -1,4 +1,5 @@
-//! `pled doc build <in.xml> -o <out.docx|out.pptx|out.xlsx>` and `pled doc check <in.xml>`.
+//! `pled doc build <in.xml> -o <out.docx|out.pptx|out.xlsx>`, `pled doc check <in.xml>`, and
+//! `pled doc read <path> [--pages <range>] [--sheet <name>] [--max-chars <n>]`.
 //!
 //! Runs standalone in its own process (no daemon connection, no config load).
 
@@ -8,6 +9,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use clap::Subcommand;
 use pled_harness_office::{MAX_FILE_BYTES, OutputFormat, ParseDiagnostic};
+
+#[path = "doc_cmd/read.rs"]
+mod read;
 
 #[cfg(test)]
 #[path = "doc_cmd_tests.rs"]
@@ -30,6 +34,24 @@ pub enum DocAction {
         /// Input XML DSL file to validate.
         input: PathBuf,
     },
+
+    /// Read a PDF or Office document through the sandboxed `doc-worker` and print Markdown to stdout.
+    Read {
+        /// Document file path (`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xlsm`, `.xls`, `.ods`, or `.csv`).
+        input: PathBuf,
+
+        /// 1-based page range for PDFs (e.g. `1-5,8,10-`).
+        #[arg(long, value_name = "RANGE")]
+        pages: Option<String>,
+
+        /// Worksheet name to extract from spreadsheets (`.xlsx`, `.xlsm`, `.xls`, `.ods`, `.csv`).
+        #[arg(long, value_name = "NAME")]
+        sheet: Option<String>,
+
+        /// Maximum number of characters to emit to stdout before appending a truncation notice.
+        #[arg(long = "max-chars", value_name = "N")]
+        max_chars: Option<usize>,
+    },
 }
 
 pub fn run(action: DocAction) -> anyhow::Result<()> {
@@ -46,6 +68,12 @@ pub(crate) fn run_with_io(
     match action {
         DocAction::Build { input, output } => build(&input, &output, out, err),
         DocAction::Check { input } => check(&input, out, err),
+        DocAction::Read {
+            input,
+            pages,
+            sheet,
+            max_chars,
+        } => read::run(&input, pages.as_deref(), sheet.as_deref(), max_chars, out),
     }
 }
 

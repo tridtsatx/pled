@@ -38,7 +38,17 @@ pub fn bash_text(command: &str, single_line: bool) -> BashText {
     let parts = split_command(command);
     let mut out = BashText::default();
     if let Some(dir) = &parts.cd {
-        push(&mut out, &format!("cd {dir} && "), BashPaint::Dim);
+        if single_line {
+            let (first, more) = first_line(dir);
+            if more {
+                push(&mut out, &format!("cd {first}"), BashPaint::Dim);
+                out.text.push_str(" …");
+                return out;
+            }
+            push(&mut out, &format!("cd {first} && "), BashPaint::Dim);
+        } else {
+            push(&mut out, &format!("cd {dir} && "), BashPaint::Dim);
+        }
     }
     for assignment in &parts.env {
         push(
@@ -46,11 +56,20 @@ pub fn bash_text(command: &str, single_line: bool) -> BashText {
             &format!("{}=", assignment.name),
             BashPaint::Role(BashRole::Variable),
         );
-        push(
-            &mut out,
-            assignment.value,
-            BashPaint::Role(BashRole::String),
-        );
+        if single_line {
+            let (first, more) = first_line(assignment.value);
+            push(&mut out, first, BashPaint::Role(BashRole::String));
+            if more {
+                out.text.push_str(" …");
+                return out;
+            }
+        } else {
+            push(
+                &mut out,
+                assignment.value,
+                BashPaint::Role(BashRole::String),
+            );
+        }
         out.text.push(' ');
     }
     let (program, more) = if single_line {
@@ -83,7 +102,10 @@ fn push(out: &mut BashText, text: &str, paint: BashPaint) {
 
 /// First non-blank line of `text`, and whether more non-blank lines follow.
 fn first_line(text: &str) -> (&str, bool) {
-    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let mut lines = text
+        .split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
     let first = lines.next().unwrap_or("");
     (first, lines.next().is_some())
 }
@@ -121,7 +143,7 @@ pub fn render_bash_text(shown: BashText, theme: &Theme) -> AnyElement {
         .iter()
         .filter_map(|(range, paint)| {
             let color = match paint {
-                BashPaint::Dim => theme.fg_faint,
+                BashPaint::Dim => theme.fg_dim,
                 BashPaint::Role(role) => theme.syntax_color(role_kind(*role)?),
             };
             Some((

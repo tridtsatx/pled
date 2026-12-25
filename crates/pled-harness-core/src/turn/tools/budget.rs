@@ -1,49 +1,34 @@
-//! Per-turn tool call allowances: every call of a turn is charged here.
+//! The per-turn ledger of tool calls: what the turn has polled (anti-poll guard).
+//! There is no cap on the number of calls a turn may make.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Instant;
 
 use pled_harness_types::{AgentId, SessionId, TurnId};
 
 use crate::agent::Agent;
 use crate::session::Session;
 
-/// Turns whose budget counters are still held, before the oldest is dropped.
-/// Dropping an entry only costs that turn its counters (it restarts from zero),
-/// never its lock — the map is a ledger, not a guard.
+mod poll;
+
+pub(in crate::turn::tools) use poll::STILL_RUNNING_REMINDER;
+use poll::{PollState, SessionWork};
+
+/// Turns whose ledger is still held, before the oldest is dropped.
+/// Dropping an entry only costs that turn its poll history (it restarts from
+/// zero), never its lock — the map is a ledger, not a guard.
 const MAX_TRACKED_TURN_BUDGETS: usize = 1024;
-
-/// Per-turn allowances, and the two knobs they were read from. `[limits]
-/// .max_tool_calls_per_turn` / `max_exec_calls_per_turn` carried these until the
-/// limits table was cut down to the provider ceiling; the values below are the
-/// ones those keys defaulted to, and `turn_budget_limits` is the single place to
-/// read them again once the keys are back.
-const DEFAULT_MAX_TOOL_CALLS_PER_TURN: u32 = 1024;
-const DEFAULT_MAX_EXEC_CALLS_PER_TURN: u32 = 128;
-
-pub(super) fn turn_budget_limits(_session: &Session) -> BudgetLimits {
-    BudgetLimits {
-        tool_calls: DEFAULT_MAX_TOOL_CALLS_PER_TURN,
-        exec_calls: DEFAULT_MAX_EXEC_CALLS_PER_TURN,
-    }
-}
 
 #[derive(Default)]
 pub(super) struct TurnBudget {
-    tool_calls: AtomicU32,
-    exec_calls: AtomicU32,
+    /// What the turn has polled; evicted with the ledger.
+    polls: Mutex<PollState>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct BudgetLimits {
-    pub(super) tool_calls: u32,
-    pub(super) exec_calls: u32,
-}
-
-/// A turn's spend against `[limits]`. The counters live for the turn: a new turn
-/// of the same agent gets a fresh pair, and the old one is dropped the moment
-/// that agent dispatches again.
+/// A turn's ledger. It lives for the turn: a new turn of the same agent gets a
+/// fresh one, and the old one is dropped the moment that agent dispatches again.
 struct BudgetedTurn {
     budget: Arc<TurnBudget>,
     created: u64,
@@ -56,38 +41,44 @@ static TURN_BUDGETS: LazyLock<Mutex<HashMap<TurnBudgetKey, BudgetedTurn>>> =
 static TURN_BUDGET_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 impl TurnBudget {
-    /// Charge one model-requested call to this turn. Every call is charged, the
-    /// refused ones included, so a model cannot spend the budget by retrying a
-    /// call that was cut off. `0` in a limit means no limit.
-    pub(super) fn reserve(&self, limits: BudgetLimits, is_exec: bool) -> Result<(), String> {
-        if limits.tool_calls > 0 {
-            let used = self.tool_calls.fetch_add(1, Ordering::Relaxed) + 1;
-            if used > limits.tool_calls {
-                return Err(format!(
-                    "per-turn tool call budget of {} is spent; this call was refused \
-                     automatically, not refused by the user — do not retry it; finish the turn \
-                     and report what you have so far",
-                    limits.tool_calls
-                ));
-            }
-        }
-        if is_exec && limits.exec_calls > 0 {
-            let used = self.exec_calls.fetch_add(1, Ordering::Relaxed) + 1;
-            if used > limits.exec_calls {
-                return Err(format!(
-                    "per-turn exec budget of {} is spent; this call was refused automatically, not \
-                     refused by the user — do not retry it; finish the turn and report what you \
-                     have so far",
-                    limits.exec_calls
-                ));
-            }
-        }
-        Ok(())
+    /// The anti-poll guard (see `poll`): `Ok(true)` for an allowed status call
+    /// on work that is still running (its result carries a reminder), `Err`
+    /// with the refusal for a poll or sleep loop the model must not make.
+    pub(super) fn check_poll(
+        &self,
+        session: &Session,
+        agent: &Agent,
+        name: &str,
+        input: &serde_json::Value,
+    ) -> Result<bool, String> {
+        let world = SessionWork { session, agent };
+        let call = poll::classify(name, input, &world);
+        self.admit_poll(call, Instant::now())
+    }
+
+    fn admit_poll(&self, call: poll::PollCall, now: Instant) -> Result<bool, String> {
+        self.polls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .admit(call, now)
+    }
+
+    /// The model keeps polling work that is running and ignores the refusals:
+    /// the turn should end so the work's end wakes it.
+    pub(super) fn should_force_sleep(&self) -> bool {
+        self.polls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .should_force_sleep()
     }
 }
 
-/// The spending counters of the turn this dispatch belongs to. The agent's
-/// current turn id is the epoch: a fresh id means a fresh budget, and a
+#[cfg(test)]
+#[path = "budget_tests.rs"]
+mod budget_tests;
+
+/// The ledger of the turn this dispatch belongs to. The agent's
+/// current turn id is the epoch: a fresh id means a fresh ledger, and a
 /// dispatch outside a turn (only tests do that) gets one of its own.
 pub(super) fn turn_budget(session: &Session, agent: &Agent) -> Arc<TurnBudget> {
     let key = (session.id.clone(), agent.id(), agent.current_turn());

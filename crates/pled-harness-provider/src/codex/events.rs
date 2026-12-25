@@ -289,6 +289,13 @@ fn handle_response_completed(
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
 
+        // Standard OpenAI/Responses usage includes `cache_read_tokens` in `input_tokens`;
+        // only add when a proxy reports uncached-only input (`cache_read_tokens > input_tokens`).
+        let input_tokens = if cache_read_tokens > input_tokens {
+            input_tokens.saturating_add(cache_read_tokens)
+        } else {
+            input_tokens
+        };
         events.push(StreamEvent::Usage(Usage {
             input_tokens,
             output_tokens,

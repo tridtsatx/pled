@@ -45,6 +45,7 @@ impl Rig {
                 dir: dir.path().join("remote"),
                 enabled,
                 relay_url: relay.url(),
+                local_listen: None,
             },
             echo_acceptor(Arc::clone(&served)),
         )

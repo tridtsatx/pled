@@ -118,6 +118,8 @@ pub enum SettingsAction {
     Theme(ThemeAction),
     /// The model picker opens in this view from now on (`gui_prefs.json`).
     SetModelPickerView(ModelPickerView),
+    /// Open a file picker to import and auto-apply a setup `.toml` file.
+    ImportSetupFile,
 }
 
 /// What the theme picker asks the app to do.
@@ -292,10 +294,20 @@ impl Default for SettingsInput {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingControlKind {
     Bool,
-    Segmented { options: Vec<SelectOptionItem> },
-    Select { options: Vec<SelectOptionItem> },
+    Segmented {
+        options: Vec<SelectOptionItem>,
+    },
+    Select {
+        options: Vec<SelectOptionItem>,
+    },
+    /// Free-text input paired with a dropdown menu of suggested values (e.g. `voice.model`).
+    SelectOrText {
+        options: Vec<SelectOptionItem>,
+    },
     Text,
-    Locked { reason: SharedString },
+    Locked {
+        reason: SharedString,
+    },
 }
 
 /// State of the "Reset" slot to the right of a setting's control.
@@ -314,6 +326,7 @@ pub fn reset_slot(control: &SettingControlKind, modified: bool) -> ResetSlot {
         SettingControlKind::Bool | SettingControlKind::Locked { .. } => ResetSlot::Absent,
         SettingControlKind::Segmented { .. }
         | SettingControlKind::Select { .. }
+        | SettingControlKind::SelectOrText { .. }
         | SettingControlKind::Text => {
             if modified {
                 ResetSlot::Shown
@@ -403,8 +416,14 @@ pub fn classify_control(
         }
         SettingKind::String => {
             if let Some(options) = select_overrides.filter(|o| !o.is_empty()) {
-                SettingControlKind::Select {
-                    options: options.to_vec(),
+                if entry.dotted_key == "voice.model" {
+                    SettingControlKind::SelectOrText {
+                        options: options.to_vec(),
+                    }
+                } else {
+                    SettingControlKind::Select {
+                        options: options.to_vec(),
+                    }
                 }
             } else {
                 SettingControlKind::Text

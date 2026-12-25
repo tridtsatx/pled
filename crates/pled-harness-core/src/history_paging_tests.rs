@@ -401,3 +401,45 @@ async fn live_cards_precede_reports_even_when_live_agents_span_pages() {
     assert_eq!(agents.len(), 7);
     assert_eq!(agents.iter().filter(|a| a.status.is_live()).count(), 2);
 }
+
+#[tokio::test]
+async fn snapshot_window_chunks_tail_and_serves_contiguous_delta() {
+    let (core, mock, _tmp, id) = setup_test_session_with(|cfg| cfg.session.history_page = 50).await;
+    let session = core.session(&id).unwrap();
+    let mut rx = core.subscribe(&id).unwrap();
+    for i in 0..3 {
+        mock.push(MockResponse::Text(format!("reply-{i}")));
+        session
+            .submit_user_message(format!("msg-{i}"))
+            .await
+            .unwrap();
+        assert_eq!(wait_main_turn_end(&mut rx).await, TurnStop::Completed);
+    }
+    let full = session.snapshot();
+    assert_eq!(full.transcript.len(), 6);
+    assert!(!full.has_more_history);
+
+    let chunk = session.snapshot_window(Some(2), None);
+    assert_eq!(chunk.transcript.len(), 2);
+    assert!(chunk.has_more_history);
+    assert_eq!(chunk.transcript[0].seq, full.transcript[4].seq);
+    assert_eq!(chunk.transcript[1].seq, full.transcript[5].seq);
+
+    let anchor = full.transcript[3].seq;
+    let delta = session.snapshot_window(Some(10), Some(anchor));
+    assert_eq!(delta.transcript.len(), 3);
+    assert!(delta.has_more_history);
+    assert_eq!(delta.transcript[0].seq, anchor);
+    assert_eq!(delta.transcript[2].seq, full.transcript[5].seq);
+
+    // Missing anchor or delta larger than limit falls back to the latest `limit` items.
+    let missing_anchor = session.snapshot_window(Some(2), Some(999_999));
+    assert_eq!(missing_anchor.transcript.len(), 2);
+    assert_eq!(missing_anchor.transcript[0].seq, full.transcript[4].seq);
+    assert!(missing_anchor.has_more_history);
+
+    let too_wide = session.snapshot_window(Some(2), Some(full.transcript[0].seq));
+    assert_eq!(too_wide.transcript.len(), 2);
+    assert_eq!(too_wide.transcript[0].seq, full.transcript[4].seq);
+    assert!(too_wide.has_more_history);
+}

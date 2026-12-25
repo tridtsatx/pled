@@ -16,6 +16,16 @@ use crate::question::QuestionAnswer;
 use crate::schedule::CronSchedule;
 use crate::state::{Mode, PermissionDecision};
 
+/// Requested or resolved transport mode for a voice transcription stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceStreamMode {
+    #[default]
+    Auto,
+    Streaming,
+    Batch,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
@@ -244,6 +254,19 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Fork a stored session into a new session (`Reply::SessionCloned`).
+    /// Copies history up to `upto_item_seq` (inclusive) when given, or the whole
+    /// main-agent history otherwise; `exclusive: true` stops strictly before
+    /// `upto_item_seq`.
+    CloneSession {
+        session: SessionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        upto_item_seq: Option<u64>,
+        #[serde(default)]
+        exclusive: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// Full-text search over stored messages: one hit per session, best match
     /// first, with an excerpt (`Reply::SessionSearch`). `cwd` narrows it like
     /// `ListSessions`; `limit` 0 means [`super::MAX_SESSION_SEARCH_HITS`].
@@ -441,6 +464,9 @@ pub enum Request {
     /// while `remote.enabled` is off and for a remote connection — a paired device
     /// cannot pair another.
     RemoteStartPairing,
+    /// Open a local-only pairing offer for the loopback listener (`Reply::RemotePairing`).
+    /// Local connections only.
+    RemoteStartLocalPairing,
     /// Close the open pairing offer (`Reply::RemoteStatus`).
     RemoteCancelPairing,
     /// Rename a paired device (`Reply::RemoteStatus`). Local connections only.
@@ -484,4 +510,32 @@ pub enum Request {
     /// Delete the rotated logs (`*.log.1`), never the live ones (`Reply::DiskUsage`).
     /// Local connections only.
     DiskDeleteOldLogs,
+    /// Start a connection-scoped voice transcription stream (`Reply::VoiceStarted`).
+    /// Needs no session.
+    VoiceStart {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt: Option<String>,
+        #[serde(default)]
+        mode: VoiceStreamMode,
+    },
+    /// Append one PCM16 mono 16 kHz chunk (standard base64) to the active voice stream.
+    /// Needs no session.
+    VoiceChunk {
+        stream_id: String,
+        pcm_base64: String,
+    },
+    /// Finish capturing and finalize transcription (`Reply::VoiceFinished`).
+    /// Needs no session.
+    VoiceFinish {
+        stream_id: String,
+    },
+    /// Cancel and discard the active voice stream (`Reply::Ok`).
+    /// Needs no session.
+    VoiceCancel {
+        stream_id: String,
+    },
 }

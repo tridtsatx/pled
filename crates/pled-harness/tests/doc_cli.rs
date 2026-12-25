@@ -238,3 +238,147 @@ fn bundled_skill_xml_examples_all_check_and_build() {
         assert!(std::fs::read(&out_path).unwrap().starts_with(b"PK"));
     }
 }
+
+/// Build a minimal valid two-page PDF with extractable text on each page.
+fn minimal_two_page_pdf(page1: &str, page2: &str) -> Vec<u8> {
+    let stream1 = format!("BT /F1 12 Tf 72 720 Td ({page1}) Tj ET");
+    let stream2 = format!("BT /F1 12 Tf 72 720 Td ({page2}) Tj ET");
+    let objects = [
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string(),
+        "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n".to_string(),
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>\nendobj\n".to_string(),
+        "4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>\nendobj\n".to_string(),
+        format!("5 0 obj\n<< /Length {} >>\nstream\n{stream1}\nendstream\nendobj\n", stream1.len()),
+        format!("6 0 obj\n<< /Length {} >>\nstream\n{stream2}\nendstream\nendobj\n", stream2.len()),
+        "7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n".to_string(),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::with_capacity(objects.len() + 1);
+    offsets.push(0usize);
+    for obj in &objects {
+        offsets.push(out.len());
+        out.extend_from_slice(obj.as_bytes());
+    }
+    let xref_pos = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", offsets.len()).as_bytes());
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for offset in &offsets[1..] {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            offsets.len()
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+#[test]
+fn doc_read_supports_docx_xlsx_sheets_csv_pdf_pages_and_max_chars() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    // DOCX round-trip via `pled doc build` -> `pled doc read`.
+    let doc_xml = tmp.path().join("doc.xml");
+    let docx_path = tmp.path().join("doc.docx");
+    std::fs::write(
+        &doc_xml,
+        "<document><heading level=\"1\">Quarterly</heading><paragraph>Revenue grew steadily.</paragraph></document>",
+    )
+    .unwrap();
+    let built = pled_bin()
+        .args(["doc", "build"])
+        .arg(&doc_xml)
+        .arg("-o")
+        .arg(&docx_path)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(0));
+
+    let read_docx = pled_bin()
+        .args(["doc", "read"])
+        .arg(&docx_path)
+        .output()
+        .unwrap();
+    assert_eq!(
+        read_docx.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&read_docx.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&read_docx.stdout);
+    assert!(
+        stdout.contains("# Quarterly") && stdout.contains("Revenue grew steadily."),
+        "{stdout}"
+    );
+
+    // Multi-sheet XLSX with `--sheet` and `--max-chars`.
+    let wb_xml = tmp.path().join("wb.xml");
+    let xlsx_path = tmp.path().join("wb.xlsx");
+    std::fs::write(
+        &wb_xml,
+        "<workbook><worksheet name=\"Summary\"><row><cell>Item</cell><cell>Val</cell></row><row><cell>Alpha</cell><cell type=\"number\">1</cell></row></worksheet><worksheet name=\"Details\"><row><cell>Note</cell></row><row><cell>BetaDetailRow</cell></row></worksheet></workbook>",
+    )
+    .unwrap();
+    let built = pled_bin()
+        .args(["doc", "build"])
+        .arg(&wb_xml)
+        .arg("-o")
+        .arg(&xlsx_path)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(0));
+
+    let read_sheet = pled_bin()
+        .args(["doc", "read"])
+        .arg(&xlsx_path)
+        .args(["--sheet", "Details"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        read_sheet.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&read_sheet.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&read_sheet.stdout);
+    assert!(
+        stdout.contains("## Details") && stdout.contains("BetaDetailRow"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Alpha"), "{stdout}");
+
+    let read_capped = pled_bin()
+        .args(["doc", "read"])
+        .arg(&docx_path)
+        .args(["--max-chars", "12"])
+        .output()
+        .unwrap();
+    assert_eq!(read_capped.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&read_capped.stdout);
+    assert!(stdout.contains("truncated at 12 chars"), "{stdout}");
+
+    // PDF with `--pages 2`.
+    let pdf_path = tmp.path().join("sample.pdf");
+    std::fs::write(
+        &pdf_path,
+        minimal_two_page_pdf("FirstPageToken", "SecondPageToken"),
+    )
+    .unwrap();
+    let read_pdf = pled_bin()
+        .args(["doc", "read"])
+        .arg(&pdf_path)
+        .args(["--pages", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        read_pdf.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&read_pdf.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&read_pdf.stdout);
+    assert!(stdout.contains("SecondPageToken"), "{stdout}");
+    assert!(!stdout.contains("FirstPageToken"), "{stdout}");
+}

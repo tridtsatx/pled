@@ -16,7 +16,7 @@ use crate::widgets::{Button, Chip, ChipTone};
 use super::settings::SettingsView;
 use super::settings_dynamic::{DynamicRowTarget, SettingsFocusTarget, decorate_focus_target};
 use super::settings_profiles::{ProfileSectionItem, profile_keys, profile_table_key, row_applies};
-use super::settings_row::render_setting_row;
+use super::settings_row::{SettingRowOpts, render_setting_row};
 
 impl SettingsView {
     /// Opens the editor of `tier`'s profile under the cards (the Edit button, the model
@@ -230,7 +230,20 @@ fn render_editor(
         .collect();
     let rows: Vec<AnyElement> = shown
         .into_iter()
-        .map(|row| render_setting_row(view, row, false, None, window, theme, cx))
+        .map(|row| {
+            render_setting_row(
+                view,
+                row,
+                SettingRowOpts {
+                    show_tab: false,
+                    hide_key: false,
+                    hit: None,
+                },
+                window,
+                theme,
+                cx,
+            )
+        })
         .collect();
 
     div()

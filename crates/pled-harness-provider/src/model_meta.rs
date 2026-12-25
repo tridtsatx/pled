@@ -67,7 +67,18 @@ pub fn kind_from_id(model: &str) -> ModelKind {
     ]) && !has(&["vision"])
     {
         ModelKind::Image
-    } else if has(&["whisper", "transcribe"]) {
+    } else if has(&[
+        "whisper",
+        "transcribe",
+        "voxtral",
+        "sensevoice",
+        "glm-asr",
+        "qwen3-asr",
+        "paraformer",
+        "scribe_",
+        "nova-2",
+        "nova-3",
+    ]) {
         ModelKind::Stt
     } else if has(&["tts"]) {
         ModelKind::Tts
@@ -214,6 +225,9 @@ pub fn apply_catalog_item(
     if let Some(kind) = kind_from_catalog(item) {
         info.kind = kind;
     }
+    if catalog_audio_input(item) {
+        info.supports_audio = true;
+    }
     if trust_reasoning
         && let Some(params) = item.get("supported_parameters").and_then(Value::as_array)
     {
@@ -280,9 +294,29 @@ pub(crate) fn apply_go(info: &mut ModelInfo, item: &Value) {
     }
 }
 
+/// Whether a `/models` entry declares audio input in `architecture.input_modalities`
+/// or `architecture.modality` (e.g. `"text+audio->text"`).
+fn catalog_audio_input(item: &Value) -> bool {
+    let Some(arch) = item.get("architecture") else {
+        return false;
+    };
+    if let Some(inputs) = modalities(arch, "input_modalities")
+        && inputs.iter().any(|m| m == "audio")
+    {
+        return true;
+    }
+    arch.get("modality")
+        .and_then(Value::as_str)
+        .and_then(|m| m.split_once("->").map(|(lhs, _)| lhs))
+        .is_some_and(|lhs| lhs.to_ascii_lowercase().contains("audio"))
+}
+
 /// Derive the fields that follow from the others: no reasoning for models that are
-/// not chat models.
+/// not chat models, and dedicated STT models always accept audio.
 pub fn finish(info: &mut ModelInfo) {
+    if info.kind == ModelKind::Stt {
+        info.supports_audio = true;
+    }
     if info.kind != ModelKind::Chat {
         info.supports_reasoning = false;
     }

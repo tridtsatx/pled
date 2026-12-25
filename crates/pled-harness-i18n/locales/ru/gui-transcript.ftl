@@ -37,6 +37,8 @@ transcript-thinking-thought = Рассуждения
 transcript-working-tokens = ↓ { $tokens } tokens
 transcript-working-effort = рассуждения: { $effort }
 transcript-working-waiting-approval = Ждёт разрешения
+transcript-working-waiting-task = Ждёт фоновую задачу: { $label }
+transcript-working-waiting-tasks = Ждёт фоновые задачи: { $count }
 
 ## Субагенты и вопросы
 transcript-agent-to-subagent = Субагенту { $name }
@@ -117,6 +119,7 @@ transcript-task-live-headline = Фоновая задача { $task } выпол
 transcript-task-ended-headline = Фоновая задача { $task } завершена: { $outcome }.
 transcript-task-output-loading = Загрузка вывода…
 transcript-task-output-empty = Вывода нет.
+transcript-task-output-unavailable = Вывод больше недоступен.
 transcript-task-output-cut = Это последние строки вывода, остальное откройте через «Открыть лог».
 
 ## Структурированный вывод команд: диагностика, git, тесты

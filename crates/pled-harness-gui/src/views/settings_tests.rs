@@ -263,6 +263,12 @@ fn control_classification_matches_setting_kind_and_locks() {
         SettingControlKind::Select { .. }
     ));
 
+    let voice_model_entry = registry::find_entry("voice.model").expect("known entry");
+    assert!(matches!(
+        classify_control(voice_model_entry, None, Some(&custom_options)),
+        SettingControlKind::SelectOrText { .. }
+    ));
+
     assert_eq!(
         classify_control(bool_entry, Some("Policy locked".into()), None),
         SettingControlKind::Locked {

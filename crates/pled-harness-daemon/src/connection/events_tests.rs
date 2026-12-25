@@ -293,3 +293,130 @@ async fn lagged_receiver_sends_resync_before_retained_events() {
     forwarder.stop().await;
     stop_wire_writer(wire, writer).await;
 }
+
+#[tokio::test]
+async fn live_session_status_events_only_emits_working_and_needs_input() {
+    use std::collections::BTreeMap;
+
+    use pled_harness_core::{Core, CoreDeps};
+    use pled_harness_exec::TaskManager;
+    use pled_harness_mcp::McpPool;
+    use pled_harness_provider::ProviderRegistry;
+    use pled_harness_provider::mock::MockProvider;
+    use pled_harness_tools::builtin_tools;
+    use pled_harness_types::{
+        AgentStatus, Attach, CallId, Config, ExecConfig, ModelRoute, PermissionId,
+        PermissionRequest, SessionStatusKind, WebConfig,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = pled_harness_config::Paths::under(tmp.path());
+    let mut config = Config::default();
+    config.providers.insert(
+        "mock".to_string(),
+        pled_harness_types::ProviderConfig::default(),
+    );
+    config.provider.default = Some("mock/mock-model".to_string());
+    let config = Arc::new(config);
+
+    let mock = Arc::new(MockProvider::new("mock"));
+    let mut providers = ProviderRegistry::empty();
+    providers.insert(mock);
+    providers.set_default_route(Some(ModelRoute::new("mock", "mock-model")));
+    let store = crate::wiring::shared_store(&paths.db_file()).unwrap();
+    let marketplace = Arc::new(pled_harness_plugin::marketplace::Marketplace::new(
+        Arc::new(pled_harness_plugin::marketplace::HttpFetcher::new()),
+        paths.cache_dir.join("marketplace"),
+        paths.cache_dir.join("plugins"),
+        pled_harness_plugin::marketplace::cache::DEFAULT_TTL_SECS,
+    ));
+    let core = Core::new(CoreDeps {
+        marketplace,
+        config,
+        paths,
+        providers: Arc::new(providers),
+        tools: builtin_tools(&WebConfig::default()),
+        tasks: TaskManager::new(tmp.path().to_path_buf(), ExecConfig::default()),
+        mcp: McpPool::new(BTreeMap::new(), None, None),
+        plugins: Arc::new(pled_harness_plugin::PluginHost::new()),
+        store,
+        app_version: "0.1.0".to_string(),
+        skills: Arc::new(pled_harness_skills::SkillRegistry::default()),
+    })
+    .await;
+
+    let idle_id = core
+        .open_session_with_id(
+            Attach::New {
+                cwd: tmp.path().to_path_buf(),
+                model: None,
+                effort: None,
+                mode: None,
+            },
+            SessionId::new("s-idle"),
+        )
+        .await
+        .unwrap();
+    assert!(live_session_status_events(&core).is_empty());
+
+    let working_id = core
+        .open_session_with_id(
+            Attach::New {
+                cwd: tmp.path().to_path_buf(),
+                model: None,
+                effort: None,
+                mode: None,
+            },
+            SessionId::new("s-working"),
+        )
+        .await
+        .unwrap();
+    let working_main = core.session(&working_id).unwrap().main_agent().unwrap();
+    let _turn = working_main.turn_lock.try_lock().unwrap();
+    working_main.set_status(AgentStatus::Thinking, None);
+
+    let needs_input_id = core
+        .open_session_with_id(
+            Attach::New {
+                cwd: tmp.path().to_path_buf(),
+                model: None,
+                effort: None,
+                mode: None,
+            },
+            SessionId::new("s-needs-input"),
+        )
+        .await
+        .unwrap();
+    let _rx = core
+        .session(&needs_input_id)
+        .unwrap()
+        .permissions
+        .register(PermissionRequest {
+            id: PermissionId::new("p1"),
+            agent: pled_harness_types::AgentId::main(),
+            agent_name: "main".to_owned(),
+            call_id: CallId::new("c1"),
+            tool: "bash".to_owned(),
+            title: "Run command".to_owned(),
+            detail: "echo hi".to_owned(),
+            risk: None,
+            created_at_ms: 0,
+            project_rule: None,
+        })
+        .unwrap();
+
+    let emitted = live_session_status_events(&core);
+    assert_eq!(emitted.len(), 2);
+    assert!(emitted.iter().any(|ev| matches!(
+        ev,
+        Event::SessionStatus { session, status: SessionStatusKind::Working } if *session == working_id
+    )));
+    assert!(emitted.iter().any(|ev| matches!(
+        ev,
+        Event::SessionStatus { session, status: SessionStatusKind::NeedsInput } if *session == needs_input_id
+    )));
+    assert!(!emitted.iter().any(|ev| matches!(
+        ev,
+        Event::SessionStatus { session, .. } if *session == idle_id
+    )));
+}

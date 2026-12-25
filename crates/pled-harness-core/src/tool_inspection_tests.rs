@@ -76,6 +76,7 @@ async fn build(store: pled_harness_store::Store) -> (tempfile::TempDir, Arc<Sess
         store,
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),
+        beginner_mode: std::sync::atomic::AtomicBool::new(false),
         recovery_admissions: std::sync::Mutex::new(VecDeque::new()),
         config: Arc::new(Config::default()),
         providers: Arc::new(pled_harness_provider::ProviderRegistry::empty()),
@@ -89,6 +90,7 @@ async fn build(store: pled_harness_store::Store) -> (tempfile::TempDir, Arc<Sess
         global_events: crate::transcript::EventSink::new(),
         idle_watch: crate::core::IdleWatch::default(),
         ledger: crate::ledger::FileLedger::new(),
+        settings_lock: tokio::sync::Mutex::new(()),
         efforts_cache: Default::default(),
     });
     // The inspection table references `sessions`: the row must exist first.

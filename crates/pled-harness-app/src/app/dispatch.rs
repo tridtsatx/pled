@@ -15,7 +15,7 @@ use super::attach::switch_session;
 use super::bg_response::BgResponse;
 use super::panel::{load_agents, load_history, load_panel};
 use super::prompt::{continue_prompt_batch, queue_user_message_request, send_sequence};
-use super::reply::send_request;
+use super::reply::{send_request, send_request_now};
 use crate::action::Action;
 use crate::state::ClientState;
 use crate::state::transcript::TranscriptRender;
@@ -57,6 +57,7 @@ fn dispatch_action_inner<T: TranscriptRender, D, F: Send + 'static>(
         Action::SendSequence { requests } => send_sequence(requests, state, client, bg_tx, hooks),
         Action::ContinuePromptBatch { id } => continue_prompt_batch(id, state, client, bg_tx),
         Action::Send(req) => send_request(req, state, client, bg_tx, global_refresh, hooks),
+        Action::SendNow(req) => send_request_now(req, state, client, bg_tx, hooks),
         Action::RunBashCaptured { command } => {
             if state.awaiting_snapshot {
                 return;

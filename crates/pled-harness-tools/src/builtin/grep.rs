@@ -1,6 +1,5 @@
 //! `grep`: regex search with ripgrep's crates (`ignore` + `grep-searcher`).
 
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -14,23 +13,19 @@ use tokio_util::sync::CancellationToken;
 use super::helpers::{ask_secret_read_unless_attached, parse_input, preview_body};
 use crate::{DefinitionCache, Tool, ToolCtx, ToolError, ToolKind, ToolOutput};
 use lane::search_long_lines;
+use output::{Found, Mode, clip_line, summary_body, too_long_note};
 
 #[path = "grep_lane.rs"]
 mod lane;
+#[path = "grep_output.rs"]
+mod output;
 
 pub const NAME: &str = "grep";
 
 /// Model-facing description; see `prompts/grep.md` for the convention.
 const DESCRIPTION: &str = include_str!("../prompts/grep.md");
 
-const DEFAULT_MAX_RESULTS: usize = 200;
-
-/// Longest line (bytes) a hit or context row carries. A minified bundle or a
-/// lockfile can put 100 KB on one line; one such hit would eat the whole
-/// output cap and push every other hit out of the head+tail cut. Past this the
-/// row keeps a window starting just before the first match and names the full
-/// length, so the model still sees where and what matched and can `read` it.
-const MAX_LINE_BYTES: usize = 400;
+const DEFAULT_MAX_RESULTS: usize = 80;
 
 #[derive(Default)]
 pub struct GrepTool {
@@ -46,6 +41,7 @@ struct GrepInput {
     case_insensitive: bool,
     max_results: Option<usize>,
     context: Option<usize>,
+    mode: Mode,
 }
 
 #[async_trait]
@@ -71,7 +67,8 @@ impl Tool for GrepTool {
                 "glob": {"type": "string", "description": "Only files matching this glob, e.g. `*.rs`."},
                 "case_insensitive": {"type": "boolean", "default": false},
                 "max_results": {"type": "integer", "minimum": 1, "default": DEFAULT_MAX_RESULTS},
-                "context": {"type": "integer", "minimum": 0, "default": 0, "description": "Lines of context around each match."}
+                "context": {"type": "integer", "minimum": 0, "default": 0, "description": "Lines of context around each match."},
+                "mode": {"type": "string", "enum": ["content", "files", "count"], "default": "content", "description": "`files`: matching paths only; `count`: hits per file."}
             }
         })
     }
@@ -118,8 +115,17 @@ impl Tool for GrepTool {
                         .map_err(|e| ToolError::invalid(format!("invalid glob: {e}")))
                 })
                 .transpose()?,
-            context_lines: args.context.unwrap_or(0),
-            max_results,
+            // Paths and counts carry no context rows.
+            context_lines: match args.mode {
+                Mode::Content => args.context.unwrap_or(0),
+                Mode::Files | Mode::Count => 0,
+            },
+            mode: args.mode,
+            // `count` tallies every hit of a file, so only its listing is bounded.
+            max_results: match args.mode {
+                Mode::Content | Mode::Files => max_results,
+                Mode::Count => usize::MAX,
+            },
         };
         let cancel = ctx.cancel.clone();
         let cwd = ctx.cwd.clone();
@@ -127,16 +133,20 @@ impl Tool for GrepTool {
         let Found {
             rows: output_lines,
             hits: hits_count,
+            files,
             too_long,
             secrets_skipped,
         } = tokio::task::spawn_blocking(move || search(&query, search_root, &cwd, &cancel))
             .await
             .map_err(|e| ToolError::failed(e.to_string()))??;
 
-        let mut content = output_lines.join("\n");
+        let mut content = match args.mode {
+            Mode::Content => output_lines.join("\n"),
+            Mode::Files | Mode::Count => summary_body(args.mode, &files, max_results),
+        };
         // The search stops at the limit, so whether more matches exist is
         // unknown — but the model must know the list may be partial.
-        if hits_count >= max_results {
+        if args.mode == Mode::Content && hits_count >= max_results {
             content.push_str(&format!(
                 "\n— stopped at max_results={max_results}; more matches may exist, narrow \
                  `path`/`glob` or raise `max_results`"
@@ -169,7 +179,9 @@ struct Query {
     matcher: RegexMatcher,
     glob: Option<globset::GlobMatcher>,
     context_lines: usize,
+    /// Hits that stop the search (`Files`: matching files; `Count`: unbounded).
     max_results: usize,
+    mode: Mode,
 }
 
 /// Files the calling thread searches before asking for helpers, and files per
@@ -219,11 +231,17 @@ fn search(
                     (lane.hits, lane.too_long)
                 }
             };
+        let files = if file.hits > 0 {
+            vec![(shown.clone(), file.hits)]
+        } else {
+            Vec::new()
+        };
         let (rows, hits) = merge([file], query.max_results);
         let too_long = if too_long { vec![shown] } else { Vec::new() };
         return Ok(Found {
             rows,
             hits,
+            files,
             too_long,
             secrets_skipped: 0,
         });
@@ -335,6 +353,10 @@ fn search(
         return Err(ToolError::Cancelled);
     }
     per_file.sort_unstable_by_key(|(index, _)| *index);
+    let files = per_file
+        .iter()
+        .map(|(_, file)| (file.path.clone(), file.hits))
+        .collect();
     let (rows, hits) = merge(
         per_file.into_iter().map(|(_, file)| file),
         query.max_results,
@@ -342,43 +364,10 @@ fn search(
     Ok(Found {
         rows,
         hits,
+        files,
         too_long,
         secrets_skipped,
     })
-}
-
-/// What a search produced: output rows, hit count, and the files it could not
-/// search to the end because a line is longer than the lane's buffer cap.
-struct Found {
-    rows: Vec<String>,
-    hits: usize,
-    too_long: Vec<String>,
-    /// Credential and secret files a tree search left out.
-    secrets_skipped: usize,
-}
-
-/// Paths named in the too-long footer; the rest are counted.
-const MAX_TOO_LONG_NAMED: usize = 5;
-
-/// Footer naming the files not searched to the end (never silent), bounded.
-fn too_long_note(paths: &[String]) -> String {
-    let limit_mib = lane::LANE_LINE_LIMIT / (1024 * 1024);
-    let named = paths
-        .iter()
-        .take(MAX_TOO_LONG_NAMED)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = paths.len().saturating_sub(MAX_TOO_LONG_NAMED);
-    let more = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
-    };
-    format!(
-        "\n— not searched past a line longer than {limit_mib} MiB: {named}{more}; search those \
-         with `bash` (e.g. `grep -c`)"
-    )
 }
 
 fn new_searcher(query: &Query) -> Searcher {
@@ -399,6 +388,7 @@ fn searcher_with_limit(query: &Query, heap_limit: Option<usize>) -> Searcher {
 /// right after the `max_results`-th hit.
 #[derive(Default)]
 struct FileHits {
+    path: String,
     rows: Vec<(bool, String)>,
     hits: usize,
 }
@@ -414,7 +404,11 @@ fn search_file(
         matcher: &query.matcher,
         display_path: display,
         max_results: query.max_results,
-        out: FileHits::default(),
+        out: FileHits {
+            path: display.to_owned(),
+            ..FileHits::default()
+        },
+        mode: query.mode,
     };
     match searcher.search_path(&query.matcher, path, &mut sink) {
         Ok(()) => Ok(sink.out),
@@ -428,6 +422,14 @@ fn merge(files: impl IntoIterator<Item = FileHits>, max_results: usize) -> (Vec<
     let mut rows = Vec::new();
     let mut hits = 0usize;
     'files: for file in files {
+        // `files` / `count` modes keep no rows, only the file's hit count.
+        if file.rows.is_empty() {
+            hits += file.hits;
+            if hits >= max_results {
+                break 'files;
+            }
+            continue;
+        }
         for (is_hit, row) in file.rows {
             rows.push(row);
             if is_hit {
@@ -446,11 +448,15 @@ struct CollectSink<'a> {
     display_path: &'a str,
     max_results: usize,
     out: FileHits,
+    mode: Mode,
 }
 
 impl CollectSink<'_> {
     /// `path:N:line` for a hit, `path-N-line` for context.
     fn push(&mut self, is_hit: bool, line_num: u64, bytes: &[u8]) {
+        if self.mode != Mode::Content {
+            return;
+        }
         let sep = if is_hit { ':' } else { '-' };
         let line = String::from_utf8_lossy(bytes);
         let line = line.trim_end_matches(['\r', '\n']);
@@ -468,7 +474,8 @@ impl Sink for CollectSink<'_> {
     fn matched(&mut self, _searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, Self::Error> {
         self.out.hits += 1;
         self.push(true, mat.line_number().unwrap_or(0), mat.bytes());
-        Ok(self.out.hits < self.max_results)
+        // `files` needs one hit per file; the others stop at the limit.
+        Ok(self.mode != Mode::Files && self.out.hits < self.max_results)
     }
 
     fn context(
@@ -479,44 +486,6 @@ impl Sink for CollectSink<'_> {
         self.push(false, ctx.line_number().unwrap_or(0), ctx.bytes());
         Ok(true)
     }
-}
-
-/// `line` unchanged when short; otherwise a `MAX_LINE_BYTES` window starting
-/// a quarter-window before the first match (a context row has none and keeps
-/// its start), `…` on each cut side, and the line's full length.
-fn clip_line<'a>(line: &'a str, matcher: &RegexMatcher) -> Cow<'a, str> {
-    use grep_matcher::Matcher as _;
-
-    if line.len() <= MAX_LINE_BYTES {
-        return Cow::Borrowed(line);
-    }
-    let hit_start = matcher
-        .find(line.as_bytes())
-        .ok()
-        .flatten()
-        .map_or(0, |m| m.start());
-    let begin = floor_char_boundary(line, hit_start.saturating_sub(MAX_LINE_BYTES / 4));
-    let end = floor_char_boundary(line, begin + MAX_LINE_BYTES);
-    let lead = if begin > 0 { "…" } else { "" };
-    let trail = if end < line.len() { "…" } else { "" };
-    Cow::Owned(format!(
-        "{lead}{}{trail} [line is {} bytes]",
-        &line[begin..end],
-        line.len()
-    ))
-}
-
-/// Largest char boundary `<= index` (`line.len()` past the end). Same as
-/// `str::floor_char_boundary`, which is newer than the workspace MSRV (1.90).
-fn floor_char_boundary(line: &str, index: usize) -> usize {
-    if index >= line.len() {
-        return line.len();
-    }
-    let mut index = index;
-    while !line.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 #[cfg(test)]

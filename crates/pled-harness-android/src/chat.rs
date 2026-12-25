@@ -5,8 +5,8 @@
 //! list which of them changed (see `list_patch`).
 
 use pled_harness_types::{
-    Event, PermissionId, PermissionRequest, Question, QuestionId, SessionMeta, SessionSnapshot,
-    ToolStatus, TranscriptItem, TranscriptKind, TurnStop,
+    Event, ModelInfo, PermissionId, PermissionRequest, Question, QuestionId, SessionMeta,
+    SessionSnapshot, ToolStatus, TranscriptItem, TranscriptKind, TurnStop,
 };
 
 use crate::format::keep_tail;
@@ -15,8 +15,13 @@ use crate::format::keep_tail;
 #[path = "chat_tests.rs"]
 mod chat_tests;
 
-/// Transcript items kept. A longer session drops its oldest items here; the daemon has them all.
+/// Initial transcript items kept. Loading older history raises the per-model cap up to
+/// [`MAX_HISTORY_CAP`] so paged items stay visible.
 pub const MAX_ITEMS: usize = 400;
+/// Maximum transcript items retained after paging older history.
+pub const MAX_HISTORY_CAP: usize = 5_000;
+/// Number of items requested per `GetHistory` page.
+pub const HISTORY_PAGE_SIZE: u32 = 100;
 /// Characters of a running tool's live output kept (the tail is what shows).
 const TOOL_OUTPUT_TAIL: usize = 4_000;
 
@@ -81,10 +86,14 @@ pub struct ChatModel {
     meta: SessionMeta,
     last_seq: u64,
     slots: Vec<Slot>,
+    item_cap: usize,
+    has_more_history: bool,
+    loading_history: bool,
     permissions: Vec<PendingPermission>,
     questions: Vec<PendingQuestion>,
     turn_active: bool,
     failure: Option<String>,
+    models: Vec<ModelInfo>,
     /// Counts every change of a row, so equal `(key, rev)` means an unchanged row. Never
     /// restarts: a snapshot reloads the rows under new revisions.
     next_rev: u64,
@@ -92,6 +101,7 @@ pub struct ChatModel {
 
 /// Whether the transcript shows the item. Reasoning stays out of a phone's way; a prompt that
 /// is still open is a card (`permissions`, `questions`), and its answer lands as a notice.
+/// Images and attached files render as compact metadata badges so attachments are never invisible.
 fn shown(kind: &TranscriptKind) -> bool {
     match kind {
         TranscriptKind::User { .. }
@@ -99,12 +109,11 @@ fn shown(kind: &TranscriptKind) -> bool {
         | TranscriptKind::ToolCall { .. }
         | TranscriptKind::Notice { .. }
         | TranscriptKind::BashCommand { .. }
-        | TranscriptKind::AgentMessage { .. } => true,
-        TranscriptKind::Question { answer, .. } => answer.is_some(),
-        TranscriptKind::Reasoning { .. }
-        | TranscriptKind::Permission(_)
+        | TranscriptKind::AgentMessage { .. }
         | TranscriptKind::Images { .. }
-        | TranscriptKind::Files { .. } => false,
+        | TranscriptKind::Files { .. } => true,
+        TranscriptKind::Question { answer, .. } => answer.is_some(),
+        TranscriptKind::Reasoning { .. } | TranscriptKind::Permission(_) => false,
     }
 }
 
@@ -114,10 +123,14 @@ impl ChatModel {
             meta: snapshot.meta.clone(),
             last_seq: snapshot.seq,
             slots: Vec::new(),
+            item_cap: MAX_ITEMS,
+            has_more_history: false,
+            loading_history: false,
             permissions: Vec::new(),
             questions: Vec::new(),
             turn_active: false,
             failure: None,
+            models: Vec::new(),
             next_rev: 1,
         };
         model.load(snapshot);
@@ -128,9 +141,15 @@ impl ChatModel {
     pub fn load(&mut self, snapshot: SessionSnapshot) {
         self.last_seq = snapshot.seq;
         self.meta = snapshot.meta;
+        self.has_more_history = snapshot.has_more_history;
+        self.loading_history = false;
         self.slots.clear();
+        let incoming_truncated = snapshot.transcript.len() > self.item_cap;
         for item in snapshot.transcript {
             self.upsert(item);
+        }
+        if incoming_truncated {
+            self.has_more_history = true;
         }
         self.permissions = snapshot
             .pending_permissions
@@ -156,6 +175,55 @@ impl ChatModel {
 
     pub fn turn_active(&self) -> bool {
         self.turn_active
+    }
+
+    pub fn has_more_history(&self) -> bool {
+        self.has_more_history
+    }
+
+    pub fn loading_history(&self) -> bool {
+        self.loading_history
+    }
+
+    pub fn set_loading_history(&mut self, loading: bool) {
+        self.loading_history = loading;
+    }
+
+    pub fn oldest_seq(&self) -> Option<u64> {
+        self.slots.first().map(|slot| slot.item.seq)
+    }
+
+    pub fn models(&self) -> &[ModelInfo] {
+        &self.models
+    }
+
+    /// Prepends an older history page fetched via `Request::GetHistory`, raising the retention
+    /// cap (bounded by [`MAX_HISTORY_CAP`]) so older rows remain visible past [`MAX_ITEMS`].
+    pub fn prepend_history(&mut self, items: Vec<TranscriptItem>, has_more: bool) -> usize {
+        self.loading_history = false;
+        self.has_more_history = has_more;
+        let mut added = 0;
+        for item in items {
+            if !item.agent.is_main() || !shown(&item.kind) {
+                continue;
+            }
+            if let Err(ix) = self
+                .slots
+                .binary_search_by_key(&item.seq, |slot| slot.item.seq)
+            {
+                let rev = self.next_rev;
+                self.next_rev += 1;
+                self.slots.insert(ix, Slot { item, rev });
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.item_cap = self.item_cap.max(self.slots.len()).min(MAX_HISTORY_CAP);
+            if self.slots.len() > self.item_cap {
+                self.slots.drain(..self.slots.len() - self.item_cap);
+            }
+        }
+        added
     }
 
     /// A prompt waits for the user: the turn is blocked on it.
@@ -313,6 +381,10 @@ impl ChatModel {
     }
 
     pub fn apply_at(&mut self, seq: u64, event: Event) {
+        if matches!(event, Event::ModelsUpdated { .. }) {
+            self.apply(event);
+            return;
+        }
         if seq > self.last_seq && !event.is_global() {
             self.last_seq = seq;
             self.apply(event);
@@ -322,6 +394,7 @@ impl ChatModel {
     pub fn apply(&mut self, event: Event) {
         match event {
             Event::SessionUpdated(meta) => self.meta = meta,
+            Event::ModelsUpdated { models } => self.models = models,
             Event::ItemAdded(item) | Event::ItemUpdated(item) => self.upsert(item),
             Event::TextDelta {
                 agent,
@@ -389,12 +462,15 @@ impl ChatModel {
             }
             Event::ContextCleared => {
                 self.slots.clear();
+                self.has_more_history = false;
+                self.loading_history = false;
+                self.item_cap = MAX_ITEMS;
                 self.permissions.clear();
                 self.questions.clear();
                 self.failure = None;
             }
             // Session-wide chatter the phone does not show: plans, agents, tasks, usage,
-            // toasts, auth, models, network, remote state, other agents' deltas.
+            // toasts, auth, network, remote state, other agents' deltas.
             Event::TextDelta { .. }
             | Event::ToolOutput { .. }
             | Event::TurnStarted { .. }
@@ -417,7 +493,6 @@ impl ChatModel {
             | Event::LoginProgress { .. }
             | Event::AuthUpdated(_)
             | Event::Resync { .. }
-            | Event::ModelsUpdated { .. }
             | Event::SessionStatus { .. }
             | Event::ProviderWait { .. }
             | Event::TransportRateLimit { .. }
@@ -425,7 +500,9 @@ impl ChatModel {
             | Event::TransportEvicted { .. }
             | Event::NetworkStatus(_)
             | Event::RemoteStatus(_)
-            | Event::UpdateStatus(_) => {}
+            | Event::UpdateStatus(_)
+            | Event::VoiceTranscript { .. }
+            | Event::VoiceError { .. } => {}
         }
     }
 
@@ -469,8 +546,9 @@ impl ChatModel {
             Ok(ix) => self.slots[ix] = slot,
             Err(ix) => self.slots.insert(ix, slot),
         }
-        if self.slots.len() > MAX_ITEMS {
-            self.slots.drain(..self.slots.len() - MAX_ITEMS);
+        if self.slots.len() > self.item_cap {
+            self.slots.drain(..self.slots.len() - self.item_cap);
+            self.has_more_history = true;
         }
     }
 }

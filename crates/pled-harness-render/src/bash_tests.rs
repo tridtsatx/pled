@@ -230,6 +230,9 @@ fn cd_is_left_to_the_shell_when_it_is_more_than_a_bare_cd_and() {
         "cd ",
         "cdx /y && ls",
         "cd a\\\nb && ls",
+        "cd 'a\nb' && ls",
+        "cd \"a\nb\" && ls",
+        "cd \"a\rb\" && ls",
         "echo cd /x && ls",
         "cd /x",
     ] {
@@ -263,7 +266,18 @@ fn env_assignments_before_the_program_are_listed() {
 #[test]
 fn assignment_shaped_arguments_and_bare_assignments_stay_in_the_command() {
     for input in [
-        "echo A=1", "A=1", "A=1 ", "A=\"open", "1A=2 ls", "=x ls", "A= ",
+        "echo A=1",
+        "A=1",
+        "A=1 ",
+        "A=\"open",
+        "1A=2 ls",
+        "=x ls",
+        "A= ",
+        "FOO='a\nb' ls",
+        "FOO=\"a\nb\" ls",
+        "FOO=\"a\rb\" ls",
+        "FOO=a\\\nb ls",
+        "FOO=\"a\\\nb\" ls",
     ] {
         let p = split_command(input);
         assert!(p.env.is_empty(), "{input:?}");

@@ -4,13 +4,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use pled_harness_core::uploads::UploadScope;
+use pled_harness_core::voice::{VoiceEventSink, VoiceScope};
 use pled_harness_core::{Core, path_read::Caller};
-use pled_harness_types::{AgentId, Attach, Reply, Request, SessionId};
+use pled_harness_types::{AgentId, Attach, Event, Reply, Request, SessionId};
+use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use super::remote_policy;
 use super::wire::WireSender;
-use crate::remote::RemoteRequest;
+use crate::remote::{ConnectionOrigin, RemoteRequest};
 
 /// Fire-and-forget MCP status refresh. `ListMcpServers` walks the pool —
 /// listing prompts of a ready server can start a lazy one — so it always
@@ -29,14 +32,31 @@ pub(super) struct RequestJob {
     pub(super) generation: u64,
     /// Who sent it: decides which files `StatPaths` / `ReadPath` serve.
     pub(super) caller: Caller,
+    /// Full connection origin (`LocalSocket`, `LocalTcp`, `ExternalRemote`) for policy checks.
+    pub(super) origin: ConnectionOrigin,
     /// The connection's claim on the upload store: the pieces of an upload go through it.
     pub(super) uploads: Arc<UploadScope>,
+    /// Connection-scoped voice transcription stream (dropped on disconnect).
+    pub(super) voice: Arc<VoiceScope>,
+    /// Bounded channel into the single per-connection voice event forwarder task.
+    pub(super) voice_events: mpsc::Sender<Event>,
 }
 
 /// Whether `request` is a piece of an upload: no session needed (so a re-attach cannot
 /// cancel it) and answered through the connection's upload scope.
 pub(super) fn is_upload(request: &Request) -> bool {
     matches!(request, Request::UploadChunk { .. })
+}
+
+/// Whether `request` belongs to the connection's voice transcription stream.
+pub(super) fn is_voice(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::VoiceStart { .. }
+            | Request::VoiceChunk { .. }
+            | Request::VoiceFinish { .. }
+            | Request::VoiceCancel { .. }
+    )
 }
 
 pub(super) struct RequestResult {
@@ -95,6 +115,9 @@ pub(super) fn into_connection_request(request: Request) -> Result<ConnectionRequ
         }
         Request::RemoteStatus => Ok(ConnectionRequest::Remote(RemoteRequest::Status)),
         Request::RemoteStartPairing => Ok(ConnectionRequest::Remote(RemoteRequest::StartPairing)),
+        Request::RemoteStartLocalPairing => {
+            Ok(ConnectionRequest::Remote(RemoteRequest::StartLocalPairing))
+        }
         Request::RemoteCancelPairing => Ok(ConnectionRequest::Remote(RemoteRequest::CancelPairing)),
         Request::RemoteRenameDevice { device, name } => {
             Ok(ConnectionRequest::Remote(RemoteRequest::Rename {
@@ -155,8 +178,21 @@ async fn execute_request(
         session,
         generation,
         caller,
+        origin,
         uploads,
+        voice,
+        voice_events,
     } = job;
+    if origin.is_remote()
+        && let Err(message) = remote_policy::check_request(&request, &origin)
+    {
+        return RequestResult {
+            id,
+            generation,
+            session_bound,
+            reply: Some(Reply::Error { message }),
+        };
+    }
     let reply = match session {
         // An upload piece needs no session; it is answered from the connection's scope.
         None if is_upload(&request) => {
@@ -166,6 +202,20 @@ async fn execute_request(
                     return cancelled_result(id, generation, false);
                 }
                 reply = core.handle_upload(&uploads, request) => reply,
+            }
+        }
+        None if is_voice(&request) => {
+            let emit: VoiceEventSink = Arc::new(move |event| {
+                if voice_events.try_send(event).is_err() {
+                    log::debug!("voice event dropped: per-connection queue full or closed");
+                }
+            });
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => {
+                    return cancelled_result(id, generation, false);
+                }
+                reply = core.handle_voice(&voice, request, emit) => reply,
             }
         }
         Some(session) => {

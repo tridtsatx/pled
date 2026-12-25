@@ -4,7 +4,9 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use pled_harness_types::{AgentId, AgentInfo, CallId, Message, MessageKind, PlanItem, TaskInfo};
+use pled_harness_types::{
+    AgentId, AgentInfo, CallId, Message, MessageKind, PlanItem, TaskInfo, TaskStatus,
+};
 use tokio::sync::Notify;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +65,16 @@ pub enum Injection {
         attempt: u32,
         max: u32,
     },
+}
+
+impl Injection {
+    /// A background task ended or stalled: what wakes an agent waiting on it.
+    pub fn is_task_notice(&self) -> bool {
+        matches!(
+            self,
+            Injection::TaskFinished { .. } | Injection::TaskStalled { .. }
+        )
+    }
 }
 
 #[derive(Default)]
@@ -165,6 +177,15 @@ impl InjectionQueue {
                 q.iter()
                     .any(|item| matches!(item, Injection::ParentMessage { .. }))
             })
+            .unwrap_or(false)
+    }
+
+    /// A task end is waiting: a subagent that parked itself on its task owes
+    /// the turn that reads it.
+    pub fn has_task_notice(&self) -> bool {
+        self.queue
+            .lock()
+            .map(|q| q.iter().any(Injection::is_task_notice))
             .unwrap_or(false)
     }
 
@@ -297,7 +318,9 @@ pub fn render_injections_budgeted(
     }
 
     let body = parts.join("\n\n");
-    Message::user(body).with_kind(MessageKind::Injected)
+    Message::user(body)
+        .with_kind(MessageKind::Injected)
+        .hidden()
 }
 
 /// One-line stub for a bulky report item; `None` for items that are always rendered.
@@ -331,17 +354,28 @@ fn report_stub(item: &Injection) -> Option<String> {
     }
 }
 
+/// The `exit` attribute of `<task_finished>`: the exit code, or why there is
+/// none — a killed or timed-out task never exited with 0.
+fn exit_attr(task: &TaskInfo) -> String {
+    match task.exit_code {
+        Some(code) => code.to_string(),
+        None if task.timed_out => "timed_out".to_string(),
+        None if task.status == TaskStatus::Killed => "killed".to_string(),
+        None => "none".to_string(),
+    }
+}
+
 /// One item's text; empty for items that render nothing (a steer).
 fn render_item(item: &Injection, cap_chars: usize, now: u64) -> String {
     match item {
         Injection::UserSteer { .. } => String::new(),
         Injection::TaskFinished { task, tail } => {
-            let exit_str = task
-                .exit_code
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| "0".to_string());
+            let exit_str = exit_attr(task);
             let duration_str = pled_harness_types::time::format_duration_ms(task.duration_ms(now));
-            let capped = pled_harness_types::truncate_head_tail(tail, cap_chars);
+            let capped = pled_harness_types::truncate_head_tail(
+                &pled_harness_types::strip_ansi(tail),
+                cap_chars,
+            );
             if capped.trim().is_empty() {
                 format!(
                     "<task_finished id=\"{}\" label=\"{}\" exit=\"{exit_str}\" duration=\"{duration_str}\">\n</task_finished>",
@@ -355,7 +389,10 @@ fn render_item(item: &Injection, cap_chars: usize, now: u64) -> String {
             }
         }
         Injection::TaskStalled { task, tail } => {
-            let capped = pled_harness_types::truncate_head_tail(tail, cap_chars);
+            let capped = pled_harness_types::truncate_head_tail(
+                &pled_harness_types::strip_ansi(tail),
+                cap_chars,
+            );
             if capped.trim().is_empty() {
                 format!(
                     "<task_stalled id=\"{}\" label=\"{}\">\n</task_stalled>",

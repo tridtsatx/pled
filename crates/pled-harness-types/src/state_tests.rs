@@ -404,3 +404,54 @@ fn the_first_activity_starts_the_span_and_later_ones_only_extend_it() {
         (5_000, 9_000)
     );
 }
+
+#[test]
+fn cache_hit_percent_caps_legacy_rows_at_100() {
+    let mut usage = UsageTotals::default();
+    assert_eq!(usage.cache_hit_percent(), None);
+
+    usage.input = 200;
+    usage.cache_read = 100;
+    assert_eq!(usage.cache_hit_percent(), Some(50.0));
+
+    usage.input = 100;
+    usage.cache_read = 277;
+    assert_eq!(usage.cache_hit_percent(), Some(100.0));
+}
+
+#[test]
+fn session_meta_branch_fields_default_and_validate() {
+    let base = meta();
+    let json = serde_json::to_value(&base).unwrap();
+    assert!(json.get("parent_session").is_none());
+    assert!(json.get("branched_from_seq").is_none());
+    let back: SessionMeta = serde_json::from_value(json).unwrap();
+    assert_eq!(back.parent_session, None);
+    assert_eq!(back.branched_from_seq, None);
+
+    let branched = SessionMeta {
+        parent_session: Some(SessionId::new("ses_parent")),
+        branched_from_seq: Some(42),
+        ..base
+    };
+    assert!(branched.validate().is_ok());
+    let json = serde_json::to_value(&branched).unwrap();
+    assert_eq!(json["parent_session"], "ses_parent");
+    assert_eq!(json["branched_from_seq"], 42);
+    assert_eq!(
+        serde_json::from_value::<SessionMeta>(json).unwrap(),
+        branched
+    );
+
+    let too_long = SessionMeta {
+        parent_session: Some(SessionId::new("p".repeat(ID_MAX_CHARS + 1))),
+        ..meta()
+    };
+    assert_eq!(
+        too_long
+            .validate()
+            .expect_err("overlong parent session id")
+            .field,
+        "parent session id"
+    );
+}

@@ -227,6 +227,50 @@ impl Agent {
         (items, more)
     }
 
+    /// Items `>= after_item_seq` when that exact anchor is still in memory and the
+    /// resulting delta fits in `limit`; otherwise falls back to the latest `limit` items.
+    pub fn transcript_delta_or_tail(
+        &self,
+        after_item_seq: u64,
+        limit: usize,
+    ) -> (Vec<TranscriptItem>, bool) {
+        let limit = limit.max(1);
+        let fallback = {
+            let transcript = self.transcript.lock().unwrap_or_else(|p| p.into_inner());
+            let mut delta = Vec::new();
+            let mut saw_anchor = false;
+            let mut has_older_in_memory = false;
+            let mut exceeded = false;
+            for item in transcript
+                .tail
+                .iter()
+                .rev()
+                .filter(|item| transcript.in_memory(item))
+            {
+                if item.seq < after_item_seq {
+                    has_older_in_memory = true;
+                    break;
+                }
+                if delta.len() >= limit {
+                    exceeded = true;
+                    break;
+                }
+                if item.seq == after_item_seq {
+                    saw_anchor = true;
+                }
+                delta.push(item.clone());
+            }
+            if saw_anchor && !exceeded {
+                delta.reverse();
+                let more = transcript.history_floor.is_some() || has_older_in_memory;
+                return (delta, more);
+            }
+            true
+        };
+        let _ = fallback;
+        self.transcript_tail(None, limit)
+    }
+
     /// Capture the boundary with the cells: a concurrent eviction between the
     /// tail read and the store read must not return the same message twice.
     pub(crate) fn tail_page(

@@ -26,7 +26,7 @@ fn remote_attach(session: Option<String>) -> Attach {
         },
         // This computer's folder means nothing on the host.
         None => Attach::Latest {
-            cwd: PathBuf::from("/"),
+            cwd: PathBuf::new(),
         },
     }
 }
@@ -37,7 +37,7 @@ pub(super) fn gui_options(
     config: Config,
 ) -> anyhow::Result<pled_harness_gui::GuiOptions> {
     let host = pled_harness_gui::remote::choose(&paths, args.name.as_deref())?;
-    let cwd = PathBuf::from("/");
+    let cwd = PathBuf::new();
     let attach = remote_attach(args.session);
     let mut client =
         pled_harness_client::ClientOptions::new(paths, pled_harness_config::APP_VERSION);

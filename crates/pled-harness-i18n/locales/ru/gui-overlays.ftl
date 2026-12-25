@@ -55,7 +55,7 @@ overlay-models-kind-section-other = Прочее
 ## Сортировка
 overlay-models-sort-heading = Сортировка
 overlay-models-sort-provider = Провайдер
-overlay-models-sort-coding = Программирование
+overlay-models-sort-coding = Код
 overlay-models-sort-intelligence = Интеллект
 overlay-models-sort-speed = Скорость
 overlay-models-sort-price = Цена
@@ -79,6 +79,8 @@ overlay-models-chip-current = текущая
 overlay-models-chip-via-cli = через CLI
 overlay-models-chip-reasoning = рассуждения
 overlay-models-chip-vision = vision
+overlay-models-chip-audio = аудио
+overlay-models-chip-live-stt = потоковое STT
 overlay-models-chip-trains-on-data = обучается на ваших данных
 overlay-models-chip-limited-regions = не во всех регионах
 overlay-models-price-local = локально
@@ -131,9 +133,11 @@ overlay-models-detail-use-for = Использовать для
 overlay-models-use-for-session = Эта сессия
 overlay-models-use-for-subagents = Субагенты
 overlay-models-use-for-compaction = Сжатие
+overlay-models-use-for-voice = Голос
 overlay-models-use-for-session-hint = Начиная со следующего запроса
 overlay-models-use-for-subagents-hint = По умолчанию для новых агентов
 overlay-models-use-for-compaction-hint = Пишет сводки истории
+overlay-models-use-for-voice-hint = Расшифровывает голосовой ввод
 
 ## Панель подробностей: характеристики и профиль
 overlay-models-stats-context-window = Контекстное окно
@@ -208,6 +212,8 @@ overlay-palette-action-cycle-mode = Следующий режим разреше
 overlay-palette-action-cycle-mode-desc = Переключение между Build, Auto, Plan и Bypass
 overlay-palette-action-cycle-effort = Следующий уровень рассуждений
 overlay-palette-action-cycle-effort-desc = Перейти к следующему уровню, который поддерживает модель
+overlay-palette-action-voice = Голосовой ввод
+overlay-palette-action-voice-desc = Записать речь и расшифровать её в поле ввода
 overlay-palette-action-context = Открыть обзор контекста
 overlay-palette-action-context-desc = Посмотреть расход tokens и сжать контекст
 overlay-palette-action-compact = Сжать диалог
@@ -462,3 +468,7 @@ overlay-question-button-skip = Пропустить
 overlay-question-progress = { $current } из { $total }
 overlay-question-chip-suggested = рекомендуется
 overlay-question-dismissed = Пропущено
+
+## Переключение режима новичка
+overlay-palette-action-toggle-beginner = Переключить режим новичка
+overlay-palette-action-toggle-beginner-desc = Переключиться между упрощённым режимом новичка и полным интерфейсом

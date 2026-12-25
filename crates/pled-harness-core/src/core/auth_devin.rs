@@ -90,28 +90,172 @@ fn is_region_block_message(lower: &str) -> bool {
         || lower.contains("blocked in your")
 }
 
+#[cfg(test)]
 fn validate_url(field: &str, raw: &str) -> Result<String, String> {
+    validate_url_inner(field, raw, false)
+}
+
+fn validate_url_inner(field: &str, raw: &str, allow_loopback_http: bool) -> Result<String, String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if trimmed.is_empty()
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+        || trimmed.contains('\\')
+    {
         return Err(format!("invalid Devin {field}: empty or contains spaces"));
     }
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))
-        .ok_or_else(|| format!("invalid Devin {field}: must start with https:// or http://"))?;
-    let host = rest.split('/').next().unwrap_or("");
-    if host.is_empty() || host.contains('@') {
+    let (is_http, rest) = if let Some(rest) = trimmed.strip_prefix("https://") {
+        (false, rest)
+    } else if allow_loopback_http && let Some(rest) = trimmed.strip_prefix("http://") {
+        (true, rest)
+    } else {
+        return Err(format!("invalid Devin {field}: must start with https://"));
+    };
+    if rest.contains(['?', '#']) {
+        return Err(format!(
+            "invalid Devin {field}: query and fragment are not allowed"
+        ));
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
         return Err(format!("invalid Devin {field}: missing or invalid host"));
+    }
+    let host = parse_https_host(authority)
+        .ok_or_else(|| format!("invalid Devin {field}: malformed host or port"))?;
+    let loopback_ok = is_http
+        && allow_loopback_http
+        && host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if !loopback_ok && is_disallowed_ssrf_host(host) {
+        return Err(format!(
+            "invalid Devin {field}: loopback, private, link-local, or metadata hosts are not allowed"
+        ));
     }
     Ok(trimmed.to_owned())
 }
 
+fn parse_https_host(authority: &str) -> Option<&str> {
+    if let Some(bracketed) = authority.strip_prefix('[') {
+        let (inner, tail) = bracketed.split_once(']')?;
+        if let Some(port) = tail.strip_prefix(':') {
+            valid_port(port).then_some(())?;
+        } else if !tail.is_empty() {
+            return None;
+        }
+        inner.parse::<std::net::Ipv6Addr>().ok()?;
+        Some(inner)
+    } else {
+        if authority.contains(['[', ']']) {
+            return None;
+        }
+        let host = match authority.rsplit_once(':') {
+            Some((host, port)) => {
+                valid_port(port).then_some(())?;
+                host
+            }
+            None => authority,
+        };
+        if host.is_empty()
+            || host.contains(':')
+            || host.starts_with('.')
+            || host.contains("..")
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+        {
+            return None;
+        }
+        Some(host)
+    }
+}
+
+fn valid_port(port: &str) -> bool {
+    !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|p| p > 0)
+}
+
+fn is_disallowed_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    let is_this_network = octets[0] == 0;
+    let is_cgnat = octets[0] == 100 && (64..=127).contains(&octets[1]);
+    let is_benchmark = octets[0] == 198 && matches!(octets[1], 18 | 19);
+    let is_doc = (octets[0] == 192 && octets[1] == 0 && octets[2] == 2)
+        || (octets[0] == 198 && octets[1] == 51 && octets[2] == 100)
+        || (octets[0] == 203 && octets[1] == 0 && octets[2] == 113);
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || is_this_network
+        || is_cgnat
+        || is_benchmark
+        || is_doc
+}
+
+fn is_disallowed_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_disallowed_ipv4(v4);
+    }
+    let segs = ip.segments();
+    let is_ula = (segs[0] & 0xfe00) == 0xfc00;
+    let is_link_local = (segs[0] & 0xffc0) == 0xfe80;
+    let is_doc = segs[0] == 0x2001 && segs[1] == 0x0db8;
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || is_ula
+        || is_link_local
+        || is_doc
+}
+
+fn is_disallowed_ssrf_host(host: &str) -> bool {
+    let bare = host.trim_end_matches('.');
+    if let Ok(v6) = bare.parse::<std::net::Ipv6Addr>() {
+        return is_disallowed_ipv6(v6);
+    }
+    if let Ok(v4) = bare.parse::<std::net::Ipv4Addr>() {
+        return is_disallowed_ipv4(v4);
+    }
+    // Reject obfuscated numeric IPv4 spellings (decimal, hex, octal, short dotted forms).
+    let looks_numeric = bare.split('.').all(|label| {
+        !label.is_empty()
+            && (label.bytes().all(|b| b.is_ascii_digit())
+                || label.starts_with("0x")
+                || label.starts_with("0X"))
+    });
+    if looks_numeric {
+        return true;
+    }
+    let lower = bare.to_ascii_lowercase();
+    lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower == "metadata.google.internal"
+        || lower == "metadata.internal"
+        || lower.ends_with(".internal")
+}
+
+#[cfg(test)]
 pub(crate) fn build_devin_account(
     store: &AuthStore,
     key: &str,
     extra: &BTreeMap<String, String>,
     pcfg_base_url: &str,
     new_account: bool,
+) -> Result<Account, String> {
+    build_devin_account_inner(store, key, extra, pcfg_base_url, new_account, false)
+}
+
+fn build_devin_account_inner(
+    store: &AuthStore,
+    key: &str,
+    extra: &BTreeMap<String, String>,
+    pcfg_base_url: &str,
+    new_account: bool,
+    allow_loopback_http: bool,
 ) -> Result<Account, String> {
     for k in extra.keys() {
         if !ALLOWED_EXTRA_KEYS.contains(&k.as_str()) {
@@ -136,7 +280,7 @@ pub(crate) fn build_devin_account(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(default_url);
-        let url = validate_url(field, raw)?;
+        let url = validate_url_inner(field, raw, allow_loopback_http)?;
         json_extra.insert(field.to_owned(), serde_json::Value::String(url));
     }
 
@@ -199,15 +343,61 @@ impl Core {
         current_cfg: &Config,
         disk_cfg: Option<Config>,
     ) -> Reply {
+        self.handle_set_devin_credential_inner(
+            trimmed_key,
+            new_account,
+            extra,
+            current_cfg,
+            disk_cfg,
+            false,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn handle_set_devin_credential_allow_loopback_for_test(
+        &self,
+        trimmed_key: &str,
+        new_account: bool,
+        extra: BTreeMap<String, String>,
+    ) -> Reply {
+        let current_cfg = self.config();
+        let disk_cfg = pled_harness_config::load(&self.deps.paths).ok();
+        self.handle_set_devin_credential_inner(
+            trimmed_key,
+            new_account,
+            extra,
+            &current_cfg,
+            disk_cfg,
+            true,
+        )
+        .await
+    }
+
+    async fn handle_set_devin_credential_inner(
+        &self,
+        trimmed_key: &str,
+        new_account: bool,
+        extra: BTreeMap<String, String>,
+        current_cfg: &Config,
+        disk_cfg: Option<Config>,
+        allow_loopback_http: bool,
+    ) -> Reply {
         let (pcfg, reload_from_disk) =
             provider_config_for_devin(current_cfg, disk_cfg.as_ref(), &extra);
 
         let mut store = self.load_auth_store();
-        let account =
-            match build_devin_account(&store, trimmed_key, &extra, &pcfg.base_url, new_account) {
-                Ok(acc) => acc,
-                Err(message) => return Reply::Error { message },
-            };
+        let account = match build_devin_account_inner(
+            &store,
+            trimmed_key,
+            &extra,
+            &pcfg.base_url,
+            new_account,
+            allow_loopback_http,
+        ) {
+            Ok(acc) => acc,
+            Err(message) => return Reply::Error { message },
+        };
 
         let mut region_blocked = false;
         if let Err(err) = self

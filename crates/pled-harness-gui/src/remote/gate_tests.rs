@@ -47,6 +47,7 @@ fn only_this_computers_keys_are_written_from_a_remote_window() {
         "update.auto",
         "remote.enabled",
         "resources.min_free_disk_mb",
+        "resources.min_free_disk_percent",
         "ui.fusion",
         "ui.folder_picker",
         "no.such.key",

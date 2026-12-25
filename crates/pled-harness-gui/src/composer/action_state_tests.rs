@@ -1,6 +1,11 @@
+use std::time::{Duration, Instant};
+
 use super::super::chips::{MAX_QUEUED_STEERS, QueuedSteerList};
 
-use super::{FooterAction, UpArrowAction, footer_action, merge_recalled_text, up_arrow_action};
+use super::{
+    CtrlEnterAction, DOUBLE_CTRL_ENTER_WINDOW_MS, FooterAction, UpArrowAction, ctrl_enter_action,
+    footer_action, merge_recalled_text, up_arrow_action,
+};
 
 #[test]
 fn footer_action_idle_empty_is_disabled_send() {
@@ -122,4 +127,45 @@ fn queued_list_pop_after_cap_eviction_returns_newest() {
     assert_eq!(steers.len(), MAX_QUEUED_STEERS);
     let newest = format!("m{MAX_QUEUED_STEERS}");
     assert_eq!(steers.pop_last(), Some(newest));
+}
+
+#[test]
+fn ctrl_enter_sends_now_then_interrupts_on_double_press() {
+    let now = Instant::now();
+    assert_eq!(
+        ctrl_enter_action(false, true, 0, None, now),
+        CtrlEnterAction::SubmitIdle
+    );
+    assert_eq!(
+        ctrl_enter_action(true, true, 0, None, now),
+        CtrlEnterAction::SendNow
+    );
+    assert_eq!(
+        ctrl_enter_action(true, false, 1, None, now),
+        CtrlEnterAction::SendQueuedNow
+    );
+    assert_eq!(
+        ctrl_enter_action(true, false, 0, None, now),
+        CtrlEnterAction::Ignore
+    );
+    assert_eq!(
+        ctrl_enter_action(
+            true,
+            false,
+            0,
+            Some(now),
+            now + Duration::from_millis(DOUBLE_CTRL_ENTER_WINDOW_MS)
+        ),
+        CtrlEnterAction::InterruptAndRunNow
+    );
+    assert_eq!(
+        ctrl_enter_action(
+            true,
+            true,
+            0,
+            Some(now),
+            now + Duration::from_millis(DOUBLE_CTRL_ENTER_WINDOW_MS + 1)
+        ),
+        CtrlEnterAction::SendNow
+    );
 }

@@ -1,0 +1,285 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource-variable/jetbrains-mono";
+
+/* Pled Dark tokens (default) and Pled Light tokens. */
+:root {
+  color-scheme: dark;
+  --ui-scale: 100;
+  --font-size-body: 14px;
+  --font-size-code: 12px;
+  --density-gap: 0.75rem;
+  --density-pad: 0.75rem 1rem;
+  --density-row-h: 1.75rem;
+  --bg: #161616;
+  --side: #121212;
+  --surface: #1a1a1a;
+  --surface2: #1f1f1f;
+  --raised: #1d1d1d;
+  --hover: #212121;
+  --sel: #292929;
+  --line: #262626;
+  --line2: #363636;
+  --fg: #d4d4d4;
+  --strong: #f0f0f0;
+  --dim: #8f8f8f;
+  --faint: #6f6f6f;
+  --accent: #d9d9d9;
+  --accent-text: #e8e8e8;
+  --accent-ink: #141414;
+  --cta: #d9d9d9;
+  --accent-soft: rgb(255 255 255 / 0.07);
+  --accent-line: rgb(255 255 255 / 0.20);
+  --ok: #98c379;
+  --ok-soft: rgb(152 195 121 / 0.12);
+  --danger: #e46c6c;
+  --danger-soft: rgb(228 108 108 / 0.12);
+  --warn: #f0c761;
+  --warn-soft: rgb(240 199 97 / 0.11);
+  --cyan: #6bb5d8;
+  --cyan-soft: rgb(107 181 216 / 0.12);
+  --violet: #ab9df2;
+  --add-bg: #14261a;
+  --add-fg: #98c379;
+  --del-bg: #2b1619;
+  --del-fg: #e46c6c;
+  --add-word: #22492c;
+  --del-word: #5a2429;
+  --focus: #8c8c8c;
+  --scrim: rgb(0 0 0 / 0.60);
+  --shadow-pop: 0 10px 28px rgb(0 0 0 / 0.50);
+  --shadow-modal: 0 24px 64px rgb(0 0 0 / 0.60);
+
+  /* Brand mark palette — strictly for PledMark.tsx. */
+  --moss: #30362c;
+  --sage: #a7b67f;
+  --leaf: #d6dcaa;
+  --wool: #f0deb9;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fafafa;
+  --side: #f3f3f3;
+  --surface: #f4f4f4;
+  --surface2: #ffffff;
+  --raised: #ffffff;
+  --hover: #ececec;
+  --sel: #e3e3e3;
+  --line: #e4e4e4;
+  --line2: #cfcfcf;
+  --fg: #2b2b2b;
+  --strong: #111111;
+  --dim: #5f5f5f;
+  --faint: #8a8a8a;
+  --accent: #262626;
+  --accent-text: #1f1f1f;
+  --accent-ink: #fafafa;
+  --cta: #262626;
+  --accent-soft: rgb(0 0 0 / 0.06);
+  --accent-line: rgb(0 0 0 / 0.22);
+  --ok: #3d7f2a;
+  --ok-soft: rgb(61 127 42 / 0.10);
+  --danger: #c0392f;
+  --danger-soft: rgb(192 57 47 / 0.09);
+  --warn: #8a6300;
+  --warn-soft: rgb(196 150 20 / 0.13);
+  --cyan: #1f6f95;
+  --cyan-soft: rgb(31 111 149 / 0.09);
+  --violet: #6a52c9;
+  --add-bg: #e6f4e3;
+  --add-fg: #3d7f2a;
+  --del-bg: #fbe7e6;
+  --del-fg: #c0392f;
+  --add-word: #c3e6bc;
+  --del-word: #f5c4c0;
+  --focus: #707070;
+  --scrim: rgb(0 0 0 / 0.28);
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.14);
+  --shadow-modal: 0 24px 60px rgb(0 0 0 / 0.20);
+}
+
+:root[data-density="compact"] {
+  --density-gap: 0.5rem;
+  --density-pad: 0.5rem 0.75rem;
+  --density-row-h: 1.5rem;
+}
+
+:root[data-density="default"] {
+  --density-gap: 0.75rem;
+  --density-pad: 0.75rem 1rem;
+  --density-row-h: 1.75rem;
+}
+
+:root[data-density="comfortable"] {
+  --density-gap: 1rem;
+  --density-pad: 0.9375rem 1.125rem;
+  --density-row-h: 2rem;
+}
+
+@theme {
+  --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Sharp Pled radii: xs = 1px, sm = 2px, md = 3px, lg = 4px */
+  --radius-xs: 1px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 4px;
+
+  --color-bg: var(--bg);
+  --color-side: var(--side);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface2);
+  --color-raised: var(--raised);
+  --color-hover: var(--hover);
+  --color-sel: var(--sel);
+  --color-line: var(--line);
+  --color-line2: var(--line2);
+  --color-fg: var(--fg);
+  --color-strong: var(--strong);
+  --color-dim: var(--dim);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
+  --color-accent-ink: var(--accent-ink);
+  --color-cta: var(--cta);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-cyan: var(--cyan);
+  --color-cyan-soft: var(--cyan-soft);
+  --color-violet: var(--violet);
+  --color-add-bg: var(--add-bg);
+  --color-add-fg: var(--add-fg);
+  --color-del-bg: var(--del-bg);
+  --color-del-fg: var(--del-fg);
+  --color-add-word: var(--add-word);
+  --color-del-word: var(--del-word);
+  --color-focus: var(--focus);
+}
+
+html {
+  font-size: calc(16px * var(--ui-scale) / 100);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.transcript-stack {
+  gap: var(--density-gap);
+}
+
+.transcript-user-block {
+  padding: var(--density-pad);
+}
+
+.transcript-body {
+  font-size: calc(var(--font-size-body) * var(--ui-scale) / 100);
+}
+
+.transcript-code {
+  font-size: calc(var(--font-size-code) * var(--ui-scale) / 100);
+  line-height: 1.6;
+}
+
+.transcript-tool-row {
+  min-height: var(--density-row-h);
+}
+
+.code-pre {
+  white-space: pre;
+}
+
+:root[data-wrap-code="true"] .code-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+::selection {
+  background: var(--accent-line);
+  color: var(--strong);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.tap {
+  transition:
+    color 120ms ease-out,
+    border-color 120ms ease-out,
+    background-color 120ms ease-out,
+    transform 100ms ease-out;
+}
+.tap:active {
+  transform: scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tap:active {
+    transform: none;
+  }
+}
+
+.diff-add {
+  background: var(--add-bg);
+  color: var(--add-fg);
+}
+.diff-del {
+  background: var(--del-bg);
+  color: var(--del-fg);
+}
+
+/* Thin neutral scrollbars matching the desktop GUI */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line2) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--line2);
+  border-radius: 2px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--faint);
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.animate-pulse-dot {
+  animation: pulse-dot 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse-dot {
+    animation: none;
+  }
+}

@@ -29,10 +29,12 @@ async fn a_limit_cut_listing_ends_with_the_continuation_offset() {
         .await
         .expect("read");
 
-    assert!(out.content.contains("     6\tline 6"));
+    assert!(out.content.contains("6\tline 6"));
     assert!(!out.content.contains("line 7"));
     assert!(
-        out.content.contains("— 4 more lines; read with offset=7"),
+        out.content.contains(
+            "— 4 more lines (10 total; pass limit up to 2000 for more); read with offset=7"
+        ),
         "content: {}",
         out.content
     );
@@ -45,7 +47,7 @@ async fn a_limit_cut_listing_ends_with_the_continuation_offset() {
         )
         .await
         .expect("read tail");
-    assert!(out.content.contains("    10\tline 10"));
+    assert!(out.content.contains("10\tline 10"));
     assert!(
         !out.content.contains("more line"),
         "content: {}",
@@ -77,7 +79,9 @@ async fn a_single_remaining_line_is_singular() {
         .await
         .expect("read");
     assert!(
-        out.content.contains("— 1 more line; read with offset=2"),
+        out.content.contains(
+            "— 1 more line (2 total; pass limit up to 2000 for more); read with offset=2"
+        ),
         "content: {}",
         out.content
     );
@@ -96,8 +100,8 @@ async fn a_file_without_a_trailing_newline_still_yields_its_last_line() {
         .await
         .expect("read");
 
-    assert!(out.content.contains("     1\ta"), "{}", out.content);
-    assert!(out.content.contains("     2\tb"), "{}", out.content);
+    assert!(out.content.contains("1\ta"), "{}", out.content);
+    assert!(out.content.contains("2\tb"), "{}", out.content);
     assert!(
         !out.content.contains("more line"),
         "content: {}",
@@ -120,7 +124,7 @@ async fn carriage_returns_are_stripped_and_empty_files_read_empty() {
         .call(json!({"path": "crlf.txt", "anchors": false}), &ctx)
         .await
         .expect("read");
-    assert!(out.content.contains("     1\ta\n"), "{:?}", out.content);
+    assert!(out.content.contains("1\ta\n"), "{:?}", out.content);
     assert!(!out.content.contains('\r'), "{:?}", out.content);
 
     let out = ReadTool
@@ -158,18 +162,15 @@ async fn a_scan_cut_by_the_cap_says_so_and_never_shows_half_a_line() {
         "content tail: {}",
         &out.content[out.content.len().saturating_sub(200)..]
     );
-    assert!(out.content.contains("     1\t"), "first line must be there");
-    // The window is the first 2000 lines; nothing past the scan cap leaks in.
+    assert!(out.content.contains("1\t"), "first line must be there");
+    // The window is the first 400 lines; nothing past the scan cap leaks in.
     assert!(
-        out.content.contains("  2000\t"),
+        out.content.contains("400\t"),
         "listing stops at the line cap"
     );
     let listing = out.content.split("— ").next().unwrap_or_default();
     let shown = listing.lines().count();
-    assert_eq!(
-        shown, 2000,
-        "every listed line must be a whole numbered one"
-    );
+    assert_eq!(shown, 400, "every listed line must be a whole numbered one");
     for entry in listing.lines() {
         assert!(
             entry.contains('\t'),
@@ -465,7 +466,7 @@ async fn large_text_without_range_shows_the_head_with_a_hint() {
         .expect("a file over the cap shows its first lines");
     let msg = out.content;
     assert!(msg.starts_with("1#"), "anchored from line 1");
-    assert!(msg.contains("offset=2001"), "hint names offset: {msg}");
+    assert!(msg.contains("offset=401"), "hint names offset: {msg}");
     assert!(msg.contains("grep"), "hint names grep: {msg}");
 }
 
@@ -548,7 +549,7 @@ async fn huge_line_is_refused_but_skipping_it_still_reaches_the_next_line() {
         )
         .await
         .unwrap();
-    assert_eq!(out.content, "     2\tnext");
+    assert_eq!(out.content, "2\tnext");
 }
 
 #[tokio::test]
@@ -575,21 +576,21 @@ async fn streamed_window_is_bounded_even_with_an_explicit_huge_limit() {
 
 #[tokio::test]
 async fn only_complete_rows_survive_character_and_byte_cuts() {
-    // Each line has seven bytes of numbering, three chars of text, then LF.
+    // Each line has its number, a tab, three chars of text, then LF.
     let text = "abc\n".repeat(12);
     let (_tmp, ctx, host) = setup("f.txt", text.as_bytes()).await;
     let mut out = ReadTool
         .call(json!({"path":"f.txt","anchors":false}), &ctx)
         .await
         .unwrap();
-    // 26 head chars, 14 tail: two complete rows at the front and one at the end.
+    // 26 head chars, 14 tail: four complete rows at the front and two at the end.
     let text = out.reads.cap_chars(&out.content, 40);
-    assert!(text.starts_with("     1\tabc\n     2\tabc\n"));
-    assert!(text.ends_with("    12\tabc"));
+    assert!(text.starts_with("1\tabc\n2\tabc\n"));
+    assert!(text.ends_with("12\tabc"));
     assert!(out.reads.confirm(&ctx).is_empty());
     assert_eq!(
         host.ledger.calls(),
-        ["lock 1", "read f.txt 0..2", "read f.txt 11..12"]
+        ["lock 1", "read f.txt 0..4", "read f.txt 10..12"]
     );
 
     let (_tmp, ctx, host) = setup("u.txt", "界界界\n".repeat(12).as_bytes()).await;
@@ -599,12 +600,12 @@ async fn only_complete_rows_survive_character_and_byte_cuts() {
         .unwrap();
     let text = out.reads.cap_chars(&out.content, 100);
     let text = out.reads.cap_bytes(text, 102);
-    assert!(text.starts_with("     1\t界界界\n     2\t界界界\n"));
-    assert!(text.ends_with("    12\t界界界"));
+    assert!(text.starts_with("1\t界界界\n2\t界界界\n"));
+    assert!(text.ends_with("12\t界界界"));
     assert!(out.reads.confirm(&ctx).is_empty());
     assert_eq!(
         host.ledger.calls(),
-        ["lock 1", "read u.txt 0..2", "read u.txt 11..12"]
+        ["lock 1", "read u.txt 0..3", "read u.txt 11..12"]
     );
 }
 
@@ -648,7 +649,10 @@ async fn small_file_reads_are_unchanged() {
     assert_eq!(rows.len(), 3);
     assert!(rows[0].starts_with("2#"), "{}", rows[0]);
     assert!(rows[1].ends_with("| line 3"), "{}", rows[1]);
-    assert_eq!(rows[2], "— 2 more lines; read with offset=4");
+    assert_eq!(
+        rows[2],
+        "— 2 more lines (5 total; pass limit up to 2000 for more); read with offset=4"
+    );
 }
 
 #[test]
@@ -690,7 +694,7 @@ async fn anchors_default_to_whether_the_caller_can_edit_by_them() {
         .call(json!({"path": "f.txt"}), &ctx)
         .await
         .expect("read");
-    assert!(out.content.contains("     1\talpha"), "{}", out.content);
+    assert!(out.content.contains("1\talpha"), "{}", out.content);
     let out = ReadTool
         .call(json!({"path": "f.txt", "anchors": true}), &ctx)
         .await
@@ -703,5 +707,73 @@ async fn anchors_default_to_whether_the_caller_can_edit_by_them() {
         .call(json!({"path": "f.txt"}), &ctx)
         .await
         .expect("read");
-    assert!(out.content.contains("     1\talpha"), "{}", out.content);
+    assert!(out.content.contains("1\talpha"), "{}", out.content);
+}
+
+#[tokio::test]
+async fn plain_numbering_is_unpadded_and_clips_over_long_lines() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let long = "x".repeat(MAX_DISPLAY_CHARS + 500);
+    tokio::fs::write(tmp.path().join("f.txt"), format!("a\n{long}\nb\n"))
+        .await
+        .expect("write");
+    let ctx = ctx_in(tmp.path());
+
+    let out = ReadTool
+        .call(json!({"path": "f.txt", "anchors": false}), &ctx)
+        .await
+        .expect("read");
+
+    let rows: Vec<&str> = out.content.lines().collect();
+    assert_eq!(rows[0], "1\ta");
+    assert_eq!(rows[2], "3\tb");
+    assert_eq!(
+        rows[1],
+        format!("2\t{}… [truncated]", "x".repeat(MAX_DISPLAY_CHARS))
+    );
+}
+
+#[tokio::test]
+async fn omitted_limit_defaults_to_400_while_explicit_limit_2000_still_works() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let text: String = (1..=2_200).map(|i| format!("line {i}\n")).collect();
+    tokio::fs::write(tmp.path().join("many.txt"), text)
+        .await
+        .expect("write");
+    let ctx = ctx_in(tmp.path());
+
+    let default_out = ReadTool
+        .call(json!({"path": "many.txt", "anchors": false}), &ctx)
+        .await
+        .expect("default read");
+    let default_body = default_out.content.split("\n— ").next().unwrap_or_default();
+    assert_eq!(default_body.lines().count(), 400);
+    assert!(
+        default_out.content.contains(
+            "1800 more lines (2200 total; pass limit up to 2000 for more); read with offset=401"
+        ),
+        "{}",
+        default_out.content
+    );
+
+    let explicit_out = ReadTool
+        .call(
+            json!({"path": "many.txt", "limit": 2000, "anchors": false}),
+            &ctx,
+        )
+        .await
+        .expect("explicit read");
+    let explicit_body = explicit_out
+        .content
+        .split("\n— ")
+        .next()
+        .unwrap_or_default();
+    assert_eq!(explicit_body.lines().count(), 2000);
+    assert!(
+        explicit_out.content.contains(
+            "200 more lines (2200 total; pass limit up to 2000 for more); read with offset=2001"
+        ),
+        "{}",
+        explicit_out.content
+    );
 }

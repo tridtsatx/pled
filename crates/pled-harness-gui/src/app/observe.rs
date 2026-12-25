@@ -99,6 +99,7 @@ impl AppModel {
             }
             ClientEvent::Disconnected { reason, .. } => {
                 self.daemon_info.connect_error = Some(reason.clone());
+                self.reset_voice_on_disconnect(update);
                 update.chrome = true;
                 update.settings = true;
             }
@@ -267,6 +268,15 @@ impl AppModel {
                     update.peek = true;
                     update.panel = true;
                 }
+                // The main agent's state drives the transcript's working row and the
+                // header; without this the view's `turn_active` goes stale.
+                if let Event::AgentUpdated(info) = event
+                    && info.id.is_main()
+                {
+                    update.transcript = true;
+                    update.chrome = true;
+                    update.sessions = true;
+                }
                 if let Event::TaskAdded(info) | Event::TaskUpdated(info) = event {
                     update.panel = true;
                     // The tool row that started the task reports how it ended.
@@ -278,6 +288,14 @@ impl AppModel {
                         if self.task_tails.on_ended(&info.id) {
                             self.send_task_tail(info.id.clone());
                         }
+                    }
+                    // A backgrounded task's chip, progress bar and the waiting row follow
+                    // its status and progress; the router already throttles the latter.
+                    if info.backgrounded
+                        && background_task_moved(&self.core.session.rail.tasks, info)
+                    {
+                        update.transcript = true;
+                        update.chrome = true;
                     }
                 }
             }
@@ -346,6 +364,9 @@ impl AppModel {
                 }
                 update.chrome = true;
             }
+            Event::VoiceTranscript { .. } | Event::VoiceError { .. } => {
+                self.observe_voice_event(event, update);
+            }
         }
     }
 
@@ -376,6 +397,32 @@ impl AppModel {
     }
 }
 
+/// Whether `info` changes what a backgrounded task shows on a transcript row: it is new,
+/// became backgrounded, changed status, or its visible progress moved. Output growth
+/// (`output_bytes`) alone is not one. Compared against the rail as it was before the event.
+fn background_task_moved(
+    known: &[pled_harness_types::TaskInfo],
+    info: &pled_harness_types::TaskInfo,
+) -> bool {
+    fn progress_key(task: &pled_harness_types::TaskInfo) -> (Option<u8>, Option<String>) {
+        let progress = task.progress.as_ref();
+        (
+            progress
+                .and_then(|p| p.percent_known())
+                .map(|percent| percent.round() as u8),
+            progress.and_then(|p| p.short_label()),
+        )
+    }
+    known
+        .iter()
+        .find(|task| task.id == info.id)
+        .is_none_or(|prev| {
+            !prev.backgrounded
+                || prev.status != info.status
+                || progress_key(prev) != progress_key(info)
+        })
+}
+
 /// Whether folding this reply appends a notice to the visible transcript.
 fn reply_posts_notice(
     res: &Result<pled_harness_types::Reply, pled_harness_client::ClientError>,
@@ -384,6 +431,7 @@ fn reply_posts_notice(
     matches!(
         res,
         Ok(Reply::SessionsBulk { .. }
+            | Reply::SessionCloned { .. }
             | Reply::SessionDeleted { .. }
             | Reply::SessionArchived { .. }
             | Reply::ContextPruned { .. }
@@ -427,6 +475,10 @@ pub(crate) fn mark_bg_dirty(bg: &GuiBg, update: &mut AppUpdate) {
                         update.settings = true;
                     }
                     ListKind::Commands => update.chrome = true,
+                    ListKind::Auth => {
+                        update.auth = true;
+                        update.settings = true;
+                    }
                 }
             } else {
                 update.sessions = true;

@@ -11,7 +11,7 @@ use gpui::{AnyElement, App, ElementId, div, px};
 use pled_harness_i18n::t;
 use pled_harness_types::{TaskOutcome, TaskStatus};
 
-use crate::app::TaskTail;
+use crate::app::{TaskTail, TaskTailState};
 use crate::theme::ActiveTheme as _;
 use crate::widgets::log_view::{log_elements, split_json_blocks};
 use crate::widgets::{Button, ChipTone};
@@ -77,6 +77,8 @@ pub(super) enum EndedOutput<'a> {
     Loading,
     /// The task printed nothing.
     Empty,
+    /// The daemon could not return the task's output (evicted, missing, or disconnected).
+    Unavailable,
     /// The last of its output; `cut` when earlier output exists.
     Text { text: &'a str, cut: bool },
 }
@@ -87,8 +89,13 @@ pub(super) fn background_body(task: &BackgroundTaskMeta) -> BackgroundBody<'_> {
     };
     let output = match &task.tail {
         None => EndedOutput::Loading,
-        Some(TaskTail { text, .. }) if text.trim().is_empty() => EndedOutput::Empty,
-        Some(TaskTail { text, cut }) => EndedOutput::Text { text, cut: *cut },
+        Some(TaskTailState::Unavailable(_)) => EndedOutput::Unavailable,
+        Some(TaskTailState::Loaded(TaskTail { text, .. })) if text.trim().is_empty() => {
+            EndedOutput::Empty
+        }
+        Some(TaskTailState::Loaded(TaskTail { text, cut })) => {
+            EndedOutput::Text { text, cut: *cut }
+        }
     };
     BackgroundBody::Ended {
         outcome: outcome_label(&outcome),
@@ -188,6 +195,7 @@ pub(super) fn render_background_body(
     let output_el = match output {
         EndedOutput::Loading => note(t!("transcript-task-output-loading")),
         EndedOutput::Empty => note(t!("transcript-task-output-empty")),
+        EndedOutput::Unavailable => note(t!("transcript-task-output-unavailable")),
         EndedOutput::Text { text, cut } => {
             let clean = strip_ansi(text);
             let capped = cap_output(&clean, MAX_EXPANDED_LINES, MAX_EXPANDED_BYTES);

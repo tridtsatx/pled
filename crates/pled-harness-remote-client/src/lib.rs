@@ -94,7 +94,7 @@ pub async fn pair(
     device_name: &str,
     app_version: &str,
 ) -> Result<(Client, EventReceiver), RemoteClientError> {
-    let code = PairingCode::parse(&code_in(code))?;
+    let code = PairingCode::parse(&code_in(code)).map_err(RemoteError::from)?;
     let (identity, link) = device::pair(&code, device_name, unix_now()).await?;
     identity.save(&identity_path(state_dir))?;
     start(
@@ -150,6 +150,7 @@ async fn start<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     let mut opts = ClientOptions::new(Paths::under(state_dir), app_version);
     opts.spawn_daemon = false;
     opts.replace_outdated_daemon = false;
+    opts.request_timeout = std::time::Duration::from_secs(20);
     Ok(Client::connect_stream(stream, connector, opts).await?)
 }
 

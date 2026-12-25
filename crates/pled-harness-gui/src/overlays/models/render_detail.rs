@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, FontFeatures, FontWeight, ScrollHandle, div, px};
 use pled_harness_app::model_catalog::strip_efforts;
 use pled_harness_i18n::t;
-use pled_harness_types::{Effort, RateWindowInfo};
+use pled_harness_types::{Effort, ModelKind, RateWindowInfo};
 
 use crate::icons::{brand_icon, star_icon};
 use crate::rate_limits::render_rate_limit_rows_with_theme;
@@ -66,15 +66,22 @@ pub(super) fn render_detail_pane(
     // The Fusion entry is two models, not one: its selectors replace the per-model
     // sections (effort belongs to the lead after the switch) and its own button applies.
     let fusion = fusion_panel.is_some();
-    let sections = fusion_panel.is_none().then(|| {
-        (
+    let sections: Vec<AnyElement> = if fusion {
+        Vec::new()
+    } else if row.model.kind == ModelKind::Stt {
+        vec![
+            render_use_for_section(row, use_for, theme, cx),
+            render_capabilities_section(row, theme),
+        ]
+    } else {
+        vec![
             render_effort_section(row, effort, theme, cx),
-            render_use_for_section(use_for, theme, cx),
+            render_use_for_section(row, use_for, theme, cx),
             render_stats_section(row, context_tokens, theme),
             render_profile_section(row.profile, row.model.tier_estimated, theme, cx),
             render_capabilities_section(row, theme),
-        )
-    });
+        ]
+    };
     let pretty_name = &row.pretty_name;
     let use_label = t!("overlay-models-detail-use-model", model = pretty_name);
 
@@ -113,11 +120,7 @@ pub(super) fn render_detail_pane(
                                 .children(rate_limits_card)
                                 .children(benchmarks_card)
                                 .children(fusion_panel)
-                                .children(sections.into_iter().flat_map(
-                                    |(effort, use_for, stats, profile, caps)| {
-                                        [effort, use_for, stats, profile, caps]
-                                    },
-                                )),
+                                .children(sections),
                         ),
                 )
                 .child(Scrollbar::vertical(
@@ -376,11 +379,18 @@ fn render_effort_section(
 }
 
 fn render_use_for_section(
+    row: &FilteredModelRow,
     use_for: ModelUseFor,
     theme: &Theme,
     cx: &mut gpui::Context<ModelPicker>,
 ) -> AnyElement {
-    let options = ModelUseFor::ALL
+    let allowed = ModelUseFor::for_model(&row.model);
+    let active = if allowed.contains(&use_for) {
+        use_for
+    } else {
+        allowed[0]
+    };
+    let options = allowed
         .iter()
         .copied()
         .map(|slot| SegmentedOption::new(slot, slot.label()))
@@ -398,17 +408,17 @@ fn render_use_for_section(
                 .child(t!("overlay-models-detail-use-for")),
         )
         .child(
-            SegmentedControl::new("mpx-use-for", options, use_for).on_change(cx.listener(
-                |this, next: &ModelUseFor, _window, cx| {
+            SegmentedControl::new("mpx-use-for", options, active)
+                .full_width(true)
+                .on_change(cx.listener(|this, next: &ModelUseFor, _window, cx| {
                     this.set_use_for(*next, cx);
-                },
-            )),
+                })),
         )
         .child(
             div()
                 .text_size(theme.font_sizes.fs_12)
                 .text_color(theme.fg_dim)
-                .child(use_for.hint()),
+                .child(active.hint()),
         )
         .into_any_element()
 }

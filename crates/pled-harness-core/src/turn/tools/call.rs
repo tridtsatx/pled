@@ -1,4 +1,4 @@
-//! One tool call of a turn: budget, hooks, ZDR isolation, dispatch under the
+//! One tool call of a turn: anti-poll guard, hooks, ZDR isolation, dispatch under the
 //! turn's cancellation, and the result's transcript row and message.
 
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use pled_harness_types::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::budget::{BudgetLimits, TurnBudget};
+use super::budget::{STILL_RUNNING_REMINDER, TurnBudget};
 use crate::agent::Agent;
 use crate::session::Session;
 
@@ -148,13 +148,17 @@ async fn call_unredacted(
 /// What the checks before dispatch decided for one call.
 #[derive(Default)]
 pub(super) struct Precheck {
-    budget_denied: Option<String>,
+    /// The call is refused before dispatch: the anti-poll guard turned a status
+    /// poll of running work away.
+    poll_denied: Option<String>,
     hook_denied: Option<String>,
     user_hook_block: Option<String>,
+    /// An allowed status call on running work: its result says not to repeat it.
+    poll_reminder: bool,
 }
 
 /// Everything before dispatch, in call order and before the call joins a
-/// group: charge the turn's budget, run plugin `PreToolCall` hooks (which may
+/// group: run the anti-poll guard, plugin `PreToolCall` hooks (which may
 /// deny the call or rewrite its input) and `[hooks].pre_tool_use`. The turn
 /// decides whether the call runs alongside its neighbours on the input these
 /// leave, so a hook cannot turn a grouped read into a write.
@@ -165,9 +169,7 @@ pub(super) async fn precheck(
     session: &Arc<Session>,
     agent: &Arc<Agent>,
     cancel: &CancellationToken,
-    registry_snapshot: &pled_harness_tools::ToolRegistry,
     budget: &TurnBudget,
-    limits: BudgetLimits,
     call: &mut ToolCallInfo,
 ) -> Precheck {
     log::debug!(
@@ -184,12 +186,12 @@ pub(super) async fn precheck(
         return checks;
     }
 
-    let is_exec = registry_snapshot
-        .get(&call.name)
-        .is_some_and(|tool| tool.kind() == ToolKind::Exec);
-    checks.budget_denied = budget.reserve(limits, is_exec).err();
+    match budget.check_poll(session, agent, &call.name, &call.input) {
+        Ok(reminder) => checks.poll_reminder = reminder,
+        Err(refusal) => checks.poll_denied = Some(refusal),
+    }
 
-    if checks.budget_denied.is_none() && call.parse_err.is_none() {
+    if checks.poll_denied.is_none() && call.parse_err.is_none() {
         let event = pled_harness_plugin::HookEvent::pre_tool_call(
             pled_harness_tools::builtin::legacy::plugin_name(&call.name, &call.input),
             call.input.clone(),
@@ -218,7 +220,7 @@ pub(super) async fn precheck(
     // `[hooks].pre_tool_use` runs after plugin hooks so it sees the final
     // input; skipped when the call is already dead. Exit code 2 blocks the
     // call and the hook's stderr goes back to the model as the tool error.
-    if checks.budget_denied.is_none() && checks.hook_denied.is_none() && call.parse_err.is_none() {
+    if checks.poll_denied.is_none() && checks.hook_denied.is_none() && call.parse_err.is_none() {
         let hook = crate::hooks::pre_tool_use(session, agent, &call.name, &call.input);
         let decision = tokio::select! {
             biased;
@@ -247,9 +249,10 @@ pub(super) async fn run_single_tool(
         return cancelled_outcome(&session, &agent, call).await;
     }
     let Precheck {
-        budget_denied,
+        poll_denied,
         hook_denied,
         user_hook_block,
+        poll_reminder,
     } = checks;
     let tool_opt = registry_snapshot.get(&call.name);
     let tool_registered = tool_opt.is_some();
@@ -293,7 +296,7 @@ pub(super) async fn run_single_tool(
 
     // Style guard: remember the file as it was, so the lines this call adds can be
     // checked once it succeeded (see `crate::style_guard`).
-    let guard_snapshot = if budget_denied.is_none()
+    let guard_snapshot = if poll_denied.is_none()
         && hook_denied.is_none()
         && user_hook_block.is_none()
         && zdr_block.is_none()
@@ -315,7 +318,7 @@ pub(super) async fn run_single_tool(
     let mut tool_files: Vec<pled_harness_tools::ToolFileSnapshot> = Vec::new();
     let mut reads = ReadDelivery::default();
     let (mut content, mut is_error, preview, diff, task, mut status) =
-        if let Some(reason) = &budget_denied {
+        if let Some(reason) = &poll_denied {
             (
                 reason.clone(),
                 true,
@@ -465,6 +468,9 @@ pub(super) async fn run_single_tool(
             }
         };
 
+    if poll_reminder && !is_error {
+        content.push_str(STILL_RUNNING_REMINDER);
+    }
     if !is_error
         && let Some(snap) = guard_snapshot
         && let Some(found) = crate::style_guard::check_after_write(&session, &agent, snap).await

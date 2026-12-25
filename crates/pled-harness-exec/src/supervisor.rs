@@ -283,7 +283,8 @@ pub(crate) async fn run_supervisor(
 ) {
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
-    let kill_grace = Duration::from_secs(state.config.kill_grace_secs);
+    let exec_cfg = state.exec_config();
+    let kill_grace = Duration::from_secs(exec_cfg.kill_grace_secs);
     let mut kill_requested = *kill_rx.borrow_and_update();
     let mut kill_deadline: Option<tokio::time::Instant> = None;
     if kill_requested {
@@ -312,9 +313,9 @@ pub(crate) async fn run_supervisor(
 
     let mut spool_written = 0u64;
     let mut spool_truncated = false;
-    let max_spool_bytes = state.config.max_spool_bytes;
+    let max_spool_bytes = exec_cfg.max_spool_bytes;
 
-    let stall_secs = state.config.stall_secs.max(1);
+    let stall_secs = exec_cfg.stall_secs.max(1);
     let stall_dur = Duration::from_secs(stall_secs);
     let mut stall_interval = tokio::time::interval(stall_dur);
     stall_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

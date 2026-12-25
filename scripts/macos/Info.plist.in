@@ -25,6 +25,7 @@
     <key>LSMinimumSystemVersion</key><string>@MINOS@</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>Pled Harness</string>
+    <key>NSMicrophoneUsageDescription</key><string>Pled Harness uses the microphone for voice input and speech-to-text transcription.</string>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>
 </plist>

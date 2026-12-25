@@ -12,7 +12,7 @@ async fn reload_pushes_new_tiers_and_blocks_a_direct_message_before_admission() 
     })
     .await;
     let session = core.session(&id).unwrap();
-    let mut events = core.subscribe(&id).unwrap();
+    let mut events = core.subscribe_global();
     let mut cfg = (*core.config()).clone();
     cfg.privacy.zdr_only = true;
     cfg.providers.insert(

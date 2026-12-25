@@ -16,12 +16,17 @@ use axum::routing::{get, post};
 use tokio::net::TcpListener;
 
 use crate::alive::{self, AliveCounter};
-use crate::config::Config;
+use crate::config::{Config, MAX_PAYLOAD};
 use crate::download::{self, Downloads};
-use crate::hub::{Hub, Refuse, Role};
+use crate::hub::{CLOSE_HOST_ALREADY_CONNECTED, Hub, Refuse, Role, close_message};
 use crate::latest;
+use crate::proxy::forwarded_for;
 use crate::telemetry::{self, Telemetry};
 use crate::{conn, landing};
+
+/// HTTP header carrying the host's room-ownership token on WebSocket upgrade.
+const HOST_TOKEN_HEADER: &str = "x-pled-host-token";
+const HOST_TOKEN_MAX_BYTES: usize = 128;
 
 /// A room id is the hex of a 128-bit value, lowercase, fixed length.
 pub const ROOM_ID_LEN: usize = 32;
@@ -144,10 +149,39 @@ async fn relay(
         )
             .into_response();
     };
-    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    let host_token_digest = if role == Role::Host {
+        match headers.get(HOST_TOKEN_HEADER) {
+            Some(value) => {
+                let raw = value.as_bytes();
+                if raw.is_empty() || raw.len() > HOST_TOKEN_MAX_BYTES || value.to_str().is_err() {
+                    return (StatusCode::BAD_REQUEST, "invalid host auth token\n").into_response();
+                }
+                use blake2::{Blake2s256, Digest};
+                let digest: [u8; 32] = Blake2s256::digest(raw).into();
+                Some(digest)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+    let forwarded = forwarded_for(&headers);
     let ip = app.cfg.trusted_proxies.client_ip(peer.ip(), forwarded);
-    let joined = match app.hub.join(role, room, ip) {
+    let joined = match app.hub.join(role, room, ip, host_token_digest) {
         Ok(j) => j,
+        Err(Refuse::HostAlreadyConnected) => {
+            return ws
+                .max_message_size(app.cfg.max_frame.min(MAX_PAYLOAD) + crate::wire::DATA_HEADER)
+                .max_frame_size(app.cfg.max_frame.min(MAX_PAYLOAD) + crate::wire::DATA_HEADER)
+                .on_upgrade(|mut socket| async move {
+                    let _ = socket
+                        .send(close_message(
+                            CLOSE_HOST_ALREADY_CONNECTED,
+                            "host already connected",
+                        ))
+                        .await;
+                });
+        }
         Err(refuse) => {
             let status = match refuse {
                 Refuse::NoRoom => StatusCode::NOT_FOUND,
@@ -155,6 +189,7 @@ async fn relay(
                 Refuse::RoomFull | Refuse::RoomsFull | Refuse::ShuttingDown => {
                     StatusCode::SERVICE_UNAVAILABLE
                 }
+                Refuse::HostAlreadyConnected => unreachable!("handled above"),
             };
             return (status, format!("{refuse}\n")).into_response();
         }
@@ -162,9 +197,10 @@ async fn relay(
     log::debug!("{role:?} joined room {}", short(room));
     let shutdown = app.hub.shutdown.clone();
     let cfg = Arc::clone(&app.cfg);
+    let max_frame = app.cfg.max_frame.min(MAX_PAYLOAD);
     // `joined` is dropped (freeing its seat) if the upgrade never completes.
-    ws.max_message_size(app.cfg.max_frame + crate::wire::DATA_HEADER)
-        .max_frame_size(app.cfg.max_frame + crate::wire::DATA_HEADER)
+    ws.max_message_size(max_frame + crate::wire::DATA_HEADER)
+        .max_frame_size(max_frame + crate::wire::DATA_HEADER)
         .on_upgrade(move |socket| conn::run(socket, joined, shutdown, cfg))
 }
 

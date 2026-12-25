@@ -30,7 +30,9 @@ fn every_dialect_has_a_factory() {
         [
             "anthropic",
             "codex",
+            "deepgram",
             "devin",
+            "elevenlabs",
             "openai_compatible",
             "opencode_zen",
         ]

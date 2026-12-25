@@ -484,7 +484,7 @@ async fn test_logout_and_set_auth_account() {
 async fn test_auth_change_pushes_the_catalog_to_attached_sessions() {
     let temp_dir = tempfile::tempdir().unwrap();
     let core = build_test_core(Paths::under(temp_dir.path())).await;
-    let session_id = core
+    let _session_id = core
         .open_session(Attach::New {
             cwd: temp_dir.path().to_path_buf(),
             model: Some(pled_harness_types::ModelRoute::new("mock", "mock-model")),
@@ -493,7 +493,7 @@ async fn test_auth_change_pushes_the_catalog_to_attached_sessions() {
         })
         .await
         .expect("open session");
-    let mut events = core.subscribe(&session_id).expect("session events");
+    let mut events = core.subscribe_global();
 
     let _ = core.handle_logout("claude".to_string(), None).await;
 
@@ -541,7 +541,7 @@ async fn test_the_announced_catalog_is_fetched_again_not_served_from_cache() {
     core.providers()
         .catalog_cache()
         .seed_memory_cache("mock", now, vec![stale]);
-    let session_id = core
+    let _session_id = core
         .open_session(Attach::New {
             cwd: temp_dir.path().to_path_buf(),
             model: Some(pled_harness_types::ModelRoute::new("mock", "mock-model")),
@@ -550,7 +550,7 @@ async fn test_the_announced_catalog_is_fetched_again_not_served_from_cache() {
         })
         .await
         .expect("open session");
-    let mut events = core.subscribe(&session_id).expect("session events");
+    let mut events = core.subscribe_global();
 
     core.announce_catalog("mock");
 
@@ -949,11 +949,24 @@ async fn test_set_api_key_devin_handles_401_region_block_and_multi_account() {
 
     let core = build_test_core(paths).await;
 
-    // 1. 401 is rejected and stores nothing.
-    let bad = core
+    // Public entrypoint still rejects loopback HTTP URLs (C2 SSRF defense).
+    let rejected_loopback = core
         .handle_set_api_key(
             "devin".into(),
             "devin-session-token$bad".into(),
+            true,
+            extra.clone(),
+        )
+        .await;
+    assert!(matches!(
+        rejected_loopback,
+        Reply::Error { ref message } if message.contains("https://")
+    ));
+
+    // 1. 401 is rejected and stores nothing.
+    let bad = core
+        .handle_set_devin_credential_allow_loopback_for_test(
+            "devin-session-token$bad",
             true,
             extra.clone(),
         )
@@ -969,9 +982,8 @@ async fn test_set_api_key_devin_handles_401_region_block_and_multi_account() {
 
     // 2. Region block stores devin-1 (oauth shape) with NeedsAttention warning and rebuilds provider.
     let blocked = core
-        .handle_set_api_key(
-            "devin".into(),
-            "devin-session-token$blocked".into(),
+        .handle_set_devin_credential_allow_loopback_for_test(
+            "devin-session-token$blocked",
             true,
             extra.clone(),
         )
@@ -1013,9 +1025,8 @@ async fn test_set_api_key_devin_handles_401_region_block_and_multi_account() {
 
     // 3. Second valid token adds devin-2 as active without overwriting devin-1.
     let ok = core
-        .handle_set_api_key(
-            "devin".into(),
-            "devin-session-token$good".into(),
+        .handle_set_devin_credential_allow_loopback_for_test(
+            "devin-session-token$good",
             true,
             extra,
         )

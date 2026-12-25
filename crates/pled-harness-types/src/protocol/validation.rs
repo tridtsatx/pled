@@ -7,7 +7,8 @@ use super::{
     MAX_HISTORY_PAGE, MAX_SESSION_PAGE, MAX_SESSION_SEARCH_HITS, MAX_TASK_TAIL_LINES,
     MAX_TOOL_OUTPUT_PAGE_BYTES, MESSAGE_ID_MAX_CHARS, PLUGIN_NAME_MAX_CHARS, PROMPT_MAX_BYTES,
     PROMPT_MAX_IMAGES, PROVIDER_MAX_CHARS, QUERY_MAX_CHARS, REASON_MAX_CHARS, Request,
-    SERVER_NAME_MAX_CHARS, SUBSCRIBE_MAX_AGENTS,
+    SERVER_NAME_MAX_CHARS, SUBSCRIBE_MAX_AGENTS, VOICE_CHUNK_MAX_B64_BYTES,
+    VOICE_LANGUAGE_MAX_CHARS, VOICE_PROMPT_MAX_CHARS,
 };
 use crate::context_breakdown::MAX_CONTEXT_ITEMS;
 use crate::files::{FileAttachment, MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BASE64_MAX};
@@ -78,6 +79,7 @@ impl Request {
             | Self::NetworkRetest
             | Self::RemoteStatus
             | Self::RemoteStartPairing
+            | Self::RemoteStartLocalPairing
             | Self::RemoteCancelPairing
             | Self::UpdateStatus
             | Self::UpdateCheck
@@ -272,6 +274,14 @@ impl Request {
                     TITLE_MAX_CHARS,
                 )
             }
+            Self::CloneSession { session, name, .. } => {
+                check_id("cloned session", session.as_str())?;
+                check_chars(
+                    "session name",
+                    name.as_deref().unwrap_or(""),
+                    TITLE_MAX_CHARS,
+                )
+            }
             Self::SearchSessions { query, limit, cwd } => {
                 check_chars("session search", query, QUERY_MAX_CHARS)?;
                 check_page("session search hits", *limit, MAX_SESSION_SEARCH_HITS)?;
@@ -361,6 +371,38 @@ impl Request {
                     label.as_deref().unwrap_or(""),
                     TITLE_MAX_CHARS,
                 )
+            }
+            Self::VoiceStart {
+                model,
+                language,
+                prompt,
+                ..
+            } => {
+                check_chars(
+                    "voice model",
+                    model.as_deref().unwrap_or(""),
+                    TITLE_MAX_CHARS,
+                )?;
+                check_chars(
+                    "voice language",
+                    language.as_deref().unwrap_or(""),
+                    VOICE_LANGUAGE_MAX_CHARS,
+                )?;
+                check_chars(
+                    "voice prompt",
+                    prompt.as_deref().unwrap_or(""),
+                    VOICE_PROMPT_MAX_CHARS,
+                )
+            }
+            Self::VoiceChunk {
+                stream_id,
+                pcm_base64,
+            } => {
+                check_id("voice stream id", stream_id)?;
+                check_bytes("voice chunk", pcm_base64, VOICE_CHUNK_MAX_B64_BYTES)
+            }
+            Self::VoiceFinish { stream_id } | Self::VoiceCancel { stream_id } => {
+                check_id("voice stream id", stream_id)
             }
         }
     }

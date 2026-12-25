@@ -13,6 +13,7 @@ pub(crate) enum GlobalEventKey {
     NetworkStatus,
     RemoteStatus,
     UpdateStatus,
+    VoicePartial(String),
 }
 
 pub(crate) fn global_event_key(event: &Event) -> Option<GlobalEventKey> {
@@ -38,6 +39,11 @@ pub(crate) fn global_event_key(event: &Event) -> Option<GlobalEventKey> {
         Event::NetworkStatus(_) => Some(GlobalEventKey::NetworkStatus),
         Event::RemoteStatus(_) => Some(GlobalEventKey::RemoteStatus),
         Event::UpdateStatus(_) => Some(GlobalEventKey::UpdateStatus),
+        Event::VoiceTranscript {
+            stream_id,
+            is_final: false,
+            ..
+        } => Some(GlobalEventKey::VoicePartial(stream_id.clone())),
         _ => None,
     }
 }

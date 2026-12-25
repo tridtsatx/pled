@@ -93,6 +93,7 @@ async fn only_the_local_socket_gets_the_report_key() {
         connections: Arc::default(),
         app_version: "test".into(),
         pid: 1,
+        host_name: Some("test-host".into()),
         paths: paths.clone(),
         disconnected: Arc::default(),
         attach_store: store,
@@ -128,6 +129,18 @@ async fn only_the_local_socket_gets_the_report_key() {
         status.page_url.unwrap(),
         format!("http://127.0.0.1:9/telemetry/{id}")
     );
+    // Seed a local session in tmp.path() first so the remote client attaches
+    // within an existing workspace (C1 confinement).
+    let local_attach = Attach::New {
+        cwd: tmp.path().to_owned(),
+        model: Some(ModelRoute::new("mock", "mock-model")),
+        effort: None,
+        mode: None,
+    };
+    assert!(matches!(
+        ask(&mut local, 3, Request::Attach(local_attach), "\0").await,
+        Reply::Attached(_)
+    ));
     assert!(matches!(
         ask(&mut remote, 1, hello(ClientFrontend::Acp), &id).await,
         Reply::Hello { .. }

@@ -27,10 +27,7 @@ impl PostLimit {
     }
 
     pub(crate) fn allow(&self, ip: IpAddr, now: Instant) -> bool {
-        let key = match ip {
-            IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !((1u128 << 64) - 1)).into()),
-            v4 => v4,
-        };
+        let key = crate::proxy::rate_limit_key(ip);
         let Ok(mut map) = self.seen.lock() else {
             return false;
         };

@@ -51,3 +51,85 @@ fn details_of_a_row_opened_mid_call_are_fetched_once_it_finishes() {
         "asked once"
     );
 }
+
+fn user_entry(id: u64) -> TimelineEntry {
+    TimelineEntry::new(
+        TimelineKey::User(id),
+        0,
+        TimelineEntryKind::User {
+            cell_id: id,
+            turn_number: id as usize,
+            text: format!("u{id}"),
+            ts_ms: id,
+            images: Vec::new(),
+            files: Vec::new(),
+        },
+    )
+}
+
+fn banner_entry(loading: bool) -> TimelineEntry {
+    TimelineEntry::new(
+        TimelineKey::HistoryBanner,
+        u64::from(loading),
+        TimelineEntryKind::HistoryBanner { loading },
+    )
+}
+
+#[test]
+fn history_banner_prepend_restores_anchor_to_previous_first_item() {
+    use super::super::diff::{ScrollAnchorKey, capture_anchor, resolve_anchor};
+
+    let old = vec![banner_entry(false), user_entry(10), user_entry(11)];
+    let anchor = capture_anchor(&old, 0);
+    assert_eq!(
+        anchor,
+        Some(ScrollAnchorKey::AfterBanner(TimelineKey::User(10)))
+    );
+    let anchor = anchor.expect("captured");
+
+    // Banner stays and 2 older items are prepended: old[1] shifts from 1 -> 3.
+    let with_banner = vec![
+        banner_entry(false),
+        user_entry(8),
+        user_entry(9),
+        user_entry(10),
+        user_entry(11),
+    ];
+    assert_eq!(resolve_anchor(&anchor, &with_banner), Some(3));
+
+    // Banner removed and 1 older item prepended: old[1] is at index 1 with no banner ahead.
+    let banner_gone_one = vec![user_entry(9), user_entry(10), user_entry(11)];
+    assert_eq!(resolve_anchor(&anchor, &banner_gone_one), Some(1));
+
+    // Banner flipped with no prepend: do not jump past the banner.
+    let no_prepend = vec![banner_entry(true), user_entry(10), user_entry(11)];
+    assert_eq!(resolve_anchor(&anchor, &no_prepend), None);
+
+    // Banner removed with no prepend: splice already puts index 0 at old[1].
+    let banner_gone_none = vec![user_entry(10), user_entry(11)];
+    assert_eq!(resolve_anchor(&anchor, &banner_gone_none), None);
+}
+
+#[test]
+fn non_banner_anchor_resolves_to_new_index_after_head_eviction() {
+    use super::super::diff::{ScrollAnchorKey, capture_anchor, resolve_anchor};
+
+    let old = vec![
+        banner_entry(false),
+        user_entry(1),
+        user_entry(2),
+        user_entry(3),
+    ];
+    let anchor = capture_anchor(&old, 3).expect("captured");
+    assert_eq!(anchor, ScrollAnchorKey::Item(TimelineKey::User(3)));
+
+    let new = vec![
+        banner_entry(false),
+        user_entry(2),
+        user_entry(3),
+        user_entry(4),
+    ];
+    assert_eq!(resolve_anchor(&anchor, &new), Some(2));
+    // Sentinel offset past the end of entries yields no anchor.
+    assert_eq!(capture_anchor(&old, old.len()), None);
+}

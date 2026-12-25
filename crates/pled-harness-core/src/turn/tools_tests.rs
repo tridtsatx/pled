@@ -14,7 +14,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    BudgetLimits, ToolCallInfo, TurnBudget, execute_tool_calls, precheck, run_single_tool,
+    ToolCallInfo, TurnBudget, execute_tool_calls, precheck, run_single_tool,
     split_result_for_consumers, turn_budget,
 };
 use crate::agent::{Agent, History};
@@ -175,6 +175,7 @@ pub(super) fn test_session_with_plugins(
         store: pled_harness_store::Store::open_in_memory().unwrap(),
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),
+        beginner_mode: std::sync::atomic::AtomicBool::new(false),
         recovery_admissions: std::sync::Mutex::new(VecDeque::new()),
         config: Arc::new(config),
         providers: Arc::new(pled_harness_provider::ProviderRegistry::empty()),
@@ -188,6 +189,7 @@ pub(super) fn test_session_with_plugins(
         global_events: crate::transcript::EventSink::new(),
         idle_watch: crate::core::IdleWatch::default(),
         ledger: crate::ledger::FileLedger::new(),
+        settings_lock: tokio::sync::Mutex::new(()),
         efforts_cache: Default::default(),
     });
     (temp, session, agent)
@@ -673,10 +675,6 @@ async fn concurrent_agents_do_not_queue_behind_a_process_wide_cap() {
                     &session,
                     &agent,
                     turn_budget(&session, &agent),
-                    BudgetLimits {
-                        tool_calls: 8,
-                        exec_calls: 0,
-                    },
                     "read",
                     "probe",
                 )
@@ -698,13 +696,12 @@ async fn concurrent_agents_do_not_queue_behind_a_process_wide_cap() {
     );
 }
 
-/// One call straight through `run_single_tool`, with the budget handed in, so a
-/// test can spend a small allowance instead of the production default.
+/// One call straight through `precheck` and `run_single_tool`, with the turn's
+/// ledger handed in.
 async fn call_with_budget(
     session: &Arc<Session>,
     agent: &Arc<Agent>,
     budget: Arc<TurnBudget>,
-    limits: BudgetLimits,
     name: &str,
     label: &str,
 ) -> String {
@@ -726,10 +723,7 @@ async fn call_with_budget(
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .snapshot();
     let cancel = CancellationToken::new();
-    let checks = precheck(
-        session, agent, &cancel, &registry, &budget, limits, &mut call,
-    )
-    .await;
+    let checks = precheck(session, agent, &cancel, &budget, &mut call).await;
     let outcome = run_single_tool(
         session.clone(),
         agent.clone(),
@@ -748,93 +742,29 @@ async fn call_with_budget(
     }
 }
 
+/// A turn has no cap on how many calls it makes: well past the old 128 exec and
+/// 1024 tool-call allowances every call still runs.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_tool_call_allowance_refuses_the_call_past_it() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let (_temp, session, agent) = test_session(
-        Config::default(),
-        Arc::new(TestTool {
-            calls: calls.clone(),
-        }),
-    );
-    // Every test in this file shares a session id and a main agent, so a
-    // budget test names its own turn to get counters nobody else touched.
-    agent.set_current_turn(&pled_harness_types::TurnId::new("turn-budget-tools"));
-    let budget = turn_budget(&session, &agent);
-    let limits = BudgetLimits {
-        tool_calls: 2,
-        exec_calls: 0,
-    };
-
-    for label in ["one", "two"] {
-        let out = call_with_budget(&session, &agent, budget.clone(), limits, "read", label).await;
-        assert_eq!(out, format!("{label}-result"));
-    }
-    for _ in 0..2 {
-        let out = call_with_budget(&session, &agent, budget.clone(), limits, "read", "over").await;
-        assert!(
-            out.contains("per-turn tool call budget of 2 is spent"),
-            "{out}"
-        );
-        assert!(out.contains("do not retry it"), "{out}");
-    }
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        2,
-        "a refused call must never reach the tool"
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_exec_allowance_only_charges_exec_calls() {
+async fn a_turn_has_no_per_turn_exec_or_tool_call_limit() {
     let (_temp, session, agent) = test_session(Config::default(), Arc::new(ExecTool));
-    agent.set_current_turn(&pled_harness_types::TurnId::new("turn-budget-exec"));
-    let budget = turn_budget(&session, &agent);
-    let limits = BudgetLimits {
-        tool_calls: 0,
-        exec_calls: 1,
-    };
-
-    assert_eq!(
-        call_with_budget(&session, &agent, budget.clone(), limits, "bash", "one").await,
-        "ran"
-    );
-    let out = call_with_budget(&session, &agent, budget.clone(), limits, "bash", "two").await;
-    assert!(out.contains("per-turn exec budget of 1 is spent"), "{out}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_zero_allowance_means_no_allowance_at_all() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let (_temp, session, agent) = test_session(
-        Config::default(),
-        Arc::new(TestTool {
-            calls: calls.clone(),
-        }),
-    );
-    agent.set_current_turn(&pled_harness_types::TurnId::new("turn-budget-unlimited"));
+    agent.set_current_turn(&pled_harness_types::TurnId::new("turn-no-call-limit"));
     let budget = turn_budget(&session, &agent);
 
-    for index in 0..5 {
+    for index in 0..200 {
         let out = call_with_budget(
             &session,
             &agent,
             budget.clone(),
-            BudgetLimits {
-                tool_calls: 0,
-                exec_calls: 0,
-            },
-            "read",
+            "bash",
             &format!("free{index}"),
         )
         .await;
-        assert!(out.ends_with("-result"), "{out}");
+        assert_eq!(out, "ran", "call {index}");
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 5);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_spending_counters_belong_to_one_turn_only() {
+async fn the_turn_ledger_belongs_to_one_turn_only() {
     let (_temp, session, agent) = test_session(Config::default(), Arc::new(ExecTool));
 
     agent.set_current_turn(&pled_harness_types::TurnId::new("turn-1"));
@@ -842,23 +772,15 @@ async fn the_spending_counters_belong_to_one_turn_only() {
     let again = turn_budget(&session, &agent);
     assert!(
         Arc::ptr_eq(&first, &again),
-        "one turn must keep spending against the same counters"
+        "one turn must keep using the same ledger"
     );
 
     agent.set_current_turn(&pled_harness_types::TurnId::new("turn-2"));
     let next = turn_budget(&session, &agent);
     assert!(
         !Arc::ptr_eq(&first, &next),
-        "a new turn must start from a clean allowance"
+        "a new turn must start from a clean ledger"
     );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn the_production_allowances_are_the_documented_ones() {
-    let (_temp, session, _agent) = test_session(Config::default(), Arc::new(ExecTool));
-    let limits = super::turn_budget_limits(&session);
-    assert_eq!(limits.tool_calls, 1024);
-    assert_eq!(limits.exec_calls, 128);
 }
 
 // ---------------------------------------------------------------------------
@@ -1011,6 +933,116 @@ mod consumers {
             payload["is_error"],
             json!(true),
             "a failed oversized call is precisely what a post_tool_use hook greps for"
+        );
+    }
+
+    #[test]
+    fn parallel_step_budget_caps_eight_10k_results_within_two_caps() {
+        let cap = 16_000;
+        let mut outcomes: Vec<super::super::ToolOutcome> = (0..8)
+            .map(|i| super::super::ToolOutcome {
+                result: {
+                    let mut m = pled_harness_types::Message::tool_result(
+                        CallId::new(format!("call-{i}")),
+                        "a".repeat(10_000),
+                        false,
+                    );
+                    m.meta.full_reads.push(format!("file_{i}.rs"));
+                    m
+                },
+                interrupted: false,
+            })
+            .collect();
+        super::super::cap_group_outcomes(&mut outcomes, cap);
+        let total_chars: usize = outcomes
+            .iter()
+            .map(|o| match &o.result.content[0] {
+                ContentBlock::ToolResult { content, .. } => content.chars().count(),
+                _ => 0,
+            })
+            .sum();
+        assert!(
+            total_chars <= 2 * cap,
+            "combined {total_chars} exceeded 2*cap ({})",
+            2 * cap
+        );
+        for (i, o) in outcomes.iter().enumerate() {
+            assert!(
+                o.result.meta.full_reads.is_empty(),
+                "trimmed read must drop full_reads"
+            );
+            let ContentBlock::ToolResult { content, .. } = &o.result.content[0] else {
+                panic!("expected tool result");
+            };
+            assert!(
+                content.contains("ReadToolOutput") && content.contains(&format!("call-{i}")),
+                "missing ReadToolOutput footer: {content}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn parallel_group_trims_model_messages_but_preserves_full_inspection() {
+        struct BigReadTool;
+
+        #[async_trait]
+        impl Tool for BigReadTool {
+            fn name(&self) -> &str {
+                "read"
+            }
+
+            fn description(&self) -> &str {
+                "test"
+            }
+
+            fn schema(&self) -> serde_json::Value {
+                json!({"type": "object"})
+            }
+
+            fn kind(&self) -> ToolKind {
+                ToolKind::ReadOnly
+            }
+
+            async fn call(
+                &self,
+                input: serde_json::Value,
+                _ctx: &ToolCtx,
+            ) -> Result<ToolOutput, ToolError> {
+                let tag = input.get("label").and_then(|v| v.as_str()).unwrap_or("x");
+                Ok(ToolOutput::text(format!("{tag}:{}", "z".repeat(10_000))))
+            }
+        }
+
+        let mut config = Config::default();
+        config.context.tool_output_cap_chars = 16_000;
+        let (_tmp, session, agent) = test_session(config, Arc::new(BigReadTool));
+        session.store.upsert_session(&session.meta()).await.unwrap();
+        let calls: Vec<PendingToolCall> = (0..8).map(|i| pending(&format!("p{i}"))).collect();
+        let interrupted =
+            execute_tool_calls(&session, &agent, &CancellationToken::new(), calls).await;
+        assert!(!interrupted);
+
+        let msgs = agent.history.lock().unwrap().messages.clone();
+        assert_eq!(msgs.len(), 8);
+        let total_chars: usize = msgs
+            .iter()
+            .map(|m| match &m.content[0] {
+                ContentBlock::ToolResult { content, .. } => content.chars().count(),
+                _ => 0,
+            })
+            .sum();
+        assert!(total_chars <= 32_000, "combined={total_chars}");
+
+        let stored = crate::tool_inspection::get_tool_call_details(
+            &session,
+            &agent.id(),
+            &CallId::new("call-p0"),
+        )
+        .await
+        .expect("inspection row");
+        assert!(
+            stored.result.as_deref().unwrap_or("").len() > 10_000,
+            "ToolInspection must retain full output"
         );
     }
 }

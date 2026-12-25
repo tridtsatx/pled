@@ -227,6 +227,19 @@ impl ModelPicker {
         cx.notify();
     }
 
+    /// Replaces the brand icon of every provider the picker may list.
+    pub fn set_provider_icons(
+        &mut self,
+        provider_icons: HashMap<String, &'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.input.provider_icons != provider_icons {
+            self.input.provider_icons = provider_icons;
+            self.rebuild_snapshot();
+            cx.notify();
+        }
+    }
+
     /// Replaces cached loop-transport rate-limit windows per provider.
     pub fn set_transport_rate_limits(
         &mut self,
@@ -342,6 +355,7 @@ impl ModelPicker {
     ) {
         if self.selected_route.as_ref() != Some(route) {
             self.selected_route = Some(route.clone());
+            self.sync_use_for_selected();
             self.scroll_to_selected();
             cx.notify();
         }
@@ -378,6 +392,17 @@ impl ModelPicker {
         cx.notify();
     }
 
+    pub(super) fn sync_use_for_selected(&mut self) {
+        let Some(row) = self.selected_row() else {
+            return;
+        };
+        if row.model.kind == ModelKind::Stt {
+            self.use_for = ModelUseFor::Voice;
+        } else if !row.model.is_stt_capable() && self.use_for == ModelUseFor::Voice {
+            self.use_for = ModelUseFor::Session;
+        }
+    }
+
     pub(super) fn apply_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The Fusion entry applies its two selectors, never `SetModel`.
         if self.apply_fusion(window, cx) {
@@ -387,11 +412,18 @@ impl ModelPicker {
             return;
         };
         let route = row.model.route.clone();
-        let effort = clamp_effort_for_model(&row.model, self.desired_effort);
+        let (use_for, effort) = if row.model.kind == ModelKind::Stt {
+            (ModelUseFor::Voice, None)
+        } else {
+            (
+                self.use_for,
+                clamp_effort_for_model(&row.model, self.desired_effort),
+            )
+        };
         cx.emit(ModelPickerEvent::Apply {
             route,
             effort,
-            use_for: self.use_for,
+            use_for,
         });
     }
 
@@ -445,6 +477,7 @@ impl ModelPicker {
             }
             ModelPickerView::Simple => self.rebuild_simple_items(),
         }
+        self.sync_use_for_selected();
     }
 
     /// The Simple view lists chat models of every signed-in provider, nothing else:

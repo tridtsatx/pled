@@ -41,7 +41,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use pled_harness_types::{
-    ModelInfo, ModelRoute, Pricing, ProviderConfig, ProviderDefaults, prettify_model_name,
+    ModelInfo, ModelKind, ModelRoute, Pricing, ProviderConfig, ProviderDefaults,
+    prettify_model_name,
 };
 use serde_json::Value;
 
@@ -365,12 +366,22 @@ impl Provider for OpenAiCompat {
 
         let pricing = self.pricing.get(model).copied();
 
+        let kind = model_cfg
+            .and_then(|m| m.kind)
+            .unwrap_or_else(|| crate::model_meta::kind_from_id(model));
+        let supports_audio = model_cfg
+            .and_then(|m| m.audio)
+            .unwrap_or_else(|| kind == ModelKind::Stt || self.audio_for(model));
+        let supports_realtime_stt = self.is_openai_realtime_model(model);
+
         let mut info = ModelInfo {
             route: ModelRoute::new(self.id.clone(), model),
             display_name,
             context_window,
             supports_reasoning,
             supports_vision: self.vision_for(model),
+            supports_audio,
+            supports_realtime_stt,
             // providers.toml `efforts` wins. A `/models` entry that names its
             // own levels overrides nothing and fills the gap in `fetch_models`;
             // one that names none leaves the ladder unrestricted, because
@@ -382,11 +393,67 @@ impl Provider for OpenAiCompat {
                     .flatten()
             }),
             pricing,
-            kind: crate::model_meta::kind_from_id(model),
+            kind,
             ..ModelInfo::default()
         };
         crate::model_meta::finish(&mut info);
         info
+    }
+
+    fn supports_stt(&self) -> bool {
+        true
+    }
+
+    fn supports_stt_stream(&self, model: &str) -> bool {
+        self.is_openai_realtime_model(model)
+    }
+
+    async fn transcribe(&self, req: crate::SttRequest) -> Result<String, ProviderError> {
+        let lower = req.model.to_ascii_lowercase();
+        let is_dashscope_asr = lower.starts_with("qwen") && lower.contains("asr");
+        let use_chat_audio =
+            is_dashscope_asr || self.model_info(&req.model).kind == ModelKind::Chat;
+        let headers = self.request_headers(None);
+        let label = crate::provider_label(&self.id);
+        if use_chat_audio {
+            let url = self
+                .cfg
+                .completion_url(self.cfg.effective_dialect(), &req.model);
+            crate::stt::openai::transcribe_chat_audio(
+                &self.client,
+                &url,
+                self.api_key.as_deref(),
+                &headers,
+                &req,
+                &label,
+            )
+            .await
+        } else {
+            let url = self.cfg.stt_url_for(self.cfg.effective_dialect());
+            crate::stt::openai::transcribe_multipart(
+                &self.client,
+                &url,
+                self.api_key.as_deref(),
+                &headers,
+                &req,
+                &label,
+            )
+            .await
+        }
+    }
+
+    async fn start_stt_stream(
+        &self,
+        req: crate::SttRequest,
+    ) -> Result<crate::SttSession, ProviderError> {
+        if !self.is_openai_realtime_model(&req.model) {
+            return Err(ProviderError::Config(format!(
+                "model '{}' on '{}' does not support real-time streaming STT",
+                req.model, self.id
+            )));
+        }
+        crate::stt::openai_realtime::start_stream(&self.cfg.base_url, self.api_key.as_deref(), &req)
+            .await
     }
 
     fn cache_profile_hint(&self, model: &str) -> Option<pled_harness_types::CacheProfile> {

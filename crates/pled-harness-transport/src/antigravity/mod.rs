@@ -10,14 +10,15 @@
 //! - Stable prompt (`spec.system.stable`) is written as the body of
 //!   `<private workspace>/.agents/agents/pled.md` with frontmatter disabling
 //!   built-in tools (`tools: []`, `excludeDefaultComponents: true`,
-//!   `inheritMcp: true`). `agy` is started with
-//!   `--add-dir <private workspace> --agent pled`.
+//!   `inheritCustomizations: false`, `mcpServers: [{ name: p }]`). `agy` is
+//!   started with `--process-per-session --include-default-customizations=false
+//!   --add-dir <private workspace> --agent pled`.
 //! - Dynamic prompt (`spec.system.dynamic`) is passed per session via
 //!   `session/new` (and `session/load`) `_meta.antigravity.systemPrompt.append`.
 //! - Seed (`spec.seed` when not resuming) is prepended to the first user prompt
 //!   inside `<context>…</context>`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 
@@ -151,6 +152,32 @@ impl TransportInner {
     }
 }
 
+fn build_spawn_args(base_args: &[String], workspace: &Path) -> Vec<String> {
+    let mut args = base_args.to_vec();
+    // Single-process `agy acp` shares one MCP server name table across sessions:
+    // concurrent sessions with distinct `mcp-bridge --socket` paths get renamed
+    // to `p_<8hex>` or cross-routed to the first session's socket.
+    if !args
+        .iter()
+        .any(|a| a == "--process-per-session" || a.starts_with("--process-per-session="))
+    {
+        args.push("--process-per-session".to_string());
+    }
+    // Go's `flag` package requires `=false` for false booleans; omit built-in
+    // agy skills/plugins (swarm, automation, etc.) from Pled's managed agent.
+    if !args.iter().any(|a| {
+        a == "--include-default-customizations"
+            || a.starts_with("--include-default-customizations=")
+    }) {
+        args.push("--include-default-customizations=false".to_string());
+    }
+    args.push("--add-dir".to_string());
+    args.push(crate::launcher::cli_path(workspace));
+    args.push("--agent".to_string());
+    args.push(AGENT_NAME.to_string());
+    args
+}
+
 impl ProcessSlot {
     async fn ensure_process(
         &self,
@@ -164,11 +191,7 @@ impl ProcessSlot {
         }
 
         let workspace = write_agent_file(&config.data_dir, &self.stable)?;
-        let mut args = config.args.clone();
-        args.push("--add-dir".to_string());
-        args.push(crate::launcher::cli_path(workspace.path()));
-        args.push("--agent".to_string());
-        args.push(AGENT_NAME.to_string());
+        let args = build_spawn_args(&config.args, workspace.path());
         let proc = RpcProcess::spawn(
             &config.command,
             &args,

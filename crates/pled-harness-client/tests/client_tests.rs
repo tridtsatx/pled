@@ -100,6 +100,7 @@ async fn handle_fake_conn(
                                 daemon_version: "t".to_string(),
                                 protocol: PROTOCOL_VERSION,
                                 pid: 1,
+                                host_name: None,
                             },
                         };
                         let mut out = serde_json::to_string(&reply).unwrap();
@@ -250,6 +251,7 @@ async fn handle_reconnect_target_conn(
                         daemon_version: "t".to_string(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 };
                 let mut out = serde_json::to_string(&reply).unwrap();
@@ -341,6 +343,7 @@ async fn handle_snapshot_delivery_conn(
                             daemon_version: "t".to_string(),
                             protocol: PROTOCOL_VERSION,
                             pid: 1,
+                            host_name: None,
                         },
                     },
                 )
@@ -467,6 +470,7 @@ async fn handle_detach_reconnect_conn(
                             daemon_version: "t".to_string(),
                             protocol: PROTOCOL_VERSION,
                             pid: 1,
+                            host_name: None,
                         },
                     },
                 )
@@ -598,6 +602,7 @@ async fn handle_stale_detach_reconnect_conn(
                             daemon_version: "t".into(),
                             protocol: PROTOCOL_VERSION,
                             pid: 1,
+                            host_name: None,
                         },
                     },
                 )
@@ -745,6 +750,7 @@ async fn handle_retry_attach_conn(
                                 daemon_version: "t".into(),
                                 protocol: PROTOCOL_VERSION,
                                 pid: 1,
+                                host_name: None,
                             },
                         },
                     )
@@ -850,6 +856,7 @@ async fn handle_sequence_order_conn(
                                 daemon_version: "t".into(),
                                 protocol: PROTOCOL_VERSION,
                                 pid: 1,
+                                host_name: None,
                             },
                         },
                     )
@@ -1056,6 +1063,7 @@ async fn close_session_request_is_scoped_and_clears_attach() {
                         daemon_version: "t".into(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
                 Request::Attach(_) => ServerMessage::Reply {
@@ -1136,6 +1144,7 @@ async fn concurrent_attach_requests_are_serialized_before_side_effects() {
                                     daemon_version: "t".into(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -1267,6 +1276,7 @@ async fn close_waits_until_transport_is_shut_down() {
                         daemon_version: "t".into(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
             )
@@ -1606,6 +1616,7 @@ async fn generic_session_request_is_rejected_during_switch() {
                                     daemon_version: "t".into(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -1752,6 +1763,7 @@ async fn stale_session_request_is_not_sent_after_attach_transition() {
                                     daemon_version: "t".into(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -2404,6 +2416,7 @@ async fn reconnect_attach_session_not_found_is_terminal() {
                                                 daemon_version: "t".into(),
                                                 protocol: PROTOCOL_VERSION,
                                                 pid: 1,
+                                                host_name: None,
                                             },
                                         },
                                     )
@@ -2580,6 +2593,7 @@ async fn reconnect_buffers_events_and_filters_snapshot_seq() {
                                             daemon_version: "t".into(),
                                             protocol: PROTOCOL_VERSION,
                                             pid: 1,
+                                            host_name: None,
                                         },
                                     },
                                 )
@@ -2741,6 +2755,7 @@ async fn reconnect_hello_and_attach_handshakes_time_out() {
                                             daemon_version: "t".into(),
                                             protocol: PROTOCOL_VERSION,
                                             pid: 1,
+                                            host_name: None,
                                         },
                                     },
                                 )
@@ -2844,6 +2859,7 @@ async fn reconnect_attach_uses_attempt_identity_for_aba() {
                                             daemon_version: "t".into(),
                                             protocol: PROTOCOL_VERSION,
                                             pid: 1,
+                                            host_name: None,
                                         },
                                     },
                                 )
@@ -3061,6 +3077,7 @@ async fn initial_handshake_event_buffer_is_bounded() {
                     daemon_version: "t".into(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             },
         )
@@ -3117,6 +3134,7 @@ async fn global_status_storm_is_coalesced_during_handshake() {
                         daemon_version: "t".into(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
             )
@@ -3178,6 +3196,7 @@ async fn global_status_storm_is_coalesced_on_active_connection() {
                                     daemon_version: "t".into(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -3291,6 +3310,7 @@ async fn control_event_overflow_is_terminal() {
                                     daemon_version: "t".into(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -3418,6 +3438,7 @@ async fn reconnect_protocol_mismatch_is_terminal() {
                             daemon_version: "t".into(),
                             protocol: PROTOCOL_VERSION,
                             pid: 1,
+                            host_name: None,
                         },
                     },
                 )
@@ -3457,6 +3478,7 @@ async fn reconnect_protocol_mismatch_is_terminal() {
                             daemon_version: "old".into(),
                             protocol: PROTOCOL_VERSION - 1,
                             pid: 2,
+                            host_name: None,
                         },
                     },
                 )
@@ -3537,6 +3559,7 @@ async fn test_protocol_mismatch() {
                     daemon_version: "t".to_string(),
                     protocol: 999,
                     pid: 1,
+                    host_name: None,
                 },
             };
             let mut out = serde_json::to_string(&reply).unwrap();
@@ -3582,6 +3605,7 @@ async fn test_request_and_attach_daemon_error() {
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             };
             let mut out = serde_json::to_string(&reply).unwrap();
@@ -3681,6 +3705,7 @@ async fn lagged_resync_marker_becomes_client_event_with_current_context() {
                                     daemon_version: "t".to_string(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -3797,6 +3822,7 @@ async fn event_stream_delivers_every_event_in_order() {
                                     daemon_version: "t".into(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -3945,6 +3971,7 @@ async fn snapshot_reply_reopens_delta_stream_after_resync() {
                                     daemon_version: "t".into(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -4159,6 +4186,7 @@ async fn full_delta_queue_does_not_block_permission_reply() {
                                     daemon_version: "t".into(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -4374,6 +4402,7 @@ async fn session_event_floor_tracks_only_session_events_and_snapshot() {
                                     daemon_version: "t".to_string(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -4542,6 +4571,7 @@ async fn test_mcp_and_plugin_helpers() {
                     daemon_version: "t".to_string(),
                     protocol: PROTOCOL_VERSION,
                     pid: 1,
+                    host_name: None,
                 },
             };
             let mut out = serde_json::to_string(&hello_reply).unwrap();
@@ -4879,6 +4909,7 @@ async fn steady_reader_rejects_oversized_ndjson_line_without_retry() {
                         daemon_version: "t".into(),
                         protocol: PROTOCOL_VERSION,
                         pid: 1,
+                        host_name: None,
                     },
                 },
             )
@@ -4983,6 +5014,7 @@ async fn w128_control_events_are_retained_while_deltas_coalesce() {
                                     daemon_version: "t".into(),
                                     protocol: PROTOCOL_VERSION,
                                     pid: 1,
+                                    host_name: None,
                                 },
                             },
                         )
@@ -5166,6 +5198,7 @@ async fn w128_reconnect_orders_recovery_events() {
                                         daemon_version: "t".into(),
                                         protocol: PROTOCOL_VERSION,
                                         pid: 1,
+                                        host_name: None,
                                     },
                                 },
                             )
@@ -5275,6 +5308,7 @@ async fn handle_subscribe_replay_conn(
                 daemon_version: "t".to_string(),
                 protocol: PROTOCOL_VERSION,
                 pid: 1,
+                host_name: None,
             },
             Request::Attach(_) => Reply::Attached(dummy_snapshot()),
             _ => Reply::Ok,

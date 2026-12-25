@@ -237,7 +237,7 @@ fn render_raw_view(
                     .flex_1()
                     .font_family(theme.fonts.mono.clone())
                     .text_size(theme.font_sizes.fs_12)
-                    .child(div().flex_shrink_0().text_color(theme.fg_faint).child("$ "))
+                    .child(div().flex_shrink_0().text_color(theme.fg_dim).child("$ "))
                     // The whole command, highlighted and wrapped; a pasted script is
                     // cropped at a bounded height rather than pushing the output away.
                     .child(

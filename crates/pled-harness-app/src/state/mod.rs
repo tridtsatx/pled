@@ -55,7 +55,7 @@ pub use fusion::{
 pub use fusion_selectors::{FusionHalf, FusionSelectors};
 pub use input::{InputState, QueuedPrompt};
 pub use instructions::{INSTRUCTION_HINTS_CAP, found_notice, instructions_status, large_notice};
-pub use new_session::inherited_attach;
+pub use new_session::{inherited_attach, resolve_new_session_cwd};
 pub use notices::{
     AlertKind, BACKGROUND_NOTICE_MIN_MS, TOAST_MAX, TOAST_TTL_SECS, Toast,
     background_worth_reporting, turn_alert,
@@ -70,8 +70,15 @@ pub use session::{
 };
 pub use transcript::{
     BackgroundKind, BackgroundOutcome, BackgroundResult, Cell, CellKind, PermExplain, Transcript,
-    TranscriptRender,
+    TranscriptRender, is_persisted_item_seq, latest_persisted_item_seq,
 };
+
+/// Draft text waiting to be inserted into the composer once a branched session attaches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingBranchPrefill {
+    pub session: Option<pled_harness_types::SessionId>,
+    pub text: String,
+}
 
 /// Maximum loop-transport providers tracked in [`ClientState::transport_rate_limits`].
 /// Owner: [`ClientState`]; freed on drop.
@@ -207,6 +214,8 @@ pub struct ClientState<T: TranscriptRender = (), D = ()> {
     pub file_index: crate::file_index::FileIndexState,
     /// Working directory for the session.
     pub cwd: PathBuf,
+    /// Working directory the client process was launched in (for `ui.new_session_dir = "launch"`).
+    pub launch_cwd: PathBuf,
     /// The `-p`/`--prompt` argv text, carried until the startup attach lands
     /// — `BgResponse::AttachFinished` sends it then.
     pub initial_prompt: Option<String>,
@@ -239,6 +248,8 @@ pub struct ClientState<T: TranscriptRender = (), D = ()> {
     pub(crate) pending_prefs: PrefsDelta,
     /// Where `pending_prefs` goes for the blocking writer (one merged delta).
     pub prefs_outbox: PrefsOutbox,
+    /// Original user message text to prefill after switching to a `"Branch before & edit"` session.
+    pub pending_branch_prefill: Option<PendingBranchPrefill>,
 }
 
 impl<T: TranscriptRender, D> Deref for ClientState<T, D> {
@@ -271,6 +282,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         let model_flags = prefs.model_flags;
         let recent_models = pickers::capped_recents(prefs.recent_models);
         let instruction_hints = instructions::capped_hints(prefs.instruction_hints);
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self {
             config,
             plugin_status: None,
@@ -310,7 +322,8 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             cache: crate::cache::DiskCache::default(),
             session_start_ms: now_ms(),
             file_index: crate::file_index::FileIndexState::default(),
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            cwd: cwd.clone(),
+            launch_cwd: cwd,
             initial_prompt: None,
             daemon_notice: None,
             pending_attach: None,
@@ -324,6 +337,41 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             stashed_queues: VecDeque::new(),
             pending_prefs: PrefsDelta::default(),
             prefs_outbox: PrefsOutbox::default(),
+            pending_branch_prefill: None,
+        }
+    }
+
+    pub fn set_pending_branch_prefill(&mut self, text: String) {
+        self.pending_branch_prefill = Some(PendingBranchPrefill {
+            session: None,
+            text,
+        });
+    }
+
+    pub fn clear_pending_branch_prefill(&mut self) {
+        self.pending_branch_prefill = None;
+    }
+
+    pub fn bind_branch_prefill_session(&mut self, session: &pled_harness_types::SessionId) {
+        if let Some(pending) = self.pending_branch_prefill.as_mut()
+            && pending.session.is_none()
+        {
+            pending.session = Some(session.clone());
+        }
+    }
+
+    /// Consumes the pending branch prefill when `session` matches it; drops stale
+    /// prefills bound to a different session so they never leak across switches.
+    pub fn take_branch_prefill_for(
+        &mut self,
+        session: &pled_harness_types::SessionId,
+    ) -> Option<String> {
+        let bound = self.pending_branch_prefill.as_ref()?.session.as_ref()?;
+        if bound == session {
+            self.pending_branch_prefill.take().map(|p| p.text)
+        } else {
+            self.pending_branch_prefill = None;
+            None
         }
     }
 
@@ -443,6 +491,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             || self.turn_active
             || self.user_msgs_in_flight > 0
             || self.turn_boundary_pending
+            || self.steer_turn_pending
             || self.has_retry_request()
             || self.has_pending_sequence()
             || self.prompt_path_held()

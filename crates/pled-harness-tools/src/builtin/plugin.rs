@@ -80,7 +80,7 @@ impl Tool for PluginTool {
         let detail = format!(
             "Plugin: {}\nArguments: {}",
             self.def.name,
-            serde_json::to_string_pretty(&args).unwrap_or_else(|_| args.to_string())
+            serde_json::to_string(&args).unwrap_or_else(|_| args.to_string())
         );
         ctx.require_permission(title, detail, None).await?;
 
@@ -92,7 +92,7 @@ impl Tool for PluginTool {
 
         let content_str = match &result {
             Value::String(s) => s.clone(),
-            _ => serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()),
+            _ => serde_json::to_string(&result).unwrap_or_else(|_| result.to_string()),
         };
 
         let preview = preview_body(&content_str);

@@ -40,6 +40,7 @@ pub struct PolicyParams {
     pub term_wait: Duration,
     pub max_process_percent: u64,
     pub min_free_disk: u64,
+    pub min_free_disk_percent: u64,
     pub idle_interval: Duration,
     pub pressure_interval: Duration,
 }
@@ -54,6 +55,7 @@ impl From<&ResourcesConfig> for PolicyParams {
             term_wait: Duration::from_secs(c.term_wait_secs),
             max_process_percent: u64::from(c.max_process_percent.min(100)),
             min_free_disk: c.min_free_disk_mb.saturating_mul(MB),
+            min_free_disk_percent: u64::from(c.min_free_disk_percent.min(95)),
             idle_interval: Duration::from_millis(c.sample_ms_idle_headroom.max(1)),
             pressure_interval: Duration::from_millis(c.sample_ms_pressure.max(1)),
         }
@@ -114,14 +116,18 @@ pub fn free_percent(host: &HostSample) -> u64 {
     host.available.saturating_mul(100) / host.total
 }
 
+fn percent_bytes(percent: u64, total: u64) -> u64 {
+    total / 100 * percent + (total % 100) * percent / 100
+}
+
 pub fn reserve_bytes(p: &PolicyParams, total: u64) -> u64 {
-    total / 100 * p.min_free_percent + (total % 100) * p.min_free_percent / 100
+    percent_bytes(p.min_free_percent, total)
 }
 
 /// The text of a refused spawn for low memory.
 pub fn memory_message(p: &PolicyParams, host: &HostSample) -> String {
     format!(
-        "low resources: {} free of {} ({}%), reserve is {}%; wait for running commands to finish or stop one (see /bg)",
+        "low resources: memory (RAM) {} free of {} ({}%), reserve is {}% (resources.min_free_percent); wait for running commands to finish, stop one (see /bg), or adjust/disable in Settings › Shell › Resource guard",
         fmt_bytes(host.available),
         fmt_bytes(host.total),
         free_percent(host),
@@ -131,30 +137,57 @@ pub fn memory_message(p: &PolicyParams, host: &HostSample) -> String {
 
 pub fn disk_message(p: &PolicyParams, free: u64) -> String {
     format!(
-        "low resources: {} free on the output spool disk, minimum is {}; free some disk space or clear old task output",
+        "low resources: disk {} free on the output spool filesystem, minimum is {} (resources.min_free_disk_mb); free some disk space, clear old task output, or adjust/disable in Settings › Disk",
         fmt_bytes(free),
         fmt_bytes(p.min_free_disk)
     )
 }
 
+pub fn disk_percent_message(p: &PolicyParams, free: u64, total: u64) -> String {
+    let pct = if total == 0 {
+        100
+    } else {
+        free.saturating_mul(100) / total
+    };
+    format!(
+        "low resources: disk {} free of {} ({}%) on the output spool filesystem, reserve is {}% (resources.min_free_disk_percent); free some disk space, clear old task output, or adjust/disable in Settings › Disk",
+        fmt_bytes(free),
+        fmt_bytes(total),
+        pct,
+        p.min_free_disk_percent
+    )
+}
+
+fn disk_refusal(p: &PolicyParams, host: &HostSample) -> Option<String> {
+    let free = host.disk_free?;
+    if p.min_free_disk > 0 && free < p.min_free_disk {
+        return Some(disk_message(p, free));
+    }
+    if p.min_free_disk_percent > 0
+        && let Some(total) = host.disk_total
+        && total > 0
+        && free < percent_bytes(p.min_free_disk_percent, total)
+    {
+        return Some(disk_percent_message(p, free, total));
+    }
+    None
+}
+
 /// Refusal for a new process or subagent given a fresh host sample, if any. Used by
 /// `admit`; independent of the running state machine so a stale state can never refuse.
 pub fn refusal(p: &PolicyParams, host: &HostSample) -> Option<String> {
-    if !p.enabled || host.total == 0 {
+    if !p.enabled {
         return None;
     }
-    if host.available < reserve_bytes(p, host.total) {
+    if host.total > 0 && p.min_free_percent > 0 && host.available < reserve_bytes(p, host.total) {
         return Some(memory_message(p, host));
     }
-    match host.disk_free {
-        Some(d) if p.min_free_disk > 0 && d < p.min_free_disk => Some(disk_message(p, d)),
-        _ => None,
-    }
+    disk_refusal(p, host)
 }
 
 fn kill_reason(p: &PolicyParams, host: &HostSample, tree_rss: u64) -> String {
     format!(
-        "killed by Pled Harness resource guard: process tree used {}; host had {} ({}%) free, reserve is {}%. Reduce memory use (stream/chunk the data, lower parallelism) and retry.",
+        "killed by Pled Harness resource guard: process tree used {}; host had {} ({}%) RAM free, reserve is {}% (resources.min_free_percent). Reduce memory use (stream/chunk the data, lower parallelism) and retry.",
         fmt_bytes(tree_rss),
         fmt_bytes(host.available),
         free_percent(host),
@@ -164,7 +197,7 @@ fn kill_reason(p: &PolicyParams, host: &HostSample, tree_rss: u64) -> String {
 
 fn cap_reason(p: &PolicyParams, tree_rss: u64, limit: u64) -> String {
     format!(
-        "killed by Pled Harness resource guard: process tree used {}, above the per-process limit of {} ({}% of memory). Reduce memory use (stream/chunk the data, lower parallelism) and retry.",
+        "killed by Pled Harness resource guard: process tree used {}, above the per-process RAM limit of {} ({}% of memory, resources.max_process_percent). Reduce memory use (stream/chunk the data, lower parallelism) and retry.",
         fmt_bytes(tree_rss),
         fmt_bytes(limit),
         p.max_process_percent
@@ -209,8 +242,29 @@ impl Policy {
         self.level
     }
 
+    /// Replace policy parameters live, clearing any active memory-pressure level if
+    /// the guard or memory reserve was disabled.
+    pub fn reconfigure(&mut self, next: PolicyParams) -> Vec<Decision> {
+        self.p = next;
+        if (!self.p.enabled || self.p.min_free_percent == 0) && self.level != Level::Ok {
+            self.level = Level::Ok;
+            self.breach_since = None;
+            self.clear_since = None;
+            self.last_notice = None;
+            return vec![Decision::Clear];
+        }
+        Vec::new()
+    }
+
     /// Sampling interval for the next tick: relaxed while comfortably above the reserve.
     pub fn sample_interval(&self, host: &HostSample) -> Duration {
+        if self.p.min_free_percent == 0 {
+            return if self.level == Level::Ok && self.stopping.is_empty() {
+                self.p.idle_interval
+            } else {
+                self.p.pressure_interval
+            };
+        }
         let reserve = reserve_bytes(&self.p, host.total);
         let headroom = reserve.saturating_add(self.p.overshoot.saturating_mul(2));
         if self.level == Level::Ok && host.available > headroom && self.stopping.is_empty() {
@@ -222,7 +276,14 @@ impl Policy {
 
     pub fn step(&mut self, now: Instant, host: HostSample, trees: &[TreeSample]) -> Vec<Decision> {
         let mut out = Vec::new();
-        if !self.p.enabled || host.total == 0 {
+        if !self.p.enabled {
+            if self.level != Level::Ok {
+                self.level = Level::Ok;
+                self.breach_since = None;
+                self.clear_since = None;
+                self.last_notice = None;
+                out.push(Decision::Clear);
+            }
             return out;
         }
         self.stopping
@@ -230,48 +291,61 @@ impl Policy {
         self.over_since
             .retain(|id, _| trees.iter().any(|t| &t.id == id));
 
-        let reserve = reserve_bytes(&self.p, host.total);
-        let breach_level = reserve.saturating_sub(self.p.overshoot);
-        let prev = self.level;
-        self.update_level(now, host.available, reserve, breach_level);
+        let reserve = if host.total > 0 && self.p.min_free_percent > 0 {
+            let reserve = reserve_bytes(&self.p, host.total);
+            let breach_level = reserve.saturating_sub(self.p.overshoot);
+            let prev = self.level;
+            self.update_level(now, host.available, reserve, breach_level);
 
-        match (prev, self.level) {
-            (_, Level::Ok) if prev != Level::Ok => {
+            match (prev, self.level) {
+                (_, Level::Ok) if prev != Level::Ok => {
+                    self.last_notice = None;
+                    out.push(Decision::Clear);
+                }
+                (_, Level::Ok) => {}
+                (_, level) => {
+                    let stale = self
+                        .last_notice
+                        .is_none_or(|t| now.saturating_duration_since(t) >= WARN_REEMIT);
+                    if level != prev || stale {
+                        self.last_notice = Some(now);
+                        out.push(Decision::Warn {
+                            level,
+                            available: host.available,
+                            total: host.total,
+                        });
+                    }
+                    out.push(Decision::Refuse {
+                        kind: RefuseKind::Memory,
+                        message: memory_message(&self.p, &host),
+                    });
+                }
+            }
+            Some(reserve)
+        } else {
+            if self.p.min_free_percent == 0 && self.level != Level::Ok {
+                self.level = Level::Ok;
+                self.breach_since = None;
+                self.clear_since = None;
                 self.last_notice = None;
                 out.push(Decision::Clear);
             }
-            (_, Level::Ok) => {}
-            (_, level) => {
-                let stale = self
-                    .last_notice
-                    .is_none_or(|t| now.saturating_duration_since(t) >= WARN_REEMIT);
-                if level != prev || stale {
-                    self.last_notice = Some(now);
-                    out.push(Decision::Warn {
-                        level,
-                        available: host.available,
-                        total: host.total,
-                    });
-                }
-                out.push(Decision::Refuse {
-                    kind: RefuseKind::Memory,
-                    message: memory_message(&self.p, &host),
-                });
-            }
-        }
-        if let Some(d) = host.disk_free
-            && self.p.min_free_disk > 0
-            && d < self.p.min_free_disk
-        {
+            None
+        };
+        if let Some(message) = disk_refusal(&self.p, &host) {
             out.push(Decision::Refuse {
                 kind: RefuseKind::Disk,
-                message: disk_message(&self.p, d),
+                message,
             });
         }
 
         self.escalate(now, &mut out);
-        self.enforce_process_cap(now, &host, trees, &mut out);
-        self.enforce_breach(now, &host, reserve, trees, &mut out);
+        if host.total > 0 {
+            self.enforce_process_cap(now, &host, trees, &mut out);
+        }
+        if let Some(reserve) = reserve {
+            self.enforce_breach(now, &host, reserve, trees, &mut out);
+        }
         out
     }
 

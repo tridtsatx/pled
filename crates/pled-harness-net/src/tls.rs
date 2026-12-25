@@ -44,18 +44,39 @@ pub(crate) fn root_loads() -> usize {
     ROOT_LOADS.load(Ordering::Relaxed)
 }
 
+fn load_roots() -> Result<rustls::RootCertStore, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    #[cfg(target_os = "android")]
+    {
+        if std::env::var_os("SSL_CERT_FILE").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("SSL_CERT_DIR").is_some_and(|v| !v.is_empty())
+        {
+            let loaded = rustls_native_certs::load_native_certs();
+            roots.add_parsable_certificates(loaded.certs);
+        }
+        if roots.is_empty() {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        }
+        Ok(roots)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let loaded = rustls_native_certs::load_native_certs();
+        let (_, ignored) = roots.add_parsable_certificates(loaded.certs);
+        if roots.is_empty() {
+            let errors: Vec<String> = loaded.errors.iter().map(ToString::to_string).collect();
+            return Err(format!(
+                "no system root certificates ({ignored} unparsable; {})",
+                errors.join("; ")
+            ));
+        }
+        Ok(roots)
+    }
+}
+
 fn load() -> Result<Arc<rustls::ClientConfig>, String> {
     ROOT_LOADS.fetch_add(1, Ordering::Relaxed);
-    let loaded = rustls_native_certs::load_native_certs();
-    let mut roots = rustls::RootCertStore::empty();
-    let (_, ignored) = roots.add_parsable_certificates(loaded.certs);
-    if roots.is_empty() {
-        let errors: Vec<String> = loaded.errors.iter().map(ToString::to_string).collect();
-        return Err(format!(
-            "no system root certificates ({ignored} unparsable; {})",
-            errors.join("; ")
-        ));
-    }
+    let roots = load_roots()?;
     // `ring` is kept intentionally for static musl, Android, and Windows xwin builds without
     // aws-lc-sys's CMake/NASM toolchain.
     #[allow(deprecated)]
@@ -73,6 +94,11 @@ pub(crate) fn client_config(alpn: Alpn) -> Result<rustls::ClientConfig, String> 
     let mut config = rustls::ClientConfig::clone(base);
     config.alpn_protocols = alpn.protocols();
     Ok(config)
+}
+
+/// Shared TLS configuration for outbound WebSocket connections (HTTP/1.1 ALPN).
+pub fn ws_tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
+    client_config(Alpn::Http1).map(Arc::new)
 }
 
 #[cfg(test)]

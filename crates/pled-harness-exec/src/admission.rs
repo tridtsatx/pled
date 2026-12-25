@@ -33,10 +33,11 @@ struct Waiter {
     wake: Arc<Notify>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct AdmissionState {
     /// Slots held, including slots handed to a waiter that has not picked them up yet.
     active: usize,
+    max_active: usize,
     next_ticket: u64,
     waiters: VecDeque<Waiter>,
     /// Tickets a slot was handed to, not yet picked up.
@@ -48,6 +49,10 @@ impl AdmissionState {
     /// in `active`), otherwise to the pool. Returns the waiter to wake, to be notified
     /// after the lock is released.
     fn release_slot(&mut self) -> Option<Arc<Notify>> {
+        if self.active > self.max_active {
+            self.active = self.active.saturating_sub(1);
+            return None;
+        }
         match self.waiters.pop_front() {
             Some(waiter) => {
                 self.granted.insert(waiter.ticket);
@@ -64,7 +69,6 @@ impl AdmissionState {
 #[derive(Debug)]
 pub(crate) struct Admission {
     state: Mutex<AdmissionState>,
-    max_active: usize,
     max_queued: usize,
 }
 
@@ -118,9 +122,34 @@ impl Admission {
 
     pub(crate) fn with_queue_cap(max_active: usize, max_queued: usize) -> Self {
         Self {
-            state: Mutex::new(AdmissionState::default()),
-            max_active: max_active.max(1),
+            state: Mutex::new(AdmissionState {
+                active: 0,
+                max_active: max_active.max(1),
+                next_ticket: 0,
+                waiters: VecDeque::new(),
+                granted: HashSet::new(),
+            }),
             max_queued,
+        }
+    }
+
+    pub(crate) fn set_max_active(&self, max_active: usize) {
+        let wakes: Vec<Arc<Notify>> = {
+            let mut st = self.lock();
+            st.max_active = max_active.max(1);
+            let mut wakes = Vec::new();
+            while st.active < st.max_active {
+                let Some(waiter) = st.waiters.pop_front() else {
+                    break;
+                };
+                st.active += 1;
+                st.granted.insert(waiter.ticket);
+                wakes.push(waiter.wake);
+            }
+            wakes
+        };
+        for wake in wakes {
+            wake.notify_one();
         }
     }
 
@@ -144,7 +173,7 @@ impl Admission {
     /// someone already waits (a caller that does not wait never overtakes one that does).
     pub(crate) fn try_acquire(self: &Arc<Self>) -> Option<SlotPermit> {
         let mut st = self.lock();
-        if st.waiters.is_empty() && st.active < self.max_active {
+        if st.waiters.is_empty() && st.active < st.max_active {
             st.active += 1;
             return Some(SlotPermit {
                 admission: Arc::clone(self),
@@ -164,7 +193,7 @@ impl Admission {
         }
         let (ticket, wake) = {
             let mut st = self.lock();
-            if st.waiters.is_empty() && st.active < self.max_active {
+            if st.waiters.is_empty() && st.active < st.max_active {
                 st.active += 1;
                 return Ok(SlotPermit {
                     admission: Arc::clone(self),

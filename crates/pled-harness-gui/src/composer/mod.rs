@@ -21,6 +21,7 @@ mod wheel;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -37,6 +38,8 @@ use pled_harness_types::Mode;
 use crate::ladybug::LadybugView;
 use crate::lightbox::{LightboxContent, render_lightbox};
 use crate::theme::{ActiveTheme as _, mix};
+use crate::voice::VoiceUiState;
+use crate::widgets::text_input::clamp_char_boundary;
 use crate::widgets::{TextInput, TextInputStyle};
 
 use attachments_render::{render_attachment_row, render_queued_steers};
@@ -84,6 +87,8 @@ pub struct Composer {
     pub(super) queued_steers: QueuedSteerList,
     pub(super) busy: bool,
     pub(super) esc_armed_at: Option<Instant>,
+    pub(super) ctrl_enter_armed_at: Option<Instant>,
+    pub(super) beginner_mode: bool,
     /// The last [`ComposerEvent::MentionPopup`] state the host was told about.
     mention_reported: bool,
     /// Shell-mode (`!cmd`) history and Tab-completion state.
@@ -103,6 +108,16 @@ pub struct Composer {
     /// folders are attached by path, where a remote window uploads files (no folders) to the
     /// host; and `!` drafts complete paths from this disk.
     local_files: bool,
+    /// Active desktop voice capture/transcription indicator rendered in the footer.
+    voice_state: VoiceUiState,
+    /// Byte range currently occupied by an active voice draft inside `self.input`.
+    pub(super) voice_span: Option<VoiceDraftSpan>,
+}
+
+#[derive(Clone)]
+pub(super) struct VoiceDraftSpan {
+    range: Range<usize>,
+    needs_leading_space: bool,
 }
 
 impl Composer {
@@ -131,6 +146,8 @@ impl Composer {
             queued_steers: QueuedSteerList::default(),
             busy: false,
             esc_armed_at: None,
+            ctrl_enter_armed_at: None,
+            beginner_mode: false,
             mention_reported: false,
             shell: ShellState::default(),
             model_label: SharedString::from(t!("composer-model-select")),
@@ -143,6 +160,8 @@ impl Composer {
             footer_bounds: Rc::new(Cell::new(None)),
             ladybug: None,
             local_files: true,
+            voice_state: VoiceUiState::Idle,
+            voice_span: None,
         }
     }
 
@@ -206,8 +225,18 @@ impl Composer {
         });
         if !busy {
             self.esc_armed_at = None;
+            self.ctrl_enter_armed_at = None;
             self.queued_steers.clear();
         }
+        cx.notify();
+    }
+
+    /// Updates whether Beginner Mode hides mode/effort controls and disables Shift+Tab cycling.
+    pub fn set_beginner_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.beginner_mode == on {
+            return;
+        }
+        self.beginner_mode = on;
         cx.notify();
     }
 
@@ -258,6 +287,7 @@ impl Composer {
     /// Replaces the draft text programmatically, places the caret at the end, and syncs popups.
     pub fn set_text(&mut self, text: impl AsRef<str>, cx: &mut Context<Self>) {
         self.input.set_text(text.as_ref(), None);
+        self.voice_span = None;
         self.clear_esc_armed();
         self.menu_state.reset();
         self.sync_active_menu(true);
@@ -280,12 +310,105 @@ impl Composer {
     /// Clears the draft text, attachments, popup state, and lightbox.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.input.clear(None);
+        self.voice_span = None;
         self.clear_attachments(cx);
         self.lightbox_chip_id = None;
         self.menu_state.reset();
         self.popup_items = None;
         self.popup_selected = 0;
         self.clear_esc_armed();
+        cx.notify();
+    }
+
+    /// Updates the footer's voice indicator snapshot, notifying only on change.
+    pub fn set_voice_state(&mut self, state: VoiceUiState, cx: &mut Context<Self>) {
+        if self.voice_state != state {
+            self.voice_state = state;
+            cx.notify();
+        }
+    }
+
+    fn ensure_voice_span(&mut self) -> VoiceDraftSpan {
+        if let Some(span) = self.voice_span.clone() {
+            return span;
+        }
+        let text = self.input.text();
+        let cursor = clamp_char_boundary(text, self.input.cursor_offset());
+        let before = &text[..cursor];
+        let needs_leading_space = !before.is_empty() && !before.ends_with(char::is_whitespace);
+        let span = VoiceDraftSpan {
+            range: cursor..cursor,
+            needs_leading_space,
+        };
+        self.voice_span = Some(span.clone());
+        span
+    }
+
+    fn clamped_voice_range(&self, raw: &Range<usize>) -> Range<usize> {
+        let text = self.input.text();
+        if raw.start > text.len() || raw.end > text.len() || raw.start > raw.end {
+            let end = text.len();
+            return end..end;
+        }
+        let start = clamp_char_boundary(text, raw.start);
+        let end = clamp_char_boundary(text, raw.end).max(start);
+        start..end
+    }
+
+    /// Updates the in-progress voice transcription span without disturbing surrounding draft text.
+    pub fn apply_voice_partial(&mut self, text: &str, cx: &mut Context<Self>) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() && self.voice_span.is_none() {
+            return;
+        }
+        let mut span = self.ensure_voice_span();
+        let range = self.clamped_voice_range(&span.range);
+        let inserted = if span.needs_leading_space && !trimmed.is_empty() {
+            format!(" {trimmed}")
+        } else {
+            trimmed.to_owned()
+        };
+        self.input
+            .replace_utf8_range(range.clone(), &inserted, None);
+        span.range = range.start..(range.start + inserted.len());
+        self.voice_span = Some(span);
+        self.sync_active_menu(true);
+        cx.notify();
+    }
+
+    /// Commits the final transcription text and closes the active voice span.
+    pub fn commit_voice_final(&mut self, text: &str, cx: &mut Context<Self>) {
+        let trimmed = text.trim();
+        let span = self.voice_span.take().unwrap_or_else(|| {
+            let buf = self.input.text();
+            let cursor = clamp_char_boundary(buf, self.input.cursor_offset());
+            let before = &buf[..cursor];
+            let needs_leading_space = !before.is_empty() && !before.ends_with(char::is_whitespace);
+            VoiceDraftSpan {
+                range: cursor..cursor,
+                needs_leading_space,
+            }
+        });
+        let range = self.clamped_voice_range(&span.range);
+        let inserted = if span.needs_leading_space && !trimmed.is_empty() {
+            format!(" {trimmed}")
+        } else {
+            trimmed.to_owned()
+        };
+        self.input.replace_utf8_range(range, &inserted, None);
+        self.clear_esc_armed();
+        self.sync_active_menu(true);
+        cx.notify();
+    }
+
+    /// Removes any uncommitted partial voice text from the draft.
+    pub fn cancel_voice_span(&mut self, cx: &mut Context<Self>) {
+        let Some(span) = self.voice_span.take() else {
+            return;
+        };
+        let range = self.clamped_voice_range(&span.range);
+        self.input.replace_utf8_range(range, "", None);
+        self.sync_active_menu(true);
         cx.notify();
     }
 
@@ -428,7 +551,7 @@ impl Render for Composer {
         let shell_mode = logic::input_mode(self.input.text()) == logic::InputMode::Shell;
         let can_send = logic::can_submit(self.input.text(), !self.attachments.is_empty());
 
-        let queued_row = render_queued_steers(self.queued_steers.items(), &theme);
+        let queued_row = render_queued_steers(self.queued_steers.items(), &theme, cx);
         let attach_row =
             render_attachment_row(self.attachments.items(), &self.image_previews, &theme, cx);
 
@@ -494,6 +617,8 @@ impl Render for Composer {
                 effort_label: &self.effort_label,
                 action: action_state::footer_action(self.busy, can_send),
                 shell_mode,
+                voice_state: &self.voice_state,
+                beginner_mode: self.beginner_mode,
             },
             &theme,
             cx,
@@ -550,7 +675,11 @@ impl Render for Composer {
             })
             .child(card);
 
-        let hint = render_hint_line(self.esc_armed_at.is_some(), &theme);
+        let hint = render_hint_line(
+            self.esc_armed_at.is_some(),
+            self.is_ctrl_enter_armed(),
+            &theme,
+        );
         let menu_anchor = self.card_bounds.get().or_else(|| self.input.last_bounds());
         let menu_width = self
             .card_bounds

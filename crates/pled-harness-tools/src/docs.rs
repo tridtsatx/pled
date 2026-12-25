@@ -171,7 +171,7 @@ fn collection_doc(key: &str) -> Option<&'static str> {
         "hooks" | "rules" | "plugins" => Some("extending"),
         "mcp" => Some("mcp"),
         "network" => Some("providers"),
-        "gui" | "update" | "telemetry" => Some("interface"),
+        "gui" | "update" | "telemetry" | "remote" => Some("interface"),
         _ => None,
     }
 }

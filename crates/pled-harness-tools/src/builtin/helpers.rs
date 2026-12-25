@@ -164,7 +164,9 @@ pub fn preserve_line_endings(content: String, previous: Option<&str>) -> String 
 }
 
 /// Cap on lines of fresh anchored context appended to a successful hashline edit.
-const REPORT_CONTEXT_LINES: usize = 40;
+const REPORT_CONTEXT_LINES: usize = 16;
+/// Lines of context kept around each changed range in that report.
+const REPORT_RADIUS: usize = 1;
 
 /// Path shown to the user and model: relative to `cwd` when inside it.
 pub fn rel_path(full: &Path, cwd: &Path) -> String {
@@ -345,11 +347,11 @@ pub fn hashline_report(rel: &str, applied: &Applied) -> String {
             r.op, r.role, r.from, r.to
         ));
     }
-    out.push_str("\nUpdated lines (line numbers and anchors below are current):\n");
+    out.push_str("\nUpdated:\n");
     out.push_str(&hashline::snippet(
         &applied.content,
         &applied.changed,
-        2,
+        REPORT_RADIUS,
         REPORT_CONTEXT_LINES,
         false,
     ));

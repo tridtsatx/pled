@@ -79,6 +79,8 @@ overlay-models-chip-current = current
 overlay-models-chip-via-cli = via CLI
 overlay-models-chip-reasoning = reasoning
 overlay-models-chip-vision = vision
+overlay-models-chip-audio = audio
+overlay-models-chip-live-stt = live STT
 overlay-models-chip-trains-on-data = trains on data
 overlay-models-chip-limited-regions = limited regions
 overlay-models-price-local = local
@@ -131,9 +133,11 @@ overlay-models-detail-use-for = Use for
 overlay-models-use-for-session = This session
 overlay-models-use-for-subagents = Subagents
 overlay-models-use-for-compaction = Compaction
+overlay-models-use-for-voice = Voice
 overlay-models-use-for-session-hint = Next turn runs on it
 overlay-models-use-for-subagents-hint = Default for spawned agents
 overlay-models-use-for-compaction-hint = Writes history summaries
+overlay-models-use-for-voice-hint = Transcribes voice input
 
 ## Detail pane: stats and profile
 overlay-models-stats-context-window = Context window
@@ -206,6 +210,8 @@ overlay-palette-action-cycle-mode = Cycle permission mode
 overlay-palette-action-cycle-mode-desc = Switch between Build, Auto, Plan, and Bypass
 overlay-palette-action-cycle-effort = Cycle reasoning effort
 overlay-palette-action-cycle-effort-desc = Step to the next supported effort level
+overlay-palette-action-voice = Toggle voice input
+overlay-palette-action-voice-desc = Record speech and transcribe it into the composer
 overlay-palette-action-context = Open context view
 overlay-palette-action-context-desc = Inspect token utilization and compact context
 overlay-palette-action-compact = Compact conversation
@@ -443,3 +449,7 @@ overlay-question-button-skip = Skip
 overlay-question-progress = { $current } of { $total }
 overlay-question-chip-suggested = suggested
 overlay-question-dismissed = Dismissed
+
+## Beginner mode toggle
+overlay-palette-action-toggle-beginner = Toggle Beginner Mode
+overlay-palette-action-toggle-beginner-desc = Switch between simplified Beginner Mode and the full interface

@@ -1,5 +1,51 @@
-//! Pure decisions for the composer's footer action button and the Up-arrow
-//! "edit last queued message" shortcut (no GPUI types, unit-tested).
+//! Pure decisions for the composer's footer action button, `Ctrl+Enter` arming,
+//! and the Up-arrow "edit last queued message" shortcut (no GPUI types, unit-tested).
+
+use std::time::{Duration, Instant};
+
+/// Window within which a second `Ctrl+Enter` interrupts the current turn and runs immediately.
+pub const DOUBLE_CTRL_ENTER_WINDOW_MS: u64 = 1000;
+
+/// What a `Ctrl+Enter` press does in the composer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CtrlEnterAction {
+    /// Idle: behave like a normal submit.
+    SubmitIdle,
+    /// Busy, first press with a submittable draft: send immediately (next step) and arm double-press.
+    SendNow,
+    /// Busy, first press with empty draft and queued messages: send oldest queued now and arm double-press.
+    SendQueuedNow,
+    /// Busy, second press inside window: interrupt the running turn so the steer runs immediately.
+    InterruptAndRunNow,
+    /// Busy, nothing to send or queue.
+    Ignore,
+}
+
+/// Decides what `Ctrl+Enter` does given busy state, draft/queue readiness, and double-press arming.
+pub fn ctrl_enter_action(
+    busy: bool,
+    can_send: bool,
+    queued_count: usize,
+    armed_at: Option<Instant>,
+    now: Instant,
+) -> CtrlEnterAction {
+    if !busy {
+        return CtrlEnterAction::SubmitIdle;
+    }
+    let armed = armed_at.is_some_and(|at| {
+        now.saturating_duration_since(at) <= Duration::from_millis(DOUBLE_CTRL_ENTER_WINDOW_MS)
+    });
+    if armed {
+        return CtrlEnterAction::InterruptAndRunNow;
+    }
+    if can_send {
+        CtrlEnterAction::SendNow
+    } else if queued_count > 0 {
+        CtrlEnterAction::SendQueuedNow
+    } else {
+        CtrlEnterAction::Ignore
+    }
+}
 
 /// What the single action button at the right end of the footer does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

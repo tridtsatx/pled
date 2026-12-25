@@ -157,6 +157,7 @@ pub(super) fn shake_scaled(
 ) -> ShakeOutcome {
     let cutoff = protected_from(messages, params.keep_recent_turns);
     let calls = collect_calls(messages);
+    let injected_marks = crate::context_breakdown::marks::marked_injected_messages(messages);
 
     // Latest result per distinct file path is exempt.
     let mut latest_for_path: HashMap<&str, usize> = HashMap::new();
@@ -182,6 +183,22 @@ pub(super) fn shake_scaled(
     for (i, msg) in messages.iter().enumerate().take(cutoff) {
         if scale(tokens) <= params.target_tokens {
             break;
+        }
+        if msg.role == Role::User && msg.meta.kind == MessageKind::Injected {
+            let min_injected = params
+                .min_chars
+                .max(crate::context_breakdown::marks::INJECTED_MIN_CHARS);
+            if injected_marks.contains_key(&i)
+                && msg.text().chars().count() >= min_injected
+                && let Some(new_msg) = crate::context_breakdown::marks::stub_injected_message(msg)
+            {
+                tokens = tokens
+                    .saturating_sub(msg.estimate_tokens())
+                    .saturating_add(new_msg.estimate_tokens());
+                out[i] = Arc::new(new_msg);
+                stubbed += 1;
+            }
+            continue;
         }
         if msg.role != Role::Tool || msg.meta.kind != MessageKind::Normal || exempt.contains(&i) {
             continue;

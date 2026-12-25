@@ -396,6 +396,28 @@ pub fn cut_cost(inputs: &Inputs, cut: &Cut) -> f64 {
     inputs.cut_once(cut) + inputs.cut_branch(cut, n).sum::<f64>()
 }
 
+/// Soft context-pressure credit for removing `removed` tokens under `pressure` in
+/// `[0.0, 1.0]`, expressed in the tariff's own cost unit so warm-cache tool pruning
+/// triggers well before the hard compaction cliff on large windows.
+pub fn cut_pressure_bonus(inputs: &Inputs, removed: u32, pressure: f64) -> f64 {
+    let pressure = pressure.clamp(0.0, 1.0);
+    if pressure <= 0.0 || removed == 0 {
+        return 0.0;
+    }
+    let removed = f64::from(removed);
+    inputs
+        .tariff
+        .cost(inputs.weights, inputs.context, removed, 0.0, |p| {
+            let spread = (p.cache_write - p.cache_read).max(0.0);
+            removed * spread * pressure
+        })
+        * match inputs.tariff {
+            Tariff::Api(_) | Tariff::Proxy(_) => 1.0,
+            Tariff::Tokens => pressure,
+            Tariff::Requests => 0.0,
+        }
+}
+
 /// Compare keep, the cheapest cut already priced by the caller, and compaction.
 pub fn decide(inputs: &Inputs, cut_cost: Option<f64>) -> Decision {
     let n = inputs.horizon.min(MAX_HORIZON);

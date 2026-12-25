@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pled RC</string>
+    <string name="notif_channel_status_name">Connection Status</string>
+    <string name="notif_channel_status_desc">Ongoing status for active Pled Harness remote connection.</string>
+    <string name="notif_channel_alerts_name">Action Required</string>
+    <string name="notif_channel_alerts_desc">Alerts when a remote host requests permission or input.</string>
+</resources>

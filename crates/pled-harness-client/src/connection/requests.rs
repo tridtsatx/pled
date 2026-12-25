@@ -34,6 +34,7 @@ fn requires_session(req: &Request) -> bool {
             | Request::ListSessions { .. }
             | Request::DeleteSession { .. }
             | Request::RenameSession { .. }
+            | Request::CloneSession { .. }
             | Request::ArchiveSession { .. }
             | Request::PinSession { .. }
             | Request::BulkSessions { .. }
@@ -61,6 +62,7 @@ fn requires_session(req: &Request) -> bool {
             | Request::NetworkRetest
             | Request::RemoteStatus
             | Request::RemoteStartPairing
+            | Request::RemoteStartLocalPairing
             | Request::RemoteCancelPairing
             | Request::RemoteRenameDevice { .. }
             | Request::RemoteRevokeDevice { .. }
@@ -75,6 +77,10 @@ fn requires_session(req: &Request) -> bool {
             | Request::DiskClearCache
             | Request::DiskDeleteOldLogs
             | Request::UploadChunk { .. }
+            | Request::VoiceStart { .. }
+            | Request::VoiceChunk { .. }
+            | Request::VoiceFinish { .. }
+            | Request::VoiceCancel { .. }
             | Request::SetApiKey { .. }
             | Request::Logout { .. }
             | Request::SetAuthAccount { .. }
@@ -128,16 +134,40 @@ impl Drop for PendingRequestGuard {
 
 impl Client {
     fn begin_attach(&self, attach: Attach) -> AttachAttempt {
+        self.begin_attach_with_window(attach, None, None)
+    }
+
+    fn begin_attach_with_window(
+        &self,
+        attach: Attach,
+        history_limit: Option<u32>,
+        after_item_seq: Option<u64>,
+    ) -> AttachAttempt {
         let request_id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let idempotency_key = SessionId::generate().as_str().to_owned();
-        self.lifecycle
-            .begin_attach(attach, request_id, idempotency_key)
+        self.lifecycle.begin_attach_with_window(
+            attach,
+            request_id,
+            idempotency_key,
+            history_limit,
+            after_item_seq,
+        )
     }
 
     /// Attach to a session and return its snapshot; remembered for reconnects.
     pub async fn attach(&self, attach: Attach) -> Result<SessionSnapshot, ClientError> {
+        self.attach_with_window(attach, None, None).await
+    }
+
+    /// Attach to a session requesting an optional chunk size and delta anchor.
+    pub async fn attach_with_window(
+        &self,
+        attach: Attach,
+        history_limit: Option<u32>,
+        after_item_seq: Option<u64>,
+    ) -> Result<SessionSnapshot, ClientError> {
         let _guard = self.session_gate.write().await;
-        let attempt = self.begin_attach(attach);
+        let attempt = self.begin_attach_with_window(attach, history_limit, after_item_seq);
         self.attach_inner(attempt).await
     }
 
@@ -217,12 +247,25 @@ impl Client {
 
     /// Send a request and await its reply (with `request_timeout`).
     pub async fn request(&self, req: Request) -> Result<Reply, ClientError> {
+        self.request_with_timeout(req, self.opts.request_timeout)
+            .await
+    }
+
+    /// Send a request with a caller-specified timeout (used by long-running STT finalize).
+    pub async fn request_with_timeout(
+        &self,
+        req: Request,
+        timeout: std::time::Duration,
+    ) -> Result<Reply, ClientError> {
         match req {
             Request::Attach(attach) => self.attach(attach).await.map(Reply::Attached),
             Request::Detach => self.detach().await,
             Request::Hello(_) => Err(ClientError::InvalidSequenceRequest { request: "hello" }),
-            req if requires_session(&req) => self.request_session(req).await,
-            req => self.request_inner(req, RequestScope::Unscoped).await,
+            req if requires_session(&req) => self.request_session_with_timeout(req, timeout).await,
+            req => {
+                self.request_inner_with_timeout(req, RequestScope::Unscoped, timeout)
+                    .await
+            }
         }
     }
 
@@ -309,11 +352,35 @@ impl Client {
         self.request_session_for(context, req).await
     }
 
+    async fn request_session_with_timeout(
+        &self,
+        req: Request,
+        timeout: std::time::Duration,
+    ) -> Result<Reply, ClientError> {
+        let context = self.event_context();
+        if context.session.is_none() {
+            return Err(ClientError::StaleSession);
+        }
+        let _guard = self.session_gate.read().await;
+        self.request_inner_with_timeout(req, RequestScope::Session(context), timeout)
+            .await
+    }
+
     fn clear_failed_attach(&self, attempt: &AttachAttempt) {
         let _ = self.lifecycle.clear_failed_attach(attempt);
     }
 
     async fn request_inner(&self, req: Request, scope: RequestScope) -> Result<Reply, ClientError> {
+        self.request_inner_with_timeout(req, scope, self.opts.request_timeout)
+            .await
+    }
+
+    async fn request_inner_with_timeout(
+        &self,
+        req: Request,
+        scope: RequestScope,
+        timeout: std::time::Duration,
+    ) -> Result<Reply, ClientError> {
         if !self.is_connected() {
             return Err(ClientError::Disconnected);
         }
@@ -349,6 +416,8 @@ impl Client {
             Some(attempt) => serde_json::to_string(&AttachEnvelope {
                 envelope,
                 idempotency_key: Some(attempt.idempotency_key.clone()),
+                history_limit: attempt.history_limit,
+                after_item_seq: attempt.after_item_seq,
             }),
             None => serde_json::to_string(&envelope),
         };
@@ -361,7 +430,7 @@ impl Client {
         let Some(writer) = writer else {
             return Err(ClientError::Disconnected);
         };
-        let deadline = tokio::time::Instant::now() + self.opts.request_timeout;
+        let deadline = tokio::time::Instant::now() + timeout;
         let permit = tokio::select! {
             _ = self.cancel_token.cancelled() => {
                 return Err(ClientError::Disconnected);

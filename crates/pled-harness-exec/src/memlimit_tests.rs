@@ -439,3 +439,25 @@ fn an_approved_raise_the_kernel_refuses_is_not_reported_as_a_refusal() {
     );
     assert!(backend.raises().is_empty());
 }
+
+#[test]
+fn reconfigure_updates_ceiling_live_and_zero_disables() {
+    let backend = Arc::new(FakeBackend::new(LimitKind::Cgroup));
+    let limiter = limiter(Arc::clone(&backend));
+    let _first = limiter.session_opened(&session("a"));
+    let _second = limiter.session_opened(&session("b"));
+    assert_eq!(limiter.ceiling().unwrap().bytes, 40 * GIB);
+
+    limiter.reconfigure(40, false);
+    let plan = limiter.plan_spawn(&session("a"), &TaskId::generate());
+    assert_eq!(plan.ceiling.unwrap().bytes, 40 * GIB);
+
+    limiter.reconfigure(60, false);
+    assert_eq!(limiter.ceiling().unwrap().bytes, 60 * GIB);
+
+    limiter.reconfigure(0, true);
+    assert!(limiter.ceiling().is_none());
+    let plan = limiter.plan_spawn(&session("a"), &TaskId::generate());
+    assert_eq!(plan.setup, SpawnSetup::None);
+    assert_eq!(plan.ceiling, None);
+}

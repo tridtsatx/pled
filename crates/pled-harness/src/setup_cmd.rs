@@ -227,9 +227,15 @@ fn run_apply(
                 .await
                 .map_err(|e| t!("cli-setup-daemon-unreachable", error = e.to_string()))
         };
-        pled_harness_setup::apply(&bundle, &paths, choices, async |request| match &client {
-            Ok((client, _events)) => client.request(request).await.map_err(|e| e.to_string()),
-            Err(message) => Err(message.clone()),
+        let client = client.map(|(c, _events)| std::sync::Arc::new(c));
+        pled_harness_setup::apply(&bundle, &paths, choices, |request| {
+            let client = client.clone();
+            async move {
+                match client {
+                    Ok(client) => client.request(request).await.map_err(|e| e.to_string()),
+                    Err(message) => Err(message),
+                }
+            }
         })
         .await
     });

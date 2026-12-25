@@ -93,6 +93,7 @@ fn remote_files_deliver_the_hosts_pixels_and_cancel_a_closed_read(cx: &mut TestA
             daemon_version: "test".into(),
             protocol: PROTOCOL_VERSION,
             pid: 1,
+            host_name: None,
         };
         let (connected, _) = tokio::join!(
             Client::connect_stream(stream, connector, opts.client.clone()),

@@ -75,6 +75,7 @@ pub struct Session {
     pub store: Store,
     pub submit_lock: tokio::sync::Mutex<()>,
     pub(crate) closed: AtomicBool,
+    pub(crate) beginner_mode: AtomicBool,
     pub(crate) recovery_admissions: std::sync::Mutex<VecDeque<(AgentId, String)>>,
     pub config: Arc<Config>,
     pub providers: Arc<ProviderRegistry>,
@@ -90,6 +91,9 @@ pub struct Session {
     pub scheduler: Arc<crate::schedule::Scheduler>,
     /// Who read and wrote which file version (in memory; see `crate::ledger`).
     pub ledger: crate::ledger::FileLedger,
+    /// Serializes model and effort mutations so concurrent `SetModel` + `SetEffort`
+    /// cannot interleave and leave an unsupported effort behind.
+    pub(crate) settings_lock: tokio::sync::Mutex<()>,
     /// Catalog efforts per model route (cap 32; see `session_efforts`).
     pub(crate) efforts_cache: crate::session_efforts::EffortsCache,
     /// Per-route user flags (`zdr_capable`, `favorite`) loaded from `prefs.toml`
@@ -310,15 +314,30 @@ impl Session {
     /// Everything a client needs to render from scratch (main agent transcript tail
     /// of `session.history_page` items).
     pub fn snapshot(&self) -> SessionSnapshot {
+        self.snapshot_window(None, None)
+    }
+
+    /// Snapshot with an optional chunk size and inclusive `after_item_seq` delta anchor.
+    pub fn snapshot_window(
+        &self,
+        history_limit: Option<u32>,
+        after_item_seq: Option<u64>,
+    ) -> SessionSnapshot {
         // A few small files, read once per snapshot rather than on every retry below.
         let meta = self.meta();
         let instructions =
             crate::prompt::session_instructions_info(&self.config, &meta.cwd, &meta.model.model);
+        let limit = history_limit
+            .map(|n| n.clamp(1, pled_harness_types::MAX_HISTORY_PAGE) as usize)
+            .unwrap_or(self.config.session.history_page as usize);
         optimistic_snapshot(&self.events, |seq| {
             let main = self.main_agent();
             let (transcript, has_more_history) = main
                 .as_ref()
-                .map(|m| m.transcript_tail(None, self.config.session.history_page as usize))
+                .map(|m| match after_item_seq {
+                    Some(since) => m.transcript_delta_or_tail(since, limit),
+                    None => m.transcript_tail(None, limit),
+                })
                 .unwrap_or_default();
             let active_turn = main.as_ref().and_then(|agent| agent.current_turn());
             let terminal_turn = main.as_ref().and_then(|agent| agent.terminal_turn());

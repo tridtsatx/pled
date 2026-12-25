@@ -19,6 +19,12 @@ fn default_layouts_are_secret_by_layout() {
         "~/.local/state/pled/auth.json",
         "~/.pled/state/auth.json",
         "./pled/auth.json",
+        "~/.local/state/pled/remote/host.key",
+        "~/.local/state/pled/remote/devices.json",
+        "~/.pled/state/remote/host.key",
+        "~/.pled/state/remote/devices.json",
+        "~/.local/state/pled/remotes/vps/remote-device.json",
+        "~/.pled/state/remotes/home/remote-device.json",
     ] {
         assert!(by_layout(&parts(word)), "{word}");
     }
@@ -122,9 +128,30 @@ fn windows_hives_and_own_secrets_are_never_attachable() {
 #[test]
 fn registered_files_count_as_protected_reads() {
     // A path no other test classifies: the registry is process-wide.
-    super::register([PathBuf::from("/pled-own-secrets-test/home/providers.toml")]);
+    super::register([
+        PathBuf::from("/pled-own-secrets-test/home/providers.toml"),
+        PathBuf::from("/pled-own-secrets-test/state/remote/host.key"),
+        PathBuf::from("/pled-own-secrets-test/state/remote/devices.json"),
+    ]);
+    super::register_remotes_dir(PathBuf::from("/pled-own-secrets-test/state/remotes"));
     assert!(crate::is_protected_read(
         "/pled-own-secrets-test/home/providers.toml"
+    ));
+    assert!(crate::is_never_attachable_on(
+        Platform::Unix,
+        "/pled-own-secrets-test/state/remote/host.key"
+    ));
+    assert!(crate::is_never_attachable_on(
+        Platform::Unix,
+        "/pled-own-secrets-test/state/remote/devices.json"
+    ));
+    assert!(crate::is_never_attachable_on(
+        Platform::Unix,
+        "/pled-own-secrets-test/state/remotes/vps/remote-device.json"
+    ));
+    assert!(!crate::is_never_attachable_on(
+        Platform::Unix,
+        "/pled-own-secrets-test/state/remotes/vps/notes.txt"
     ));
     assert!(!crate::is_protected_read(
         "/pled-own-secrets-test/home/config.toml"

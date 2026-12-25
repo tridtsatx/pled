@@ -153,9 +153,63 @@ impl Default for SkillsConfig {
     }
 }
 
+/// `[web] search_backend`: which backend the built-in `websearch` tool queries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WebSearchBackend {
+    /// Try DuckDuckGo HTML first (with a 5-minute cooldown after anti-bot challenges),
+    /// then fall back to keyless Parallel MCP and Exa MCP.
+    #[default]
+    Auto,
+    /// Official Exa hosted MCP search endpoint (keyless free tier; uses `EXA_API_KEY` if set).
+    Exa,
+    /// Parallel hosted MCP search endpoint (keyless free tier; uses `PARALLEL_API_KEY` if set).
+    Parallel,
+    /// Self-hosted or custom SearXNG JSON API (`web.search_url`).
+    Searxng,
+    /// Brave Search API (requires `BRAVE_API_KEY`).
+    Brave,
+    /// Tavily Search API (requires `TAVILY_API_KEY`).
+    Tavily,
+    /// Legacy DuckDuckGo HTML scraping backend.
+    Duckduckgo,
+}
+
+impl WebSearchBackend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Exa => "exa",
+            Self::Parallel => "parallel",
+            Self::Searxng => "searxng",
+            Self::Brave => "brave",
+            Self::Tavily => "tavily",
+            Self::Duckduckgo => "duckduckgo",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "auto" => Some(Self::Auto),
+            "exa" => Some(Self::Exa),
+            "parallel" => Some(Self::Parallel),
+            "searxng" => Some(Self::Searxng),
+            "brave" => Some(Self::Brave),
+            "tavily" => Some(Self::Tavily),
+            "duckduckgo" => Some(Self::Duckduckgo),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebConfig {
+    /// Which search backend `websearch` uses.
+    pub search_backend: WebSearchBackend,
+    /// Custom endpoint URL for `exa`, `searxng`, `brave`, or `tavily`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search_url: Option<String>,
     /// Default number of results returned by websearch if unspecified.
     pub default_num_results: usize,
     /// Request timeout in seconds for web tools.
@@ -165,6 +219,8 @@ pub struct WebConfig {
 impl Default for WebConfig {
     fn default() -> Self {
         Self {
+            search_backend: WebSearchBackend::default(),
+            search_url: None,
             default_num_results: 8,
             request_timeout_secs: 15,
         }
@@ -184,7 +240,7 @@ pub struct ReadConfig {
 impl Default for ReadConfig {
     fn default() -> Self {
         Self {
-            outline_threshold: 400,
+            outline_threshold: 250,
         }
     }
 }

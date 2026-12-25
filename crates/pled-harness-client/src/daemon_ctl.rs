@@ -294,6 +294,7 @@ impl ControlConn {
                 daemon_version,
                 protocol,
                 pid,
+                ..
             } if protocol == PROTOCOL_VERSION => {
                 let status = DaemonStatus {
                     pid,
@@ -315,6 +316,7 @@ impl ControlConn {
                 daemon_version,
                 protocol: answered,
                 pid,
+                ..
             } if answered == protocol => {
                 let status = DaemonStatus {
                     pid,

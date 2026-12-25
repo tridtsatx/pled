@@ -87,6 +87,10 @@ impl LoopTransport for ClaudeTransport {
         Ok(models::static_models())
     }
 
+    fn static_models(&self) -> Vec<TransportModel> {
+        models::static_models()
+    }
+
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn TransportSession>, TransportError> {
         let key = self.pool.register(spec);
         Ok(Box::new(session::ClaudeSession::new(

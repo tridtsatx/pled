@@ -135,3 +135,30 @@ async fn too_many_attachments_rejected() {
         .expect_err("must fail");
     assert!(err.to_string().contains("at most"), "{err}");
 }
+
+#[tokio::test]
+async fn path_image_rejects_secrets_and_special_files() {
+    init_store();
+    let dir = tempfile::tempdir().unwrap();
+    let secret = dir.path().join(".env");
+    std::fs::write(&secret, png_bytes()).unwrap();
+    let err = store_sources(vec![ImageSource::Path(secret.clone())], true)
+        .await
+        .expect_err("secret image path must be rejected");
+    assert!(err.to_string().contains("secrets"), "{err}");
+
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("innocent.png");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let err = store_sources(vec![ImageSource::Path(link)], true)
+            .await
+            .expect_err("symlink to secret must be rejected");
+        assert!(err.to_string().contains("secrets"), "{err}");
+
+        let err = store_sources(vec![ImageSource::Path("/dev/zero".into())], true)
+            .await
+            .expect_err("/dev/zero must be rejected");
+        assert!(err.to_string().contains("regular file"), "{err}");
+    }
+}

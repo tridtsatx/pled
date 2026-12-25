@@ -103,3 +103,29 @@ fn an_oversized_tail_keeps_the_end_from_a_whole_line() {
     assert!(tail.text.starts_with("xxx"), "starts on a line");
     assert!(tail.text.ends_with(&line));
 }
+
+#[test]
+fn unavailable_tail_stops_loading_until_retry_or_end() {
+    let mut cache = TaskTailCache::default();
+    let task = id("tsk_unavail");
+    assert!(cache.begin_fetch(&task));
+    let v0 = cache.version();
+    cache.mark_unavailable(task.clone(), Some("task not found".to_owned()));
+    assert_ne!(cache.version(), v0);
+    assert!(cache.get(&task).is_none());
+    assert_eq!(
+        cache.state(&task),
+        Some(&TaskTailState::Unavailable(Some(
+            "task not found".to_owned()
+        )))
+    );
+    // Passive fetch does not spin on a cached unavailable entry.
+    assert!(!cache.begin_fetch(&task));
+    // Explicit retry clears unavailable and re-issues the fetch.
+    assert!(cache.retry_fetch(&task));
+    assert!(cache.state(&task).is_none());
+    // Ending also clears unavailable and re-issues when wanted.
+    cache.mark_unavailable(task.clone(), None);
+    assert!(cache.on_ended(&task));
+    assert!(cache.state(&task).is_none());
+}

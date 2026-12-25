@@ -89,6 +89,11 @@ impl Session {
     /// Reasoning levels `route` supports; empty when the model has no reasoning
     /// control or nothing is known about it. Never waits on the network.
     pub(crate) async fn supported_efforts(&self, route: &ModelRoute) -> Vec<Effort> {
+        if let Some(levels) = self.providers.route_supported_efforts(route)
+            && !levels.is_empty()
+        {
+            return levels;
+        }
         if let Some(hit) = self.efforts_cache.get(route) {
             return hit;
         }
@@ -115,7 +120,24 @@ impl Session {
         effort.clamp_to(&supported).unwrap_or(effort)
     }
 
-    /// Drop the cached efforts of `route` (called when the session switches to it).
+    /// Refresh the cached efforts of `route` in the background without wiping the
+    /// last known ladder before `clamp_effort_for` runs.
+    pub(crate) fn refresh_efforts(&self, route: &ModelRoute) {
+        let providers = self.providers.clone();
+        let cache = self.efforts_cache.clone();
+        let task_route = route.clone();
+        if cache.begin_fetch(&task_route) {
+            tokio::spawn(async move {
+                if let Ok(provider) = providers.resolve(&task_route).await {
+                    fetch_into(&cache, provider.as_ref(), &task_route).await;
+                }
+                cache.end_fetch(&task_route);
+            });
+        }
+    }
+
+    /// Drop the cached efforts of `route`.
+    #[allow(dead_code)]
     pub(crate) fn invalidate_efforts(&self, route: &ModelRoute) {
         self.efforts_cache.invalidate(route);
     }

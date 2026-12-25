@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use tokio::io::DuplexStream;
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::error::RemoteError;
@@ -17,32 +17,68 @@ use crate::noise::{
 };
 use crate::pump;
 use crate::relay_wire::HostFrame;
-use crate::shared::{Shared, unix_now};
+use crate::shared::{PairCommitError, SessionSlot, Shared, unix_now};
+
+/// Limits concurrent CPU-heavy Noise handshake operations across all slots.
+const HANDSHAKE_CPU_CONCURRENCY: usize = 4;
+static HANDSHAKE_CPU: tokio::sync::Semaphore =
+    tokio::sync::Semaphore::const_new(HANDSHAKE_CPU_CONCURRENCY);
 
 /// How long a device may take over one step of the handshake.
-const HANDSHAKE_STEP: Duration = Duration::from_secs(10);
+pub(crate) const HANDSHAKE_STEP: Duration = Duration::from_secs(10);
 /// Buffer between the pump and the daemon's connection, each way.
 const STREAM_BYTES: usize = 256 * 1024;
 /// How long the daemon's connection gets to wind down after its stream ends.
 const WIND_DOWN: Duration = Duration::from_secs(5);
-/// Frames queued from a pump towards the relay writer.
+/// Frames queued from a pump towards the transport writer.
 const OUTBOUND_FRAMES: usize = 32;
+
+/// Which transport carried an authenticated session into the daemon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnOrigin {
+    /// Direct loopback TCP listener (`tcp://127.0.0.1:<port>`).
+    LocalTcp,
+    /// Outbound relay link (`wss://` / `ws://`).
+    ExternalRemote,
+}
 
 /// Who is on the other end of a session handed to the daemon.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerInfo {
     pub device_id: String,
     pub device_name: String,
+    pub origin: ConnOrigin,
 }
 
 /// Takes a session's plaintext stream and serves it; resolves when the connection ends.
 pub type Acceptor = Arc<dyn Fn(DuplexStream, PeerInfo) -> BoxFuture<'static, ()> + Send + Sync>;
 
+#[derive(Clone)]
+pub(crate) enum SessionSink {
+    Relay {
+        slot: u8,
+        tx: mpsc::Sender<HostFrame>,
+    },
+    Local(mpsc::Sender<Vec<u8>>),
+}
+
+impl SessionSink {
+    async fn send(&self, frame: Vec<u8>) -> bool {
+        match self {
+            Self::Relay { slot, tx } => tx.send(data(*slot, frame)).await.is_ok(),
+            Self::Local(tx) => tx.send(frame).await.is_ok(),
+        }
+    }
+}
+
 pub(crate) struct SlotEnv {
     pub shared: Arc<Shared>,
     pub host: Arc<KeyPair>,
     pub acceptor: Acceptor,
-    pub out: mpsc::Sender<HostFrame>,
+    pub out: SessionSink,
+    pub origin: ConnOrigin,
+    /// When true, unauthenticated failures and refusals drop immediately with zero bytes written.
+    pub silent_drop: bool,
 }
 
 struct Established {
@@ -57,24 +93,29 @@ enum Handshake {
     Over,
 }
 
+/// Runs one slot handshake and, if authenticated, pumps plaintext until the session ends.
+/// Returns `true` if a session was authenticated and served.
 pub(crate) async fn run(
     env: SlotEnv,
-    slot: u8,
+    slot: SessionSlot,
+    generation: u64,
     mut inbound: mpsc::Receiver<Vec<u8>>,
     cancel: CancellationToken,
-) {
+    handshake_permit: Option<OwnedSemaphorePermit>,
+) -> bool {
     let established = match handshake(&env, slot, &mut inbound, &cancel).await {
         Handshake::Done(established) => *established,
-        Handshake::Over => return,
+        Handshake::Over => return false,
     };
+    drop(handshake_permit);
     let Established {
         transport,
         device,
         name,
     } = established;
-    if !env.shared.bind_device(slot, &device) {
+    if !env.shared.bind_device(slot, generation, &device) {
         log::info!("remote: device {device} was revoked during its handshake");
-        return;
+        return false;
     }
     let now = unix_now();
     if let Err(error) = env
@@ -82,6 +123,9 @@ pub(crate) async fn run(
         .with_devices(|devices| devices.touch(&device, now))
     {
         log::warn!("remote: could not record {device}'s visit: {error}");
+    }
+    if cancel.is_cancelled() {
+        return false;
     }
     env.shared.publish();
     log::info!("remote: device {name} ({device}) connected");
@@ -92,13 +136,14 @@ pub(crate) async fn run(
         PeerInfo {
             device_id: device.clone(),
             device_name: name.clone(),
+            origin: env.origin,
         },
     ));
     let (frames_tx, mut frames_rx) = mpsc::channel::<Vec<u8>>(OUTBOUND_FRAMES);
-    let relay_out = env.out.clone();
+    let out = env.out.clone();
     let forward = tokio::spawn(async move {
         while let Some(frame) = frames_rx.recv().await {
-            if relay_out.send(data(slot, frame)).await.is_err() {
+            if !out.send(frame).await {
                 break;
             }
         }
@@ -120,6 +165,7 @@ pub(crate) async fn run(
     {
         log::warn!("remote: could not record {device}'s visit: {error}");
     }
+    true
 }
 
 /// Waits for the device's next frame; `None` on timeout, cancellation or a closed link.
@@ -134,8 +180,8 @@ async fn next_frame(
     }
 }
 
-async fn send(env: &SlotEnv, slot: u8, frame: Vec<u8>) -> bool {
-    env.out.send(data(slot, frame)).await.is_ok()
+async fn send(env: &SlotEnv, frame: Vec<u8>) -> bool {
+    env.out.send(frame).await
 }
 
 fn data(slot: u8, frame: Vec<u8>) -> HostFrame {
@@ -152,15 +198,17 @@ fn reply(tag: u8, body: &[u8]) -> Vec<u8> {
     out
 }
 
-async fn refuse(env: &SlotEnv, slot: u8, reason: &str) -> Handshake {
-    log::info!("remote: refused a session on slot {slot}: {reason}");
-    let _ = send(env, slot, reply(REPLY_REFUSED, reason.as_bytes())).await;
+async fn refuse(env: &SlotEnv, slot: SessionSlot, reason: &str) -> Handshake {
+    log::info!("remote: refused a session on slot {slot:?}: {reason}");
+    if !env.silent_drop {
+        let _ = send(env, reply(REPLY_REFUSED, reason.as_bytes())).await;
+    }
     Handshake::Over
 }
 
 async fn handshake(
     env: &SlotEnv,
-    slot: u8,
+    slot: SessionSlot,
     inbound: &mut mpsc::Receiver<Vec<u8>>,
     cancel: &CancellationToken,
 ) -> Handshake {
@@ -180,16 +228,48 @@ async fn handshake(
     }
 }
 
+async fn run_handshake_cpu<T, F>(
+    cancel: &CancellationToken,
+    work: F,
+) -> Option<Result<T, RemoteError>>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, RemoteError> + Send + 'static,
+{
+    let permit = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return None,
+        permit = HANDSHAKE_CPU.acquire() => permit.ok()?,
+    };
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .ok()
+}
+
 async fn resume(
     env: &SlotEnv,
-    slot: u8,
+    slot: SessionSlot,
     room: &[u8; 16],
     msg1: &[u8],
     inbound: &mut mpsc::Receiver<Vec<u8>>,
     cancel: &CancellationToken,
 ) -> Handshake {
     let known = env.shared.with_devices(|devices| devices.public_keys());
-    let resumed = match host_resume(&env.host, room, &known, msg1) {
+    let host = Arc::clone(&env.host);
+    let room_copy = *room;
+    let known_for_cpu = known.clone();
+    let msg1_owned = msg1.to_vec();
+    let Some(resume_result) = run_handshake_cpu(cancel, move || {
+        host_resume(&host, &room_copy, &known_for_cpu, &msg1_owned).map_err(Into::into)
+    })
+    .await
+    else {
+        return Handshake::Over;
+    };
+    let resumed = match resume_result {
         Ok(Some(resumed)) => resumed,
         Ok(None) => return refuse(env, slot, "unknown device").await,
         Err(error) => {
@@ -210,7 +290,7 @@ async fn resume(
         };
         (id, name)
     };
-    if !send(env, slot, reply(REPLY_OK, &resumed.reply)).await {
+    if !send(env, reply(REPLY_OK, &resumed.reply)).await {
         return Handshake::Over;
     }
     // The device's hello can be a replay of one the relay kept; only the real device
@@ -232,7 +312,7 @@ async fn resume(
 
 async fn pair(
     env: &SlotEnv,
-    slot: u8,
+    slot: SessionSlot,
     room: &[u8; 16],
     msg1: &[u8],
     inbound: &mut mpsc::Receiver<Vec<u8>>,
@@ -240,34 +320,52 @@ async fn pair(
 ) -> Handshake {
     let open = env
         .shared
-        .with_pairing(|book| book.secret(unix_now()).is_some());
+        .with_pairing(|book| book.offer(unix_now()).is_some());
     if !open {
         return refuse(env, slot, "no pairing is open").await;
     }
-    let (responder, msg2) = match host_begin_pair(&env.host, room, msg1) {
+    let host = Arc::clone(&env.host);
+    let room_copy = *room;
+    let msg1_owned = msg1.to_vec();
+    let Some(begin_result) = run_handshake_cpu(cancel, move || {
+        host_begin_pair(&host, &room_copy, &msg1_owned).map_err(Into::into)
+    })
+    .await
+    else {
+        return Handshake::Over;
+    };
+    let (responder, msg2) = match begin_result {
         Ok(started) => started,
         Err(error) => {
             log::info!("remote: pairing hello failed: {error}");
             return refuse(env, slot, "handshake failed").await;
         }
     };
-    if !send(env, slot, reply(REPLY_OK, &msg2)).await {
+    if !send(env, reply(REPLY_OK, &msg2)).await {
         return Handshake::Over;
     }
     let Some(msg3) = next_frame(inbound, cancel).await else {
         return Handshake::Over;
     };
-    // The secret is read again: the offer may have been spent, withdrawn or expired
-    // while this device took its time.
-    let Some(secret) = env.shared.with_pairing(|book| book.secret(unix_now())) else {
+    // The offer id and secret are read again: the offer may have been spent, withdrawn,
+    // replaced or expired while this device took its time.
+    let Some((offer_id, secret)) = env.shared.with_pairing(|book| book.offer(unix_now())) else {
         log::info!("remote: the pairing offer closed during a handshake");
         return Handshake::Over;
     };
-    let (mut transport, hello) = match responder.finish(&msg3, &secret) {
+    let Some(finish_result) = run_handshake_cpu(cancel, move || {
+        responder.finish(&msg3, &secret).map_err(Into::into)
+    })
+    .await
+    else {
+        return Handshake::Over;
+    };
+    let (mut transport, hello) = match finish_result {
         Ok(done) => done,
         Err(error) => {
             log::info!("remote: pairing handshake failed (wrong secret?): {error}");
-            env.shared.with_pairing(|book| book.failed());
+            env.shared
+                .with_pairing(|book| book.failed_matching(offer_id));
             env.shared.publish();
             return Handshake::Over;
         }
@@ -275,30 +373,39 @@ async fn pair(
     let now = unix_now();
     let record = match env
         .shared
-        .with_devices(|devices| devices.upsert(&hello.name, &hello.public, now))
+        .commit_pairing(offer_id, &hello.name, &hello.public, now)
     {
         Ok(record) => record,
-        Err(error) => {
+        Err(PairCommitError::OfferClosed) => {
+            log::info!("remote: the pairing offer was spent by another handshake");
+            if !env.silent_drop
+                && let Ok(frame) =
+                    transport.seal_control(Kind::Close, "the pairing offer was closed")
+            {
+                let _ = send(env, frame).await;
+            }
+            return Handshake::Over;
+        }
+        Err(PairCommitError::Device(error)) => {
             // The offer stays open: the user can make room and the device can retry.
             let reason = match &error {
                 RemoteError::PairingRefused(reason) => reason.clone(),
                 other => other.to_string(),
             };
             log::warn!("remote: could not store a new device: {error}");
-            if let Ok(frame) = transport.seal_control(Kind::Close, &reason) {
-                let _ = send(env, slot, frame).await;
+            if !env.silent_drop
+                && let Ok(frame) = transport.seal_control(Kind::Close, &reason)
+            {
+                let _ = send(env, frame).await;
             }
             return Handshake::Over;
         }
     };
-    env.shared.with_pairing(|book| book.consume());
-    env.shared.set_expiry_task(None);
-    env.shared.publish();
     let paired = match transport.seal_control(Kind::Paired, "") {
         Ok(frame) => frame,
         Err(_) => return Handshake::Over,
     };
-    if !send(env, slot, paired).await {
+    if !send(env, paired).await {
         return Handshake::Over;
     }
     log::info!("remote: paired device {} ({})", record.name, record.id());

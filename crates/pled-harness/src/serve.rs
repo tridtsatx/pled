@@ -9,19 +9,49 @@ use pled_harness_daemon::DaemonOptions;
 use pled_harness_i18n::t;
 use pled_harness_types::Config;
 
+pub struct ServeArgs {
+    pub detach: bool,
+    pub socket: PathBuf,
+    pub local_listen: Option<String>,
+    pub embedded_shell: bool,
+}
+
 pub fn run(
-    detach: bool,
-    socket: PathBuf,
+    args: ServeArgs,
     paths: Paths,
-    config: Config,
+    mut config: Config,
     log_level: log::LevelFilter,
 ) -> anyhow::Result<()> {
+    let ServeArgs {
+        detach,
+        socket,
+        local_listen,
+        embedded_shell,
+    } = args;
+    if let Some(ref addr) = local_listen {
+        pled_harness_types::validate_local_listen(addr)
+            .map_err(|reason| anyhow::anyhow!("invalid --local-listen {addr:?}: {reason}"))?;
+        config.remote.local_listen = Some(addr.clone());
+    }
     if detach {
         let exe = std::env::current_exe().context(t!("cli-serve-exe-failed"))?;
-        let pid = pled_harness_client::spawn_daemon(&exe, &socket, &paths.daemon_log(), &[], None)
-            .with_context(|| t!("cli-serve-spawn-failed"))?;
+        let mut extra = Vec::new();
+        if let Some(addr) = local_listen {
+            extra.push("--local-listen".to_string());
+            extra.push(addr);
+        }
+        if embedded_shell {
+            extra.push("--embedded-shell".to_string());
+        }
+        let pid =
+            pled_harness_client::spawn_daemon(&exe, &socket, &paths.daemon_log(), &extra, None)
+                .with_context(|| t!("cli-serve-spawn-failed"))?;
         println!("{pid}");
         return Ok(());
+    }
+
+    if embedded_shell {
+        pled_harness_exec::shell::set_force_embedded_shell(true);
     }
 
     // The daemon re-executes the `pled` binary; rename the process so it

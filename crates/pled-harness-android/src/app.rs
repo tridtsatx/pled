@@ -1,5 +1,5 @@
-//! The root view: the link to the computer, which screen shows, and the messages coming in from
-//! the net thread.
+//! The root view: multi-host routing, single active daemon link, deep-link confirmation gating,
+//! screen switching, and messages coming in from the net thread.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,14 +10,20 @@ use gpui::{
     Task, Window, WindowOptions, div, prelude::*, px,
 };
 use pled_harness_client::{Client, ClientEvent};
-use pled_harness_types::Attach;
+use pled_harness_remote_client::hosts::DEFAULT_NAME;
+use pled_harness_types::{Attach, Event, LoginStage};
 
 use crate::conn::Conn;
+use crate::hosts::{
+    HostEntry, LOCAL_SHIZUKU_ID, LOCAL_TERMUX_ID, build_host_list, host_dir, host_identity_path,
+    migrate_legacy_identity, next_remote_host_id, parse_pending_deep_link,
+};
 use crate::net::{Messages, Net, NetMsg};
-use crate::phone::Phone;
+use crate::phone::{BackendProbe, Phone};
 use crate::ui::chat_view::ChatView;
 use crate::ui::pair::PairForm;
 use crate::ui::sessions::SessionsView;
+use crate::ui::settings::SettingsView;
 use crate::ui::text_field::{self, FieldEvent};
 use crate::ui::theme;
 
@@ -40,12 +46,16 @@ pub struct Root {
     snapshot_pending: bool,
     snapshot_again: bool,
     _lifecycle: gpui::Subscription,
+    pub(crate) probe: BackendProbe,
+    pub(crate) hosts: Vec<HostEntry>,
+    pub(crate) active_host_id: String,
     pub(crate) client: Option<Arc<Client>>,
     pub(crate) conn: Conn,
     pub(crate) screen: Screen,
     pub(crate) pair: PairForm,
     pub(crate) sessions: SessionsView,
     pub(crate) chat: ChatView,
+    pub(crate) settings: SettingsView,
     /// Which open-session request the chat screen waits for.
     pub(crate) attach_token: u64,
     _pump: Task<()>,
@@ -60,7 +70,9 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> Self {
         let pair = PairForm::new(net.phone.scan_label(), cx);
+        let sessions = SessionsView::new(cx);
         let chat = ChatView::new(cx);
+        let settings = SettingsView::new(cx);
         cx.subscribe(&pair.code, |this, _, event: &FieldEvent, cx| {
             if matches!(event, FieldEvent::Submit) {
                 this.pair_now(cx);
@@ -70,6 +82,15 @@ impl Root {
         cx.subscribe(&pair.name, |this, _, event: &FieldEvent, cx| {
             if matches!(event, FieldEvent::Submit) {
                 this.pair_now(cx);
+            }
+        })
+        .detach();
+        cx.subscribe(&sessions.search_input, |this, _, event: &FieldEvent, cx| {
+            if matches!(event, FieldEvent::Submit) {
+                this.run_session_search(cx);
+            } else if this.sessions.search_input.read(cx).text().trim().is_empty() {
+                this.sessions.search_hits = None;
+                cx.notify();
             }
         })
         .detach();
@@ -103,6 +124,17 @@ impl Root {
                 root.update(cx, |root, cx| root.lifecycle(phase, cx));
             }
         });
+
+        let migration_error = migrate_legacy_identity(&state_dir).err();
+        let probe = net.phone.probe_backends();
+        let hosts = build_host_list(&state_dir, &probe);
+        let initial_host = hosts
+            .iter()
+            .find(|h| h.paired)
+            .or_else(|| hosts.first())
+            .map(|h| h.id.clone())
+            .unwrap_or_else(|| DEFAULT_NAME.to_owned());
+
         let mut root = Self {
             net,
             state_dir,
@@ -112,31 +144,108 @@ impl Root {
             snapshot_pending: false,
             snapshot_again: false,
             _lifecycle: lifecycle,
+            probe,
+            hosts,
+            active_host_id: initial_host,
             client: None,
-            conn: Conn::Connecting,
+            conn: Conn::Failed(String::new()),
             screen: Screen::Pair,
             pair,
-            sessions: SessionsView::default(),
+            sessions,
             chat,
+            settings,
             attach_token: 0,
             _pump: pump,
         };
-        // Opening and migrating the identity belongs on the net thread, not the UI.
-        match pled_harness_remote_client::identity_path(&root.state_dir).try_exists() {
-            Ok(true) => {
-                root.screen = Screen::Sessions;
-                root.sessions.loading = true;
-                root.reconnect(cx);
-            }
-            Ok(false) => {}
-            Err(error) => {
-                root.pair.error = Some(pled_harness_i18n::t!(
-                    "shell-remote-pairing-unusable",
-                    error = error.to_string()
-                ))
-            }
+        if let Some(error) = migration_error {
+            root.pair.error = Some(pled_harness_i18n::t!(
+                "shell-remote-pairing-unusable",
+                error = error.to_string()
+            ));
         }
+
+        // Check for an active host before consuming any deep link.
+        if host_identity_path(&root.state_dir, &root.active_host_id).is_file() {
+            root.screen = Screen::Sessions;
+            root.sessions.loading = true;
+            root.reconnect(cx);
+        } else if root.active_host_id == LOCAL_TERMUX_ID || root.active_host_id == LOCAL_SHIZUKU_ID
+        {
+            root.screen = Screen::Sessions;
+            root.conn = Conn::Failed("Not paired yet.".to_string());
+        } else {
+            root.screen = Screen::Pair;
+        }
+        root.poll_deep_link(cx);
         root
+    }
+
+    pub(crate) fn active_host(&self) -> Option<&HostEntry> {
+        self.hosts.iter().find(|h| h.id == self.active_host_id)
+    }
+
+    pub(crate) fn refresh_hosts(&mut self) {
+        self.probe = self.net.phone.probe_backends();
+        self.hosts = build_host_list(&self.state_dir, &self.probe);
+    }
+
+    pub(crate) fn open_connect_pc(&mut self, cx: &mut Context<Self>) {
+        self.pair.target_host_id = Some(next_remote_host_id(&self.state_dir));
+        self.pair.error = None;
+        self.pair.busy = false;
+        self.screen = Screen::Pair;
+        cx.notify();
+    }
+
+    /// Switches the active host, enforcing a single active connection by disconnecting first.
+    pub(crate) fn switch_host(&mut self, host_id: String, cx: &mut Context<Self>) {
+        if host_id == self.active_host_id
+            && self.screen == Screen::Sessions
+            && self.client.is_some()
+        {
+            return;
+        }
+        self.disconnect();
+        self.chat.close();
+        self.settings.clear_host_data();
+        self.sessions.reset_for_host();
+        self.active_host_id = host_id;
+        self.screen = Screen::Sessions;
+        self.refresh_hosts();
+
+        if host_identity_path(&self.state_dir, &self.active_host_id).is_file() {
+            self.sessions.loading = true;
+            self.reconnect(cx);
+        } else if self.active_host_id == LOCAL_TERMUX_ID || self.active_host_id == LOCAL_SHIZUKU_ID
+        {
+            self.conn = Conn::Failed("Not paired yet.".to_string());
+        } else {
+            self.pair.target_host_id = Some(self.active_host_id.clone());
+            self.screen = Screen::Pair;
+        }
+        cx.notify();
+    }
+
+    /// Checks for a `pled://pair/...` URI captured in `onCreate` / `onNewIntent`.
+    /// Confirmation-gated: stores the link and opens `Screen::Pair`, NEVER auto-pairs.
+    pub(crate) fn poll_deep_link(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(raw) = self.net.phone.pending_deep_link() else {
+            return false;
+        };
+        let Some(code) = parse_pending_deep_link(&raw) else {
+            self.pair.error = Some("Ignoring invalid pairing link.".to_string());
+            cx.notify();
+            return false;
+        };
+        self.pair.pending_link = Some(code);
+        self.pair.error = None;
+        self.pair.busy = false;
+        if self.pair.target_host_id.is_none() {
+            self.pair.target_host_id = Some(next_remote_host_id(&self.state_dir));
+        }
+        self.screen = Screen::Pair;
+        cx.notify();
+        true
     }
 
     fn lifecycle(&mut self, phase: AppLifecyclePhase, cx: &mut Context<Self>) {
@@ -145,15 +254,21 @@ impl Root {
                 self.background = true;
                 self.suspend_if_idle();
             }
-            AppLifecyclePhase::Active => {
+            AppLifecyclePhase::Active | AppLifecyclePhase::Foreground => {
                 self.background = false;
+                self.refresh_hosts();
+                if self.poll_deep_link(cx) {
+                    return;
+                }
                 if self.suspended {
                     self.suspended = false;
-                    self.reconnect(cx);
+                    if host_identity_path(&self.state_dir, &self.active_host_id).is_file() {
+                        self.reconnect(cx);
+                    }
                 }
             }
             AppLifecyclePhase::Disconnected => self.suspend(),
-            AppLifecyclePhase::Foreground | AppLifecyclePhase::Inactive => {}
+            AppLifecyclePhase::Inactive => {}
         }
     }
 
@@ -181,10 +296,11 @@ impl Root {
         self.snapshot_again = false;
     }
 
-    /// Dials the relay with the saved identity.
+    /// Dials the active host with its saved identity under `<state_dir>/remotes/<id>/`.
     pub(crate) fn reconnect(&mut self, cx: &mut Context<Self>) {
         self.conn = Conn::Connecting;
-        self.net.connect(self.state_dir.clone());
+        let dir = host_dir(&self.state_dir, &self.active_host_id);
+        self.net.connect(dir);
         cx.notify();
     }
 
@@ -214,14 +330,14 @@ impl Root {
                     self.pair
                         .code
                         .update(cx, |code, cx| code.set_text("", window, cx));
+                    self.refresh_hosts();
                     self.linked(client);
                 }
                 Err(error) => {
                     self.pair.busy = false;
-                    // Pairing saves the identity before the first hello, so a computer that then
-                    // fails the hello (another protocol) is paired all the same: its list, with
-                    // Retry and Unpair, is the place for it, not a pairing form for a spent code.
-                    let saved = pled_harness_remote_client::identity_path(&self.state_dir).exists();
+                    // Pairing saves the identity before the first hello, so a host that then
+                    // fails the hello (another protocol) is paired all the same.
+                    let saved = host_identity_path(&self.state_dir, &self.active_host_id).exists();
                     if self.screen == Screen::Pair && !saved {
                         self.pair.error = Some(error);
                     } else {
@@ -242,7 +358,6 @@ impl Root {
                 self.disconnect();
                 self.conn.ended();
                 self.sessions.loading = false;
-                // The session cannot go on without a link: the list has the Retry.
                 if self.screen == Screen::Chat {
                     self.screen = Screen::Sessions;
                     self.chat.close();
@@ -254,12 +369,36 @@ impl Root {
                     Ok(items) => {
                         self.sessions.items = items;
                         self.sessions.error = None;
+                        self.sync_default_cwd(window, cx);
                     }
                     Err(error) => self.sessions.error = Some(error),
                 }
             }
+            NetMsg::SessionSearch { query: _, result } => {
+                self.sessions.searching = false;
+                match result {
+                    Ok(hits) => {
+                        self.sessions.search_hits = Some(hits);
+                        self.sessions.error = None;
+                    }
+                    Err(error) => self.sessions.error = Some(error),
+                }
+            }
+            NetMsg::SessionCloned(result)
+            | NetMsg::SessionRenamed(result)
+            | NetMsg::SessionArchived(result) => match result {
+                Ok(_) => {
+                    if let Some(client) = self.client.clone() {
+                        self.net.list_sessions(client);
+                    }
+                }
+                Err(error) => self.sessions.error = Some(error),
+            },
             NetMsg::Attached { token, result } if token == self.attach_token => match result {
                 Ok(snapshot) => {
+                    self.settings.current_mode = snapshot.meta.mode;
+                    self.settings.current_model = Some(snapshot.meta.model.clone());
+                    self.settings.current_effort = snapshot.meta.effort;
                     if self.chat.loaded(snapshot) {
                         self.resync();
                     }
@@ -280,6 +419,22 @@ impl Root {
                 }
                 if std::mem::take(&mut self.snapshot_again) {
                     self.resync();
+                }
+            }
+            NetMsg::History { session, result } => {
+                if session == self.chat.session
+                    && let Some(model) = &mut self.chat.model
+                {
+                    match result {
+                        Ok((items, has_more)) => {
+                            model.prepend_history(items, has_more);
+                        }
+                        Err(error) => {
+                            model.set_loading_history(false);
+                            self.chat.banner =
+                                Some(format!("Could not load older messages: {error}"));
+                        }
+                    }
                 }
             }
             NetMsg::Sent { text, result } => {
@@ -309,7 +464,6 @@ impl Root {
                         model.set_question_answering(&question, false);
                     }
                     self.chat.banner = Some(format!("The answer was not delivered: {error}"));
-                    // What the user typed goes back, so it is not lost.
                     if let Some(text) = typed {
                         let composer = self.chat.composer.clone();
                         if composer.read(cx).text().is_empty() {
@@ -318,6 +472,46 @@ impl Root {
                             self.chat.typing = Some(question);
                         }
                     }
+                }
+            }
+            NetMsg::AuthList(result) | NetMsg::ApiKeySaved(result) => {
+                self.settings.loading = false;
+                match result {
+                    Ok(providers) => {
+                        self.settings.auth_providers = providers;
+                        self.settings.error = None;
+                        self.settings.notice = None;
+                    }
+                    Err(error) => self.settings.error = Some(error),
+                }
+            }
+            NetMsg::LoginStarted { provider, result } => {
+                if let Err(error) = result {
+                    self.settings.active_login_provider = None;
+                    self.settings.error = Some(format!("Login failed for {provider}: {error}"));
+                }
+            }
+            NetMsg::LoginCancelled { provider, result } => {
+                self.settings.login_stages.remove(&provider);
+                if let Err(error) = result {
+                    self.settings.error = Some(error);
+                }
+            }
+            NetMsg::ModelsList(result) => {
+                self.settings.loading = false;
+                match result {
+                    Ok(models) => {
+                        self.settings.models = models;
+                        self.settings.error = None;
+                    }
+                    Err(error) => self.settings.error = Some(error),
+                }
+            }
+            NetMsg::ModelSet(result) | NetMsg::EffortSet(result) | NetMsg::ModeSet(result) => {
+                if let Err(error) = result {
+                    self.settings.error = Some(error);
+                } else {
+                    self.settings.error = None;
                 }
             }
             NetMsg::Interrupted(result) | NetMsg::Detached(result) => {
@@ -386,6 +580,34 @@ impl Root {
                 seq,
                 event,
             } => {
+                match &event {
+                    Event::ModelsUpdated { models } => {
+                        self.settings.models = models.clone();
+                    }
+                    Event::LoginProgress { provider, stage } => {
+                        if let LoginStage::OpenUrl { url, opened } = stage {
+                            if !opened {
+                                self.net.phone.open_browser(url);
+                            }
+                            self.settings.last_login_url = Some((provider.clone(), url.clone()));
+                        }
+                        if matches!(stage, LoginStage::Done { .. } | LoginStage::Failed { .. }) {
+                            self.settings.active_login_provider = None;
+                        }
+                        self.settings
+                            .login_stages
+                            .insert(provider.clone(), stage.clone());
+                    }
+                    Event::AuthUpdated(info) => {
+                        self.settings.upsert_auth(info.clone());
+                    }
+                    Event::SessionUpdated(meta) if self.chat.session.as_ref() == Some(&meta.id) => {
+                        self.settings.current_mode = meta.mode;
+                        self.settings.current_model = Some(meta.model.clone());
+                        self.settings.current_effort = meta.effort;
+                    }
+                    _ => {}
+                }
                 if self.screen == Screen::Chat {
                     self.chat.event(context.session, seq, event);
                 }
@@ -407,10 +629,9 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pad = window.insets().effective();
         let screen = self.screen;
-        // Only a screen with something to go back to claims the back gesture; on the others
-        // the system's default (leave the app) applies.
-        let claims_back =
-            screen == Screen::Chat || (screen == Screen::Sessions && self.sessions.confirm_unpair);
+        let claims_back = self.settings.open
+            || screen == Screen::Chat
+            || (screen == Screen::Sessions && self.sessions.confirm_unpair);
         div()
             .id("root")
             .track_focus(&self.focus)
@@ -434,7 +655,9 @@ impl Render for Root {
                     if event.phase != BackGesturePhase::Committed {
                         return;
                     }
-                    if this.screen == Screen::Chat {
+                    if this.settings.open {
+                        this.close_settings(cx);
+                    } else if this.screen == Screen::Chat {
                         this.close_session(cx);
                     } else {
                         this.sessions.confirm_unpair = false;
@@ -442,16 +665,20 @@ impl Render for Root {
                     }
                 }))
             })
-            .child(match screen {
-                Screen::Pair => self.render_pair(window, cx).into_any_element(),
-                Screen::Sessions => self.render_sessions(window, cx).into_any_element(),
-                Screen::Chat => self.render_chat(window, cx).into_any_element(),
+            .child(if self.settings.open {
+                self.render_settings_sheet(window, cx).into_any_element()
+            } else {
+                match screen {
+                    Screen::Pair => self.render_pair(window, cx).into_any_element(),
+                    Screen::Sessions => self.render_sessions(window, cx).into_any_element(),
+                    Screen::Chat => self.render_chat(window, cx).into_any_element(),
+                }
             })
     }
 }
 
 /// Runs the app's window on `application` until it closes. `state_dir` is where the pairing
-/// identity lives (the app's private files directory).
+/// identities live (`internal_data_path()/remotes/<id>/remote-device.json`).
 pub fn run(application: gpui::Application, state_dir: PathBuf, phone: Arc<dyn Phone>) {
     application.run(move |cx: &mut App| {
         text_field::bind_keys(cx);
@@ -463,7 +690,6 @@ pub fn run(application: gpui::Application, state_dir: PathBuf, phone: Arc<dyn Ph
                 return;
             }
         };
-        // Opening a window is asynchronous: the task resolves once the platform has created it.
         let opening = cx.open_window(WindowOptions::default(), move |window, cx| {
             cx.new(|cx| Root::new(state_dir, net, messages, window, cx))
         });

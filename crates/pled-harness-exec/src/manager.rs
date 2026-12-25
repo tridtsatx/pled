@@ -176,11 +176,11 @@ impl TaskManager {
         let admission = Arc::new(Admission::new(config.max_tasks));
         let state = Arc::new(SharedState {
             spool_dir,
-            config,
+            config: std::sync::RwLock::new(config),
             tasks: Mutex::new(HashMap::new()),
             events,
             guard,
-            nice: resources.nice,
+            nice: std::sync::atomic::AtomicI32::new(resources.nice),
             admission,
             spool_gc: SpoolGc::default(),
             redactor: Redactor::default(),
@@ -228,6 +228,28 @@ impl TaskManager {
         &self.state.guard
     }
 
+    /// Apply updated `[resources]` settings live to the guard and future spawns.
+    pub fn reconfigure_resources(&self, cfg: &ResourcesConfig) {
+        self.state
+            .nice
+            .store(cfg.nice, std::sync::atomic::Ordering::Relaxed);
+        self.state.guard.reconfigure(cfg);
+    }
+
+    /// Apply updated `[exec]` settings live to future spawns and the admission cap.
+    pub fn reconfigure_exec(&self, cfg: &ExecConfig) {
+        {
+            *self.state.config.write().unwrap_or_else(|e| e.into_inner()) = cfg.clone();
+        }
+        self.state.admission.set_max_active(cfg.max_tasks);
+    }
+
+    /// Apply updated tool memory ceiling settings live to future spawns.
+    pub fn reconfigure_memory(&self, ui: &pled_harness_types::UiConfig) {
+        self.memory
+            .reconfigure(ui.tool_memory_percent, ui.tool_memory_split_sessions);
+    }
+
     /// Exempt (or re-include) a task tree from resource-guard kills.
     pub fn set_protected(&self, id: &TaskId, protected: bool) {
         let mut tasks = self.state.tasks.lock().unwrap_or_else(|e| e.into_inner());
@@ -244,7 +266,7 @@ impl TaskManager {
             Some(cancel) => self.state.admission.acquire(Some(cancel)).await?,
             None => match self.state.admission.try_acquire() {
                 Some(permit) => permit,
-                None => return Err(ExecError::TooManyTasks(self.state.config.max_tasks)),
+                None => return Err(ExecError::TooManyTasks(self.state.exec_config().max_tasks)),
             },
         };
         self.state.guard.admit()?;
@@ -307,7 +329,11 @@ impl TaskManager {
         cmd.kill_on_drop(false);
         #[cfg(unix)]
         {
-            let nice = self.state.nice.clamp(0, 19);
+            let nice = self
+                .state
+                .nice
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .clamp(0, 19);
             let setup = plan.setup.clone();
             // Without a task cgroup, the tree walk is what finds a kill's
             // victims: as a child subreaper the root adopts what is orphaned
@@ -350,7 +376,7 @@ impl TaskManager {
         let spawned = crate::job::spawn(
             &mut cmd,
             plan.setup.job_memory(),
-            self.state.nice > 0,
+            self.state.nice.load(std::sync::atomic::Ordering::Relaxed) > 0,
             Some(&spec.session),
         )
         .map(|(child, job)| {
@@ -399,7 +425,7 @@ impl TaskManager {
         let (version_tx, _) = tokio::sync::watch::channel(0u64);
         let (kill_tx, kill_rx) = tokio::sync::watch::channel(false);
         let (start_tx, start_rx) = tokio::sync::oneshot::channel();
-        let head_tail_buf = HeadTailBuffer::new(16 * 1024, self.state.config.tail_bytes);
+        let head_tail_buf = HeadTailBuffer::new(16 * 1024, self.state.exec_config().tail_bytes);
         let parser = ProgressParser::new();
 
         let mut entry = TaskEntry {

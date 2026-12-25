@@ -113,6 +113,7 @@ fn surface() -> String {
         UpdateSource => External,
         FileKind => External,
         FileAttachment => Internal("kind"),
+        VoiceStreamMode => External,
     ];
     let mut out = String::new();
     for (kind, names) in enums {

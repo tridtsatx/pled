@@ -406,3 +406,46 @@ fn a_queued_prompt_keeps_its_images() {
     state.turn_active = false;
     assert_eq!(state.drain_prompt_queue(), Some(sent));
 }
+
+#[test]
+fn steer_gate_opens_mid_turn_and_holds_remaining_queue_across_handoff() {
+    let mut state = ready();
+    state.turn_active = true;
+    state.turn_boundary_pending = true;
+    assert!(!super::prompt_gate_open(&state));
+    assert!(super::prompt_steer_gate_open(&state));
+
+    super::queue_user_message_request(&mut state, user("queued later"), &mut ());
+    assert_eq!(state.input.prompt_queue.len(), 1);
+
+    let ctx = state.session_context();
+    let ticket = state
+        .session
+        .begin_steer_user_message(ctx, user("steer now"));
+    assert!(state.steer_turn_pending);
+    assert!(!super::prompt_steer_gate_open(&state));
+
+    // Steer request reply arrives; Turn 1 ends, leaving the brief gap before Turn 2 starts.
+    assert!(
+        state
+            .session
+            .finish_user_message(ticket.id, false)
+            .is_some()
+    );
+    state.turn_active = false;
+    state.turn_boundary_pending = false;
+    assert!(
+        !super::prompt_gate_open(&state),
+        "remaining queued prompt waits for the steered turn to start and finish"
+    );
+    assert_eq!(state.drain_prompt_queue(), None);
+
+    // Turn 2 starts for the steered message, clearing `steer_turn_pending`.
+    assert!(state.session.observe_turn_started_for(None));
+    assert!(!state.steer_turn_pending);
+    assert_eq!(state.drain_prompt_queue(), None);
+
+    // Turn 2 completes: now the queued prompt drains.
+    state.session.observe_turn_ended();
+    assert_eq!(state.drain_prompt_queue(), Some(user("queued later")));
+}

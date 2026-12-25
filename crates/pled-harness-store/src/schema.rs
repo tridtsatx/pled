@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, params};
 
 use crate::StoreError;
 
-pub const SCHEMA_VERSION: i32 = 23;
+pub const SCHEMA_VERSION: i32 = 24;
 
 const MESSAGE_TEXT_CHUNK: usize = 64;
 
@@ -124,7 +124,9 @@ pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
                 effort TEXT NOT NULL,
                 mode TEXT NOT NULL,
                 first_prompt TEXT,
-                meta_json TEXT
+                meta_json TEXT,
+                parent_session_id TEXT,
+                branched_from_seq INTEGER
             );
 
             CREATE TABLE IF NOT EXISTS messages (
@@ -738,6 +740,16 @@ pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
         let tx = conn.transaction()?;
         add_column_if_missing(&tx, "message_admissions", "terminal_error", "TEXT")?;
         tx.execute_batch("PRAGMA user_version = 23;")?;
+        tx.commit()?;
+    }
+    if current_version < 24 {
+        // Session cloning lineage (`CloneSession`): nullable so existing sessions
+        // remain root sessions. Omitted from `upsert_session`'s update list so
+        // ordinary metadata writes never clear lineage.
+        let tx = conn.transaction()?;
+        add_column_if_missing(&tx, "sessions", "parent_session_id", "TEXT")?;
+        add_column_if_missing(&tx, "sessions", "branched_from_seq", "INTEGER")?;
+        tx.execute_batch("PRAGMA user_version = 24;")?;
         tx.commit()?;
     }
     Ok(())

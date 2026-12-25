@@ -302,6 +302,7 @@ async fn fx(cast: Cast) -> Fx {
         store,
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),
+        beginner_mode: std::sync::atomic::AtomicBool::new(false),
         recovery_admissions: Mutex::new(VecDeque::new()),
         config: Arc::new(config),
         providers: Arc::new(providers),
@@ -315,6 +316,7 @@ async fn fx(cast: Cast) -> Fx {
         global_events: crate::transcript::EventSink::new(),
         idle_watch: crate::core::IdleWatch::default(),
         ledger: crate::ledger::FileLedger::new(),
+        settings_lock: tokio::sync::Mutex::new(()),
         efforts_cache: Default::default(),
     });
     Fx {

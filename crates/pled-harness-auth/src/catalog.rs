@@ -496,6 +496,24 @@ pub const LOGIN_PROVIDERS: &[LoginProvider] = &[
         order: 50,
         aliases: &["agy"],
     },
+    LoginProvider {
+        id: "deepgram",
+        display_name: "Deepgram",
+        auth_kind: AuthKind::ApiKey,
+        detail: "DEEPGRAM_API_KEY, Nova-3 speech-to-text",
+        recommended: false,
+        order: 51,
+        aliases: &["deepgram-stt"],
+    },
+    LoginProvider {
+        id: "elevenlabs",
+        display_name: "ElevenLabs",
+        auth_kind: AuthKind::ApiKey,
+        detail: "ELEVENLABS_API_KEY, Scribe speech-to-text",
+        recommended: false,
+        order: 52,
+        aliases: &["11labs", "eleven-labs"],
+    },
 ];
 
 /// Find a provider descriptor by canonical ID or known alias.

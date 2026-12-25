@@ -14,7 +14,7 @@ use super::OrchestrationHooks;
 use super::attach::apply_scoped_snapshot;
 use super::bg_response::BgResponse;
 use super::dispatch::{defer_unbound_request, queue_pending_request};
-use super::prompt::{prompt_gate_open, queue_user_message_request};
+use super::prompt::{prompt_gate_open, prompt_steer_gate_open, queue_user_message_request};
 use crate::action::Action;
 use crate::state::session_list::bulk_summary;
 use crate::state::transcript::TranscriptRender;
@@ -144,6 +144,54 @@ pub fn send_request<T: TranscriptRender, D, F: Send + 'static>(
     });
 }
 
+/// `Action::SendNow`: send a user message straight to the daemon even while a turn
+/// runs, so the daemon preempts at the next step (`DeferredAdmission`). If no turn
+/// is active (or it is not a user message), falls back to [`send_request`].
+pub fn send_request_now<T: TranscriptRender, D, F: Send + 'static>(
+    req: Request,
+    state: &mut ClientState<T, D>,
+    client: &Arc<Client>,
+    bg_tx: &mpsc::UnboundedSender<BgResponse<F>>,
+    hooks: &mut impl OrchestrationHooks,
+) {
+    if !state.turn_active || !matches!(&req, Request::UserMessage { .. }) {
+        send_request(req, state, client, bg_tx, false, hooks);
+        return;
+    }
+    let client_context = client.event_context();
+    if !prompt_steer_gate_open(state) || client_context.session.is_none() {
+        if let Some(prompt) = crate::state::QueuedPrompt::from_request(req)
+            && !state.input.queue_push_front(prompt)
+        {
+            state.push_toast(
+                ToastLevel::Warn,
+                t!("app-prompt-queue-full-title"),
+                Some(t!(
+                    "app-prompt-queue-full-detail",
+                    max = crate::state::input::PROMPT_QUEUE_CAP
+                )),
+                std::time::Instant::now(),
+            );
+        }
+        return;
+    }
+    let session_context = state.session_context();
+    let ticket = state.session.begin_steer_user_message(session_context, req);
+    let sent_req = ticket.request.clone();
+    let cl = Arc::clone(client);
+    let tx = bg_tx.clone();
+    tokio::spawn(async move {
+        let res = cl
+            .request_session_for(client_context.clone(), sent_req)
+            .await;
+        let _ = tx.send(BgResponse::UserMessageDone {
+            ticket,
+            client_context,
+            result: res,
+        });
+    });
+}
+
 /// Whether the daemon needs an attached session to answer this request:
 /// everything `Core::handle_global` serves (plus the connection-level
 /// requests the daemon's serve loop answers itself) may fly before the first
@@ -161,6 +209,7 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::ListSessions { .. }
         | Request::DeleteSession { .. }
         | Request::RenameSession { .. }
+        | Request::CloneSession { .. }
         | Request::ArchiveSession { .. }
         | Request::PinSession { .. }
         | Request::BulkSessions { .. }
@@ -191,6 +240,7 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::NetworkRetest
         | Request::RemoteStatus
         | Request::RemoteStartPairing
+        | Request::RemoteStartLocalPairing
         | Request::RemoteCancelPairing
         | Request::RemoteRenameDevice { .. }
         | Request::RemoteRevokeDevice { .. }
@@ -205,6 +255,10 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::DiskClearCache
         | Request::DiskDeleteOldLogs
         | Request::UploadChunk { .. }
+        | Request::VoiceStart { .. }
+        | Request::VoiceChunk { .. }
+        | Request::VoiceFinish { .. }
+        | Request::VoiceCancel { .. }
         | Request::DebugStats => false,
         Request::ContextBreakdown
         | Request::UserMessage { .. }
@@ -324,6 +378,13 @@ pub fn handle_reply<T: TranscriptRender, D>(
     use crate::cache::ListKind;
     match res {
         Ok(Reply::Error { message }) => {
+            if state
+                .pending_branch_prefill
+                .as_ref()
+                .is_some_and(|p| p.session.is_none())
+            {
+                state.clear_pending_branch_prefill();
+            }
             state.push_notice_with_level(ToastLevel::Error, message);
             vec![]
         }
@@ -379,6 +440,23 @@ pub fn handle_reply<T: TranscriptRender, D>(
             hooks.on_sessions_changed();
             vec![]
         }
+        Ok(Reply::SessionCloned { meta }) => {
+            let target = meta.id.clone();
+            let notice = if meta.branched_from_seq.is_some() {
+                format!("branched to \"{}\"", meta.title())
+            } else {
+                format!("cloned to \"{}\"", meta.title())
+            };
+            state.bind_branch_prefill_session(&target);
+            state.sessions.retain(|row| row.id != meta.id);
+            state.sessions.insert(0, meta);
+            state.push_notice_with_level(ToastLevel::Success, notice);
+            crate::cache::write_after_reply(state, ListKind::Sessions);
+            hooks.on_sessions_changed();
+            vec![Action::SwitchSession {
+                attach: pled_harness_types::Attach::Resume { session: target },
+            }]
+        }
         Ok(Reply::SessionsBulk { op, done, failed }) => {
             state.sessions.retain(|row| !done.contains(&row.id));
             let (level, text) = bulk_summary(op, done.len(), &failed);
@@ -388,12 +466,18 @@ pub fn handle_reply<T: TranscriptRender, D>(
             vec![]
         }
         Ok(Reply::Models { models }) => {
-            state.models = models;
-            crate::cache::write_after_reply(state, ListKind::Models);
+            // A cold daemon may answer with nothing before its catalogs land (the
+            // push follows): that must not blank a list we already show, nor the
+            // disk copy the next start reads.
+            if !(models.is_empty() && !state.models.is_empty()) {
+                state.models = models;
+                crate::cache::write_after_reply(state, ListKind::Models);
+            }
             vec![]
         }
         Ok(Reply::AuthStatus { providers }) => {
             state.auth_providers = providers;
+            crate::cache::write_after_reply(state, ListKind::Auth);
             vec![]
         }
         Ok(Reply::NetworkStatus(status)) => {
@@ -519,8 +603,19 @@ pub fn handle_reply<T: TranscriptRender, D>(
             .unwrap_or_default(),
         Ok(_) => vec![],
         Err(err) => {
+            if state
+                .pending_branch_prefill
+                .as_ref()
+                .is_some_and(|p| p.session.is_none())
+            {
+                state.clear_pending_branch_prefill();
+            }
             state.push_notice_with_level(ToastLevel::Error, err.to_string());
             vec![]
         }
     }
 }
+
+#[cfg(test)]
+#[path = "reply_tests.rs"]
+mod reply_tests;

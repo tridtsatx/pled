@@ -19,7 +19,7 @@ use crate::txn::Txn;
 
 pub const DEFAULT_SESSION_PAGE: u32 = 200;
 
-const SESSION_COLUMNS: &str = "id, name, cwd, git_branch, created_at, updated_at, model, effort, mode, first_prompt, zdr, pinned, meta_json";
+const SESSION_COLUMNS: &str = "id, name, cwd, git_branch, created_at, updated_at, model, effort, mode, first_prompt, zdr, pinned, meta_json, parent_session_id, branched_from_seq";
 
 pub fn upsert_session(conn: &mut Connection, meta: &SessionMeta) -> Result<(), StoreError> {
     let cwd_str = meta.cwd.to_string_lossy().to_string();
@@ -182,6 +182,8 @@ fn row_to_session_meta(row: &rusqlite::Row) -> Result<SessionMeta, rusqlite::Err
     let zdr: bool = row.get(10)?;
     let pinned: bool = row.get(11)?;
     let extras: Option<String> = row.get(12)?;
+    let parent_session_id: Option<String> = row.get(13)?;
+    let branched_from_seq: Option<i64> = row.get(14)?;
 
     let extras = SessionExtras::from_json(extras.as_deref());
     let model = ModelRoute::parse_lossy(&model_str)
@@ -204,6 +206,8 @@ fn row_to_session_meta(row: &rusqlite::Row) -> Result<SessionMeta, rusqlite::Err
         zdr,
         pinned,
         fusion: extras.fusion,
+        parent_session: parent_session_id.map(SessionId::new),
+        branched_from_seq: branched_from_seq.and_then(|seq| u64::try_from(seq).ok()),
         attached: extras.attached,
     })
 }

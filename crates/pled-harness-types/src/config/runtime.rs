@@ -59,7 +59,7 @@ impl Default for ExecConfig {
 #[serde(default)]
 pub struct ResourcesConfig {
     pub enabled: bool,
-    /// Share of total memory (or of the cgroup limit when lower) that must stay free.
+    /// Share of total memory (or of the cgroup limit when lower) that must stay free; 0 = off.
     pub min_free_percent: u8,
     /// Extra MB below the reserve tolerated before it counts as a breach.
     pub overshoot_mb: u64,
@@ -73,6 +73,8 @@ pub struct ResourcesConfig {
     pub nice: i32,
     /// Free MB required on the output spool directory.
     pub min_free_disk_mb: u64,
+    /// Share of total spool disk space that must stay free; 0 = off.
+    pub min_free_disk_percent: u8,
     /// Sampling interval in ms while memory is comfortably above the reserve.
     pub sample_ms_idle_headroom: u64,
     /// Sampling interval in ms near or below the reserve.
@@ -90,6 +92,7 @@ impl Default for ResourcesConfig {
             max_process_percent: 0,
             nice: 10,
             min_free_disk_mb: 512,
+            min_free_disk_percent: 0,
             sample_ms_idle_headroom: 1000,
             sample_ms_pressure: 200,
         }

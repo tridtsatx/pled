@@ -269,7 +269,7 @@ fn builtin_hosts_do_not_pick_a_foreign_compat() {
 /// the picker never shows a generic cloud for a provider we know.
 #[test]
 fn every_builtin_provider_has_a_brand_icon_unless_listed() {
-    const NO_ICON: &[&str] = &["synthetic", "custom"];
+    const NO_ICON: &[&str] = &["synthetic", "custom", "deepgram", "elevenlabs"];
     let ids = builtin_providers().map(|b| (b.id, Some(b.base_url))).chain(
         pled_harness_auth::catalog::LOGIN_PROVIDERS
             .iter()

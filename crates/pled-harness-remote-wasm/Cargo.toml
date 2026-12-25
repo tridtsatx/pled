@@ -1,0 +1,24 @@
+[package]
+name = "pled-harness-remote-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Raw C-ABI WebAssembly bridge over pled-harness-remote-proto for the web remote-control client"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pled-harness-remote-proto = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+zeroize = { workspace = true }
+getrandom = "0.4"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("custom"))'] }

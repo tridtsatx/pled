@@ -177,6 +177,7 @@ async fn test_session(
         store,
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),
+        beginner_mode: std::sync::atomic::AtomicBool::new(false),
         recovery_admissions: std::sync::Mutex::new(VecDeque::new()),
         config: Arc::new(config),
         providers: Arc::new(providers),
@@ -190,6 +191,7 @@ async fn test_session(
         global_events: crate::transcript::EventSink::new(),
         idle_watch: crate::core::IdleWatch::default(),
         ledger: crate::ledger::FileLedger::new(),
+        settings_lock: tokio::sync::Mutex::new(()),
         efforts_cache: Default::default(),
     });
     (temp, session, agent, session_id)
@@ -1118,3 +1120,6 @@ async fn a_finished_request_reports_its_throughput_before_the_turn_ends() {
     .expect("no TurnEnded while collecting throughput");
     assert_eq!(reported, Some((AgentId::main(), 2)));
 }
+
+#[path = "lifecycle_wait_tests.rs"]
+mod lifecycle_wait_tests;

@@ -138,7 +138,7 @@ fn defaults_from_empty_text() {
     assert_eq!(cfg.daemon.idle_timeout_secs, 600);
 
     assert_eq!(cfg.context.compaction_threshold, None);
-    assert_eq!(cfg.context.tool_output_cap_chars, 16_000);
+    assert_eq!(cfg.context.tool_output_cap_chars, 10_000);
     assert_eq!(cfg.context.injection_cap_chars, 4_000);
     assert_eq!(cfg.context.instructions_cap_chars, 32_000);
     assert_eq!(cfg.context.keep_recent_messages, 6);

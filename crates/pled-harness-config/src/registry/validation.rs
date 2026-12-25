@@ -39,6 +39,10 @@ pub enum ValidationError {
     InvalidModelAllowlist { value: String },
     #[error("{}", t!("config-invalid-relay", value = .value, max = pled_harness_types::remote::REMOTE_RELAY_URL_MAX_CHARS))]
     InvalidRelayUrl { value: String },
+    #[error("invalid remote.local_listen '{value}': {reason}")]
+    InvalidLocalListen { value: String, reason: &'static str },
+    #[error("invalid web.search_url '{value}': {reason}")]
+    InvalidSearchUrl { value: String, reason: &'static str },
     #[error("{}", t!("config-invalid-instruction", value = .value))]
     InvalidInstructionFile { value: String },
     #[error("{}", t!("config-skill-list-limit", limit = .limit.to_string()))]
@@ -189,6 +193,12 @@ pub fn validate_candidate(
                         .map(toml::Value::String)
                         .collect(),
                 ))
+            } else if entry.dotted_key == "web.search_url" {
+                if trimmed.is_empty() {
+                    Ok(toml::Value::String(String::new()))
+                } else {
+                    validate_search_url(trimmed).map(|()| toml::Value::String(trimmed.to_string()))
+                }
             } else if DURATION_KEYS.contains(&entry.dotted_key) {
                 // An empty value is only legal where the default is empty (`ttl`).
                 let empty_ok = trimmed.is_empty() && entry.default_value.is_empty();
@@ -306,6 +316,35 @@ fn repaired_value(entry: &'static SettingEntry, current: &str) -> Option<toml::V
         SettingKind::String => validate_candidate(entry, entry.default_value).ok(),
         SettingKind::Bool => None,
     }
+}
+
+/// Validate a non-empty `web.search_url` (`http://` or `https://` with a non-empty host
+/// and no whitespace or control characters).
+fn validate_search_url(raw: &str) -> Result<(), ValidationError> {
+    let invalid = |reason: &'static str| ValidationError::InvalidSearchUrl {
+        value: raw.to_string(),
+        reason,
+    };
+    if raw
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return Err(invalid(
+            "must not contain whitespace, control chars, or backslashes",
+        ));
+    }
+    let rest = raw
+        .strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))
+        .ok_or_else(|| invalid("must start with http:// or https://"))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return Err(invalid("missing host"));
+    }
+    if authority.starts_with(':') {
+        return Err(invalid("missing host before port"));
+    }
+    Ok(())
 }
 
 /// Bring every out-of-range or disagreeing value in `config` back into what the

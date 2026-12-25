@@ -73,7 +73,7 @@ impl UsageTotals {
         if self.input == 0 {
             return None;
         }
-        Some(self.cache_read as f32 / self.input as f32 * 100.0)
+        Some((self.cache_read as f32 / self.input as f32 * 100.0).min(100.0))
     }
 
     pub fn context_percent(&self) -> Option<u8> {

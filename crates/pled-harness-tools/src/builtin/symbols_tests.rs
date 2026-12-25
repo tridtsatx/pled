@@ -21,9 +21,9 @@ async fn call(dir: &std::path::Path, input: serde_json::Value) -> Result<String,
         .map(|out| out.content)
 }
 
-/// Symbol rows render `{kind:<8}{name}` — assert on the padded column pair.
+/// Symbol rows render `{range} {kind} {name}` — assert on the kind/name pair.
 fn has_row(out: &str, kind: &str, name: &str) -> bool {
-    out.contains(&format!("{kind:<8}{name}"))
+    out.contains(&format!("{kind} {name}"))
 }
 
 #[test]

@@ -1013,3 +1013,60 @@ async fn git_bash_build_points_to_wsl2() {
     assert!(log(&out).contains("WSL2"), "{}", log(&out));
     assert!(argv.is_empty(), "{argv}");
 }
+
+#[tokio::test]
+async fn termux_android_aarch64_installs_into_prefix_bin_and_verifies_sha256() {
+    if !tools_present() {
+        return;
+    }
+    let (dl, _unused_target, home) = dirs();
+    let prefix = tempfile::tempdir().unwrap();
+    let stubs = tempfile::tempdir().unwrap();
+    let uname = stubs.path().join("uname");
+    fs::write(
+        &uname,
+        "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo aarch64 ;; *) exec /bin/uname \"$@\" ;; esac\n",
+    )
+    .unwrap();
+    fs::set_permissions(&uname, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let body = format!("{HARNESS}echo 'pled 1.2.3'\n");
+    publish(
+        dl.path(),
+        "pled-harness-1.2.3-aarch64-android",
+        body.as_bytes(),
+    );
+    // Also publish a newer x86_64 build to confirm Android picks its own artifact.
+    fake_build(dl.path(), "9.9.9");
+
+    let mut run = Run::new(dl.path(), prefix.path(), home.path());
+    run.path_prefix = Some(stubs.path());
+    run.env = vec![
+        ("TERMUX_VERSION", "0.118.1"),
+        ("PREFIX", prefix.path().to_str().unwrap()),
+        ("PLED_INSTALL_DIR", ""),
+        ("PLED_VARIANT", ""),
+    ];
+    let out = run.go().await;
+    assert!(out.status.success(), "{}", log(&out));
+    let bin = prefix.path().join("bin/pled");
+    assert_eq!(version_of(&bin), "pled 1.2.3");
+    assert!(!home.path().join("data/applications/pled.desktop").exists());
+
+    // Tampered sha256 must fail without installing.
+    let prefix2 = tempfile::tempdir().unwrap();
+    let sha = dl.path().join("pled-harness-1.2.3-aarch64-android.sha256");
+    fs::write(&sha, format!("{}  pled\n", "f".repeat(64))).unwrap();
+    let mut bad = Run::new(dl.path(), prefix2.path(), home.path());
+    bad.path_prefix = Some(stubs.path());
+    bad.env = vec![
+        ("TERMUX_VERSION", "0.118.1"),
+        ("PREFIX", prefix2.path().to_str().unwrap()),
+        ("PLED_INSTALL_DIR", ""),
+        ("PLED_VARIANT", ""),
+    ];
+    let out = bad.go().await;
+    assert!(!out.status.success(), "{}", log(&out));
+    assert!(log(&out).contains("sha256 mismatch"), "{}", log(&out));
+    assert!(!prefix2.path().join("bin/pled").exists());
+}

@@ -44,6 +44,7 @@ pub struct SegmentedControl<T: Clone + PartialEq + 'static> {
     options: Vec<SegmentedOption<T>>,
     selected: T,
     disabled: bool,
+    full_width: bool,
     on_change: Option<ChangeHandler<T>>,
 }
 
@@ -55,8 +56,15 @@ impl<T: Clone + PartialEq + 'static> SegmentedControl<T> {
             options,
             selected,
             disabled: false,
+            full_width: false,
             on_change: None,
         }
+    }
+
+    /// Stretches the control to fill its container width, dividing space evenly across options.
+    pub fn full_width(mut self, full_width: bool) -> Self {
+        self.full_width = full_width;
+        self
     }
 
     /// Disables all options and dims the control.
@@ -114,6 +122,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                 .gap(theme.spacing.s4)
                 .h(theme.components.tab.height)
                 .px(theme.components.tab.pad_x)
+                .when(self.full_width, |this| this.flex_1().min_w_0())
                 .rounded(theme.components.tab.radius)
                 .border(theme.components.tab.border_width)
                 .border_color(border)
@@ -154,6 +163,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
             .flex_row()
             .items_center()
             .flex_shrink_0()
+            .when(self.full_width, |this| this.w_full())
             .p(theme.spacing.s2)
             .gap(px(1.0))
             .bg(theme.surface)

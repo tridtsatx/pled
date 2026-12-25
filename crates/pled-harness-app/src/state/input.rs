@@ -97,6 +97,18 @@ impl InputState {
     pub fn queue_pop_back(&mut self) -> Option<QueuedPrompt> {
         self.prompt_queue.pop_back()
     }
+
+    pub fn queue_pop_front(&mut self) -> Option<QueuedPrompt> {
+        self.prompt_queue.pop_front()
+    }
+
+    pub fn queue_push_front(&mut self, prompt: QueuedPrompt) -> bool {
+        if self.prompt_queue.len() >= PROMPT_QUEUE_CAP {
+            return false;
+        }
+        self.prompt_queue.push_front(prompt);
+        true
+    }
 }
 
 impl<T: TranscriptRender, D> ClientState<T, D> {

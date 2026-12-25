@@ -468,6 +468,19 @@ pub(super) fn render_providers_section(
                 )
                 .child(
                     Button::new(
+                        "settings-import-setup",
+                        t!("settings-sections-providers-button-import"),
+                    )
+                    .small()
+                    .on_click(cx.listener(|this, _, _window, cx| {
+                        this.emit_action(
+                            super::settings_logic::SettingsAction::ImportSetupFile,
+                            cx,
+                        );
+                    })),
+                )
+                .child(
+                    Button::new(
                         "settings-share-setup",
                         t!("settings-sections-providers-button-share"),
                     )

@@ -184,11 +184,30 @@ fn kind_from_id_patterns() {
     assert_eq!(kind_from_id("qwen3-embedding-8b"), ModelKind::Embedding);
     assert_eq!(kind_from_id("dall-e-3"), ModelKind::Image);
     assert_eq!(kind_from_id("whisper-1"), ModelKind::Stt);
+    assert_eq!(kind_from_id("gpt-4o-transcribe"), ModelKind::Stt);
+    assert_eq!(kind_from_id("voxtral-mini-latest"), ModelKind::Stt);
+    assert_eq!(kind_from_id("FunAudioLLM/SenseVoiceSmall"), ModelKind::Stt);
+    assert_eq!(kind_from_id("glm-asr-2512"), ModelKind::Stt);
+    assert_eq!(kind_from_id("qwen3-asr-flash"), ModelKind::Stt);
+    assert_eq!(kind_from_id("scribe_v2"), ModelKind::Stt);
+    assert_eq!(kind_from_id("nova-3"), ModelKind::Stt);
     assert_eq!(kind_from_id("gpt-4o-mini-tts"), ModelKind::Tts);
     assert_eq!(kind_from_id("cohere-rerank-v3"), ModelKind::Rerank);
     assert_eq!(kind_from_id("omni-moderation-latest"), ModelKind::Other);
     assert_eq!(kind_from_id("gpt-5"), ModelKind::Chat);
     assert_eq!(kind_from_id("glm-4v"), ModelKind::Chat);
+
+    let mut audio_chat = base("google/gemini-2.5-flash");
+    let item = json!({
+        "id": "google/gemini-2.5-flash",
+        "architecture": {
+            "input_modalities": ["text", "image", "audio"],
+            "output_modalities": ["text"]
+        }
+    });
+    apply_catalog_item(&mut audio_chat, &item, ReasoningWire::ReasoningEffort, true);
+    assert!(audio_chat.supports_audio);
+    assert_eq!(audio_chat.kind, ModelKind::Chat);
 }
 
 #[test]

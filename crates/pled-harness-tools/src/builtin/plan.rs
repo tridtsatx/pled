@@ -95,6 +95,29 @@ fn apply_update(
     Ok(())
 }
 
+/// One line for the model after an `update`: the item's new status and the plan's progress.
+fn update_summary(plan: &Plan, item_id: &str) -> String {
+    let status = plan
+        .items
+        .iter()
+        .find(|item| item.id == item_id)
+        .map_or("unknown", |item| match item.status {
+            PlanStatus::Pending => "pending",
+            PlanStatus::Active => "active",
+            PlanStatus::Done => "done",
+            PlanStatus::Cancelled => "cancelled",
+        });
+    let done = plan
+        .items
+        .iter()
+        .filter(|item| item.status == PlanStatus::Done)
+        .count();
+    format!(
+        "Plan updated ({item_id} -> {status}, {done}/{} done).",
+        plan.items.len()
+    )
+}
+
 /// Clip one item's text to [`MAX_ITEM_CHARS`] and to what is left of the payload
 /// budget. Returns the text kept and how many characters were dropped from it, so
 /// the caller can tell the model rather than silently storing a shortened step.
@@ -212,7 +235,7 @@ impl Tool for PlanTool {
     /// `set`: build `Plan{version: old+1, items}` assigning ids `p1..pN` when missing;
     /// `update`: [`apply_update`] (unknown id → InvalidInput; `done` clears progress;
     /// a new `active` demotes the previous one); `get`: render the plan.
-    /// Output = rendered plan (`[x]`/`[*] 60%`/`[ ]` lines).
+    /// Output = rendered plan (`[x]`/`[*] 60%`/`[ ]` lines); `update` answers one summary line.
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
         let args = parse_input::<PlanInput>(input)?;
         match args.action.as_str() {
@@ -269,9 +292,12 @@ impl Tool for PlanTool {
 
                 plan.version += 1;
                 ctx.host.set_plan(plan.clone());
+                // The model sent the change; it needs the outcome, not the plan back
+                // (`get` still shows it). The row preview keeps the rendered plan.
                 let rendered = render_plan(&plan);
                 let preview = preview_body(&rendered);
-                Ok(ToolOutput::text(rendered)
+                let summary = update_summary(&plan, &item_id);
+                Ok(ToolOutput::text(summary)
                     .with_title("Plan update")
                     .with_preview(preview))
             }

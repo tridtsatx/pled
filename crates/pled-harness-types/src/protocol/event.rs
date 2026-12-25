@@ -183,6 +183,7 @@ pub enum Event {
     },
     /// The model catalog changed — a refresh landed. Carries the full list,
     /// so clients replace their copy wholesale like a `Reply::Models` fold.
+    /// Emitted on the daemon-wide stream (never in a session's seq space).
     ModelsUpdated {
         models: Vec<ModelInfo>,
     },
@@ -247,6 +248,21 @@ pub enum Event {
     RemoteStatus(Box<crate::remote::RemoteStatus>),
     /// A release check or an install started or finished. Global.
     UpdateStatus(Box<crate::update::UpdateStatus>),
+    /// Partial or final transcript update for a connection-scoped voice stream.
+    /// Sent only to the owning connection with `seq = 0`; treated as global so
+    /// attach/detach sequencing never drops it.
+    VoiceTranscript {
+        stream_id: String,
+        text: String,
+        is_final: bool,
+    },
+    /// Non-fatal or terminal error for a connection-scoped voice stream.
+    /// Sent only to the owning connection with `seq = 0`; treated as global so
+    /// attach/detach sequencing never drops it.
+    VoiceError {
+        stream_id: String,
+        message: String,
+    },
 }
 
 impl Event {
@@ -259,11 +275,16 @@ impl Event {
             self,
             Event::LoginProgress { .. }
                 | Event::AuthUpdated(_)
+                // The catalog is the daemon's, not a session's: a picker that has not
+                // attached yet receives it too.
+                | Event::ModelsUpdated { .. }
                 | Event::SessionStatus { .. }
                 | Event::TransportEvicted { .. }
                 | Event::NetworkStatus(_)
                 | Event::RemoteStatus(_)
                 | Event::UpdateStatus(_)
+                | Event::VoiceTranscript { .. }
+                | Event::VoiceError { .. }
         )
     }
 }

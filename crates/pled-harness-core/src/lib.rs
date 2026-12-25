@@ -79,7 +79,7 @@ pub(crate) mod transport_mcp;
 pub mod turn;
 pub mod uploads;
 
-pub use core::{Core, CoreDeps};
+pub use core::{Core, CoreDeps, voice};
 pub use sampling::CoreSamplingHandler;
 pub use session::Session;
 

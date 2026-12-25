@@ -24,8 +24,46 @@ fn the_jitter_stays_within_a_fifth() {
 
 #[test]
 fn the_upgrade_request_carries_the_product_user_agent() {
-    let request = request("wss://rc.pled.sh/v1/relay?room=ab&role=host").unwrap();
+    let request = request(
+        "wss://rc.pled.sh/v1/relay?room=ab&role=host",
+        Some("tok123"),
+    )
+    .unwrap();
     let agent = request.headers()[header::USER_AGENT].to_str().unwrap();
     assert!(agent.starts_with("Pled-Harness/"), "{agent}");
     assert_eq!(request.uri().host(), Some("rc.pled.sh"));
+    assert_eq!(
+        request.headers()[crate::keys::HOST_TOKEN_HEADER]
+            .to_str()
+            .unwrap(),
+        "tok123"
+    );
+}
+
+#[tokio::test]
+async fn connect_revalidates_relay_url() {
+    let tls = Err(RemoteError::Relay("unused".into()));
+    let err = connect("ws://evil.example/v1/relay?room=ab&role=device", &tls)
+        .await
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("invalid relay URL"), "{err}");
+}
+
+#[tokio::test]
+async fn connect_reports_clear_dns_error_for_unresolvable_host() {
+    let tls = tls_config();
+    let err = connect("wss://nonexistent.invalid/v1/relay?room=ab&role=host", &tls)
+        .await
+        .err()
+        .unwrap();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("dns lookup of nonexistent.invalid failed"),
+        "expected clear DNS error, got: {msg}"
+    );
+    assert!(
+        !msg.contains("Device or resource busy"),
+        "must not leak raw EBUSY: {msg}"
+    );
 }

@@ -60,6 +60,7 @@ fn test_render_injections_tags_and_caps() {
 
     let msg = render_injections_budgeted(&items, 1000, DEFAULT_INJECTION_BUDGET);
     assert_eq!(msg.meta.kind, MessageKind::Injected);
+    assert!(msg.meta.hidden, "newly rendered injections must be hidden");
     let text = msg.text();
     assert!(text.contains("<task_finished id="));
     assert!(text.contains("label=\"cargo test\""));
@@ -260,4 +261,83 @@ fn an_unset_budget_falls_back_to_the_default() {
         text.contains("truncated=\"true\""),
         "the configured budget applies"
     );
+}
+
+fn task_without_exit(status: TaskStatus, timed_out: bool) -> TaskInfo {
+    TaskInfo {
+        id: TaskId::new("tsk_exit"),
+        session: pled_harness_types::SessionId::new("ses_exit"),
+        owner: AgentId::main(),
+        label: "sleep 999".into(),
+        command: "sleep 999".into(),
+        cwd: std::path::PathBuf::from("/tmp"),
+        status,
+        backgrounded: true,
+        exit_code: None,
+        started_at_ms: 1000,
+        ended_at_ms: Some(3000),
+        progress: None,
+        warnings: 0,
+        errors: 0,
+        output_path: std::path::PathBuf::from("/tmp/task.log"),
+        output_bytes: 0,
+        acked: false,
+        timed_out,
+    }
+}
+
+fn finished_text(task: TaskInfo, tail: &str) -> String {
+    render_injections(
+        &[Injection::TaskFinished {
+            task,
+            tail: tail.into(),
+        }],
+        1000,
+    )
+    .text()
+}
+
+#[test]
+fn a_task_without_an_exit_code_never_claims_exit_zero() {
+    let killed = finished_text(task_without_exit(TaskStatus::Killed, false), "");
+    assert!(killed.contains("exit=\"killed\""), "{killed}");
+    let timed_out = finished_text(task_without_exit(TaskStatus::Killed, true), "");
+    assert!(timed_out.contains("exit=\"timed_out\""), "{timed_out}");
+    let unknown = finished_text(task_without_exit(TaskStatus::Failed, false), "");
+    assert!(unknown.contains("exit=\"none\""), "{unknown}");
+    let mut with_code = task_without_exit(TaskStatus::Failed, false);
+    with_code.exit_code = Some(2);
+    assert!(finished_text(with_code, "").contains("exit=\"2\""));
+}
+
+#[test]
+fn task_tails_lose_their_ansi_escapes() {
+    let tail = "\u{1b}[31mFAILED\u{1b}[0m test_a\n10%\r100%";
+    let text = finished_text(task_without_exit(TaskStatus::Failed, false), tail);
+    assert!(text.contains("FAILED test_a"), "{text}");
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    let stalled = render_injections(
+        &[Injection::TaskStalled {
+            task: task_without_exit(TaskStatus::Running, false),
+            tail: "\u{1b}[1mbuilding\u{1b}[0m".into(),
+        }],
+        1000,
+    )
+    .text();
+    assert!(
+        stalled.contains("building") && !stalled.contains('\u{1b}'),
+        "{stalled:?}"
+    );
+}
+
+#[test]
+fn only_task_endings_are_task_notices() {
+    let queue = InjectionQueue::default();
+    queue.push(Injection::SystemNotice("x".into()));
+    assert!(!queue.has_task_notice());
+    queue.push(Injection::TaskStalled {
+        task: task_without_exit(TaskStatus::Running, false),
+        tail: String::new(),
+    });
+    assert!(queue.has_task_notice());
 }

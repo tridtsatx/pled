@@ -43,6 +43,7 @@ fn make_model(provider: &str, model: &str, display_name: &str, spec: ModelSpec) 
         privacy: Default::default(),
         price_kind: Default::default(),
         promo: None,
+        ..Default::default()
     }
 }
 
@@ -1227,4 +1228,22 @@ fn query_ranks_model_name_matches_above_provider_matches() {
     let mut model_hits = routes[..2].to_vec();
     model_hits.sort();
     assert_eq!(model_hits, ["ollama/qwen3.5", "openai/qwen3-coder"]);
+}
+
+#[test]
+fn format_price_short_opt_hides_missing_remote_price() {
+    let remote_unpriced = make_model("alibaba-token-plan", "auto", "Auto", ModelSpec::default());
+    assert_eq!(format_price_short_opt(&remote_unpriced, false), None);
+    assert!(format_price_short_opt(&remote_unpriced, true).is_some());
+
+    let mut remote_priced = make_model("openai", "gpt-5", "GPT-5", ModelSpec::default());
+    remote_priced.pricing = Some(pled_harness_types::Pricing {
+        input_per_m: 1.0,
+        output_per_m: 4.0,
+        ..Default::default()
+    });
+    assert_eq!(
+        format_price_short_opt(&remote_priced, false).as_deref(),
+        Some("$1/4")
+    );
 }

@@ -119,3 +119,46 @@ fn build_devin_account_matches_browser_login_shape_and_numbers_without_overwriti
 
     let _: Account = second;
 }
+
+#[test]
+fn validate_url_rejects_non_https_and_ssrf_targets() {
+    for good in [
+        "https://server.enterprise.windsurf.com",
+        "https://api.devin.ai/v1",
+        "https://example.com:8443/path",
+    ] {
+        assert!(
+            super::validate_url("api_server_url", good).is_ok(),
+            "{good}"
+        );
+    }
+    for bad in [
+        "http://api.devin.ai",
+        "https://127.0.0.1",
+        "https://127.0.0.1:8080/v1",
+        "https://localhost/v1",
+        "https://sub.localhost/v1",
+        "https://[::1]/v1",
+        "https://[::ffff:127.0.0.1]/v1",
+        "https://169.254.169.254/latest/meta-data",
+        "https://metadata.google.internal/computeMetadata/v1",
+        "https://10.0.0.1",
+        "https://172.16.0.1",
+        "https://192.168.1.1",
+        "https://100.64.0.1",
+        "https://[fc00::1]",
+        "https://[fe80::1]",
+        "https://2130706433",
+        "https://0x7f000001",
+        "https://127.1",
+        "https://user@api.devin.ai",
+        "https://api.devin.ai?x=1",
+        "https://api.devin.ai#frag",
+        "https://api.devin.ai\\evil",
+    ] {
+        assert!(
+            super::validate_url("api_server_url", bad).is_err(),
+            "expected rejection for {bad}"
+        );
+    }
+}

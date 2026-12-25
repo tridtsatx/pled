@@ -20,6 +20,8 @@ use super::cuts::{self, Batch};
 use super::horizon::{self, Live};
 use super::state::Phase;
 use super::stats::{self, Stats};
+#[path = "evaluate_helpers.rs"]
+mod helpers;
 use crate::agent::{Agent, History};
 use crate::compaction::{self, Compacted};
 use crate::session::Session;
@@ -118,7 +120,15 @@ pub(crate) fn record_cut(session: &Session, agent: &Agent, seq: u64) {
     };
     let profile = session.cache_profile(&route);
     let sizes = cuts::WireSizes::of(&wire, density);
-    let layout = sizes.layout(sent.1, overhead, &milestones, profile.cut_reuse(), sent);
+    let placed = super::milestones::place_with_stride(
+        sizes.blocks(),
+        sizes.tokens(),
+        sizes.request_ends(),
+        &milestones,
+        (sent.0 > 0).then_some(sent.0),
+        profile.granularity,
+    );
+    let layout = sizes.layout(sent.1, overhead, &placed, profile.cut_reuse(), sent);
     let reusable = layout.reusable(first, profile.granularity);
     // The next response is compared with what the cache kept before the cut: in the
     // provider's tokens like everything else here, not the last prompt less a `chars/4`
@@ -238,7 +248,16 @@ fn plan(
         Moment::Delegation { .. } => typical.unwrap_or(per_turn),
         Moment::Step | Moment::TurnStart { .. } => turn_requests,
     };
-    let (n, source) = horizon::horizon(remaining, typical, done, main);
+    let (recent_steps, recent_prose) = helpers::recent_loop_shape(&snap.rows);
+    let (mut n, source) = horizon::horizon(remaining, typical, done, main);
+    if source != horizon::Source::Hint {
+        n = horizon::tool_loop_horizon(n, recent_steps, recent_prose);
+    }
+    let pressure = if source == horizon::Source::Hint {
+        0.0
+    } else {
+        horizon::context_pressure(context, window)
+    };
     let mut compacted = context;
     let mut summary = None;
     if snap.rows.len() > session.config.context.keep_recent_messages || context >= hard_cap {
@@ -270,7 +289,15 @@ fn plan(
         }
     }
     let sizes = cuts::WireSizes::of(&snap.wire, density.0);
-    let layout = sizes.layout(context, overhead, &snap.milestones, cache.cut_reuse(), sent);
+    let placed = super::milestones::place_with_stride(
+        sizes.blocks(),
+        sizes.tokens(),
+        sizes.request_ends(),
+        &snap.milestones,
+        (sent.0 > 0).then_some(sent.0),
+        cache.granularity,
+    );
+    let layout = sizes.layout(context, overhead, &placed, cache.cut_reuse(), sent);
     let inputs = Inputs {
         tariff,
         weights: super::weights(session),
@@ -299,22 +326,38 @@ fn plan(
         cuts::targets(profile.pruning, &snap.rows, &marks)
     };
     // Every size in the provider's tokens, like `context` and `overhead`.
-    let mut candidates = cuts::candidates(&snap.wire, &targets);
-    for candidate in &mut candidates {
-        candidate.removed = density.scale(candidate.removed);
+    let mut items: Vec<cuts::CutItem> = cuts::candidates(&snap.wire, &targets)
+        .into_iter()
+        .map(|candidate| cuts::CutItem {
+            index: candidate.index,
+            removed: density.scale(candidate.removed),
+            target: cuts::CutTarget::Tool(candidate.call),
+        })
+        .collect();
+    if !model_marks_only {
+        for mut injected in cuts::injected_candidates(&snap.wire, &snap.rows) {
+            injected.removed = density.scale(injected.removed);
+            items.push(injected);
+        }
     }
-    let best = cuts::batches(
+    items.sort_by_key(|item| item.index);
+    let best = cuts::batches_all(
         &snap.wire,
         &layout,
-        &candidates,
+        &items,
         cache.granularity,
         super::reasoning_loss(session, route),
+        sizes.density(),
     )
     .into_iter()
-    .map(|suffix| (suffix, cost::cut_cost(&inputs, &suffix.cut)))
+    .map(|suffix| {
+        let raw = cost::cut_cost(&inputs, &suffix.cut);
+        let bonus = cost::cut_pressure_bonus(&inputs, suffix.cut.removed, pressure);
+        (suffix, (raw - bonus).max(0.0))
+    })
     .min_by(|a, b| a.1.total_cmp(&b.1));
     let decision = cost::decide(&inputs, best.map(|(_, cost)| cost));
-    let batch = best.map(|(suffix, _)| suffix.batch(&candidates));
+    let batch = best.map(|(suffix, _)| suffix.batch_all(&items));
     if log::log_enabled!(log::Level::Debug) {
         log::debug!(
             "economy: session={} agent={} route={route} moment={moment:?} C={context} \
@@ -654,23 +697,32 @@ async fn apply_cut(
     route: &ModelRoute,
     batch: &Batch,
 ) -> crate::context_breakdown::Stubbed {
-    let targets: HashSet<CallId> = batch.calls.iter().cloned().collect();
-    // Records the cut for the provider and the cache evidence too.
-    let stubbed = crate::context_breakdown::stub_results(session, agent, &targets).await;
-    agent
-        .economy
-        .lock(agent.compaction_generation())
-        .marks
-        .retain(|call| !targets.contains(call));
-    log::info!(
-        "economy: cut session={} agent={} route={route} results={} freed~{} rewrite~{} first_seq={:?}",
-        session.id,
-        agent.id(),
-        stubbed.results,
-        stubbed.freed,
-        batch.cut.rewrite,
-        stubbed.first_seq
-    );
+    let mut stubbed = crate::context_breakdown::Stubbed {
+        results: 0,
+        freed: 0,
+        first_seq: None,
+    };
+    if !batch.calls.is_empty() {
+        let targets: HashSet<CallId> = batch.calls.iter().cloned().collect();
+        // Records the cut for the provider and the cache evidence too.
+        let tools = crate::context_breakdown::stub_results(session, agent, &targets).await;
+        agent
+            .economy
+            .lock(agent.compaction_generation())
+            .marks
+            .retain(|call| !targets.contains(call));
+        stubbed = tools;
+    }
+    if !batch.injected.is_empty() {
+        let injected = helpers::stub_injected_messages(session, agent, &batch.injected).await;
+        stubbed.results = stubbed.results.saturating_add(injected.results);
+        stubbed.freed = stubbed.freed.saturating_add(injected.freed);
+        stubbed.first_seq = match (stubbed.first_seq, injected.first_seq) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+    }
+    helpers::log_cut(session, agent, route, &stubbed, batch.cut.rewrite);
     stubbed
 }
 

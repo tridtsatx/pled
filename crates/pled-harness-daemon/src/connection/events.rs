@@ -22,6 +22,11 @@ pub(super) fn spawn_global_forwarder(
     let dropped_events = dropped_events.clone();
     let global_core = Arc::clone(core);
     tokio::spawn(async move {
+        for event in live_session_status_events(&global_core) {
+            if !event_wire.send_event(0, event, &dropped_events).await {
+                return;
+            }
+        }
         let mut last_seq = 0;
         loop {
             match global_rx.recv().await {
@@ -51,34 +56,59 @@ pub(super) fn spawn_global_forwarder(
     })
 }
 
+fn resident_session_status(
+    core: &Core,
+    session_id: &SessionId,
+) -> Option<pled_harness_types::SessionStatusKind> {
+    let session = core.session(session_id)?;
+    let needs_input =
+        !session.permissions.pending().is_empty() || !session.questions.pending().is_empty();
+    let running = session
+        .agents
+        .read()
+        .map(|agents| agents.values().any(|agent| agent.is_running()))
+        .unwrap_or_else(|poisoned| {
+            poisoned
+                .into_inner()
+                .values()
+                .any(|agent| agent.is_running())
+        });
+    Some(if needs_input {
+        pled_harness_types::SessionStatusKind::NeedsInput
+    } else if running {
+        pled_harness_types::SessionStatusKind::Working
+    } else if session.meta().first_prompt.is_some() {
+        pled_harness_types::SessionStatusKind::Done
+    } else {
+        pled_harness_types::SessionStatusKind::Idle
+    })
+}
+
+pub(super) fn live_session_status_events(core: &Core) -> Vec<Event> {
+    core.session_ids()
+        .into_iter()
+        .filter_map(|session_id| {
+            let status = resident_session_status(core, &session_id)?;
+            matches!(
+                status,
+                pled_harness_types::SessionStatusKind::Working
+                    | pled_harness_types::SessionStatusKind::NeedsInput
+            )
+            .then_some(Event::SessionStatus {
+                session: session_id,
+                status,
+            })
+        })
+        .collect()
+}
+
 fn authoritative_global_events(core: &Core) -> Vec<Event> {
     let mut events = Vec::new();
     if let Reply::AuthStatus { providers } = core.handle_list_auth_sync() {
         events.extend(providers.into_iter().map(Event::AuthUpdated));
     }
     events.extend(core.session_ids().into_iter().filter_map(|session_id| {
-        let session = core.session(&session_id)?;
-        let needs_input =
-            !session.permissions.pending().is_empty() || !session.questions.pending().is_empty();
-        let running = session
-            .agents
-            .read()
-            .map(|agents| agents.values().any(|agent| agent.is_running()))
-            .unwrap_or_else(|poisoned| {
-                poisoned
-                    .into_inner()
-                    .values()
-                    .any(|agent| agent.is_running())
-            });
-        let status = if needs_input {
-            pled_harness_types::SessionStatusKind::NeedsInput
-        } else if running {
-            pled_harness_types::SessionStatusKind::Working
-        } else if session.meta().first_prompt.is_some() {
-            pled_harness_types::SessionStatusKind::Done
-        } else {
-            pled_harness_types::SessionStatusKind::Idle
-        };
+        let status = resident_session_status(core, &session_id)?;
         Some(Event::SessionStatus {
             session: session_id,
             status,
@@ -362,6 +392,8 @@ pub(super) async fn subscribe_session(
     wire: &WireSender,
     dropped_events: &Arc<AtomicUsize>,
     interest: &crate::interest::SharedInterest,
+    history_limit: Option<u32>,
+    after_item_seq: Option<u64>,
 ) -> Result<(SessionForwarder, watch::Sender<bool>, SessionSnapshot), &'static str> {
     let events_rx = core
         .subscribe(session_id)
@@ -377,7 +409,7 @@ pub(super) async fn subscribe_session(
         Arc::clone(interest),
     );
     tokio::task::yield_now().await;
-    let Some(snapshot) = core.snapshot(session_id) else {
+    let Some(snapshot) = core.snapshot_window(session_id, history_limit, after_item_seq) else {
         forwarder.stop().await;
         return Err("failed to retrieve snapshot for attached session");
     };

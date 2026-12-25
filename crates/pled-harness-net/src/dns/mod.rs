@@ -88,7 +88,7 @@ impl DnsResolver {
         *self.family.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    async fn resolve_host(&self, host: &str) -> Result<Vec<IpAddr>, DnsError> {
+    pub(crate) async fn resolve_host(&self, host: &str) -> Result<Vec<IpAddr>, DnsError> {
         let fail = |reason: String| DnsError {
             name: host.to_string(),
             reason,

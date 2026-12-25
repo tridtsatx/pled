@@ -18,6 +18,7 @@ impl FakeSampler {
                 available: available_mb << 20,
                 swap_used: 0,
                 disk_free: None,
+                disk_total: None,
             }),
             supported,
         })
@@ -135,4 +136,66 @@ async fn unsupported_platform_never_starts_sampling() {
     g.process_started();
     assert!(!g.is_sampling());
     assert!(g.admit().is_ok());
+}
+
+#[test]
+fn reconfigure_updates_admit_threshold_and_disables_live() {
+    let sampler = FakeSampler::new(1500, true);
+    let g = guard(sampler.clone(), &ResourcesConfig::default());
+    assert!(matches!(g.admit(), Err(ExecError::LowResources(_))));
+
+    g.reconfigure(&ResourcesConfig {
+        min_free_percent: 10,
+        ..ResourcesConfig::default()
+    });
+    assert!(g.admit().is_ok());
+
+    sampler
+        .host
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .available = 100 << 20;
+    assert!(matches!(g.admit(), Err(ExecError::LowResources(_))));
+
+    g.reconfigure(&ResourcesConfig {
+        enabled: false,
+        ..ResourcesConfig::default()
+    });
+    assert!(!g.enabled());
+    assert!(g.admit().is_ok());
+
+    g.reconfigure(&ResourcesConfig::default());
+    assert!(g.enabled());
+    assert!(matches!(g.admit(), Err(ExecError::LowResources(_))));
+}
+
+#[tokio::test]
+async fn reconfigure_enabling_starts_sampling_for_live_process_and_disabling_stops_it() {
+    let g = guard(
+        FakeSampler::new(8000, true),
+        &ResourcesConfig {
+            enabled: false,
+            ..ResourcesConfig::default()
+        },
+    );
+    let host: Arc<dyn GuardHost> = Arc::new(FakeHost::default());
+    g.bind(Arc::downgrade(&host));
+    g.process_started();
+    assert!(!g.is_sampling());
+
+    g.reconfigure(&ResourcesConfig::default());
+    assert!(
+        wait_until(|| g.is_sampling()).await,
+        "enabling guard with a live process must start sampling"
+    );
+
+    g.reconfigure(&ResourcesConfig {
+        enabled: false,
+        ..ResourcesConfig::default()
+    });
+    assert!(
+        wait_until(|| !g.is_sampling()).await,
+        "disabling guard must stop sampling"
+    );
+    g.process_ended();
 }

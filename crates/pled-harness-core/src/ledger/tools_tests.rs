@@ -104,6 +104,7 @@ fn session() -> (tempfile::TempDir, Arc<Session>) {
         skills: pled_harness_skills::SkillOverlay::default(),
         scheduler: crate::schedule::Scheduler::new(),
         ledger: crate::ledger::FileLedger::new(),
+        settings_lock: tokio::sync::Mutex::new(()),
         efforts_cache: Default::default(),
         agent_aliases: std::sync::Mutex::new(Default::default()),
         git_mark: Default::default(),
@@ -113,6 +114,7 @@ fn session() -> (tempfile::TempDir, Arc<Session>) {
         uploads_root: None,
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),
+        beginner_mode: std::sync::atomic::AtomicBool::new(false),
         recovery_admissions: std::sync::Mutex::new(Default::default()),
         model_flags: RwLock::new(Default::default()),
         global_events: crate::transcript::EventSink::new(),
@@ -258,7 +260,7 @@ async fn search_requires_delivered_full_file_at_the_same_path() {
         .map(|i| {
             format!(
                 "fn f{i}() {{\n{}}}\n",
-                "    important_condition();\n".repeat(15)
+                "    important_condition();\n".repeat(8)
             )
         })
         .collect();

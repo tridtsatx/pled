@@ -79,6 +79,7 @@ pub async fn run(opts: DaemonOptions, core: Arc<Core>) -> Result<(), DaemonError
         connections: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         app_version: opts.app_version.clone(),
         pid,
+        host_name: connection::system_hostname(),
         paths: opts.paths.clone(),
         disconnected: Arc::new(tokio::sync::Notify::new()),
         attach_store,

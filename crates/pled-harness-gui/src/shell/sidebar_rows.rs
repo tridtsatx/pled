@@ -8,11 +8,12 @@ use gpui::{AnyElement, App, Modifiers, MouseButton, Pixels, Point, SharedString,
 use pled_harness_i18n::t;
 use pled_harness_types::SessionId;
 
-use crate::icons::{folder_icon, pause_alert_icon, pin_icon};
+use crate::icons::{folder_icon, git_branch_icon, pause_alert_icon, pin_icon};
 use crate::overlays::common::format_age_ago;
 use crate::overlays::sessions::{SessionEntry, SessionStatus};
 use crate::theme::{ActiveTheme as _, mix};
 use crate::widgets::activity::{pulse, spinner};
+use crate::widgets::tooltip::text_tooltip;
 
 use super::UiArgCallback;
 use super::sidebar_groups::GroupKind;
@@ -79,10 +80,27 @@ pub fn render_group_header(
         .into_any_element()
 }
 
+/// Tooltip describing a cloned or branched session's parent lineage, if any.
+pub fn lineage_tooltip(entry: &SessionEntry, all_entries: &[SessionEntry]) -> Option<String> {
+    let parent_id = entry.meta.parent_session.as_ref()?;
+    let parent_label = all_entries
+        .iter()
+        .find(|candidate| candidate.meta.id == *parent_id)
+        .map(|parent| parent.meta.title())
+        .unwrap_or_else(|| parent_id.as_str().to_owned());
+    let verb = if entry.meta.branched_from_seq.is_some() {
+        "Branched from"
+    } else {
+        "Cloned from"
+    };
+    Some(format!("{verb} {parent_label}"))
+}
+
 pub fn render_session_row(
     entry: &SessionEntry,
     now_ms: u64,
     selected: bool,
+    lineage_tip: Option<String>,
     on_click: UiArgCallback<RowClick>,
     on_menu: UiArgCallback<(SessionId, Point<Pixels>)>,
     cx: &App,
@@ -90,6 +108,7 @@ pub fn render_session_row(
     let theme = cx.theme();
     let id = entry.meta.id.clone();
     let menu_id = id.clone();
+    let lineage_id = id.clone();
     let title = entry.meta.title();
     let active = entry.is_current;
     // The daemon's "working" status is the liveness flag here: rows animate only then.
@@ -205,6 +224,20 @@ pub fn render_session_row(
             } else {
                 title_el.into_any_element()
             }
+        })
+        .when_some(lineage_tip, |this, tip| {
+            this.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "sidebar-lineage-{}",
+                        lineage_id.as_str()
+                    )))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .tooltip(text_tooltip(SharedString::from(tip)))
+                    .child(git_branch_icon(theme.fg_faint, px(11.0))),
+            )
         })
         .child(
             div()

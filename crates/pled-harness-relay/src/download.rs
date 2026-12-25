@@ -26,6 +26,7 @@ use tokio::sync::Mutex;
 use tower_http::services::ServeFile;
 
 use crate::product::Product;
+use crate::proxy::{forwarded_for, rate_limit_key};
 use crate::server::App;
 
 /// Entries the listing keeps (sorted by name; the rest are not advertised, still downloadable).
@@ -129,14 +130,15 @@ impl Downloads {
     }
 
     fn acquire(&self, ip: IpAddr) -> Option<Slot> {
+        let key = rate_limit_key(ip);
         let mut m = self.per_ip.lock().unwrap_or_else(|e| e.into_inner());
-        let n = m.entry(ip).or_default();
+        let n = m.entry(key).or_default();
         if *n >= self.max_per_ip {
             return None;
         }
         *n += 1;
         Some(Slot {
-            ip,
+            ip: key,
             per_ip: Arc::clone(&self.per_ip),
         })
     }
@@ -281,7 +283,7 @@ pub async fn file(
     let Some(path) = dl.locate(&name, Product::from_headers(&headers)).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    let forwarded = forwarded_for(&headers);
     let ip = app.cfg.trusted_proxies.client_ip(peer.ip(), forwarded);
     let Some(slot) = dl.acquire(ip) else {
         return (StatusCode::TOO_MANY_REQUESTS, "too many downloads\n").into_response();

@@ -1016,6 +1016,7 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::ListSessions { .. }
         | Request::DeleteSession { .. }
         | Request::RenameSession { .. }
+        | Request::CloneSession { .. }
         | Request::ArchiveSession { .. }
         | Request::PinSession { .. }
         | Request::BulkSessions { .. }
@@ -1055,6 +1056,7 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::NetworkRetest
         | Request::RemoteStatus
         | Request::RemoteStartPairing
+        | Request::RemoteStartLocalPairing
         | Request::RemoteCancelPairing
         | Request::RemoteRenameDevice { .. }
         | Request::RemoteRevokeDevice { .. }
@@ -1074,6 +1076,10 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::DiskClearCache
         | Request::DiskDeleteOldLogs
         | Request::UploadChunk { .. }
+        | Request::VoiceStart { .. }
+        | Request::VoiceChunk { .. }
+        | Request::VoiceFinish { .. }
+        | Request::VoiceCancel { .. }
         | Request::ResetCredits { .. }
         | Request::RedeemResetCredit { .. }
         | Request::ListSkills => panic!("expected Request::Interrupt"),

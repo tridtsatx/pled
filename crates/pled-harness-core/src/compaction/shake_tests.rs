@@ -215,3 +215,64 @@ fn small_results_and_second_pass_are_noops() {
     let second = shake(&first.messages, &params(1, 0));
     assert_eq!(second.stubbed, 0);
 }
+
+#[test]
+fn shake_prunes_old_injected_finished_reports_and_stays_idempotent() {
+    let task = Arc::new(
+        Message::user(format!(
+            "<task_finished id=\"tsk_7\" label=\"cargo build\" exit=\"0\" duration=\"8s\">\n{}\n</task_finished>",
+            "build line\n".repeat(160)
+        ))
+        .with_kind(MessageKind::Injected)
+        .hidden(),
+    );
+    let agent = Arc::new(
+        Message::user(format!(
+            "<agent_finished id=\"agt_2\" name=\"helper\">\n{}\n</agent_finished>",
+            "answer line\n".repeat(160)
+        ))
+        .with_kind(MessageKind::Injected)
+        .hidden(),
+    );
+    let notice = Arc::new(
+        Message::user(format!("<notice>{}</notice>", "x".repeat(1_600)))
+            .with_kind(MessageKind::Injected)
+            .hidden(),
+    );
+    let reply = |t: &str| {
+        Arc::new(Message::new(
+            Role::Assistant,
+            vec![ContentBlock::Text { text: t.into() }],
+        ))
+    };
+    let msgs = vec![
+        user("t0"),
+        task,
+        agent,
+        notice.clone(),
+        reply("reply 1"),
+        reply("reply 2"),
+        user("t1"),
+    ];
+    let out = shake(&msgs, &params(1, 0));
+    assert_eq!(out.messages.len(), msgs.len());
+    assert_eq!(out.stubbed, 2);
+    assert_eq!(out.messages[1].role, Role::User);
+    assert_eq!(out.messages[1].meta.kind, MessageKind::Injected);
+    assert!(
+        out.messages[1]
+            .text()
+            .contains("<task_finished id=\"tsk_7\"")
+    );
+    assert!(out.messages[1].text().contains("chars omitted)"));
+    assert!(
+        out.messages[2]
+            .text()
+            .contains("<agent_finished id=\"agt_2\"")
+    );
+    assert!(out.messages[2].text().contains("chars omitted)"));
+    assert_eq!(out.messages[3].text(), notice.text());
+
+    let second = shake(&out.messages, &params(1, 0));
+    assert_eq!(second.stubbed, 0);
+}

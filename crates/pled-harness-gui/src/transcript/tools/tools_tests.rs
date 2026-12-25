@@ -129,6 +129,7 @@ fn header_line_is_one_line() {
     use super::tool_row::header_line;
     assert_eq!(header_line("src/main.rs"), "src/main.rs");
     assert_eq!(header_line("  set -e\nD=/tmp/x; rm -rf $D"), "set -e …");
+    assert_eq!(header_line("meta line 1\r\nmeta line 2"), "meta line 1 …");
     assert_eq!(header_line("\n\n  only\n\n"), "only");
     assert_eq!(header_line(""), "");
 }

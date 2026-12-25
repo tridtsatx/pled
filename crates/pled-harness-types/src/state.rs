@@ -124,6 +124,12 @@ pub struct SessionMeta {
     /// session's `model` is then the lead's route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fusion: Option<crate::fusion::FusionPick>,
+    /// Parent session this session was cloned from (`CloneSession`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session: Option<SessionId>,
+    /// Main-agent transcript item seq in `parent_session` at which this session branched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branched_from_seq: Option<u64>,
     /// Canonical paths of the files (never folders) the user attached to this session and the
     /// daemon admitted with a message: the main agent's read-only tools do not raise the
     /// secret-file prompt for exactly these. The daemon's own state — stored with the session
@@ -155,6 +161,8 @@ impl SessionMeta {
             zdr: false,
             pinned: false,
             fusion: None,
+            parent_session: None,
+            branched_from_seq: None,
             attached: Vec::new(),
         }
     }
@@ -199,6 +207,9 @@ impl SessionMeta {
         if let Some(fusion) = &self.fusion {
             check_route(&fusion.lead)?;
             check_route(&fusion.sidekick)?;
+        }
+        if let Some(parent) = &self.parent_session {
+            check_chars("parent session id", parent.as_str(), ID_MAX_CHARS)?;
         }
         check_route(&self.model)
     }

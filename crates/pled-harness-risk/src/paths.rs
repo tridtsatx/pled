@@ -83,6 +83,107 @@ const SYSTEM_PATHS_PROTECTED_RECURSIVELY: &[&str] = &[
     "/var/lib", "/System", "/Library",
 ];
 
+/// Critical OS, auth, boot, loader, persistence, and network paths under `/etc`
+/// that remain `Catastrophic` even for non-destructive writes/copies.
+const CRITICAL_ETC_PATHS: &[&str] = &[
+    // Identity / Auth
+    "/etc/passwd",
+    "/etc/passwd-",
+    "/etc/shadow",
+    "/etc/shadow-",
+    "/etc/group",
+    "/etc/group-",
+    "/etc/gshadow",
+    "/etc/gshadow-",
+    "/etc/subuid",
+    "/etc/subgid",
+    "/etc/login.defs",
+    "/etc/shells",
+    "/etc/nologin",
+    "/etc/nsswitch.conf",
+    "/etc/pam.conf",
+    "/etc/sudoers",
+    "/etc/sudoers.d",
+    "/etc/pam.d",
+    "/etc/security",
+    "/etc/polkit-1",
+    // SSH / Private keys
+    "/etc/ssh",
+    "/etc/ssl/private",
+    // Boot / Kernel / Loader
+    "/etc/fstab",
+    "/etc/crypttab",
+    "/etc/mtab",
+    "/etc/ld.so.preload",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/ld.so.cache",
+    "/etc/sysctl.conf",
+    "/etc/sysctl.d",
+    "/etc/modules",
+    "/etc/modules-load.d",
+    "/etc/modprobe.d",
+    "/etc/default/grub",
+    "/etc/grub.d",
+    // Shell / Cron / Init / Network
+    "/etc/profile",
+    "/etc/profile.d",
+    "/etc/bash.bashrc",
+    "/etc/bashrc",
+    "/etc/zsh",
+    "/etc/environment",
+    "/etc/crontab",
+    "/etc/cron.d",
+    "/etc/cron.daily",
+    "/etc/cron.hourly",
+    "/etc/cron.weekly",
+    "/etc/cron.monthly",
+    "/etc/cron.allow",
+    "/etc/cron.deny",
+    "/etc/anacrontab",
+    "/etc/hosts",
+    "/etc/hosts.allow",
+    "/etc/hosts.deny",
+    "/etc/resolv.conf",
+    "/etc/rc.local",
+    "/etc/init.d",
+    "/etc/udev",
+];
+
+fn is_critical_etc_path(path: &Path) -> bool {
+    CRITICAL_ETC_PATHS.iter().any(|p| path.starts_with(p))
+}
+
+/// True for a concrete file inside a non-critical `/etc/<service>/...` subdirectory
+/// (so `/etc/$X`, `/etc/passwd`, `/etc/ssh/...`, `/etc/haproxy/tls.key` stay catastrophic).
+fn is_non_critical_etc_service_file(expanded: &Path) -> bool {
+    if !expanded.starts_with("/etc")
+        || expanded == Path::new("/etc")
+        || ProtectedPaths::is_credential_file(expanded)
+        || is_critical_etc_path(expanded)
+    {
+        return false;
+    }
+    let Ok(rel) = expanded.strip_prefix("/etc") else {
+        return false;
+    };
+    let mut parts = rel.components();
+    let Some(service_dir) = parts.next() else {
+        return false;
+    };
+    if service_dir
+        .as_os_str()
+        .to_string_lossy()
+        .contains(['$', '`'])
+    {
+        return false;
+    }
+    // Require at least `/etc/<service>/<file>` (or non-computed top-level file).
+    parts.next().is_some()
+        || !service_dir.as_os_str().to_string_lossy().is_empty()
+            && !rel.to_string_lossy().contains(['$', '`'])
+}
+
 /// The set of paths and patterns this policy protects.
 pub struct ProtectedPaths;
 
@@ -113,6 +214,8 @@ impl ProtectedPaths {
                 | "client_secret.json"
                 | "service-account.json"
                 | "service_account.json"
+                | "remote-device.json"
+                | "host.key"
                 | "id_rsa"
                 | "id_ed25519"
                 | "id_ecdsa"
@@ -451,6 +554,41 @@ fn ladder(raw: &str, recursive: bool, is_redirect: bool, target: Resolved) -> Op
         "destructive operation targets a concrete path outside the working directory",
         target.shown,
     )
+}
+
+/// Classify one operand or redirection destination for a non-destructive write
+/// (`cp`, `mv`, `install`, `tee`, `rsync`, `sponge`, `ln`, or shell redirection).
+/// Non-critical `/etc/<service>/...` configuration files/backups downgrade from
+/// `Catastrophic` to `Confirm` so operators can approve them instead of hitting
+/// a hard policy denial, while `/etc`, `/etc/*`, `/etc/$X`, credentials, and
+/// critical OS/auth/boot/persistence paths stay `Catastrophic`.
+pub fn classify_write_target_on(
+    platform: Platform,
+    raw: &str,
+    cwd: &Path,
+    home: &Path,
+    is_redirect: bool,
+) -> Option<RiskFinding> {
+    if !raw.contains(['*', '?']) {
+        let expanded = match platform {
+            Platform::Unix => Some(expand(raw, cwd, home)),
+            Platform::Wsl => {
+                let (wsl_cwd, wsl_home) = (windows::to_wsl(cwd), windows::to_wsl(home));
+                Some(expand(raw, &wsl_cwd, &wsl_home))
+            }
+            Platform::Windows => None,
+        };
+        if let Some(expanded) = expanded
+            && is_non_critical_etc_service_file(&expanded)
+        {
+            return Some(RiskFinding {
+                level: RiskLevel::Confirm,
+                reason: "writes to a system configuration file under /etc".to_string(),
+                target: Some(expanded.display().to_string()),
+            });
+        }
+    }
+    classify_target_on(platform, raw, false, cwd, home, is_redirect)
 }
 
 /// [`is_catastrophic_target`] on `platform`.

@@ -169,6 +169,8 @@ fn curated_providers_resolve_by_id_and_alias() {
         "volcengine-coding-plan",
         "tencent-token-plan-intl",
         "stepfun-step-plan",
+        "deepgram",
+        "elevenlabs",
     ] {
         let p = find(id).unwrap_or_else(|| panic!("{id}"));
         assert_eq!(p.auth_kind, AuthKind::ApiKey, "{id}");

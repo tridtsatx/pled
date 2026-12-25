@@ -37,6 +37,8 @@ transcript-thinking-thought = Thought
 transcript-working-tokens = ↓ { $tokens } tokens
 transcript-working-effort = { $effort } effort
 transcript-working-waiting-approval = Waiting for approval
+transcript-working-waiting-task = Waiting for background task: { $label }
+transcript-working-waiting-tasks = Waiting for { $count } background tasks
 
 ## Subagents and questions
 transcript-agent-to-subagent = To subagent { $name }
@@ -106,6 +108,7 @@ transcript-task-live-headline = Running in background as { $task }. Result arriv
 transcript-task-ended-headline = Ran in background as { $task }: { $outcome }.
 transcript-task-output-loading = Loading output…
 transcript-task-output-empty = No output.
+transcript-task-output-unavailable = Output is no longer available.
 transcript-task-output-cut = Last lines of the output; Open log for the rest.
 
 ## Structured command outputs: diagnostics, git, tests

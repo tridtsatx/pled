@@ -121,6 +121,43 @@ impl AppModel {
         steer: bool,
         cx: &mut Context<Self>,
     ) {
+        self.submit_prompt_inner(text, images, files, steer, false, cx);
+    }
+
+    /// Sends a prompt immediately via `Action::SendNow` (picked up at the next step mid-turn).
+    pub fn send_prompt_now_with_files(
+        &mut self,
+        text: String,
+        images: Vec<ComposerImage>,
+        files: Vec<ComposerFile>,
+        cx: &mut Context<Self>,
+    ) {
+        self.submit_prompt_inner(text, images, files, false, true, cx);
+    }
+
+    /// Pops the oldest queued message and delivers it immediately via `Action::SendNow`.
+    pub fn send_queued_prompt_now(&mut self, cx: &mut Context<Self>) {
+        let Some(prompt) = self.core.session.input.queue_pop_front() else {
+            return;
+        };
+        let request = prompt.into_request();
+        let mut update = AppUpdate::default();
+        self.dispatch_ui_action_into(Action::SendNow(request), &mut update);
+        update.transcript = true;
+        update.chrome = true;
+        cx.emit(update);
+        cx.notify();
+    }
+
+    fn submit_prompt_inner(
+        &mut self,
+        text: String,
+        images: Vec<ComposerImage>,
+        files: Vec<ComposerFile>,
+        steer: bool,
+        send_now: bool,
+        cx: &mut Context<Self>,
+    ) {
         let trimmed = text.trim();
         let images = super::remote::images_for_host(images, self.remote.is_some());
         let (image_sources, image_warnings) = convert_composer_images(images);
@@ -224,9 +261,14 @@ impl AppModel {
                 if let Request::UserMessage { files, .. } = &mut request {
                     *files = ready;
                 }
-                self.dispatch_ui_action_into(Action::Send(request), &mut update);
+                let action = if send_now {
+                    Action::SendNow(request)
+                } else {
+                    Action::Send(request)
+                };
+                self.dispatch_ui_action_into(action, &mut update);
             }
-            None => self.send_after_uploads(request, slots, &mut update),
+            None => self.send_after_uploads(request, slots, send_now, &mut update),
         }
         update.transcript = true;
         update.chrome = true;
@@ -319,22 +361,36 @@ impl AppModel {
         }
         match use_for {
             ModelUseFor::Session => {
+                let effective_effort = if self.is_beginner_mode() {
+                    self.beginner_effort_for_route(&route)
+                } else {
+                    effort
+                };
                 // Keep `self.core.onboarding` intact until `fold_attach_finished` succeeds so
                 // `finish_onboarding()` persists `prefs.model` and keeps onboarding active on error.
-                if let Some(attach) = self.core.onboarding_attach(&route, effort) {
+                if let Some(attach) = self.core.onboarding_attach(&route, effective_effort) {
                     self.dispatch_ui_action_into(Action::SwitchSession { attach }, &mut update);
                     update.chrome = true;
                     cx.emit(update);
                     cx.notify();
                     return;
                 }
-                self.dispatch_ui_action_into(Action::Send(Request::SetModel(route)), &mut update);
-                if let Some(eff) = effort {
-                    self.dispatch_ui_action_into(
-                        Action::Send(Request::SetEffort { effort: eff }),
-                        &mut update,
-                    );
-                }
+                self.dispatch_ui_action_into(
+                    pled_harness_app::action::prompt_batch_action(
+                        pled_harness_app::state::PromptBatch {
+                            requests: match effective_effort {
+                                Some(eff) => {
+                                    vec![
+                                        Request::SetModel(route),
+                                        Request::SetEffort { effort: eff },
+                                    ]
+                                }
+                                None => vec![Request::SetModel(route)],
+                            },
+                        },
+                    ),
+                    &mut update,
+                );
                 update.chrome = true;
                 cx.emit(update);
                 cx.notify();
@@ -360,6 +416,13 @@ impl AppModel {
                     toml::Value::String(route.to_string()),
                     cx,
                 );
+            }
+            ModelUseFor::Voice => {
+                if !update.is_empty() {
+                    cx.emit(update);
+                    cx.notify();
+                }
+                self.update_setting("voice.model", toml::Value::String(route.to_string()), cx);
             }
         }
     }
@@ -408,14 +471,24 @@ impl AppModel {
         if self.clear_toasts() {
             update.toasts = true;
         }
+        let locked_effort = self
+            .is_beginner_mode()
+            .then(|| self.beginner_effort_for_route(&route))
+            .flatten();
         let attach = match self.core.onboarding.as_ref() {
             Some(Attach::New { effort, mode, .. }) => Attach::New {
                 cwd: folder,
                 model: Some(route),
-                effort: *effort,
+                effort: locked_effort.or(*effort),
                 mode: *mode,
             },
-            _ => self.core.new_session_attach(folder, Some(route)),
+            _ => {
+                let mut attach = self.core.new_session_attach(folder, Some(route));
+                if let (Attach::New { effort, .. }, Some(locked)) = (&mut attach, locked_effort) {
+                    *effort = Some(locked);
+                }
+                attach
+            }
         };
         self.dispatch_ui_action_into(Action::SwitchSession { attach }, &mut update);
         if let Some(choice) = fusion {
@@ -427,13 +500,19 @@ impl AppModel {
         cx.notify();
     }
 
-    /// Changes the session reasoning effort level.
+    /// Changes the session reasoning effort level (no-op while Beginner Mode locks effort).
     pub fn set_effort(&mut self, effort: Effort, cx: &mut Context<Self>) {
+        if self.is_beginner_mode() {
+            return;
+        }
         self.dispatch_ui_action(Action::Send(Request::SetEffort { effort }), cx);
     }
 
     /// Cycles reasoning effort across the model's supported levels (or `Effort::ALL`).
     pub fn cycle_effort(&mut self, cx: &mut Context<Self>) {
+        if self.is_beginner_mode() {
+            return;
+        }
         let current = self.core.effort();
         let next = if let Some(supported) = self.core.supported_efforts() {
             if supported.is_empty() {
@@ -491,6 +570,10 @@ impl AppModel {
             entry.favorite = favorite;
             *entry
         };
+        if !flags.favorite && !flags.zdr_capable {
+            self.core.model_flags.remove(&key);
+        }
+        self.core.save_pref_model_flags();
         self.dispatch_ui_action(
             Action::Send(Request::SetModelFlag { model: key, flags }),
             cx,

@@ -183,6 +183,9 @@ impl AppModel {
         }
 
         self.drain_queued_prompts(&client, update);
+        if snapshot_applied || update.models || update.chrome {
+            self.enforce_beginner_effort(update);
+        }
     }
 
     pub(crate) fn fold_bg_response(
@@ -219,6 +222,9 @@ impl AppModel {
             self.apply_hook_effects(act_effects, update);
         }
         self.drain_queued_prompts(&client, update);
+        if update.models || update.chrome {
+            self.enforce_beginner_effort(update);
+        }
     }
 
     fn fold_gui_bg(
@@ -316,7 +322,19 @@ impl AppModel {
                         self.task_tails.insert(task, TaskTail::from_lines(&lines));
                         update.transcript = true;
                     }
-                    Ok(_) | Err(_) => self.task_tails.fail_fetch(&task),
+                    Ok(Reply::Error { message }) => {
+                        self.task_tails.mark_unavailable(task, Some(message));
+                        update.transcript = true;
+                    }
+                    Ok(_) => {
+                        self.task_tails.mark_unavailable(task, None);
+                        update.transcript = true;
+                    }
+                    Err(err) => {
+                        self.task_tails
+                            .mark_unavailable(task, Some(err.to_string()));
+                        update.transcript = true;
+                    }
                 }
             }
             GuiBgResponse::PeekHistory {
@@ -366,6 +384,7 @@ impl AppModel {
                 update.settings = true;
                 update.transcript = true;
                 update.chrome = true;
+                self.enforce_beginner_effort(update);
             }
             GuiBgResponse::FirstRunConfig(check) => {
                 if self.needs_first_run() {
@@ -378,17 +397,61 @@ impl AppModel {
                 pled_harness_app::cache::apply_snapshot(&mut self.core, snapshot, start_ms);
                 update.sessions = true;
                 update.models = true;
+                update.auth = true;
                 update.settings = true;
             }
             GuiBgResponse::UploadsDone {
                 context,
                 request,
                 host,
+                send_now,
                 result,
-            } => self.fold_uploads_done(context, *request, host, result, now, update),
+            } => self.fold_uploads_done(
+                super::file_upload::UploadsDone {
+                    context,
+                    request: *request,
+                    host,
+                    send_now,
+                    result,
+                },
+                now,
+                update,
+            ),
             GuiBgResponse::RemoteLatest { result } => {
                 self.open_remote_latest(result, now, update);
             }
+            GuiBgResponse::VoiceReady { trigger, result } => {
+                self.fold_voice_ready(trigger, result, now, update);
+            }
+            GuiBgResponse::VoiceLevel {
+                stream_id,
+                level,
+                bytes,
+            } => {
+                self.fold_voice_level(stream_id, level, bytes, update);
+            }
+            GuiBgResponse::VoiceChunkFailed { stream_id, message } => {
+                self.fold_voice_chunk_failed(stream_id, message, now, update);
+            }
+            GuiBgResponse::VoiceFinished { stream_id, result } => {
+                self.fold_voice_finished(stream_id, result, now, update);
+            }
+            GuiBgResponse::SetupApplied {
+                reports,
+                config,
+                default_model,
+                default_effort,
+            } => self.fold_setup_applied(
+                super::setup::SetupApplied {
+                    reports,
+                    config,
+                    default_model,
+                    default_effort,
+                },
+                now,
+                update,
+                cx,
+            ),
             GuiBgResponse::RuntimeStats { result } => {
                 if let Ok(Reply::RuntimeStats { stats }) = result {
                     self.daemon_info.runtime_stats = Some(*stats);
@@ -401,6 +464,7 @@ impl AppModel {
                         self.core.config = *config;
                         update.settings = true;
                         self.list_models(cx);
+                        self.list_auth(cx);
                         crate::views::AuthSaveOutcome::Saved { provider }
                     }
                     Err(message) => crate::views::AuthSaveOutcome::Failed { provider, message },
@@ -419,6 +483,10 @@ impl AppModel {
                 match result {
                     Ok(Reply::AuthStatus { providers }) => {
                         self.core.auth_providers = providers;
+                        pled_harness_app::cache::write_after_reply(
+                            &self.core,
+                            pled_harness_app::cache::ListKind::Auth,
+                        );
                         self.core.push_toast(
                             ToastLevel::Success,
                             t!("shell-toast-signed-in"),

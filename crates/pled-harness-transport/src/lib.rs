@@ -51,8 +51,9 @@ pub struct TransportModel {
     pub context_window: Option<u32>,
 }
 
-/// Whether the CLI can be used right now (Settings → Providers row).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Whether the CLI can be used right now (Settings → Providers row). Serialized
+/// into the daemon's `transport-status.json` so the last probe survives a restart.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TransportStatus {
     pub installed: bool,
     pub version: Option<String>,
@@ -172,6 +173,13 @@ pub trait LoopTransport: Send + Sync {
 
     /// Models the CLI offers (may start the CLI once and cache the answer).
     async fn models(&self) -> Result<Vec<TransportModel>, TransportError>;
+
+    /// The models the CLI is known to offer without starting it: a pure list the
+    /// picker can show at once while [`Self::models`] has not run. Empty when
+    /// only the CLI itself can tell (Antigravity).
+    fn static_models(&self) -> Vec<TransportModel> {
+        Vec::new()
+    }
 
     /// Open a session. Lazy: may defer spawning until the first `send`.
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn TransportSession>, TransportError>;

@@ -19,7 +19,7 @@ use crate::icons::{check_icon, circle_icon, eye_icon, x_icon};
 use crate::overlays::peek::agent_works;
 use crate::theme::ActiveTheme as _;
 use crate::transcript::tools::format_duration_ms;
-use crate::widgets::activity::spinner_if;
+use crate::widgets::activity::{spinner, spinner_if};
 use crate::widgets::progress_bar::progress_bar;
 use crate::widgets::{Button, ButtonSize, ButtonVariant, Card, Chip, ChipTone, IconButton};
 
@@ -54,8 +54,9 @@ impl<'a> CardToggle<'a> {
     }
 }
 
-/// A plan item spins only while it is active inside a live turn: one the model left
-/// "in progress" before the turn ended or was cancelled stays still.
+/// A plan item spins only while it is active and something is live (a turn, a running
+/// background task, a live agent): one the model left "in progress" before everything
+/// went quiet stays still, as a plain marker rather than a frozen spinner frame.
 pub(super) fn plan_item_animates(status: PlanStatus, turn_active: bool) -> bool {
     turn_active && status == PlanStatus::Active
 }
@@ -71,6 +72,9 @@ pub(super) fn render_plan_card(
 ) -> AnyElement {
     let theme = cx.theme();
     let count = format!("{}/{}", rail.plan.done(), rail.plan.total());
+    let has_live_work = turn_active
+        || rail.tasks.iter().any(|t| t.status == TaskStatus::Running)
+        || rail.has_live_agents();
 
     toggle
         .card("rail-card-plan", t!("shell-rail-card-plan"))
@@ -84,12 +88,12 @@ pub(super) fn render_plan_card(
                         theme.fg_dim,
                     ),
                     PlanStatus::Active => (
-                        spinner_if(
-                            ("rail-plan-spinner", ix),
-                            plan_item_animates(item.status, turn_active),
-                            theme.accent,
-                            px(11.0),
-                        ),
+                        if plan_item_animates(item.status, has_live_work) {
+                            spinner(("rail-plan-spinner", ix), theme.accent, px(11.0))
+                                .into_any_element()
+                        } else {
+                            circle_icon(theme.accent, px(11.0)).into_any_element()
+                        },
                         theme.fg_strong,
                     ),
                     PlanStatus::Pending => (
@@ -409,10 +413,14 @@ fn render_task_row(
     let theme = cx.theme();
     let task_id: TaskId = task.id.clone();
     let status_el: AnyElement = match task.status {
-        // Background tasks (dev servers, watchers, a 35 GB copy) can run for
-        // hours: a still dot, not a spinner frozen mid-turn that reads as a hang,
-        // and nothing that keeps the window redrawing.
-        TaskStatus::Running => running_dot(theme.accent),
+        // A running task animates so the rail reads alive; the spinner unmounts the
+        // moment the task is terminal, so nothing keeps redrawing afterwards.
+        TaskStatus::Running => spinner(
+            SharedString::from(format!("rail-task-spin-{}", task.id.as_str())),
+            theme.accent,
+            px(12.0),
+        )
+        .into_any_element(),
         TaskStatus::Completed => check_icon(theme.green, px(12.0)).into_any_element(),
         TaskStatus::Failed => x_icon(theme.red, px(12.0)).into_any_element(),
         TaskStatus::Killed => x_icon(theme.yellow, px(12.0)).into_any_element(),
@@ -464,12 +472,14 @@ fn render_task_row(
                                 .font_family(theme.fonts.mono.clone())
                                 .text_size(theme.font_sizes.fs_12)
                                 .text_color(theme.fg)
-                                .child(task.label.clone()),
+                                .child(crate::transcript::cells::single_line_label(&task.label)),
                         ),
                 )
                 .when(!tail.is_empty(), |this| {
                     this.child(
                         div()
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
                             .font_family(theme.fonts.mono.clone())
                             .text_size(theme.font_sizes.fs_11)
                             .text_color(if task.status == TaskStatus::Failed {
@@ -486,17 +496,5 @@ fn render_task_row(
         .when_some(meter.fraction(), |this, fraction| {
             this.child(progress_bar(fraction, cx))
         })
-        .into_any_element()
-}
-
-/// The still marker of a running background task.
-fn running_dot(color: gpui::Hsla) -> AnyElement {
-    div()
-        .size(px(12.0))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(div().size(px(6.0)).rounded_full().bg(color))
         .into_any_element()
 }

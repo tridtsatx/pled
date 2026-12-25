@@ -39,6 +39,7 @@ impl Session {
     /// Move the session onto `route`: the model change itself, shared by
     /// `set_model` and Fusion's choice of the lead.
     pub(crate) async fn apply_model(&self, route: ModelRoute) -> Result<(), CoreError> {
+        let _settings_guard = self.settings_lock.lock().await;
         self.resolve_model(&route).await?;
 
         let old_model = {
@@ -46,7 +47,7 @@ impl Session {
             std::mem::replace(&mut meta.model, route.clone())
         };
         if old_model != route {
-            self.invalidate_efforts(&route);
+            self.refresh_efforts(&route);
         }
 
         self.update_agent_infos(|info| {
@@ -69,7 +70,7 @@ impl Session {
         let current = self.meta().effort;
         let clamped = self.clamp_effort_for(&route, current).await;
         if clamped != current {
-            self.set_effort(clamped).await;
+            self.set_effort_locked(clamped).await;
         }
 
         // Synchronize live/persisted external CLI sessions for agents that moved
@@ -147,6 +148,11 @@ impl Session {
     /// Same propagation as `set_model`, for the reasoning effort. An effort the
     /// session model does not support is clamped to the nearest one it does.
     pub async fn set_effort(&self, effort: Effort) {
+        let _settings_guard = self.settings_lock.lock().await;
+        self.set_effort_locked(effort).await;
+    }
+
+    async fn set_effort_locked(&self, effort: Effort) {
         let model = self.meta().model;
         let effort = self.clamp_effort_for(&model, effort).await;
         let old_effort = {

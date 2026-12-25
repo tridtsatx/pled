@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Entity, FontWeight, Window, div, px};
 use pled_harness_i18n::t;
-use pled_harness_setup::{CreateOptions, Defaults, MIN_PASSPHRASE_CHARS};
+use pled_harness_setup::{CreateOptions, Defaults, MIN_PASSPHRASE_CHARS, UiPrefs};
 use pled_harness_types::{AuthState, ProviderAuthInfo};
 
 use crate::prompts::InlineInput;
@@ -31,6 +31,7 @@ pub(super) struct ShareSetupState {
     /// Current default route/effort, read when the dialog opened (`None`: no route set).
     defaults: Option<Defaults>,
     include_defaults: bool,
+    include_beginner_mode: bool,
     passphrase: Option<Entity<InlineInput>>,
     /// Mirrors "passphrase field non-empty" so typing re-renders only on a flip.
     has_passphrase: bool,
@@ -62,9 +63,10 @@ pub(super) fn shareable_rows(providers: &[ProviderAuthInfo]) -> Vec<(String, Str
 pub(super) fn share_request(
     selected: &[String],
     defaults: Option<&Defaults>,
+    include_beginner_mode: bool,
     passphrase: &str,
 ) -> Result<(CreateOptions, Option<String>), String> {
-    if selected.is_empty() && defaults.is_none() {
+    if selected.is_empty() && defaults.is_none() && !include_beginner_mode {
         return Err(t!("settings-share-err-no-provider"));
     }
     if !passphrase.is_empty() && passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
@@ -76,6 +78,11 @@ pub(super) fn share_request(
     let options = CreateOptions {
         providers: selected.to_vec(),
         defaults: defaults.cloned(),
+        ui: include_beginner_mode.then_some(UiPrefs {
+            theme: None,
+            show_thinking: None,
+            beginner_mode: Some(true),
+        }),
         ..CreateOptions::default()
     };
     Ok((
@@ -121,6 +128,7 @@ impl SettingsView {
                 .map(|(id, _)| id)
                 .collect(),
             include_defaults: defaults.is_some(),
+            include_beginner_mode: self.config.ui.beginner_mode,
             defaults,
             passphrase: Some(passphrase),
             ..ShareSetupState::default()
@@ -160,14 +168,15 @@ impl SettingsView {
             .as_ref()
             .map(|input| input.read(cx).text().to_owned())
             .unwrap_or_default();
-        let (options, passphrase) = match share_request(&selected, defaults, &typed) {
-            Ok(request) => request,
-            Err(message) => {
-                self.share_setup.status = Some(Err(message));
-                cx.notify();
-                return;
-            }
-        };
+        let (options, passphrase) =
+            match share_request(&selected, defaults, state.include_beginner_mode, &typed) {
+                Ok(request) => request,
+                Err(message) => {
+                    self.share_setup.status = Some(Err(message));
+                    cx.notify();
+                    return;
+                }
+            };
         self.share_setup.busy = true;
         self.share_setup.status = None;
         cx.notify();
@@ -259,7 +268,8 @@ pub(super) fn render_share_setup_dialog(
     }
     let passphrase = state.passphrase.clone()?;
     let rows = shareable_rows(&view.input.providers);
-    let nothing_chosen = state.selected.is_empty() && !state.include_defaults;
+    let nothing_chosen =
+        state.selected.is_empty() && !state.include_defaults && !state.include_beginner_mode;
     let busy = state.busy;
 
     let provider_switches: Vec<AnyElement> = rows
@@ -305,6 +315,22 @@ pub(super) fn render_share_setup_dialog(
             })
     });
 
+    let beginner_switch = {
+        let weak = cx.weak_entity();
+        Switch::new("share-setup-beginner", state.include_beginner_mode)
+            .label(t!("settings-share-include-beginner"))
+            .disabled(busy)
+            .on_change(move |on, _window, cx| {
+                if let Some(view) = weak.upgrade() {
+                    view.update(cx, |this, cx| {
+                        this.share_setup.include_beginner_mode = on;
+                        this.share_setup.status = None;
+                        cx.notify();
+                    });
+                }
+            })
+    };
+
     let (hint, hint_color) = if state.has_passphrase {
         (t!("settings-share-hint-encrypted"), theme.fg_dim)
     } else {
@@ -342,6 +368,7 @@ pub(super) fn render_share_setup_dialog(
             })
             .children(provider_switches)
             .children(defaults_switch)
+            .child(beginner_switch)
             .child(
                 div()
                     .flex()

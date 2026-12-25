@@ -22,6 +22,8 @@ pub struct HostSample {
     pub swap_used: u64,
     /// Free bytes on the spool directory's filesystem, when known.
     pub disk_free: Option<u64>,
+    /// Total bytes on the spool directory's filesystem, when known.
+    pub disk_total: Option<u64>,
 }
 
 /// A supervised process tree as the manager knows it: the leader is also the

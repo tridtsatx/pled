@@ -162,12 +162,24 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Serve {
             detach,
             socket: serve_socket,
+            local_listen,
+            embedded_shell,
         }) => {
             let socket = serve_socket
                 .or(cli.socket)
                 .or_else(|| config.daemon.socket.clone())
                 .unwrap_or_else(|| paths.socket_path());
-            serve::run(detach, socket, paths, config, log_level)
+            serve::run(
+                serve::ServeArgs {
+                    detach,
+                    socket,
+                    local_listen,
+                    embedded_shell,
+                },
+                paths,
+                config,
+                log_level,
+            )
         }
         Some(Command::Run {
             prompt,

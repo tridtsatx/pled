@@ -33,6 +33,8 @@ settings-appearance-picker-desc = Простой: короткий список 
 settings-appearance-picker-simple = Простой
 settings-appearance-picker-advanced = Расширенный
 settings-language-auto = Как в системе
+settings-voice-model-auto = Автоматически
+settings-voice-device-default = Системный микрофон по умолчанию
 
 ## Динамические строки (поиск и раздел правил) и settings_logic.rs
 settings-dynamic-theme-desc = Нейтральные серые тона, тёмный или светлый вариант
@@ -608,3 +610,15 @@ settings-cli-state-other = Другая pled уже лежит в { $path }, е�
 settings-cli-button-install = Установить
 settings-cli-button-remove = Удалить
 settings-cli-removed = Удалено.
+
+## Режим новичка и импорт настройки
+settings-beginner-exit-button = Полный режим
+settings-empty-session-beginner-hint = Напишите задачу ниже или нажмите на микрофон, чтобы продиктовать голосом.
+settings-first-run-beginner-title = Режим интерфейса
+settings-first-run-beginner-desc = Режим новичка скрывает технические панели и сложные настройки, а усилие рассуждений фиксирует на xhigh.
+settings-first-run-mode-standard = Обычный
+settings-first-run-mode-beginner = Новичок
+settings-first-run-setup-hint = Есть файл настройки .toml? Перетащите его в любое место окна, чтобы применить автоматически.
+settings-first-run-setup-import-button = Импорт настройки…
+settings-sections-providers-button-import = Импорт настройки…
+settings-share-include-beginner = Включить режим новичка

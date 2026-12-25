@@ -16,7 +16,7 @@ use crate::theme::{Theme, mix};
 use crate::widgets::{Chip, ChipTone};
 
 use super::format::{
-    context_bar_fraction, effective_intelligence, effective_speed, format_price_short,
+    context_bar_fraction, effective_intelligence, effective_speed, format_price_short_opt,
     profile_summary, row_window_label,
 };
 use super::kind_sections::localized_kind_label;
@@ -185,7 +185,7 @@ pub(super) fn render_model_row(
     } else {
         theme.red
     };
-    let price_str = format_price_short(&row.model, row.is_local);
+    let price_opt = format_price_short_opt(&row.model, row.is_local);
     let plan_price = row.model.pricing.is_some()
         && row.model.price_kind == pled_harness_types::PriceKind::PlanReference;
     // A discount window the provider runs on this model, in the reader's time.
@@ -323,25 +323,27 @@ pub(super) fn render_model_row(
                         .when(is_fusion_route(&row.model.route), |this| {
                             this.child(Chip::new("Fusion").tone(ChipTone::Accent))
                         })
-                        .child(
-                            div()
-                                .size(px(3.0))
-                                .rounded_full()
-                                .bg(theme.fg_faint)
-                                .flex_shrink_0(),
-                        )
-                        .child(
-                            div()
-                                .font_family(theme.fonts.mono.clone())
-                                .text_size(theme.font_sizes.fs_11)
-                                // A plan's `~` reference price is dimmer than a real one.
-                                .text_color(if plan_price {
-                                    theme.fg_faint
-                                } else {
-                                    theme.fg_dim
-                                })
-                                .child(price_str),
-                        )
+                        .when_some(price_opt, |this, price_str| {
+                            this.child(
+                                div()
+                                    .size(px(3.0))
+                                    .rounded_full()
+                                    .bg(theme.fg_faint)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .font_family(theme.fonts.mono.clone())
+                                    .text_size(theme.font_sizes.fs_11)
+                                    // A plan's `~` reference price is dimmer than a real one.
+                                    .text_color(if plan_price {
+                                        theme.fg_faint
+                                    } else {
+                                        theme.fg_dim
+                                    })
+                                    .child(price_str),
+                            )
+                        })
                         .when(row.model.supports_vision || row.is_zdr, |this| {
                             this.child(
                                 div()

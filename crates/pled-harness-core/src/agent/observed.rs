@@ -22,9 +22,14 @@ impl Agent {
     /// prompt size leaves nothing observed: the earlier report describes a
     /// shorter history than the one this agent now holds.
     pub(crate) fn note_request_usage(&self, usage: &Usage) {
-        *self.observed() = (usage.input_tokens > 0).then_some(Observation {
+        let prompt_tokens = usage.input_tokens.max(
+            usage
+                .cache_read_tokens
+                .saturating_add(usage.cache_write_tokens),
+        );
+        *self.observed() = (prompt_tokens > 0).then_some(Observation {
             generation: self.compaction_generation(),
-            prompt_tokens: usage.input_tokens,
+            prompt_tokens,
             output_tokens: usage.output_tokens,
         });
     }

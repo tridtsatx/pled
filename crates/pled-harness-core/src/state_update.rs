@@ -44,6 +44,7 @@ const PLAN_ITEM_CHARS: usize = 200;
 pub(crate) struct Announced {
     generation: u64,
     mode: Mode,
+    beginner_mode: bool,
     plan_version: u64,
     date: String,
     /// The environment block (`prompt::environment`) is in this generation's history.
@@ -67,6 +68,7 @@ impl Announced {
         Self {
             generation,
             mode: Mode::Build,
+            beginner_mode: false,
             plan_version,
             date: String::new(),
             environment: false,
@@ -115,11 +117,26 @@ fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
-fn mode_line(mode: Mode) -> &'static str {
+fn beginner_mode_line(enabled: bool) -> &'static str {
+    if enabled {
+        "User mode: beginner. The user is a beginner in programming and technical topics: \
+         when dealing with code, tools, terminal commands, errors, or architecture, explain \
+         in plain everyday language without unexplained jargon, keep technical steps simple \
+         and friendly, and avoid overwhelming them. In normal everyday (non-coding) \
+         conversation, communicate completely naturally as usual."
+    } else {
+        "User mode: standard (beginner mode off). Resume normal technical communication."
+    }
+}
+
+fn mode_line(mode: Mode, freehand: bool) -> &'static str {
     match mode {
         Mode::Build => "Mode: build. Edits and non-trivial commands ask the user first.",
         Mode::Auto => {
             "Mode: auto. Edits and low-risk commands run without asking; riskier ones still ask."
+        }
+        Mode::Plan if freehand => {
+            "Mode: plan. Only read-only `bash` commands run; nothing is edited."
         }
         Mode::Plan => {
             "Mode: plan. Only read-only tools, read-only `bash`, the network tools and `plan` \
@@ -171,23 +188,29 @@ fn plan_section(plan: &Plan) -> String {
 fn compose(
     announced: &Announced,
     environment: &str,
-    session: Option<(Mode, &Plan)>,
+    session: Option<(Mode, &Plan, bool)>,
     date: &str,
     mcp: Option<&McpAvailability>,
+    freehand: bool,
 ) -> Option<String> {
     let mut sections = Vec::new();
     if !announced.environment {
         sections.push(environment.to_string());
     }
-    if let Some((mode, _)) = session
+    if let Some((mode, _, _)) = session
         && mode != announced.mode
     {
-        sections.push(mode_line(mode).to_string());
+        sections.push(mode_line(mode, freehand).to_string());
+    }
+    if let Some((_, _, beginner_mode)) = session
+        && beginner_mode != announced.beginner_mode
+    {
+        sections.push(beginner_mode_line(beginner_mode).to_string());
     }
     if announced.environment && date != announced.date {
         sections.push(format!("Date: {date}."));
     }
-    if let Some((_, plan)) = session
+    if let Some((_, plan, _)) = session
         && plan.version != announced.plan_version
     {
         sections.push(plan_section(plan));
@@ -249,11 +272,15 @@ pub(crate) async fn sync(
     bash: bool,
 ) {
     let main = agent.id().is_main();
+    let freehand = session.profile_pin(agent).prompt.is_freehand();
     let generation = agent.compaction_generation();
     let (mode, cwd) = {
         let meta = session.meta.read().unwrap_or_else(|p| p.into_inner());
         (meta.mode, meta.cwd.clone())
     };
+    let beginner_mode = session
+        .beginner_mode
+        .load(std::sync::atomic::Ordering::Relaxed);
     let plan = session
         .plan
         .read()
@@ -294,9 +321,10 @@ pub(crate) async fn sync(
         let text = compose(
             announced,
             &environment,
-            main.then_some((mode, &plan)),
+            main.then_some((mode, &plan, beginner_mode)),
             &date,
             mcp.as_ref(),
+            freehand,
         );
         (text, mcp)
     };
@@ -325,6 +353,7 @@ pub(crate) async fn sync(
         }
         if main {
             announced.mode = mode;
+            announced.beginner_mode = beginner_mode;
             announced.plan_version = plan.version;
         }
     }

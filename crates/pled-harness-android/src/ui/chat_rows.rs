@@ -1,7 +1,10 @@
-//! The rows of the chat list: messages, tool calls, notices, and the prompts waiting for you.
+//! The rows of the chat list: messages, tool calls, images/files badges, notices, and prompts.
 
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px, relative};
-use pled_harness_types::{RiskLevel, ToastLevel, ToolStatus, TranscriptItem, TranscriptKind};
+use pled_harness_types::{
+    FileRef, ImageRef, RiskLevel, ToastLevel, ToolStatus, TranscriptItem, TranscriptKind,
+    format_bytes,
+};
 
 use crate::app::Root;
 use crate::chat::{Row, RowKey};
@@ -83,6 +86,25 @@ pub(super) fn risk_label(risk: RiskLevel) -> (&'static str, gpui::Rgba) {
         RiskLevel::Low => ("low risk", theme::dim()),
         RiskLevel::Confirm => ("needs care", theme::yellow()),
         RiskLevel::Catastrophic => ("dangerous", theme::red()),
+    }
+}
+
+/// Formats one image attachment badge summary without requiring pixel downloads.
+pub fn format_image_badge(image: &ImageRef) -> String {
+    let name = image.name.as_deref().unwrap_or("image");
+    match (image.width, image.height) {
+        (Some(w), Some(h)) => format!("{name} ({w}×{h}, {})", image.mime),
+        _ => format!("{name} ({})", image.mime),
+    }
+}
+
+/// Formats one file attachment chip label.
+pub fn format_file_badge(file: &FileRef) -> String {
+    if file.size == 0 {
+        format!("{} ({})", file.name, file.kind.as_str())
+    } else {
+        let size = format_bytes(usize::try_from(file.size).unwrap_or(usize::MAX));
+        format!("{} ({size}, {})", file.name, file.kind.as_str())
     }
 }
 
@@ -178,6 +200,100 @@ impl Root {
                 row_box()
                     .child(markdown(shown, &base, theme::fg().into()))
                     .children(self.more_toggle(key, clipped.hidden_lines, cx))
+                    .into_any_element()
+            }
+            TranscriptKind::Images { images } => {
+                let count_label = if images.len() == 1 {
+                    "1 image attached".to_string()
+                } else {
+                    format!("{} images attached", images.len())
+                };
+                row_box()
+                    .id(("images", item.seq))
+                    .on_click({
+                        let key = key.clone();
+                        cx.listener(move |this, _, _, cx| this.toggle_open(key.clone(), cx))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .px(px(8.))
+                                    .py(px(4.))
+                                    .rounded(px(999.))
+                                    .border_1()
+                                    .border_color(theme::cyan())
+                                    .bg(theme::surface())
+                                    .text_size(px(12.))
+                                    .text_color(theme::cyan())
+                                    .child(count_label),
+                            )
+                            .when(open || images.len() == 1, |row| {
+                                row.children(images.iter().map(|img| {
+                                    div()
+                                        .px(px(8.))
+                                        .py(px(4.))
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(theme::line())
+                                        .bg(theme::surface())
+                                        .text_size(px(12.))
+                                        .text_color(theme::fg())
+                                        .child(format_image_badge(img))
+                                }))
+                            }),
+                    )
+                    .into_any_element()
+            }
+            TranscriptKind::Files { files } => {
+                let count_label = if files.len() == 1 {
+                    "1 file attached".to_string()
+                } else {
+                    format!("{} files attached", files.len())
+                };
+                row_box()
+                    .id(("files", item.seq))
+                    .on_click({
+                        let key = key.clone();
+                        cx.listener(move |this, _, _, cx| this.toggle_open(key.clone(), cx))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .px(px(8.))
+                                    .py(px(4.))
+                                    .rounded(px(999.))
+                                    .border_1()
+                                    .border_color(theme::yellow())
+                                    .bg(theme::surface())
+                                    .text_size(px(12.))
+                                    .text_color(theme::yellow())
+                                    .child(count_label),
+                            )
+                            .when(open || files.len() <= 2, |row| {
+                                row.children(files.iter().map(|file| {
+                                    div()
+                                        .px(px(8.))
+                                        .py(px(4.))
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(theme::line())
+                                        .bg(theme::surface())
+                                        .text_size(px(12.))
+                                        .text_color(theme::fg())
+                                        .child(format_file_badge(file))
+                                }))
+                            }),
+                    )
                     .into_any_element()
             }
             TranscriptKind::ToolCall {
@@ -306,10 +422,9 @@ impl Root {
                 )
             }
             // The model never holds these (see `chat::shown`).
-            TranscriptKind::Reasoning { .. }
-            | TranscriptKind::Permission(_)
-            | TranscriptKind::Images { .. }
-            | TranscriptKind::Files { .. } => div().into_any_element(),
+            TranscriptKind::Reasoning { .. } | TranscriptKind::Permission(_) => {
+                div().into_any_element()
+            }
         }
     }
 }

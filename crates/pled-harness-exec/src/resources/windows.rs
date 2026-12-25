@@ -10,7 +10,7 @@ use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_ME
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
 
-use super::sampler::{HostSample, ResourceSampler, TreeRoot, TreeSample, disk_free_bytes};
+use super::sampler::{HostSample, ResourceSampler, TreeRoot, TreeSample, disk_space};
 
 const ACCESS: u32 = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ;
 
@@ -50,12 +50,14 @@ impl ResourceSampler for WindowsSampler {
 
     fn host(&self, spool_dir: &Path) -> Option<HostSample> {
         let (total, available) = host_memory()?;
+        let disk = disk_space(spool_dir);
         Some(HostSample {
             total,
             available,
             // Windows reports commit and page file use, not swapped-out bytes.
             swap_used: 0,
-            disk_free: disk_free_bytes(spool_dir),
+            disk_free: disk.map(|d| d.free),
+            disk_total: disk.map(|d| d.total),
         })
     }
 

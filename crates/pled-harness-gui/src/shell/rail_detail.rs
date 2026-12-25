@@ -19,6 +19,7 @@ use crate::icons::{arrow_left_icon, stop_icon};
 use crate::overlays::peek::{PeekEntry, agent_status_label, agent_works, build_peek_entries};
 use crate::prompts::InlineInput;
 use crate::theme::ActiveTheme as _;
+use crate::transcript::cells::single_line_label;
 use crate::transcript::tools::{GroupRow, ToolRow, format_duration_ms};
 use crate::widgets::{Button, ButtonSize, ButtonVariant, IconButton, path_label};
 
@@ -95,7 +96,7 @@ pub fn render_rail_detail(
             .tasks
             .iter()
             .find(|t| &t.id == id)
-            .map(|t| t.label.clone())
+            .map(|t| single_line_label(&t.label))
             .unwrap_or_else(|| id.as_str().to_owned()),
         RailDetail::FileDiff(path) => path.clone(),
         RailDetail::ToolOutput(_) => t!("shell-rail-detail-output"),
@@ -128,6 +129,7 @@ pub fn render_rail_detail(
         .child(
             div()
                 .h(theme.layout.topbar_h)
+                .overflow_hidden()
                 .px(theme.spacing.s8)
                 .border_b(theme.borders.thin)
                 .border_color(theme.line)
@@ -149,9 +151,10 @@ pub fn render_rail_detail(
                         RailDetail::Agent(_)
                         | RailDetail::Task(_)
                         | RailDetail::ToolOutput(_)
-                        | RailDetail::File(_) => {
-                            div().truncate().text_color(theme.fg_strong).child(title)
-                        }
+                        | RailDetail::File(_) => div()
+                            .truncate()
+                            .text_color(theme.fg_strong)
+                            .child(single_line_label(&title)),
                     }
                     .flex_1()
                     .min_w_0()

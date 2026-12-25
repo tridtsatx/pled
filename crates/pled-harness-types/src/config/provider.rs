@@ -183,6 +183,10 @@ pub enum ProviderDialect {
     Devin,
     #[serde(rename = "opencode_zen", alias = "opencode", alias = "opencode-zen")]
     OpenCodeZen,
+    #[serde(rename = "deepgram")]
+    Deepgram,
+    #[serde(rename = "elevenlabs")]
+    ElevenLabs,
 }
 
 impl ProviderDialect {
@@ -193,6 +197,8 @@ impl ProviderDialect {
             Self::Codex => "codex",
             Self::Devin => "devin",
             Self::OpenCodeZen => "opencode_zen",
+            Self::Deepgram => "deepgram",
+            Self::ElevenLabs => "elevenlabs",
         }
     }
 
@@ -203,6 +209,8 @@ impl ProviderDialect {
             "codex" => Some(Self::Codex),
             "devin" => Some(Self::Devin),
             "opencode_zen" | "opencode" => Some(Self::OpenCodeZen),
+            "deepgram" => Some(Self::Deepgram),
+            "elevenlabs" => Some(Self::ElevenLabs),
             _ => None,
         }
     }
@@ -217,6 +225,14 @@ impl ProviderDialect {
             ProviderKind::Codex => Self::Codex,
             ProviderKind::Devin => Self::Devin,
             ProviderKind::OpenCode => Self::OpenCodeZen,
+        }
+    }
+
+    /// Whether this wire dialect has a speech-to-text endpoint in `pled-harness-provider`.
+    pub fn supports_stt(self) -> bool {
+        match self {
+            Self::OpenAiCompatible | Self::Deepgram | Self::ElevenLabs => true,
+            Self::Anthropic | Self::Codex | Self::Devin | Self::OpenCodeZen => false,
         }
     }
 }
@@ -265,6 +281,10 @@ pub struct ProviderConfig {
     /// routes by model (`/v1/models/{model}/generate`) is a config, not a fork.
     /// Empty/absent = the dialect's own default path.
     pub path: Option<String>,
+    /// Optional speech-to-text endpoint path appended to `base_url`.
+    pub stt_path: Option<String>,
+    /// Optional full speech-to-text endpoint URL overriding `base_url` + `stt_path`.
+    pub stt_url: Option<String>,
     pub api_key_env: Option<String>,
     pub api_key: Option<String>,
     /// Fetch `GET /models` for the picker.
@@ -346,6 +366,28 @@ impl ProviderConfig {
         format!("{}/models", self.base_url.trim_end_matches('/'))
     }
 
+    /// Speech-to-text endpoint URL for `dialect`. An explicit `stt_url` wins
+    /// outright (e.g. Fireworks' dedicated audio host); otherwise `stt_path`
+    /// (or the dialect's default STT path) is appended to `base_url`.
+    pub fn stt_url_for(&self, dialect: ProviderDialect) -> String {
+        if let Some(url) = self
+            .stt_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| !u.is_empty())
+        {
+            return url.to_string();
+        }
+        let base = self.base_url.trim_end_matches('/');
+        let path = self
+            .stt_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| default_stt_path(dialect));
+        format!("{base}{path}")
+    }
+
     /// The model a route `provider/` (or a bare id that lands here) means.
     pub fn default_model(&self) -> Option<&str> {
         self.default_model
@@ -363,6 +405,21 @@ pub fn default_path(dialect: ProviderDialect) -> &'static str {
         ProviderDialect::Codex => "/responses",
         // Devin and OpenCode Zen speak the OpenAI shape.
         ProviderDialect::Devin | ProviderDialect::OpenCodeZen => "/chat/completions",
+        ProviderDialect::Deepgram => "/listen",
+        ProviderDialect::ElevenLabs => "/speech-to-text",
+    }
+}
+
+/// The speech-to-text path a dialect uses when neither `stt_url` nor `stt_path` is set.
+pub fn default_stt_path(dialect: ProviderDialect) -> &'static str {
+    match dialect {
+        ProviderDialect::OpenAiCompatible
+        | ProviderDialect::Anthropic
+        | ProviderDialect::Codex
+        | ProviderDialect::Devin
+        | ProviderDialect::OpenCodeZen => "/audio/transcriptions",
+        ProviderDialect::Deepgram => "/listen",
+        ProviderDialect::ElevenLabs => "/speech-to-text",
     }
 }
 
@@ -397,6 +454,10 @@ pub struct ModelConfig {
     pub max_output_tokens: Option<u32>,
     /// Overrides the id-substring vision heuristic for this model.
     pub vision: Option<bool>,
+    /// Overrides the model's detected kind (e.g. `kind = "stt"`).
+    pub kind: Option<crate::model::ModelKind>,
+    /// Overrides audio input detection for this model.
+    pub audio: Option<bool>,
     /// `false` hides every tool from the model (chat-only deployments).
     pub supports_tools: Option<bool>,
     /// Pins the model's tier, overriding the daemon's rating.

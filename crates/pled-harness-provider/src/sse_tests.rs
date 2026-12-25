@@ -2,6 +2,7 @@ use pled_harness_types::{StopReason, StreamEvent, Usage};
 use serde_json::json;
 
 use crate::sse::{ChunkState, ResponseReadBudget, SseParser, chunk_to_events};
+use crate::sse_typed::usage_event;
 use crate::stream_error::retry_after_from_error;
 
 #[test]
@@ -677,5 +678,29 @@ fn test_stream_retry_after_metadata_is_bounded() {
     assert_eq!(
         retry_after_from_error(&headers),
         Some(std::time::Duration::from_secs(3))
+    );
+}
+
+#[test]
+fn test_usage_event_normalizes_disjoint_cached_tokens_without_double_counting() {
+    assert_eq!(
+        usage_event(150, 42, 0, 80),
+        StreamEvent::Usage(Usage {
+            input_tokens: 150,
+            output_tokens: 42,
+            reasoning_tokens: 0,
+            cache_read_tokens: 80,
+            cache_write_tokens: 0,
+        })
+    );
+    assert_eq!(
+        usage_event(12, 42, 0, 100),
+        StreamEvent::Usage(Usage {
+            input_tokens: 112,
+            output_tokens: 42,
+            reasoning_tokens: 0,
+            cache_read_tokens: 100,
+            cache_write_tokens: 0,
+        })
     );
 }

@@ -8,8 +8,14 @@ use pled_harness_types::ModelTier;
 use super::cost::MAX_HORIZON;
 use super::state::Phase;
 
-/// Requests per user turn when the project has no history yet.
-pub(crate) const DEFAULT_REQUESTS_PER_TURN: u32 = 10;
+/// Maximum expected remaining requests inferred from a high-tool-step loop.
+pub(crate) const TOOL_LOOP_MAX_HORIZON: u32 = 32;
+/// Only large windows apply a soft context-pressure bonus for tool pruning.
+pub(crate) const LARGE_WINDOW_MIN: u32 = 500_000;
+/// Prompt size above which soft context pressure starts encouraging tool pruning.
+pub(crate) const PRESSURE_START_TOKENS: u32 = 160_000;
+/// Prompt size at which soft context pressure reaches full strength (`1.0`).
+pub(crate) const PRESSURE_FULL_TOKENS: u32 = 400_000;
 /// Requests per subagent run when the project has no history yet.
 pub(crate) const DEFAULT_SUBAGENT_REQUESTS: u32 = 20;
 /// Share of user think times longer than the cache TTL when none was observed.
@@ -59,6 +65,38 @@ pub(crate) fn horizon(
         }
     };
     (n.min(MAX_HORIZON), source)
+}
+
+/// Requests per user turn when the project has no history yet.
+pub(crate) const DEFAULT_REQUESTS_PER_TURN: u32 = 10;
+
+/// Scale `base` upward when recent history shows a high-tool-step loop (many tool steps
+/// per prose reply). Returns `base` unchanged when there are too few tool steps or the
+/// tool-to-prose ratio is low.
+pub(crate) fn tool_loop_horizon(base: u32, tool_steps: u32, prose_replies: u32) -> u32 {
+    if tool_steps < 4 {
+        return base;
+    }
+    let ratio = tool_steps / prose_replies.max(1);
+    let by_ratio = match ratio {
+        0..=2 => return base,
+        3 => 16,
+        4..=5 => 20,
+        6..=7 => 24,
+        8..=9 => 28,
+        _ => TOOL_LOOP_MAX_HORIZON,
+    };
+    base.max(by_ratio).min(MAX_HORIZON)
+}
+
+/// Soft context-pressure factor in `[0.0, 1.0]` for large (`>= 500K`) windows once the
+/// prompt grows past `160K` tokens, ramping linearly to `1.0` at `400K`.
+pub(crate) fn context_pressure(context: u32, window: u32) -> f64 {
+    if window < LARGE_WINDOW_MIN || context <= PRESSURE_START_TOKENS {
+        return 0.0;
+    }
+    let span = f64::from(PRESSURE_FULL_TOKENS.saturating_sub(PRESSURE_START_TOKENS)).max(1.0);
+    (f64::from(context - PRESSURE_START_TOKENS) / span).clamp(0.0, 1.0)
 }
 
 fn expected(typical: u32, done: u32, main: bool) -> u32 {

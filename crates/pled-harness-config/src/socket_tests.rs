@@ -41,3 +41,27 @@ fn the_real_fallback_always_fits() {
     assert!(check_socket_path(&fitted).is_ok());
     assert!(fitted.starts_with(short_private_dir()));
 }
+
+#[test]
+fn short_private_dir_prefers_tmpdir_when_absolute_and_short_enough() {
+    let termux_tmp = Some(std::ffi::OsString::from(
+        "/data/data/com.termux/files/usr/tmp",
+    ));
+    assert_eq!(
+        short_private_dir_from(termux_tmp, 10234, 107),
+        PathBuf::from("/data/data/com.termux/files/usr/tmp/pled-10234")
+    );
+    let too_long = Some(std::ffi::OsString::from(format!("/{}", "t".repeat(100))));
+    assert_eq!(
+        short_private_dir_from(too_long, 10234, 107),
+        PathBuf::from("/tmp/pled-10234")
+    );
+    assert_eq!(
+        short_private_dir_from(Some(std::ffi::OsString::from("relative")), 7, 107),
+        PathBuf::from("/tmp/pled-7")
+    );
+    assert_eq!(
+        short_private_dir_from(None, 7, 107),
+        PathBuf::from("/tmp/pled-7")
+    );
+}

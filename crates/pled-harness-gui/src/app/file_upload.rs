@@ -17,6 +17,14 @@ use super::file_plan::FileSlot;
 use super::hooks::{GuiBg, GuiBgResponse};
 use super::{AppModel, AppUpdate};
 
+pub(super) struct UploadsDone {
+    pub(super) context: SessionContext,
+    pub(super) request: Request,
+    pub(super) host: String,
+    pub(super) send_now: bool,
+    pub(super) result: Result<Vec<FileAttachment>, UploadFailure>,
+}
+
 /// What went wrong with an upload: the file and the reason.
 #[derive(Debug)]
 pub struct UploadFailure {
@@ -31,6 +39,7 @@ impl AppModel {
         &mut self,
         request: Request,
         slots: Vec<FileSlot>,
+        send_now: bool,
         update: &mut AppUpdate,
     ) {
         let Some(client) = self.client.clone() else {
@@ -85,6 +94,7 @@ impl AppModel {
                 context,
                 request: Box::new(request),
                 host,
+                send_now,
                 result,
             }));
         });
@@ -94,13 +104,17 @@ impl AppModel {
     /// its text back in the draft. A session left in the meantime drops the message with it.
     pub(super) fn fold_uploads_done(
         &mut self,
-        context: SessionContext,
-        request: Request,
-        host: String,
-        result: Result<Vec<FileAttachment>, UploadFailure>,
+        done: UploadsDone,
         now: Instant,
         update: &mut AppUpdate,
     ) {
+        let UploadsDone {
+            context,
+            request,
+            host,
+            send_now,
+            result,
+        } = done;
         if self.core.session_context() != context {
             return;
         }
@@ -123,7 +137,12 @@ impl AppModel {
                     attachments,
                     files: attached,
                 };
-                self.dispatch_ui_action_into(Action::Send(request), update);
+                let action = if send_now {
+                    Action::SendNow(request)
+                } else {
+                    Action::Send(request)
+                };
+                self.dispatch_ui_action_into(action, update);
                 update.transcript = true;
                 update.chrome = true;
             }

@@ -14,6 +14,7 @@ use crate::overlays::sessions::{SessionEntry, SessionStatus};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionMenuAction {
     Rename,
+    Clone,
     Pin,
     Unpin,
     Archive,
@@ -29,6 +30,7 @@ impl SessionMenuAction {
     pub fn key(self) -> &'static str {
         match self {
             Self::Rename => key!("shell-menu-rename"),
+            Self::Clone => "Clone",
             Self::Pin => key!("shell-menu-pin"),
             Self::Unpin => key!("shell-menu-unpin"),
             Self::Archive => key!("shell-menu-archive"),
@@ -144,6 +146,7 @@ fn counted(action: SessionMenuAction, count: usize) -> SharedString {
         SessionMenuAction::Archive => t!("shell-menu-archive-count", count = count),
         SessionMenuAction::Delete
         | SessionMenuAction::Rename
+        | SessionMenuAction::Clone
         | SessionMenuAction::Pin
         | SessionMenuAction::Unpin
         | SessionMenuAction::CopyId
@@ -182,6 +185,7 @@ fn all_menu_items(target: &MenuTarget, empty_count: usize) -> Vec<MenuItemSpec<S
     match target {
         MenuTarget::Session { pinned, busy, .. } => vec![
             row(SessionMenuAction::Rename, true, false),
+            row(SessionMenuAction::Clone, true, false),
             row(
                 if *pinned {
                     SessionMenuAction::Unpin

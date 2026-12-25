@@ -184,6 +184,11 @@ impl SettingsView {
             input.disk_usage.as_deref(),
         );
         self.input = input;
+        if self.config.ui.beginner_mode
+            && !super::beginner_gate::settings_tab_shown(self.active_tab, true)
+        {
+            self.active_tab = SettingsTab::Appearance;
+        }
         self.advance_pairing(cx);
         if self.is_searching() {
             self.search_results = rank_settings_search_with_input(&self.input, &self.query);
@@ -440,6 +445,11 @@ impl SettingsView {
     ) {
         self.row_errors.remove(key);
         registry::apply_to_config(&mut self.config, key, &value);
+        if self.config.ui.beginner_mode
+            && !super::beginner_gate::settings_tab_shown(self.active_tab, true)
+        {
+            self.active_tab = SettingsTab::Appearance;
+        }
         cx.emit(SettingsEvent::Changed { key, value });
         cx.notify();
     }
@@ -486,9 +496,13 @@ impl SettingsView {
         &mut self,
         key: &'static str,
         value: String,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         self.open_select_key = None;
+        if let Some(slot) = self.inputs.get_mut(key) {
+            sync_slot_text(slot, &value, window, cx);
+        }
         self.commit_value(key, toml::Value::String(value), cx);
     }
 

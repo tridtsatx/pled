@@ -1,13 +1,14 @@
 //! Session opening logic: Attach::New, Attach::Resume, Attach::Latest.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use pled_harness_types::{Attach, SessionId};
 
 use crate::CoreError;
 use crate::core::{Core, SessionLease};
+use crate::path_read::Caller;
 use crate::session::Session;
 
 mod history;
@@ -78,11 +79,119 @@ impl Core {
         restored
     }
 
+    /// Ensures a remote caller's `Attach::New` / `Attach::Latest` targets a non-root,
+    /// non-secret directory matching or inside an existing session's canonical `cwd`.
+    pub async fn authorize_remote_cwd(&self, cwd: &Path) -> Result<(), CoreError> {
+        if cwd.as_os_str().is_empty() || cwd == Path::new("/") {
+            return Err(CoreError::Invalid(
+                "remote clients cannot open a session at the root directory".to_owned(),
+            ));
+        }
+        let canonical = cwd.canonicalize().map_err(|_| {
+            CoreError::Invalid(format!(
+                "remote session directory does not exist: {}",
+                cwd.display()
+            ))
+        })?;
+        if canonical.parent().is_none() || !canonical.is_dir() {
+            return Err(CoreError::Invalid(
+                "remote session directory must be a non-root directory".to_owned(),
+            ));
+        }
+        let raw_str = cwd.to_string_lossy();
+        let canon_str = canonical.to_string_lossy();
+        if pled_harness_risk::is_protected_read(&raw_str)
+            || pled_harness_risk::is_protected_read(&canon_str)
+            || pled_harness_risk::is_never_attachable(&raw_str)
+            || pled_harness_risk::is_never_attachable(&canon_str)
+        {
+            return Err(CoreError::Invalid(
+                "remote session directory holds protected secrets".to_owned(),
+            ));
+        }
+        let resident_cwds: Vec<PathBuf> = self
+            .sessions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .map(|session| session.meta().cwd)
+            .collect();
+        let mut allowed_roots: Vec<PathBuf> = resident_cwds
+            .into_iter()
+            .filter_map(|p| p.canonicalize().ok())
+            .filter(|p| p.parent().is_some())
+            .collect();
+        for configured in &self.config().remote.allowed_roots {
+            if let Ok(root) = configured.canonicalize()
+                && root.parent().is_some()
+                && root.is_dir()
+            {
+                allowed_roots.push(root);
+            }
+        }
+        let mut cursor = None;
+        for _ in 0..10 {
+            let filter = pled_harness_store::SessionFilter {
+                cwd: None,
+                limit: pled_harness_types::MAX_SESSION_PAGE,
+            };
+            let page = self
+                .deps
+                .store
+                .list_sessions_page(&filter, cursor.as_ref())
+                .await?;
+            for meta in page.sessions {
+                if let Ok(root) = meta.cwd.canonicalize()
+                    && root.parent().is_some()
+                {
+                    allowed_roots.push(root);
+                }
+            }
+            if page.next_cursor.is_none() {
+                break;
+            }
+            cursor = page.next_cursor;
+        }
+        if allowed_roots
+            .iter()
+            .any(|root| canonical == *root || canonical.starts_with(root))
+        {
+            Ok(())
+        } else {
+            Err(CoreError::Invalid(
+                "remote clients may only open sessions inside an existing workspace directory"
+                    .to_owned(),
+            ))
+        }
+    }
+
+    async fn check_remote_attach(&self, attach: &Attach, caller: Caller) -> Result<(), CoreError> {
+        if caller != Caller::Remote {
+            return Ok(());
+        }
+        match attach {
+            Attach::New { cwd, .. } => self.authorize_remote_cwd(cwd).await,
+            Attach::Latest { cwd } => self.authorize_remote_cwd(cwd).await,
+            Attach::Resume { .. } => Ok(()),
+        }
+    }
+
     pub async fn open_session_with_id(
         &self,
         attach: Attach,
         session_id: SessionId,
     ) -> Result<SessionId, CoreError> {
+        self.open_session_with_id_from(attach, session_id, Caller::Local)
+            .await
+    }
+
+    pub async fn open_session_with_id_from(
+        &self,
+        attach: Attach,
+        session_id: SessionId,
+        caller: Caller,
+    ) -> Result<SessionId, CoreError> {
+        self.check_remote_attach(&attach, caller).await?;
         if let Attach::Latest { cwd } = &attach {
             return open_latest_with_id(self, cwd.clone(), session_id).await;
         }
@@ -101,6 +210,15 @@ impl Core {
         &self,
         attach: Attach,
     ) -> Result<(SessionId, SessionLease), CoreError> {
+        self.open_attached_from(attach, Caller::Local).await
+    }
+
+    pub async fn open_attached_from(
+        &self,
+        attach: Attach,
+        caller: Caller,
+    ) -> Result<(SessionId, SessionLease), CoreError> {
+        self.check_remote_attach(&attach, caller).await?;
         let mut attempts_left = ATTACH_LEASE_ATTEMPTS;
         loop {
             let id = open_session(self, attach.clone()).await?;
@@ -280,6 +398,8 @@ async fn open_session_unlocked(
                 pinned: false,
                 fusion: None,
                 attached: Vec::new(),
+                parent_session: None,
+                branched_from_seq: None,
             };
             core.deps.store.upsert_session(&meta).await?;
 
@@ -349,6 +469,7 @@ async fn open_session_unlocked(
                 store: core.deps.store.clone(),
                 submit_lock: tokio::sync::Mutex::new(()),
                 closed: std::sync::atomic::AtomicBool::new(false),
+                beginner_mode: std::sync::atomic::AtomicBool::new(config.ui.beginner_mode),
                 recovery_admissions: std::sync::Mutex::new(VecDeque::new()),
                 config,
                 providers: core.providers(),
@@ -359,6 +480,7 @@ async fn open_session_unlocked(
                 skills,
                 scheduler: crate::schedule::Scheduler::new(),
                 ledger: crate::ledger::FileLedger::new(),
+                settings_lock: tokio::sync::Mutex::new(()),
                 efforts_cache: Default::default(),
                 model_flags: RwLock::new(
                     pled_harness_config::load_prefs(&core.deps.paths).model_flags,
@@ -408,3 +530,7 @@ fn session_skills(core: &Core, cwd: &std::path::Path) -> pled_harness_skills::Sk
         pled_harness_skills::SkillOverlay::default()
     }
 }
+
+#[cfg(test)]
+#[path = "open_remote_tests.rs"]
+mod open_remote_tests;

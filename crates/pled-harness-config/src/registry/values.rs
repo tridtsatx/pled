@@ -5,7 +5,7 @@ use pled_harness_types::model::Effort;
 
 use super::{
     SettingEntry, allowlist, decimal, instructions, models, network, profiles, remote, skills,
-    tool_toggle_key,
+    tool_toggle_key, voice,
 };
 
 #[cfg(test)]
@@ -35,6 +35,9 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         return Some(value);
     }
     if let Some(value) = profiles::read(config, dotted_key) {
+        return Some(value);
+    }
+    if let Some(value) = voice::read(config, dotted_key) {
         return Some(value);
     }
     match dotted_key {
@@ -76,9 +79,22 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         ),
         "ui.transcript_cells" => Some(config.ui.transcript_cells.to_string()),
         "ui.show_thinking" => Some(config.ui.show_thinking.to_string()),
+        "ui.beginner_mode" => Some(config.ui.beginner_mode.to_string()),
         "ui.notify_after_secs" => Some(config.ui.notify_after_secs.to_string()),
         "ui.easter_eggs" => Some(config.ui.easter_eggs.to_string()),
         "ui.folder_picker" => Some(config.ui.folder_picker.as_str().to_string()),
+        "ui.new_session_dir" => Some(config.ui.new_session_dir.as_str().to_string()),
+        "ui.new_session_custom_dir" => {
+            Some(config.ui.new_session_custom_dir.clone().unwrap_or_default())
+        }
+        "ui.new_session_model" => Some(config.ui.new_session_model.as_str().to_string()),
+        "ui.new_session_custom_model" => Some(
+            config
+                .ui
+                .new_session_custom_model
+                .clone()
+                .unwrap_or_default(),
+        ),
         "plugins.marketplace" => Some(config.plugins.marketplace.clone()),
         "exec.yield_after_secs" => Some(config.exec.yield_after_secs.to_string()),
         "exec.stall_secs" => Some(config.exec.stall_secs.to_string()),
@@ -97,6 +113,9 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "resources.max_process_percent" => Some(config.resources.max_process_percent.to_string()),
         "resources.nice" => Some(config.resources.nice.to_string()),
         "resources.min_free_disk_mb" => Some(config.resources.min_free_disk_mb.to_string()),
+        "resources.min_free_disk_percent" => {
+            Some(config.resources.min_free_disk_percent.to_string())
+        }
         "resources.sample_ms_idle_headroom" => {
             Some(config.resources.sample_ms_idle_headroom.to_string())
         }
@@ -176,6 +195,8 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "skills.auto_pinned" => Some(config.skills.auto_pinned.to_string()),
         "keys.double_shift" => Some(config.keys.double_shift_enabled().to_string()),
         "keys.double_shift_ms" => Some(config.keys.double_shift_threshold_ms().to_string()),
+        "web.search_backend" => Some(config.web.search_backend.as_str().to_string()),
+        "web.search_url" => Some(config.web.search_url.clone().unwrap_or_default()),
         "web.default_num_results" => Some(config.web.default_num_results.to_string()),
         "web.request_timeout_secs" => Some(config.web.request_timeout_secs.to_string()),
         "memory.enabled" => Some(config.memory.enabled.to_string()),

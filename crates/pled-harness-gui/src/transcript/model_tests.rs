@@ -5,7 +5,10 @@ use pled_harness_app::state::{
     BackgroundKind, BackgroundOutcome, BackgroundResult, Cell, CellKind, PendingQuestions,
     Transcript,
 };
-use pled_harness_types::{AgentId, CallId, ImageRef, ToolStatus, TranscriptItem, TranscriptKind};
+use pled_harness_types::{
+    AgentId, CallId, ImageRef, SessionId, TaskId, TaskInfo, TaskStatus, ToolStatus, TranscriptItem,
+    TranscriptKind,
+};
 
 use crate::app::{GuiTranscriptRender, TaskTailCache, ToolDetailsCache};
 
@@ -75,6 +78,7 @@ fn user_message_merges_following_images_cell() {
         wait_label: None,
         turn_started_at: None,
         effort: None,
+        rail_tasks: &[],
     });
 
     assert_eq!(entries.len(), 1);
@@ -165,6 +169,7 @@ fn user_message_merges_the_images_and_the_files_that_follow_it() {
         wait_label: None,
         turn_started_at: None,
         effort: None,
+        rail_tasks: &[],
     });
 
     assert_eq!(
@@ -221,6 +226,7 @@ fn consecutive_exploration_tools_group_while_errors_and_edits_stay_separate() {
         wait_label: None,
         turn_started_at: None,
         effort: None,
+        rail_tasks: &[],
     });
 
     assert_eq!(entries.len(), 3);
@@ -279,6 +285,7 @@ fn reasoning_is_always_projected() {
         wait_label: None,
         turn_started_at: None,
         effort: None,
+        rail_tasks: &[],
     });
     assert_eq!(shown.len(), 2);
     assert_eq!(shown[0].key, TimelineKey::Thinking(1));
@@ -319,6 +326,7 @@ fn diff_timeline_produces_minimal_remeasure_and_splice_patches() {
         wait_label: None,
         turn_started_at: None,
         effort: None,
+        rail_tasks: &[],
     });
 
     // Identical timeline => Noop.
@@ -337,6 +345,7 @@ fn diff_timeline_produces_minimal_remeasure_and_splice_patches() {
         wait_label: None,
         turn_started_at: None,
         effort: None,
+        rail_tasks: &[],
     });
     assert_eq!(
         diff_timeline(&v1, &v2, false),
@@ -368,6 +377,7 @@ fn diff_timeline_produces_minimal_remeasure_and_splice_patches() {
         wait_label: None,
         turn_started_at: None,
         effort: None,
+        rail_tasks: &[],
     });
     assert_eq!(
         diff_timeline(&v2, &v3, false),
@@ -410,6 +420,7 @@ fn history_banner_appears_when_has_more_is_set() {
         wait_label: None,
         turn_started_at: None,
         effort: None,
+        rail_tasks: &[],
     });
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].key, TimelineKey::HistoryBanner);
@@ -441,6 +452,7 @@ fn provider_wait_overrides_active_thinking_and_working_labels() {
         wait_label: Some("retrying in 12s · attempt 2/5 (429)"),
         turn_started_at: None,
         effort: None,
+        rail_tasks: &[],
     });
 
     assert_eq!(entries.len(), 2);
@@ -475,6 +487,7 @@ fn running_tool_row_remeasures_when_the_turn_ends_under_it() {
             wait_label: None,
             turn_started_at: None,
             effort: None,
+            rail_tasks: &[],
         })
     };
     let live = build(true);
@@ -516,6 +529,7 @@ fn a_backgrounded_row_reports_how_its_task_ended() {
             wait_label: None,
             turn_started_at: None,
             effort: None,
+            rail_tasks: &[],
         })
     };
     let chip = |entries: &[super::model::TimelineEntry]| match &entries[0].kind {
@@ -554,4 +568,74 @@ fn a_backgrounded_row_reports_how_its_task_ended() {
         TimelinePatch::Remeasure(0..1),
         "only the task's row is redrawn"
     );
+}
+
+fn bg_task(status: TaskStatus, label: &str) -> TaskInfo {
+    TaskInfo {
+        id: TaskId::new("t1"),
+        session: SessionId::new("s1"),
+        owner: AgentId::main(),
+        label: label.to_owned(),
+        command: label.to_owned(),
+        cwd: std::path::PathBuf::from("/work"),
+        status,
+        backgrounded: true,
+        exit_code: None,
+        started_at_ms: 1000,
+        ended_at_ms: None,
+        progress: None,
+        warnings: 0,
+        errors: 0,
+        output_path: std::path::PathBuf::from("/tmp/t1.out"),
+        output_bytes: 0,
+        acked: false,
+        timed_out: false,
+    }
+}
+
+fn idle_timeline(
+    transcript: &Transcript<GuiTranscriptRender>,
+    tasks: &[TaskInfo],
+) -> Vec<super::model::TimelineEntry> {
+    build_timeline(&TimelineBuildInput {
+        transcript,
+        tool_details: &ToolDetailsCache::default(),
+        task_tails: &TaskTailCache::default(),
+        pending_questions: &PendingQuestions::default(),
+        turn_active: false,
+        working_label: None,
+        wait_label: None,
+        turn_started_at: None,
+        effort: None,
+        rail_tasks: tasks,
+    })
+}
+
+#[test]
+fn a_running_background_task_keeps_a_waiting_row_until_it_ends() {
+    let transcript = Transcript::<GuiTranscriptRender>::new(64);
+    let running = [bg_task(TaskStatus::Running, "cargo build\nsecond line")];
+    let entries = idle_timeline(&transcript, &running);
+    assert!(matches!(
+        entries.last().map(|e| (&e.key, &e.kind)),
+        Some((
+            TimelineKey::Working,
+            TimelineEntryKind::Working { label, awaiting_approval: false, tokens: 0, effort: None, .. }
+        )) if label.contains("cargo build") && !label.contains("second line")
+    ));
+
+    let two = [running[0].clone(), {
+        let mut other = bg_task(TaskStatus::Running, "npm run dev");
+        other.id = TaskId::new("t2");
+        other
+    }];
+    let entries = idle_timeline(&transcript, &two);
+    assert!(matches!(
+        entries.last().map(|e| &e.kind),
+        Some(TimelineEntryKind::Working { label, .. }) if label.contains('2')
+    ));
+
+    let ended = [bg_task(TaskStatus::Completed, "cargo build")];
+    assert!(idle_timeline(&transcript, &ended).is_empty());
+    assert!(idle_timeline(&transcript, &[]).is_empty());
 }

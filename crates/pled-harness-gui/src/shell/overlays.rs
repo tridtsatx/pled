@@ -57,6 +57,7 @@ pub enum ActiveOverlay {
 /// Builds the full [`PaletteItem`] list from core actions, slash commands, skills, models,
 /// sessions, settings tabs, shortcuts, and indexed project files.
 pub fn build_palette_items(app: &AppModel) -> Vec<PaletteItem> {
+    let beginner = app.is_beginner_mode();
     let mut items = vec![
         PaletteItem::new(
             "action:new_session",
@@ -65,6 +66,18 @@ pub fn build_palette_items(app: &AppModel) -> Vec<PaletteItem> {
         )
         .keys(["Ctrl", "N"])
         .description(t!("overlay-palette-action-new-session-desc")),
+        PaletteItem::new(
+            "action:clone_session",
+            "Clone session",
+            PaletteCategory::Action,
+        )
+        .description("Duplicate the active session with full history, compaction, and plan"),
+        PaletteItem::new(
+            "action:branch_latest",
+            "Branch from latest",
+            PaletteCategory::Action,
+        )
+        .description("Start a new branch from the latest persisted message"),
         PaletteItem::new(
             "action:sessions",
             t!("overlay-palette-action-sessions"),
@@ -80,32 +93,12 @@ pub fn build_palette_items(app: &AppModel) -> Vec<PaletteItem> {
         .keys(["Alt", "M"])
         .description(t!("overlay-palette-action-model-picker-desc")),
         PaletteItem::new(
-            "action:cycle_mode",
-            t!("overlay-palette-action-cycle-mode"),
+            "action:voice",
+            t!("overlay-palette-action-voice"),
             PaletteCategory::Action,
         )
-        .keys(["Shift", "Tab"])
-        .description(t!("overlay-palette-action-cycle-mode-desc")),
-        PaletteItem::new(
-            "action:cycle_effort",
-            t!("overlay-palette-action-cycle-effort"),
-            PaletteCategory::Action,
-        )
-        .keys(["Alt", "E"])
-        .description(t!("overlay-palette-action-cycle-effort-desc")),
-        PaletteItem::new(
-            "action:context",
-            t!("overlay-palette-action-context"),
-            PaletteCategory::Action,
-        )
-        .keys(["Ctrl", "Alt", "C"])
-        .description(t!("overlay-palette-action-context-desc")),
-        PaletteItem::new(
-            "action:compact",
-            t!("overlay-palette-action-compact"),
-            PaletteCategory::Action,
-        )
-        .description(t!("overlay-palette-action-compact-desc")),
+        .keys(["Alt", "V"])
+        .description(t!("overlay-palette-action-voice-desc")),
         PaletteItem::new(
             "action:clear",
             t!("overlay-palette-action-clear"),
@@ -120,6 +113,12 @@ pub fn build_palette_items(app: &AppModel) -> Vec<PaletteItem> {
         .keys(["Ctrl", ","])
         .description(t!("overlay-palette-action-settings-desc")),
         PaletteItem::new(
+            "action:toggle_beginner_mode",
+            t!("overlay-palette-action-toggle-beginner"),
+            PaletteCategory::Action,
+        )
+        .description(t!("overlay-palette-action-toggle-beginner-desc")),
+        PaletteItem::new(
             "action:shortcuts",
             t!("overlay-palette-action-shortcuts"),
             PaletteCategory::Action,
@@ -132,13 +131,44 @@ pub fn build_palette_items(app: &AppModel) -> Vec<PaletteItem> {
             PaletteCategory::Action,
         )
         .keys(["Ctrl", "B"]),
-        PaletteItem::new(
-            "action:toggle_rail",
-            t!("overlay-palette-action-toggle-rail"),
-            PaletteCategory::Action,
-        )
-        .keys(["Ctrl", "Alt", "B"]),
     ];
+    if !beginner {
+        items.extend([
+            PaletteItem::new(
+                "action:cycle_mode",
+                t!("overlay-palette-action-cycle-mode"),
+                PaletteCategory::Action,
+            )
+            .keys(["Shift", "Tab"])
+            .description(t!("overlay-palette-action-cycle-mode-desc")),
+            PaletteItem::new(
+                "action:cycle_effort",
+                t!("overlay-palette-action-cycle-effort"),
+                PaletteCategory::Action,
+            )
+            .keys(["Alt", "E"])
+            .description(t!("overlay-palette-action-cycle-effort-desc")),
+            PaletteItem::new(
+                "action:context",
+                t!("overlay-palette-action-context"),
+                PaletteCategory::Action,
+            )
+            .keys(["Ctrl", "Alt", "C"])
+            .description(t!("overlay-palette-action-context-desc")),
+            PaletteItem::new(
+                "action:compact",
+                t!("overlay-palette-action-compact"),
+                PaletteCategory::Action,
+            )
+            .description(t!("overlay-palette-action-compact-desc")),
+            PaletteItem::new(
+                "action:toggle_rail",
+                t!("overlay-palette-action-toggle-rail"),
+                PaletteCategory::Action,
+            )
+            .keys(["Ctrl", "Alt", "B"]),
+        ]);
+    }
 
     if app.core.session.turn_active {
         items.push(
@@ -187,12 +217,12 @@ pub fn build_palette_items(app: &AppModel) -> Vec<PaletteItem> {
         );
     }
 
-    // Settings tabs (a remote window's own).
+    // Settings tabs (a remote window's own, and Beginner Mode's subset).
     let remote = app.remote().is_some();
-    for tab in SettingsTab::ALL
-        .into_iter()
-        .filter(|tab| crate::remote::gate::settings_tab_shown(*tab, remote))
-    {
+    for tab in SettingsTab::ALL.into_iter().filter(|tab| {
+        crate::remote::gate::settings_tab_shown(*tab, remote)
+            && crate::views::beginner_gate::settings_tab_shown(*tab, beginner)
+    }) {
         items.push(
             PaletteItem::new(
                 format!("settings_tab:{}", tab.label()),
@@ -258,7 +288,7 @@ pub fn build_session_entries(app: &AppModel) -> Vec<SessionEntry> {
 /// The brand icon of every provider the picker may list: a catalog route's
 /// provider or a login entry, by id and, for custom entries, the host of their
 /// configured `base_url`.
-fn provider_icons(app: &AppModel) -> std::collections::HashMap<String, &'static str> {
+pub(super) fn provider_icons(app: &AppModel) -> std::collections::HashMap<String, &'static str> {
     let ids = app
         .core
         .models
@@ -294,30 +324,100 @@ pub fn build_model_picker_input(app: &AppModel, initial_query: Option<String>) -
         initial_query,
         initial_scope: None,
         initial_kind: None,
-        view: app.picker_view,
+        view: if app.is_beginner_mode() {
+            crate::overlays::models::ModelPickerView::Simple
+        } else {
+            app.picker_view
+        },
         zdr_only: app.core.config.privacy.zdr_only || app.core.zdr_active(),
         strict_zdr: app.core.config.privacy.zdr_only,
         list_health: app.core.lists.models.clone(),
     }
 }
 
-/// The picker lists of settings whose values are only known at runtime (the languages).
-fn dynamic_select_options() -> BTreeMap<String, Vec<crate::views::SelectOptionItem>> {
-    let languages = ["ui.language"].into_iter().filter_map(|key| {
-        let choices = pled_harness_app::settings_catalog::dynamic_choices(key)?;
-        let items = choices
-            .into_iter()
-            .map(|choice| crate::views::SelectOptionItem {
-                value: choice.value.into(),
-                label: choice.label.into(),
-            })
-            .collect();
-        Some((key.to_owned(), items))
-    });
-    let profiles = crate::views::profile_select_options()
+/// The picker lists of settings whose values are only known at runtime (the languages,
+/// STT models, and OS audio input devices).
+fn dynamic_select_options(app: &AppModel) -> BTreeMap<String, Vec<crate::views::SelectOptionItem>> {
+    let mut map: BTreeMap<String, Vec<crate::views::SelectOptionItem>> = ["ui.language"]
         .into_iter()
-        .map(|(key, items)| (key.to_owned(), items));
-    languages.chain(profiles).collect()
+        .filter_map(|key| {
+            let choices = pled_harness_app::settings_catalog::dynamic_choices(key)?;
+            let items = choices
+                .into_iter()
+                .map(|choice| crate::views::SelectOptionItem {
+                    value: choice.value.into(),
+                    label: choice.label.into(),
+                })
+                .collect();
+            Some((key.to_owned(), items))
+        })
+        .chain(
+            crate::views::profile_select_options()
+                .into_iter()
+                .map(|(key, items)| (key.to_owned(), items)),
+        )
+        .collect();
+
+    let stt_models: Vec<_> = app
+        .core
+        .models
+        .iter()
+        .filter(|m| m.is_stt_capable())
+        .collect();
+    let mut voice_items = Vec::new();
+    let mut seen_routes = std::collections::BTreeSet::new();
+    for m in stt_models {
+        let route = m.route.to_string();
+        if seen_routes.insert(route.clone()) {
+            voice_items.push(crate::views::SelectOptionItem {
+                value: route.clone().into(),
+                label: format!("{} ({route})", m.display_name).into(),
+            });
+        }
+    }
+    for (provider_id, pcfg) in &app.core.config.providers {
+        if !pcfg.effective_dialect().supports_stt() {
+            continue;
+        }
+        if let Some(default_model) = pcfg.default_model.as_deref().map(str::trim)
+            && !default_model.is_empty()
+        {
+            let route = format!("{provider_id}/{default_model}");
+            if seen_routes.insert(route.clone()) {
+                voice_items.push(crate::views::SelectOptionItem {
+                    value: route.clone().into(),
+                    label: route.into(),
+                });
+            }
+        }
+    }
+    if !voice_items.is_empty() {
+        let mut items = Vec::with_capacity(voice_items.len() + 1);
+        items.push(crate::views::SelectOptionItem {
+            value: SharedString::new_static(""),
+            label: t!("settings-voice-model-auto").into(),
+        });
+        items.extend(voice_items);
+        map.insert("voice.model".to_owned(), items);
+    }
+
+    let devices = crate::voice::list_input_devices();
+    if !devices.is_empty() {
+        let mut items = Vec::with_capacity(devices.len() + 1);
+        items.push(crate::views::SelectOptionItem {
+            value: SharedString::new_static(""),
+            label: t!("settings-voice-device-default").into(),
+        });
+        for d in devices {
+            items.push(crate::views::SelectOptionItem {
+                value: d.id.into(),
+                label: d.name.into(),
+            });
+        }
+        map.insert("voice.device".to_owned(), items);
+    }
+
+    map
 }
 
 /// Builds the [`SettingsInput`] snapshot from `app`.
@@ -355,7 +455,7 @@ pub fn build_settings_input(app: &AppModel, initial_tab: SettingsTab) -> Setting
         initial_query: None,
         locked: BTreeMap::new(),
         lock_env_overrides: true,
-        select_options: dynamic_select_options(),
+        select_options: dynamic_select_options(app),
         providers: app.core.auth_providers.clone(),
         models: app
             .core
@@ -439,14 +539,16 @@ pub fn build_empty_session_input(app: &AppModel) -> EmptySessionInput {
     let cwd = app.core.cwd();
     let current_id = app.core.session.meta.as_ref().map(|m| &m.id);
     let recent = RecentSessionItem::from_metas(&app.core.sessions, &cwd, current_id, now, 4);
-    match &app.core.session.meta {
+    let mut input = match &app.core.session.meta {
         Some(meta) => EmptySessionInput::from_meta(meta, Vec::new(), recent),
         None => EmptySessionInput {
             cwd,
             recent_sessions: recent,
             ..Default::default()
         },
-    }
+    };
+    input.beginner_mode = app.is_beginner_mode();
+    input
 }
 
 /// Builds the [`FirstRunInput`] snapshot from `app`.
@@ -495,6 +597,7 @@ pub fn build_first_run_input_with_free(app: &AppModel, use_free_provider: bool) 
         .as_deref()
         .map_or(app.core.config.telemetry.enabled, |status| status.enabled);
     input.heartbeat_enabled = app.core.config.telemetry.heartbeat;
+    input.beginner_mode = app.is_beginner_mode();
     input
 }
 

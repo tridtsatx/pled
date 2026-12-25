@@ -1,8 +1,8 @@
 //! Unix worker isolation, applied between `fork` and `exec`: no core dump, a CPU-time
-//! ceiling (`RLIMIT_CPU`), a virtual address-space ceiling (`RLIMIT_AS`), and on Linux death
-//! with the parent (`PR_SET_PDEATHSIG`). macOS has no parent-death signal and does not
-//! enforce `RLIMIT_AS` for `mmap`; there the parent's resident-memory poll and the CPU
-//! ceiling stand in.
+//! ceiling (`RLIMIT_CPU`), a virtual address-space ceiling (`RLIMIT_AS`), and on Linux
+//! and Android death with the parent (`PR_SET_PDEATHSIG`). macOS has no parent-death signal
+//! and does not enforce `RLIMIT_AS` for `mmap`; there the parent's resident-memory poll
+//! and the CPU ceiling stand in.
 
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -30,7 +30,7 @@ pub(crate) fn spawn_isolated(
     memory_bytes: u64,
     cpu_secs: u64,
 ) -> io::Result<Child> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     let parent = std::process::id() as libc::pid_t;
     // SAFETY: The closure runs in the child between fork and exec and makes only
     // async-signal-safe syscalls (`getrlimit`, `setrlimit`, `prctl`, `getppid`) with zero
@@ -40,7 +40,7 @@ pub(crate) fn spawn_isolated(
             apply_rlimit(libc::RLIMIT_CORE, 0)?;
             apply_rlimit_cpu(cpu_secs)?;
             apply_rlimit_as(memory_bytes)?;
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             die_with_parent(parent)?;
             Ok(())
         });
@@ -62,7 +62,7 @@ pub(crate) fn block_sigpipe_on_this_thread() {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn die_with_parent(parent: libc::pid_t) -> io::Result<()> {
     // SAFETY: bare `prctl` syscall with an integer signal number.
     if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) } != 0 {

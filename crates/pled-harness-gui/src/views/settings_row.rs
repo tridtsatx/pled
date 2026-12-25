@@ -28,15 +28,25 @@ use super::settings_logic::{
 };
 use super::settings_search::RankedSettingHit;
 
+pub(super) struct SettingRowOpts<'a> {
+    pub(super) show_tab: bool,
+    pub(super) hide_key: bool,
+    pub(super) hit: Option<&'a RankedSettingHit>,
+}
+
 pub(super) fn render_setting_row(
     view: &mut SettingsView,
     row: Row,
-    show_tab: bool,
-    hit: Option<&RankedSettingHit>,
+    opts: SettingRowOpts<'_>,
     window: &mut Window,
     theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let SettingRowOpts {
+        show_tab,
+        hide_key,
+        hit,
+    } = opts;
     let entry = row.entry;
     let key = entry.dotted_key;
     let raw = registry::read_value(&view.config, key).unwrap_or_default();
@@ -170,19 +180,21 @@ pub(super) fn render_setting_row(
                                     .child(detail),
                             )
                         })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .flex_wrap()
-                                .font_family(theme.fonts.mono.clone())
-                                .text_size(theme.font_sizes.fs_11)
-                                .text_color(theme.fg_faint)
-                                .children(prefix)
-                                .child(key_el)
-                                .children(suffix),
-                        ),
+                        .when(!hide_key || show_tab, |this| {
+                            this.child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .font_family(theme.fonts.mono.clone())
+                                    .text_size(theme.font_sizes.fs_11)
+                                    .text_color(theme.fg_faint)
+                                    .children(prefix)
+                                    .when(!hide_key, |d| d.child(key_el))
+                                    .children(suffix),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -299,6 +311,61 @@ fn render_control(
                 )
                 .into_any_element()
         }
+        SettingControlKind::SelectOrText { .. } => {
+            let input = view.ensure_text_input(entry, raw, window, cx);
+            let dirty = input.read(cx).text() != raw;
+            let is_open = view.open_select_key == Some(key);
+            let bounds_map = view.select_bounds.clone();
+            let focus_shadow = theme.focus_ring_shadow();
+            let trigger = div()
+                .on_children_prepainted(move |children_bounds, _window, _cx| {
+                    if let Some(bounds) = children_bounds.first().copied() {
+                        bounds_map.borrow_mut().insert(key, bounds);
+                    }
+                })
+                .child(
+                    div()
+                        .id((ElementId::from("settings-select"), key))
+                        .focusable()
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(theme.components.input.height)
+                        .rounded(theme.components.input.radius)
+                        .border(theme.components.input.border_width)
+                        .border_color(if is_open {
+                            theme.focus
+                        } else {
+                            theme.line_strong
+                        })
+                        .bg(theme.components.input.bg)
+                        .hover(|s| s.bg(theme.hover))
+                        .focus_visible(|s| s.shadow(vec![focus_shadow]))
+                        .on_click(cx.listener(move |this, _, _window, cx| {
+                            this.toggle_select_popover(key, cx);
+                        }))
+                        .child(chevron_icon(is_open, theme.fg_dim, px(12.0))),
+                );
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme.spacing.s6)
+                .child(div().w(px(200.0)).child(input))
+                .child(trigger)
+                .when(dirty, |this| {
+                    this.child(
+                        Button::new((ElementId::from("settings-apply"), key), t!("common-apply"))
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.commit_text_input(key, window, cx);
+                            })),
+                    )
+                })
+                .into_any_element()
+        }
         SettingControlKind::Text => {
             let input = view.ensure_text_input(entry, raw, window, cx);
             let dirty = input.read(cx).text() != raw;
@@ -391,8 +458,8 @@ pub(super) fn render_select_popover(
                 .text_color(if active { theme.fg_strong } else { theme.fg })
                 .when(!active, |this| this.hover(|s| s.bg(theme.hover)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, _window, cx| {
-                    this.commit_select_option(key, next_val.clone(), cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.commit_select_option(key, next_val.clone(), window, cx);
                 }))
                 .child(div().min_w_0().truncate().child(opt.label))
                 .when(active, |this| {

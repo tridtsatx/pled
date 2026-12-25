@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
@@ -20,7 +20,7 @@ use pled_harness_types::{AgentId, ToastLevel};
 use crate::app::gui_prefs::{
     load_ladybug_shown, load_pinned_projects, load_rail_detail_width, load_rail_width,
 };
-use crate::app::{AppModel, AppUpdate};
+use crate::app::{AppModel, AppUpdate, VoiceTranscriptUpdate};
 use crate::composer::{Composer, ComposerCommand, ComposerEvent};
 use crate::embed::Hosting;
 use crate::prompts::InlineInput;
@@ -82,6 +82,8 @@ pub struct Shell {
     pub(super) cli_sub: Option<Subscription>,
     pub(super) cli_prior_focus: Option<FocusHandle>,
     pub(super) cli_offer_checked: bool,
+    pub(super) setup_dialog: Option<Entity<super::setup_passphrase_dialog::SetupPassphraseDialog>>,
+    pub(super) setup_dialog_sub: Option<Subscription>,
     pub(super) focus_stack: FocusReturnStack<FocusHandle>,
     pub(super) view_sub: Option<Subscription>,
     pub(super) first_run_sub: Option<Subscription>,
@@ -101,6 +103,8 @@ pub struct Shell {
     pub(super) task_filter: TaskLogFilter,
     pub(super) double_shift: DoubleShiftDetector,
     pub(super) double_esc: DoubleEscDetector,
+    pub(super) voice_key_down_at: Option<Instant>,
+    pub(super) voice_ui_task: Option<Task<()>>,
     pub(super) focus_handle: FocusHandle,
     /// The Context popover is asking to confirm spending a saved usage reset.
     pub(super) reset_confirm_armed: bool,
@@ -260,6 +264,8 @@ impl Shell {
             cli_sub: None,
             cli_prior_focus: None,
             cli_offer_checked: false,
+            setup_dialog: None,
+            setup_dialog_sub: None,
             focus_stack: FocusReturnStack::default(),
             view_sub: None,
             first_run_sub: None,
@@ -275,6 +281,8 @@ impl Shell {
             task_filter: TaskLogFilter::All,
             double_shift: DoubleShiftDetector::default(),
             double_esc: DoubleEscDetector::default(),
+            voice_key_down_at: None,
+            voice_ui_task: None,
             focus_handle,
             reset_confirm_armed: false,
             meter_bounds: Rc::new(Cell::new(Bounds::new(
@@ -351,13 +359,15 @@ impl Shell {
             self.rail_w_pref,
             self.rail_detail_w_pref,
         );
-        layout.rail_docked &= self.rail_available(&layout);
+        layout.rail_docked &= self.rail_available(&layout, cx);
         layout
     }
 
-    /// Whether the activity rail can show at all: always standalone, in a panel only when it fits.
-    pub(super) fn rail_available(&self, layout: &DockLayout) -> bool {
-        matches!(self.hosting, Hosting::Standalone) || layout.rail_fits
+    /// Whether the activity rail can show at all: hidden in Beginner Mode; otherwise always
+    /// standalone, and in a panel only when it fits.
+    pub(super) fn rail_available(&self, layout: &DockLayout, cx: &App) -> bool {
+        !self.app.read(cx).is_beginner_mode()
+            && (matches!(self.hosting, Hosting::Standalone) || layout.rail_fits)
     }
 
     fn on_app_update(&mut self, update: &AppUpdate, window: &mut Window, cx: &mut Context<Self>) {
@@ -382,6 +392,28 @@ impl Shell {
 
         if update.chrome || update.session_reset {
             self.sync_composer_chrome(cx);
+        }
+        if update.voice {
+            self.sync_voice_ui(cx);
+        }
+        if let Some(tx_update) = &update.voice_transcript {
+            match tx_update {
+                VoiceTranscriptUpdate::Partial(text) => {
+                    self.composer
+                        .update(cx, |c, cx| c.apply_voice_partial(text, cx));
+                }
+                VoiceTranscriptUpdate::Final { text, auto_send } => {
+                    self.composer
+                        .update(cx, |c, cx| c.commit_voice_final(text, cx));
+                    self.focus_composer(window, cx);
+                    if *auto_send && !text.trim().is_empty() {
+                        self.composer.update(cx, |c, cx| c.submit(window, cx));
+                    }
+                }
+                VoiceTranscriptUpdate::Cancel => {
+                    self.composer.update(cx, |c, cx| c.cancel_voice_span(cx));
+                }
+            }
         }
         if update.turn_completed {
             self.on_turn_completed(cx);
@@ -435,8 +467,61 @@ impl Shell {
             || update.onboarding_started
             || update.auth
             || update.models
+            || update.voice
         {
             cx.notify();
+        }
+    }
+
+    fn sync_voice_ui(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let (ui_state, recording) = {
+            let app = self.app.read(cx);
+            (app.voice.ui_state(now), app.voice.is_recording())
+        };
+        self.composer.update(cx, |composer, cx| {
+            composer.set_voice_state(ui_state, cx);
+        });
+        if recording && self.voice_ui_task.is_none() {
+            self.voice_ui_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(60))
+                        .await;
+                    let keep_going = this.update(cx, |shell, cx| {
+                        let now = Instant::now();
+                        let (is_recording, expired, ui_state) = {
+                            let app = shell.app.read(cx);
+                            let ui_state = app.voice.ui_state(now);
+                            let max_secs = u64::from(app.core.config.voice.max_duration_secs);
+                            let expired = matches!(
+                                &ui_state,
+                                crate::voice::VoiceUiState::Recording { elapsed_secs, .. }
+                                    if *elapsed_secs >= max_secs
+                            );
+                            (app.voice.is_recording(), expired, ui_state)
+                        };
+                        if !is_recording {
+                            shell.voice_ui_task = None;
+                            return false;
+                        }
+                        if expired {
+                            shell.voice_ui_task = None;
+                            shell.app.update(cx, |app, cx| app.finish_voice(cx));
+                            return false;
+                        }
+                        shell.composer.update(cx, |composer, cx| {
+                            composer.set_voice_state(ui_state, cx);
+                        });
+                        true
+                    });
+                    if !matches!(keep_going, Ok(true)) {
+                        break;
+                    }
+                }
+            }));
+        } else if !recording {
+            self.voice_ui_task = None;
         }
     }
 
@@ -473,8 +558,10 @@ impl Shell {
             &app.core.models,
             &app.core.config.providers,
         );
+        let beginner = app.is_beginner_mode();
         self.composer.update(cx, |composer, cx| {
             composer.set_busy(busy, cx);
+            composer.set_beginner_mode(beginner, cx);
             composer.set_model_label(model_label, cx);
             composer.set_model_badge(model_icon, model_promo, cx);
             composer.set_model_fusion_tip(fusion_tip, cx);
@@ -663,6 +750,18 @@ impl Shell {
                     );
                 });
             }
+            FirstRunEvent::SetBeginnerMode(enabled) => {
+                self.app.update(cx, |app, cx| {
+                    app.update_setting(
+                        "ui.beginner_mode",
+                        pled_harness_config::toml::Value::Boolean(*enabled),
+                        cx,
+                    );
+                });
+            }
+            FirstRunEvent::ImportSetupFile => {
+                self.prompt_import_setup_file(window, cx);
+            }
             FirstRunEvent::ReviewImport(_) | FirstRunEvent::OpenImport => {
                 self.open_settings(SettingsTab::Providers, window, cx);
             }
@@ -716,6 +815,7 @@ impl Shell {
                     let models = app.core.models.clone();
                     let flags = app.core.model_flags.clone();
                     let auth = app.core.auth_providers.clone();
+                    let icons = super::overlays::provider_icons(app);
                     let rate_limits = app.core.transport_rate_limits.clone();
                     let recent = app.core.recent_models.clone();
                     let current = app.core.picker_model();
@@ -731,6 +831,7 @@ impl Shell {
                         p.set_models(models, cx);
                         p.set_flags(flags, cx);
                         p.set_auth_providers(auth, cx);
+                        p.set_provider_icons(icons, cx);
                         p.set_transport_rate_limits(rate_limits, cx);
                         p.set_recent_models(recent, cx);
                         p.set_current_model(current, effort, cx);

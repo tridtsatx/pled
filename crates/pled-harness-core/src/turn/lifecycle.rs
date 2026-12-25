@@ -537,9 +537,26 @@ pub(crate) fn start_claimed_turn(
                 && ((agent.id().is_main() && agent.may_start_own_turn())
                     || has_recovery
                     || agent.injections.has_user_admission()
-                    || agent.injections.has_parent_message())
+                    || agent.injections.has_parent_message()
+                    // A subagent parked on its background task is owed the turn
+                    // that reads the task's end.
+                    || (!agent.id().is_main() && agent.injections.has_task_notice()))
         };
         let mut should_redrive = owes_turn(&agent, has_recovery);
+        // A subagent whose turn ended while it still owns a running background
+        // task does not finish: it waits, live and idle, and the task's end
+        // wakes it (`Session::inject_and_wake`). Retiring it here would drop
+        // its history and report to the parent before the work it started
+        // has run. Decided before the seal, and the post-lock `owes_turn`
+        // recheck below covers a task that ends meanwhile.
+        let waiting_on_task = !agent.id().is_main()
+            && matches!(stop, TurnStop::Completed)
+            && !agent.stop_requested()
+            && !should_redrive
+            && session.has_running_tasks_for(&agent.id());
+        if waiting_on_task {
+            wait_for_task(&session, &agent);
+        }
         // A subagent about to finish seals its mailbox first, under the lock
         // `agent send` decides under: a message that got in before the seal
         // re-drives this agent, one after it resumes the finished agent. Without
@@ -548,6 +565,7 @@ pub(crate) fn start_claimed_turn(
             && !matches!(stop, TurnStop::Interrupted)
             && !agent.stop_requested()
             && !should_redrive
+            && !waiting_on_task
         {
             #[cfg(test)]
             crate::rpc::hooks::run(&agent.id(), crate::rpc::hooks::Point::BeforeSeal);
@@ -570,6 +588,7 @@ pub(crate) fn start_claimed_turn(
             && !matches!(stop, TurnStop::Interrupted)
             && !agent.stop_requested()
             && !should_redrive
+            && !waiting_on_task
         {
             // What lands on the agent card and what the parent is told come
             // from this one block: `Completed` earns the last assistant text
@@ -719,6 +738,28 @@ pub(crate) fn start_claimed_turn(
         }
     });
 }
+
+/// Park a subagent on its running background task: live and idle, with the
+/// reason on the card. A stop that landed first keeps its `Stopped` (decided
+/// under the info lock the stop writes under).
+fn wait_for_task(session: &Session, agent: &Agent) {
+    {
+        let mut info = agent.info.write().unwrap_or_else(|p| p.into_inner());
+        if agent.stop_requested()
+            || agent.mailbox.stopped_by().is_some()
+            || info.status == AgentStatus::Stopped
+        {
+            return;
+        }
+        info.status = AgentStatus::Idle;
+        info.activity = Some(WAITING_ON_TASK.to_string());
+        info.finished_at_ms = None;
+    }
+    session.events.emit(Event::AgentUpdated(agent.info()));
+}
+
+/// The activity of a subagent parked on its background task.
+pub(crate) const WAITING_ON_TASK: &str = "waiting for background task";
 
 /// Items a retired (finished) subagent keeps in its in-memory transcript tail.
 const RETIRED_TAIL: usize = 16;

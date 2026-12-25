@@ -103,6 +103,7 @@ fn test_session(config: Config) -> (tempfile::TempDir, Arc<Session>, Arc<Agent>)
         store: pled_harness_store::Store::open_in_memory().unwrap(),
         submit_lock: tokio::sync::Mutex::new(()),
         closed: std::sync::atomic::AtomicBool::new(false),
+        beginner_mode: std::sync::atomic::AtomicBool::new(false),
         recovery_admissions: std::sync::Mutex::new(VecDeque::new()),
         config: Arc::new(config),
         providers: Arc::new(pled_harness_provider::ProviderRegistry::empty()),
@@ -116,6 +117,7 @@ fn test_session(config: Config) -> (tempfile::TempDir, Arc<Session>, Arc<Agent>)
         global_events: crate::transcript::EventSink::new(),
         idle_watch: crate::core::IdleWatch::default(),
         ledger: crate::ledger::FileLedger::new(),
+        settings_lock: tokio::sync::Mutex::new(()),
         efforts_cache: Default::default(),
     });
     (temp, session, agent)

@@ -14,7 +14,7 @@ pub mod disk;
 mod pane;
 
 use pled_harness_types::{
-    MarketplacePluginInfo, McpServerInfo, ModelInfo, PluginInfo, SessionMeta,
+    MarketplacePluginInfo, McpServerInfo, ModelInfo, PluginInfo, ProviderAuthInfo, SessionMeta,
 };
 
 use crate::state::ClientState;
@@ -44,17 +44,22 @@ pub enum ListKind {
     /// Written whenever plugins or MCP servers land; read at startup so `/x`
     /// works before the daemon answers.
     Commands,
+    /// `ListAuth` — provider sign-in state. Cached so the model picker knows
+    /// which providers are usable (and their display names) before the first
+    /// reply; without it the list pops in provider by provider.
+    Auth,
 }
 
 impl ListKind {
     /// All kinds, for tests and sweeps.
-    pub const ALL: [ListKind; 6] = [
+    pub const ALL: [ListKind; 7] = [
         Self::Models,
         Self::Plugins,
         Self::Marketplace,
         Self::McpServers,
         Self::Sessions,
         Self::Commands,
+        Self::Auth,
     ];
 
     /// The `N` of `<key>.v<N>.json`. Bump when the payload shape changes.
@@ -71,6 +76,7 @@ impl ListKind {
             Self::McpServers => "mcp",
             Self::Sessions => "sessions",
             Self::Commands => "commands",
+            Self::Auth => "auth",
         }
     }
 
@@ -84,13 +90,14 @@ impl ListKind {
             R::BrowseMarketplace { .. } => Some(Self::Marketplace),
             R::ListMcpServers => Some(Self::McpServers),
             R::ListSessions { .. } => Some(Self::Sessions),
+            R::ListAuth => Some(Self::Auth),
             _ => None,
         }
     }
 }
 
 /// How fresh a cached entry is for its kind (§8.2 TTL):
-/// models → `provider.catalog_ttl_secs` (24 h default), marketplace → 1 h,
+/// models and auth → `provider.catalog_ttl_secs` (24 h default), marketplace → 1 h,
 /// everything else → session-scoped: written before this client run started
 /// means stale.
 pub fn is_stale(
@@ -102,7 +109,7 @@ pub fn is_stale(
 ) -> bool {
     let age_ms = now_ms.saturating_sub(written_at_ms);
     match kind {
-        ListKind::Models => age_ms > catalog_ttl_secs.saturating_mul(1000),
+        ListKind::Models | ListKind::Auth => age_ms > catalog_ttl_secs.saturating_mul(1000),
         ListKind::Marketplace => age_ms > 3_600_000,
         ListKind::Plugins | ListKind::McpServers | ListKind::Sessions | ListKind::Commands => {
             written_at_ms < session_start_ms
@@ -151,6 +158,7 @@ pub struct Lists {
     pub marketplace: ListHealth,
     pub mcp: ListHealth,
     pub sessions: ListHealth,
+    pub auth: ListHealth,
 }
 
 impl Lists {
@@ -163,6 +171,7 @@ impl Lists {
             ListKind::Sessions => &self.sessions,
             // The command registry has no list surface of its own.
             ListKind::Commands => &self.plugins,
+            ListKind::Auth => &self.auth,
         }
     }
 
@@ -173,6 +182,7 @@ impl Lists {
             ListKind::Marketplace => &mut self.marketplace,
             ListKind::McpServers => &mut self.mcp,
             ListKind::Sessions => &mut self.sessions,
+            ListKind::Auth => &mut self.auth,
         }
     }
 
@@ -261,6 +271,7 @@ pub struct CacheSnapshot {
     pub mcp_servers: Option<Entry<Vec<McpServerInfo>>>,
     pub sessions: Option<Entry<Vec<SessionMeta>>>,
     pub commands: Option<Entry<Vec<crate::commands::SlashCommand>>>,
+    pub auth_providers: Option<Entry<Vec<ProviderAuthInfo>>>,
 }
 
 /// What the startup read did — snapshot plus the cap sweep's report.
@@ -312,6 +323,7 @@ pub fn startup_load(cache: &DiskCache, ctx: &LoadCtx) -> StartupLoad {
         mcp_servers,
         sessions: cache.read("sessions", s(ListKind::Sessions)),
         commands: cache.read("commands", s(ListKind::Commands)),
+        auth_providers: cache.read("auth", s(ListKind::Auth)),
     };
 
     StartupLoad {
@@ -361,6 +373,10 @@ pub fn apply_snapshot<T: TranscriptRender, D>(
         state.models = e.data;
         mark(state, ListKind::Models, e.written_at_ms);
     }
+    if let Some(e) = snap.auth_providers {
+        state.auth_providers = e.data;
+        mark(state, ListKind::Auth, e.written_at_ms);
+    }
 }
 
 /// Write back the cache file(s) a fresh reply just refreshed. Runs after the
@@ -404,6 +420,7 @@ pub fn write_after_reply<T: TranscriptRender, D>(state: &ClientState<T, D>, kind
             );
         }
         ListKind::Sessions => spawn_write(state, kind, state.sessions.clone()),
+        ListKind::Auth => spawn_write(state, kind, state.auth_providers.clone()),
         ListKind::Commands => {
             // Never written directly — plugins/MCP replies carry it along.
         }
@@ -418,7 +435,15 @@ where
     let cache = state.cache.clone();
     let stem = kind.stem();
     let schema = kind.schema();
-    tokio::task::spawn_blocking(move || {
-        cache.write(stem, schema, &payload);
-    });
+    let write = move || cache.write(stem, schema, &payload);
+    // Replies fold on the async runtime; a caller outside one (a sync test, an
+    // embedder) still gets its write, on a short-lived thread.
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => {
+            runtime.spawn_blocking(write);
+        }
+        Err(_) => {
+            std::thread::spawn(write);
+        }
+    }
 }

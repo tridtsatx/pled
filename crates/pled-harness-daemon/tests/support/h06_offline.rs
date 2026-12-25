@@ -79,6 +79,8 @@ url = "https://{addr}/dns-query"
 [remote]
 enabled = true
 relay_url = "ws://{addr}/v1/relay"
+[profiles.frontier]
+prompt = "full"
 [mcp.servers.eager]
 url = "http://{addr}/mcp"
 lazy = false

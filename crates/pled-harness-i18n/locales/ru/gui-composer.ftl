@@ -75,6 +75,15 @@ composer-effort-tooltip-title = Уровень рассуждений
 composer-esc-stop-hint = ещё раз: остановить запрос
 composer-action-queue = В очередь
 
+## Голосовой ввод
+composer-voice-tooltip-title = Голосовой ввод
+composer-voice-tooltip-desc = Нажмите или коснитесь Alt+V для переключения; удерживайте Alt+V для записи при удержании
+composer-voice-connecting = Запуск…
+composer-voice-live = Поток
+composer-voice-cancel = Отмена
+composer-voice-done = Готово
+composer-voice-transcribing = Распознавание…
+
 ## Всплывающие списки дополнения (команды / и файлы @)
 composer-menu-chip-skill = skill
 composer-menu-commands-title = Команды
@@ -85,3 +94,8 @@ composer-menu-files-title = Файлы
 composer-menu-files-hint = с учётом .gitignore · Enter: вставить путь
 composer-menu-files-indexing = Индексация файлов проекта…
 composer-menu-files-empty = Подходящих файлов нет. Продолжайте вводить путь или нажмите Esc.
+
+## Мгновенная отправка / вмешательство
+composer-action-send-now = Отправить сейчас
+composer-action-send-now-tooltip = Передать на следующем шаге без ожидания конца хода; двойное Ctrl+Enter прервёт текущий ход и запустит сразу
+composer-ctrl-enter-interrupt-hint = нажмите ещё раз, чтобы прервать ход и выполнить сразу

@@ -218,6 +218,46 @@ impl DialectFactory for OpenCodeZenDialect {
     }
 }
 
+struct DeepgramDialect;
+
+impl DialectFactory for DeepgramDialect {
+    fn build(
+        &self,
+        id: &str,
+        cfg: &ProviderConfig,
+        ctx: &DialectContext,
+        credential: &ResolvedCredential,
+    ) -> Result<Arc<dyn Provider>, ProviderError> {
+        let provider = crate::deepgram::DeepgramProvider::new(
+            id.to_string(),
+            cfg.clone(),
+            ctx.defaults.clone(),
+            credential.api_key().map(String::from),
+        )?;
+        Ok(Arc::new(provider))
+    }
+}
+
+struct ElevenLabsDialect;
+
+impl DialectFactory for ElevenLabsDialect {
+    fn build(
+        &self,
+        id: &str,
+        cfg: &ProviderConfig,
+        ctx: &DialectContext,
+        credential: &ResolvedCredential,
+    ) -> Result<Arc<dyn Provider>, ProviderError> {
+        let provider = crate::elevenlabs::ElevenLabsProvider::new(
+            id.to_string(),
+            cfg.clone(),
+            ctx.defaults.clone(),
+            credential.api_key().map(String::from),
+        )?;
+        Ok(Arc::new(provider))
+    }
+}
+
 /// One row of the dialect table.
 struct DialectEntry {
     dialect: ProviderDialect,
@@ -256,6 +296,16 @@ static DIALECTS: &[DialectEntry] = &[
     DialectEntry {
         dialect: ProviderDialect::OpenCodeZen,
         factory: &OpenCodeZenDialect,
+        base_url_optional: false,
+    },
+    DialectEntry {
+        dialect: ProviderDialect::Deepgram,
+        factory: &DeepgramDialect,
+        base_url_optional: false,
+    },
+    DialectEntry {
+        dialect: ProviderDialect::ElevenLabs,
+        factory: &ElevenLabsDialect,
         base_url_optional: false,
     },
 ];

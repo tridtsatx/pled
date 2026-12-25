@@ -33,6 +33,8 @@ settings-appearance-picker-desc = Simple: a short list grouped by provider. Adva
 settings-appearance-picker-simple = Simple
 settings-appearance-picker-advanced = Advanced
 settings-language-auto = Automatic (system language)
+settings-voice-model-auto = Automatic
+settings-voice-device-default = System default microphone
 
 ## Dynamic rows (search index and Rules section) and settings_logic.rs
 settings-dynamic-theme-desc = Neutral gray, dark or light
@@ -599,3 +601,15 @@ settings-cli-state-other = Another pled is already at { $path }; it is left as i
 settings-cli-button-install = Install
 settings-cli-button-remove = Remove
 settings-cli-removed = Removed.
+
+## Beginner Mode & Setup import
+settings-beginner-exit-button = Full mode
+settings-empty-session-beginner-hint = Write your request below or use the microphone button to dictate.
+settings-first-run-beginner-title = Interface mode
+settings-first-run-beginner-desc = Beginner Mode hides technical panels and complex settings, and locks reasoning effort to xhigh.
+settings-first-run-mode-standard = Standard
+settings-first-run-mode-beginner = Beginner
+settings-first-run-setup-hint = Have a setup .toml file? Drag and drop it anywhere into this window to apply it automatically.
+settings-first-run-setup-import-button = Import setup…
+settings-sections-providers-button-import = Import setup…
+settings-share-include-beginner = Enable Beginner Mode

@@ -10,8 +10,8 @@ use futures::{Sink, SinkExt, StreamExt};
 use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::Config;
-use crate::hub::{Delivery, Joined, Membership, Role, close, close_message};
+use crate::config::{Config, MAX_PAYLOAD};
+use crate::hub::{Delivery, Joined, Membership, Outbound, Role, close, close_message};
 use crate::limit::ConnLimiter;
 use crate::wire::{self, DATA_HEADER};
 
@@ -21,6 +21,7 @@ const CLOSE_GRACE: Duration = Duration::from_secs(2);
 pub async fn run(socket: WebSocket, joined: Joined, shutdown: CancellationToken, cfg: Arc<Config>) {
     let Joined {
         member,
+        mut ctrl_rx,
         mut inbox,
         kill,
     } = joined;
@@ -37,10 +38,31 @@ pub async fn run(socket: WebSocket, joined: Joined, shutdown: CancellationToken,
             biased;
             () = shutdown.cancelled() => break Some(close_message(close::GOING_AWAY, "relay shutting down")),
             () = kill.cancelled() => break Some(close_message(close::POLICY, "too slow")),
-            out = inbox.recv() => match out {
-                Some(msg @ Message::Close(_)) => break Some(msg),
+            ctrl = ctrl_rx.recv() => match ctrl {
+                Some(msg @ Message::Close(_)) => {
+                    // Flush already-queued data frames (e.g. a host refusal/close notice)
+                    // before closing the socket.
+                    while let Ok(Outbound { msg: data, permit }) = inbox.try_recv() {
+                        let result = send(&mut sink, data, CLOSE_GRACE).await;
+                        drop(permit);
+                        if result.is_err() {
+                            break;
+                        }
+                    }
+                    break Some(msg);
+                }
                 Some(msg) => {
                     if send(&mut sink, msg, stall).await.is_err() {
+                        break None;
+                    }
+                }
+                None => break None,
+            },
+            out = inbox.recv() => match out {
+                Some(Outbound { msg, permit }) => {
+                    let result = send(&mut sink, msg, stall).await;
+                    drop(permit);
+                    if result.is_err() {
                         break None;
                     }
                 }
@@ -125,17 +147,18 @@ fn handle(
     if !limiter.allow(len, std::time::Instant::now()) {
         return Err(Some(close_message(close::POLICY, "rate limit")));
     }
+    let max_frame = cfg.max_frame.min(MAX_PAYLOAD);
     let mut delivery = None;
     match msg {
         Message::Binary(frame) => match member.role() {
             Role::Device => {
-                if frame.len() > cfg.max_frame {
+                if frame.len() > max_frame {
                     return Err(Some(close_message(close::TOO_BIG, "frame too large")));
                 }
                 delivery = member.forward_device(&frame);
             }
             Role::Host => {
-                if frame.len() > cfg.max_frame + DATA_HEADER {
+                if frame.len() > max_frame + DATA_HEADER {
                     return Err(Some(close_message(close::TOO_BIG, "frame too large")));
                 }
                 match wire::parse_host_frame(&frame) {

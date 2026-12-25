@@ -65,6 +65,15 @@ composer-effort-tooltip-title = Reasoning effort
 composer-esc-stop-hint = again to stop the turn
 composer-action-queue = Queue
 
+## Voice input
+composer-voice-tooltip-title = Voice input
+composer-voice-tooltip-desc = Click or tap Alt+V to toggle; hold Alt+V for push-to-talk
+composer-voice-connecting = Starting…
+composer-voice-live = Live
+composer-voice-cancel = Cancel
+composer-voice-done = Done
+composer-voice-transcribing = Transcribing…
+
 ## Completion popups (/ commands and @ files)
 composer-menu-chip-skill = skill
 composer-menu-commands-title = Commands
@@ -75,3 +84,8 @@ composer-menu-files-title = Files
 composer-menu-files-hint = gitignore-aware · Enter inserts path
 composer-menu-files-indexing = Indexing project files…
 composer-menu-files-empty = No file matches. Keep typing a path, or Esc.
+
+## Immediate send / steer actions
+composer-action-send-now = Send now
+composer-action-send-now-tooltip = Deliver at the next step without waiting for the whole turn; press Ctrl+Enter twice to interrupt and run now
+composer-ctrl-enter-interrupt-hint = press again to interrupt and run now

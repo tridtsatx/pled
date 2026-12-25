@@ -22,7 +22,7 @@ mod validation;
 pub use catalog::*;
 pub use event::*;
 pub use reply::*;
-pub use request::Request;
+pub use request::{Request, VoiceStreamMode};
 pub use session::*;
 
 /// Prompt text in a `UserMessage`: a pasted file plus the images that came with
@@ -83,6 +83,16 @@ pub const SNAPSHOT_MAX_AGENTS: usize = 64;
 pub const SNAPSHOT_MAX_TASKS: usize = 256;
 pub const SNAPSHOT_MAX_TRANSCRIPT: usize = 1_000;
 pub const SNAPSHOT_MAX_PENDING_PERMISSIONS: usize = 64;
+/// Canonical PCM16 mono sample rate expected by voice RPCs.
+pub const VOICE_SAMPLE_RATE: u32 = 16_000;
+/// Maximum buffered audio per voice request (10 MiB ≈ 5.5 min of 16 kHz mono PCM16).
+pub const VOICE_MAX_AUDIO_BYTES: usize = 10 * 1024 * 1024;
+/// Maximum decoded PCM bytes in one `VoiceChunk`.
+pub const VOICE_CHUNK_MAX_RAW_BYTES: usize = 96 * 1024;
+/// Maximum base64 length accepted in one `VoiceChunk`.
+pub const VOICE_CHUNK_MAX_B64_BYTES: usize = 132 * 1024;
+pub const VOICE_LANGUAGE_MAX_CHARS: usize = 32;
+pub const VOICE_PROMPT_MAX_CHARS: usize = 1_000;
 
 /// Bumped on any wire-visible change: v2 added `SetZdr`/`SetModelFlag`,
 /// `SessionMeta.zdr` and `ModelInfo.supported_efforts`; v3 added the git
@@ -151,19 +161,23 @@ pub const SNAPSHOT_MAX_PENDING_PERMISSIONS: usize = 64;
 /// v34 adds file attachments: `UserMessage.files` (`FileAttachment`), `UploadChunk` with
 /// `Reply::Upload` (a remote client's file, sent in pieces; the host names each upload with an
 /// id the client repeats, `UploadChunk.upload` / `UploadProgress.upload`) and
-/// `TranscriptKind::Files`.
+/// `TranscriptKind::Files`; v35 adds voice input / speech-to-text RPCs (`VoiceStart`,
+/// `VoiceChunk`, `VoiceFinish`, `VoiceCancel`, `Reply::VoiceStarted`/`VoiceFinished`,
+/// `Event::VoiceTranscript`/`VoiceError`, `VoiceStreamMode`); v36 adds session cloning
+/// (`CloneSession`, `Reply::SessionCloned`, `SessionMeta.parent_session`/`branched_from_seq`),
+/// local-only remote pairing (`RemoteStartLocalPairing`), and `RemoteStatus.local_listen`.
 ///
 /// A client and a daemon of different builds that agree on this number trust
 /// each other's wire, so a forgotten bump turns into a request the daemon cannot
 /// parse and a client that waits for a reply that never comes. The guard test
 /// next to [`PROTOCOL_SURFACE`] fails when the variant set changes without one.
-pub const PROTOCOL_VERSION: u32 = 34;
+pub const PROTOCOL_VERSION: u32 = 36;
 
 /// `(PROTOCOL_VERSION, hash of the variant names of Request/Reply/Event and of
 /// every enum they carry)` as of the last bump. Changing a variant set fails
 /// `protocol_surface_tests`, whose message gives the new value; bump
 /// [`PROTOCOL_VERSION`] together with it. A new wire enum belongs in that test's list.
-pub const PROTOCOL_SURFACE: (u32, u64) = (34, 0xaf4b_0bf6_5f1d_29d1);
+pub const PROTOCOL_SURFACE: (u32, u64) = (36, 0x7dd8_0e5d_8795_c0c2);
 
 /// Message of the `Reply::Error` a daemon sends to a `Hello` with another protocol.
 /// Clients of later builds read `daemon requires N` out of it to talk to an older
@@ -260,6 +274,7 @@ impl Request {
             Request::ListSessions { .. } => "list_sessions",
             Request::DeleteSession { .. } => "delete_session",
             Request::RenameSession { .. } => "rename_session",
+            Request::CloneSession { .. } => "clone_session",
             Request::ArchiveSession { .. } => "archive_session",
             Request::PinSession { .. } => "pin_session",
             Request::BulkSessions { .. } => "bulk_sessions",
@@ -308,6 +323,7 @@ impl Request {
             Request::NetworkRetest => "network_retest",
             Request::RemoteStatus => "remote_status",
             Request::RemoteStartPairing => "remote_start_pairing",
+            Request::RemoteStartLocalPairing => "remote_start_local_pairing",
             Request::RemoteCancelPairing => "remote_cancel_pairing",
             Request::RemoteRenameDevice { .. } => "remote_rename_device",
             Request::RemoteRevokeDevice { .. } => "remote_revoke_device",
@@ -321,6 +337,10 @@ impl Request {
             Request::DiskUsage => "disk_usage",
             Request::DiskClearCache => "disk_clear_cache",
             Request::DiskDeleteOldLogs => "disk_delete_old_logs",
+            Request::VoiceStart { .. } => "voice_start",
+            Request::VoiceChunk { .. } => "voice_chunk",
+            Request::VoiceFinish { .. } => "voice_finish",
+            Request::VoiceCancel { .. } => "voice_cancel",
         }
     }
 }
@@ -338,6 +358,12 @@ pub struct AttachEnvelope {
     pub envelope: Envelope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
+    /// Optional cap on the initial main-agent transcript items returned in `Reply::Attached`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_limit: Option<u32>,
+    /// Optional inclusive item-seq anchor from a client cache for contiguous delta attach.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_item_seq: Option<u64>,
 }
 
 impl AttachEnvelope {
@@ -348,7 +374,19 @@ impl AttachEnvelope {
                 req: Request::Attach(attach),
             },
             idempotency_key: Some(idempotency_key.into()),
+            history_limit: None,
+            after_item_seq: None,
         }
+    }
+
+    pub fn with_history_window(
+        mut self,
+        history_limit: Option<u32>,
+        after_item_seq: Option<u64>,
+    ) -> Self {
+        self.history_limit = history_limit;
+        self.after_item_seq = after_item_seq;
+        self
     }
 
     /// Whether the wrapped request and the idempotency key fit the caps the wire

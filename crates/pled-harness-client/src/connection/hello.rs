@@ -26,6 +26,7 @@ pub(super) struct Handshake {
 pub(super) struct DaemonHello {
     pub(super) daemon_version: String,
     pub(super) pid: u32,
+    pub(super) host_name: Option<String>,
 }
 
 /// Connect and say `Hello`. `Err(protocol)` in the pair: the daemon speaks that
@@ -92,9 +93,11 @@ pub(super) async fn say_hello(
             daemon_version,
             protocol,
             pid,
+            host_name,
         } if protocol == PROTOCOL_VERSION => Ok(DaemonHello {
             daemon_version,
             pid,
+            host_name,
         }),
         Reply::Hello { protocol, .. } => Err(protocol),
         Reply::Error { message } => match parse_protocol_mismatch(&message) {

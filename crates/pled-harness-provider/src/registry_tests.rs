@@ -1118,3 +1118,33 @@ fn an_offline_registry_holds_only_what_was_inserted_and_survives_reloads() {
     assert_eq!(reg.ids(), vec!["mock".to_string()]);
     assert!(reg.get("opencode").is_none());
 }
+
+#[test]
+fn route_supported_efforts_reads_learned_ladder() {
+    use pled_harness_types::{Effort, ModelKind};
+
+    let mut reg = ProviderRegistry::offline();
+    let mock = Arc::new(crate::MockProvider::new("mock-efforts"));
+    mock.set_models(vec![ModelInfo {
+        route: ModelRoute::new("mock-efforts", "deepseek-v4.1-flash-test"),
+        display_name: "DeepSeek Test".to_string(),
+        supports_reasoning: true,
+        supported_efforts: None,
+        kind: ModelKind::Chat,
+        ..Default::default()
+    }]);
+    reg.insert(mock);
+
+    let route = ModelRoute::new("mock-efforts", "deepseek-v4.1-flash-test");
+    assert_eq!(reg.route_supported_efforts(&route), None);
+
+    crate::learned_efforts::global().record(
+        "mock-efforts",
+        "deepseek-v4.1-flash-test",
+        vec![Effort::Low, Effort::High, Effort::Max],
+    );
+    assert_eq!(
+        reg.route_supported_efforts(&route),
+        Some(vec![Effort::Low, Effort::High, Effort::Max])
+    );
+}

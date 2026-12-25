@@ -11,7 +11,9 @@ categories.workspace = true
 description = "Remote control: end-to-end encrypted (Noise) device sessions through a relay, pairing, host and device sides"
 
 [dependencies]
+pled-harness-remote-proto = { workspace = true }
 pled-harness-types = { workspace = true }
+pled-harness-net = { workspace = true }
 pled-harness-sys = { workspace = true }
 pled-harness-relay-wire = { workspace = true }
 bytes = { workspace = true }

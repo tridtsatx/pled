@@ -28,6 +28,7 @@ fn make_model(provider: &str, model: &str) -> ModelInfo {
         privacy: Default::default(),
         price_kind: Default::default(),
         promo: None,
+        ..Default::default()
     }
 }
 

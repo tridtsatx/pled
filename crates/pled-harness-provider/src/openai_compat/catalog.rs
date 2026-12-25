@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use pled_harness_types::ModelInfo;
+use pled_harness_types::{ModelInfo, ModelKind, ModelRoute};
 use serde_json::Value;
 
 use super::{OpenAiCompat, redact};
@@ -39,6 +39,29 @@ const VISION_KEYWORDS: &[&str] = &[
 /// Keyword hits that are known to lack image input; checked first so a false
 /// positive degrades to text instead of failing the request.
 const VISION_EXCLUDE: &[&str] = &["o1-mini", "o1-preview", "o3-mini", "claude-2", "instant"];
+
+const AUDIO_KEYWORDS: &[&str] = &[
+    "gemini-2.",
+    "gemini-3",
+    "gpt-4o-audio",
+    "gpt-4o-transcribe",
+    "gpt-4o-mini-transcribe",
+    "gpt-transcribe",
+    "qwen3-asr",
+    "qwen-audio",
+    "whisper",
+    "voxtral",
+    "sensevoice",
+    "glm-asr",
+    "scribe_",
+    "nova-2",
+    "nova-3",
+];
+
+pub fn model_supports_audio(model: &str) -> bool {
+    let lower = model.to_ascii_lowercase();
+    AUDIO_KEYWORDS.iter().any(|&k| lower.contains(k))
+}
 
 /// Whether the model accepts `image_url` parts. Substring heuristic — a miss
 /// degrades images to text, so the list errs toward the well-known families.
@@ -88,6 +111,69 @@ impl OpenAiCompat {
             .is_some_and(|index| index.resolve(model).is_some_and(|found| found.entry.vision))
     }
 
+    pub(super) fn audio_for(&self, model: &str) -> bool {
+        if let Some(pinned) = self
+            .cfg
+            .models
+            .iter()
+            .find(|m| m.id == model)
+            .and_then(|m| m.audio)
+        {
+            return pinned;
+        }
+        let listed = self
+            .catalog_cache
+            .lock()
+            .ok()
+            .and_then(|guard| {
+                guard
+                    .as_ref()?
+                    .iter()
+                    .find(|m| m.route.model == model)
+                    .map(|m| m.supports_audio)
+            })
+            .unwrap_or_else(|| model_supports_audio(model));
+        listed || self.reference_audio(model)
+    }
+
+    fn reference_audio(&self, model: &str) -> bool {
+        self.reference
+            .as_ref()
+            .and_then(|reference| reference.snapshot())
+            .is_some_and(|index| index.resolve(model).is_some_and(|found| found.entry.audio))
+    }
+
+    pub(super) fn is_openai_realtime_model(&self, model: &str) -> bool {
+        if crate::compat::host_of(&self.cfg.base_url) != "api.openai.com" {
+            return false;
+        }
+        let lower = model.to_ascii_lowercase();
+        matches!(
+            lower.as_str(),
+            "gpt-4o-transcribe" | "gpt-4o-mini-transcribe" | "gpt-transcribe" | "whisper-1"
+        ) || lower.starts_with("gpt-4o-transcribe-")
+            || lower.starts_with("gpt-4o-mini-transcribe-")
+    }
+
+    fn builtin_stt_entries(&self) -> Vec<ModelInfo> {
+        let Some(builtin) = crate::builtin::find_builtin(&self.id) else {
+            return Vec::new();
+        };
+        builtin
+            .stt_models
+            .iter()
+            .map(|m| ModelInfo {
+                route: ModelRoute::new(self.id.clone(), m.id),
+                display_name: m.name.to_string(),
+                context_window: m.context_window,
+                kind: ModelKind::Stt,
+                supports_audio: true,
+                supports_realtime_stt: self.is_openai_realtime_model(m.id),
+                ..ModelInfo::default()
+            })
+            .collect()
+    }
+
     /// A model entry that names `vision` explicitly; the catalogue must not override it.
     fn vision_pinned(&self, model: &str) -> bool {
         self.cfg
@@ -108,6 +194,11 @@ impl OpenAiCompat {
         for m in &self.cfg.models {
             if seen.insert(m.id.clone()) {
                 configured.push(self.model_info(&m.id));
+            }
+        }
+        for stt in self.builtin_stt_entries() {
+            if seen.insert(stt.route.model.clone()) {
+                configured.push(stt);
             }
         }
         configured
@@ -224,6 +315,12 @@ impl OpenAiCompat {
                     );
                     all_models.push(info);
                 }
+            }
+        }
+
+        for stt in self.builtin_stt_entries() {
+            if !all_models.iter().any(|m| m.route.model == stt.route.model) {
+                all_models.push(stt);
             }
         }
 

@@ -52,5 +52,15 @@ pub fn save_prefs(paths: &Paths, prefs: &Prefs) -> std::io::Result<()> {
     let path = prefs_file(paths);
     let text = toml::to_string_pretty(prefs)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    fs::write(path, text)
+    let tmp = path.with_file_name(format!("prefs.toml.tmp.{}", std::process::id()));
+    let write_res = fs::write(&tmp, text);
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp, &path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
 }

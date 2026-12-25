@@ -6,9 +6,10 @@ use super::system_static;
 fn budget(variant: PromptVariant) -> usize {
     match variant {
         // 3 100: the code-comment rule (owner request, 2026-12-09) did not fit in 3 000.
-        PromptVariant::Full => 3_100,
+        // 3 300: the anti-poll rule (never poll tasks or subagents; the end wakes you).
+        PromptVariant::Full => 3_300,
         PromptVariant::Standard => 2_100,
-        PromptVariant::Compact => 1_100,
+        PromptVariant::Compact => 1_200,
         // 550: the economy rule (grep first, read narrowly, stop when the check passes;
         // 2026-12-11) pays for itself in fewer and smaller tool results.
         PromptVariant::Minimal => 550,

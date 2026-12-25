@@ -139,3 +139,20 @@ async fn a_cut_loses_reasoning_only_on_a_wire_that_sends_it_back() {
         pled_harness_types::MidEditLoss::None
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn devin_models_use_proxy_tariff_for_economy_without_billing_usd() {
+    let (core, _mock, _tmp, id) = setup_test_session_with(|_| {}).await;
+    let session = core.session(&id).unwrap();
+    let devin = ModelRoute::new("devin", "swe-2-1");
+    let rates = super::route_rates(&session, &devin).expect("devin gets proxy rates");
+    assert_eq!(
+        rates.tariff.billing(),
+        pled_harness_types::BillingUnit::Unknown
+    );
+    assert!(matches!(rates.tariff, super::cost::Tariff::Proxy(_)));
+    assert_eq!(session.billing_pricing(&devin), None);
+
+    let mock = ModelRoute::new("mock", "mock-model");
+    assert_eq!(super::route_rates(&session, &mock), None);
+}

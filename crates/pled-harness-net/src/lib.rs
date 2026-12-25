@@ -30,7 +30,8 @@ pub use body::{
 };
 pub use client::{ClientError, HttpClient};
 pub use http1_hosts::StallWatch;
-pub use runtime::{NetworkPaths, note_network_error};
+pub use runtime::{NetworkPaths, note_network_error, resolve_host};
+pub use tls::ws_tls_config;
 
 #[cfg(test)]
 #[path = "proxy_tests.rs"]

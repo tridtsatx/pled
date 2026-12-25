@@ -5,7 +5,7 @@ use gpui::{AnyElement, FontWeight, div, px};
 use pled_harness_i18n::t;
 
 use crate::format::{format_context_window_label, format_tokens_compact};
-use crate::icons::{alert_triangle_icon, arrow_right_icon, eye_icon, shield_icon};
+use crate::icons::{alert_triangle_icon, arrow_right_icon, eye_icon, mic_icon, shield_icon};
 use crate::theme::Theme;
 use crate::widgets::{Chip, ChipTone};
 
@@ -116,11 +116,13 @@ pub(super) fn render_stats_section(
                     max_out_str,
                     theme,
                 )))
-                .child(div().flex_1().min_w_0().child(render_big_stat(
-                    price_label,
-                    price_str,
-                    theme,
-                ))),
+                .when(row.model.pricing.is_some() || row.is_local, |this| {
+                    this.child(div().flex_1().min_w_0().child(render_big_stat(
+                        price_label,
+                        price_str,
+                        theme,
+                    )))
+                }),
         )
         .children(
             plan_quota_text(&row.model)
@@ -250,6 +252,15 @@ pub(super) fn render_capabilities_section(row: &FilteredModelRow, theme: &Theme)
                 Chip::new(t!("overlay-models-chip-vision"))
                     .leading(eye_icon(theme.fg_dim, px(12.0))),
             )
+        })
+        .when(row.model.supports_audio, |this| {
+            this.child(
+                Chip::new(t!("overlay-models-chip-audio"))
+                    .leading(mic_icon(theme.fg_dim, px(12.0))),
+            )
+        })
+        .when(row.model.supports_realtime_stt, |this| {
+            this.child(Chip::new(t!("overlay-models-chip-live-stt")).tone(ChipTone::Accent))
         })
         .when(row.is_zdr, |this| {
             this.child(

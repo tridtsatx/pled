@@ -46,6 +46,8 @@ pub struct Pins {
     pub reasoning: bool,
     pub efforts: bool,
     pub vision: bool,
+    pub kind: bool,
+    pub audio: bool,
 }
 
 impl Pins {
@@ -59,6 +61,8 @@ impl Pins {
             reasoning: cfg.reasoning.is_some() || entry.is_some_and(|m| m.reasoning.is_some()),
             efforts: entry.is_some_and(|m| m.efforts.is_some()),
             vision: entry.is_some_and(|m| m.vision.is_some()),
+            kind: entry.is_some_and(|m| m.kind.is_some()),
+            audio: entry.is_some_and(|m| m.audio.is_some()),
         }
     }
 }
@@ -82,7 +86,11 @@ pub fn enrich(info: &mut ModelInfo, index: &ReferenceIndex, source: PriceSource,
     if !pins.vision && reference.vision {
         info.supports_vision = true;
     }
-    if let Some(kind) = reference.kind
+    if !pins.audio && reference.audio {
+        info.supports_audio = true;
+    }
+    if !pins.kind
+        && let Some(kind) = reference.kind
         && matches!(info.kind, ModelKind::Chat | ModelKind::Other)
     {
         info.kind = kind;

@@ -70,6 +70,9 @@ fn test_drift_guard_fully_populated_config() {
     cfg.permissions.explain_model = Some("test/explain".to_string());
     cfg.keys.double_shift = Some(false);
     cfg.keys.double_shift_ms = Some(275);
+    cfg.remote.local_listen = Some("127.0.0.1:47321".to_string());
+    cfg.ui.new_session_custom_dir = Some("~/projects".to_string());
+    cfg.web.search_url = Some("https://search.example.com".to_string());
 
     let toml_val = toml::Value::try_from(&cfg).expect("populated Config should serialize to toml");
 
@@ -280,6 +283,36 @@ fn limits_settings_round_trip_and_validate() {
     assert!(validate_candidate(entry, "0").is_err());
     assert!(validate_candidate(entry, "1024").is_ok());
     assert!(validate_candidate(entry, "1025").is_err());
+}
+
+#[test]
+fn resources_percent_settings_allow_zero_and_round_trip() {
+    let mut cfg = Config::default();
+    let mem = find_entry("resources.min_free_percent").unwrap();
+    assert_eq!(mem.apply, ApplyMode::Immediate);
+    assert_eq!(mem.kind, SettingKind::Integer { min: 0, max: 90 });
+    assert_eq!(
+        validate_candidate(mem, "0").unwrap(),
+        toml::Value::Integer(0)
+    );
+    assert_eq!(
+        validate_candidate(mem, "15").unwrap(),
+        toml::Value::Integer(15)
+    );
+    assert!(validate_candidate(mem, "91").is_err());
+
+    let disk_pct = find_entry("resources.min_free_disk_percent").unwrap();
+    assert_eq!(disk_pct.apply, ApplyMode::Immediate);
+    assert_eq!(disk_pct.default_value, "0");
+    let v = validate_candidate(disk_pct, "10").unwrap();
+    apply_to_config(&mut cfg, "resources.min_free_disk_percent", &v);
+    assert_eq!(cfg.resources.min_free_disk_percent, 10);
+    assert_eq!(
+        read_value(&cfg, "resources.min_free_disk_percent").as_deref(),
+        Some("10")
+    );
+    reset_in_config(&mut cfg, "resources.min_free_disk_percent");
+    assert_eq!(cfg.resources.min_free_disk_percent, 0);
 }
 
 #[test]
@@ -708,10 +741,6 @@ fn test_live_restart_classification_spot_checks() {
         find_entry("skills.enabled").unwrap().apply,
         ApplyMode::Restart
     );
-    assert_eq!(
-        find_entry("exec.stall_secs").unwrap().apply,
-        ApplyMode::Restart
-    );
     // The provider governor ceiling is set once, at daemon startup.
     assert_eq!(
         find_entry("limits.max_provider_concurrency").unwrap().apply,
@@ -740,6 +769,26 @@ fn test_live_restart_classification_spot_checks() {
         find_entry("keys.double_shift").unwrap().apply,
         ApplyMode::Immediate
     );
+    assert_eq!(
+        find_entry("exec.stall_secs").unwrap().apply,
+        ApplyMode::Immediate
+    );
+    assert_eq!(
+        find_entry("resources.enabled").unwrap().apply,
+        ApplyMode::Immediate
+    );
+    assert_eq!(
+        find_entry("resources.min_free_percent").unwrap().apply,
+        ApplyMode::Immediate
+    );
+    assert_eq!(
+        find_entry("resources.min_free_disk_percent").unwrap().apply,
+        ApplyMode::Immediate
+    );
+    assert_eq!(
+        find_entry("ui.tool_memory_percent").unwrap().apply,
+        ApplyMode::Immediate
+    );
 
     // NextTurn: read during turn execution / prompt building / agent spawning
     assert_eq!(
@@ -765,7 +814,7 @@ fn test_read_outline_threshold_setting() {
     let mut cfg = Config::default();
     assert_eq!(
         read_value(&cfg, "read.outline_threshold"),
-        Some("400".to_string())
+        Some("250".to_string())
     );
     let entry = find_entry("read.outline_threshold").unwrap();
     assert_eq!(validate_candidate(entry, "0"), Ok(toml::Value::Integer(0)));
@@ -777,7 +826,7 @@ fn test_read_outline_threshold_setting() {
     );
     assert_eq!(cfg.read.outline_threshold, 900);
     reset_in_config(&mut cfg, "read.outline_threshold");
-    assert_eq!(cfg.read.outline_threshold, 400);
+    assert_eq!(cfg.read.outline_threshold, 250);
 }
 
 #[test]
@@ -1082,4 +1131,91 @@ fn folder_picker_defaults_to_builtin_and_round_trips() {
         config.ui.folder_picker,
         pled_harness_types::config::FolderPicker::Builtin
     );
+}
+
+#[test]
+fn new_session_dir_and_web_search_settings_round_trip() {
+    let entry = find_entry("ui.new_session_dir").expect("registered");
+    assert_eq!(entry.default_value, "home");
+    let mut config = Config::default();
+    assert_eq!(
+        read_value(&config, "ui.new_session_dir").as_deref(),
+        Some("home")
+    );
+    let v = validate("ui.new_session_dir", "last").unwrap();
+    apply_to_config(&mut config, "ui.new_session_dir", &v);
+    assert_eq!(
+        config.ui.new_session_dir,
+        pled_harness_types::config::NewSessionDir::Last
+    );
+    reset_in_config(&mut config, "ui.new_session_dir");
+    assert_eq!(
+        config.ui.new_session_dir,
+        pled_harness_types::config::NewSessionDir::Home
+    );
+
+    let custom = validate("ui.new_session_custom_dir", " ~/work ").unwrap();
+    apply_to_config(&mut config, "ui.new_session_custom_dir", &custom);
+    assert_eq!(config.ui.new_session_custom_dir.as_deref(), Some("~/work"));
+    reset_in_config(&mut config, "ui.new_session_custom_dir");
+    assert_eq!(config.ui.new_session_custom_dir, None);
+
+    let model_entry = find_entry("ui.new_session_model").expect("registered");
+    assert_eq!(model_entry.default_value, "last");
+    assert_eq!(
+        read_value(&config, "ui.new_session_model").as_deref(),
+        Some("last")
+    );
+    let mv = validate("ui.new_session_model", "custom").unwrap();
+    apply_to_config(&mut config, "ui.new_session_model", &mv);
+    assert_eq!(
+        config.ui.new_session_model,
+        pled_harness_types::config::NewSessionModel::Custom
+    );
+    let cmv = validate("ui.new_session_custom_model", " openai/gpt-5 ").unwrap();
+    apply_to_config(&mut config, "ui.new_session_custom_model", &cmv);
+    assert_eq!(
+        config.ui.new_session_custom_model.as_deref(),
+        Some("openai/gpt-5")
+    );
+    reset_in_config(&mut config, "ui.new_session_model");
+    assert_eq!(
+        config.ui.new_session_model,
+        pled_harness_types::config::NewSessionModel::Last
+    );
+    reset_in_config(&mut config, "ui.new_session_custom_model");
+    assert_eq!(config.ui.new_session_custom_model, None);
+
+    let backend_entry = find_entry("web.search_backend").expect("registered");
+    assert_eq!(backend_entry.default_value, "auto");
+    let bv = validate("web.search_backend", "searxng").unwrap();
+    apply_to_config(&mut config, "web.search_backend", &bv);
+    assert_eq!(
+        config.web.search_backend,
+        pled_harness_types::config::WebSearchBackend::Searxng
+    );
+    let pv = validate("web.search_backend", "parallel").unwrap();
+    apply_to_config(&mut config, "web.search_backend", &pv);
+    assert_eq!(
+        config.web.search_backend,
+        pled_harness_types::config::WebSearchBackend::Parallel
+    );
+    reset_in_config(&mut config, "web.search_backend");
+    assert_eq!(
+        config.web.search_backend,
+        pled_harness_types::config::WebSearchBackend::Auto
+    );
+
+    let url_ok = validate("web.search_url", "https://searx.example.com").unwrap();
+    apply_to_config(&mut config, "web.search_url", &url_ok);
+    assert_eq!(
+        config.web.search_url.as_deref(),
+        Some("https://searx.example.com")
+    );
+    assert!(validate("web.search_url", "ftp://bad.example").is_err());
+    assert!(validate("web.search_url", "https://").is_err());
+    assert!(validate("web.search_url", "https://bad host").is_err());
+    let empty = validate("web.search_url", "").unwrap();
+    apply_to_config(&mut config, "web.search_url", &empty);
+    assert_eq!(config.web.search_url, None);
 }

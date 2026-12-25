@@ -28,18 +28,18 @@ fn binary(m: Message) -> Vec<u8> {
 fn device_needs_a_host_and_gets_the_lowest_free_slot() {
     let hub = hub(|_| {});
     assert_eq!(
-        hub.join(Role::Device, ROOM, ip(1)).err(),
+        hub.join(Role::Device, ROOM, ip(1), None).err(),
         Some(Refuse::NoRoom)
     );
-    let mut host = hub.join(Role::Host, ROOM, ip(1)).unwrap();
-    assert_eq!(binary(host.inbox.try_recv().unwrap()), [0x01, 1, 8]);
-    let a = hub.join(Role::Device, ROOM, ip(2)).unwrap();
-    let b = hub.join(Role::Device, ROOM, ip(3)).unwrap();
-    assert_eq!(binary(host.inbox.try_recv().unwrap()), [0x02, 0]);
-    assert_eq!(binary(host.inbox.try_recv().unwrap()), [0x02, 1]);
+    let mut host = hub.join(Role::Host, ROOM, ip(1), None).unwrap();
+    assert_eq!(binary(host.ctrl_rx.try_recv().unwrap()), [0x01, 1, 8]);
+    let a = hub.join(Role::Device, ROOM, ip(2), None).unwrap();
+    let b = hub.join(Role::Device, ROOM, ip(3), None).unwrap();
+    assert_eq!(binary(host.ctrl_rx.try_recv().unwrap()), [0x02, 0]);
+    assert_eq!(binary(host.ctrl_rx.try_recv().unwrap()), [0x02, 1]);
     drop(a);
-    assert_eq!(binary(host.inbox.try_recv().unwrap()), [0x03, 0]);
-    let c = hub.join(Role::Device, ROOM, ip(4)).unwrap();
+    assert_eq!(binary(host.ctrl_rx.try_recv().unwrap()), [0x03, 0]);
+    let c = hub.join(Role::Device, ROOM, ip(4), None).unwrap();
     assert_eq!(c.member.slot, 0, "freed slot is reused");
     drop((b, c));
 }
@@ -50,14 +50,14 @@ fn device_capacity_and_room_cap() {
         c.max_devices = 1;
         c.max_rooms = 1;
     });
-    let _host = hub.join(Role::Host, ROOM, ip(1)).unwrap();
-    let _d = hub.join(Role::Device, ROOM, ip(2)).unwrap();
+    let _host = hub.join(Role::Host, ROOM, ip(1), None).unwrap();
+    let _d = hub.join(Role::Device, ROOM, ip(2), None).unwrap();
     assert_eq!(
-        hub.join(Role::Device, ROOM, ip(3)).err(),
+        hub.join(Role::Device, ROOM, ip(3), None).err(),
         Some(Refuse::RoomFull)
     );
     assert_eq!(
-        hub.join(Role::Host, "ffeeddccbbaa99887766554433221100", ip(3))
+        hub.join(Role::Host, "ffeeddccbbaa99887766554433221100", ip(3), None)
             .err(),
         Some(Refuse::RoomsFull)
     );
@@ -66,31 +66,31 @@ fn device_capacity_and_room_cap() {
 #[test]
 fn connections_per_address_are_capped_and_released() {
     let hub = hub(|c| c.max_conns_per_ip = 2);
-    let _host = hub.join(Role::Host, ROOM, ip(1)).unwrap();
-    let d1 = hub.join(Role::Device, ROOM, ip(1)).unwrap();
+    let _host = hub.join(Role::Host, ROOM, ip(1), None).unwrap();
+    let d1 = hub.join(Role::Device, ROOM, ip(1), None).unwrap();
     assert_eq!(
-        hub.join(Role::Device, ROOM, ip(1)).err(),
+        hub.join(Role::Device, ROOM, ip(1), None).err(),
         Some(Refuse::IpLimit)
     );
     drop(d1);
-    assert!(hub.join(Role::Device, ROOM, ip(1)).is_ok());
+    assert!(hub.join(Role::Device, ROOM, ip(1), None).is_ok());
 }
 
 #[test]
 fn new_host_replaces_the_old_one_and_its_devices() {
     let hub = hub(|_| {});
-    let mut old = hub.join(Role::Host, ROOM, ip(1)).unwrap();
-    let mut dev = hub.join(Role::Device, ROOM, ip(2)).unwrap();
-    let _new = hub.join(Role::Host, ROOM, ip(3)).unwrap();
+    let mut old = hub.join(Role::Host, ROOM, ip(1), None).unwrap();
+    let mut dev = hub.join(Role::Device, ROOM, ip(2), None).unwrap();
+    let _new = hub.join(Role::Host, ROOM, ip(3), None).unwrap();
     let code = |m: Message| match m {
         Message::Close(Some(f)) => f.code,
         other => panic!("expected close, got {other:?}"),
     };
     // hello, joined, then the close
-    old.inbox.try_recv().unwrap();
-    old.inbox.try_recv().unwrap();
-    assert_eq!(code(old.inbox.try_recv().unwrap()), close::REPLACED);
-    assert_eq!(code(dev.inbox.try_recv().unwrap()), close::REPLACED);
+    old.ctrl_rx.try_recv().unwrap();
+    old.ctrl_rx.try_recv().unwrap();
+    assert_eq!(code(old.ctrl_rx.try_recv().unwrap()), close::REPLACED);
+    assert_eq!(code(dev.ctrl_rx.try_recv().unwrap()), close::REPLACED);
     drop(old);
     assert_eq!(
         hub.room_count(),
@@ -102,20 +102,20 @@ fn new_host_replaces_the_old_one_and_its_devices() {
 #[test]
 fn host_leaving_closes_the_room() {
     let hub = hub(|_| {});
-    let host = hub.join(Role::Host, ROOM, ip(1)).unwrap();
-    let mut dev = hub.join(Role::Device, ROOM, ip(2)).unwrap();
+    let host = hub.join(Role::Host, ROOM, ip(1), None).unwrap();
+    let mut dev = hub.join(Role::Device, ROOM, ip(2), None).unwrap();
     drop(host);
     assert_eq!(hub.room_count(), 0);
     assert!(
-        matches!(dev.inbox.try_recv(), Ok(Message::Close(Some(f))) if f.code == close::HOST_GONE)
+        matches!(dev.ctrl_rx.try_recv(), Ok(Message::Close(Some(f))) if f.code == close::HOST_GONE)
     );
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_stalled_peer_is_killed_not_buffered_and_a_slow_one_slows_its_sender() {
     let hub = hub(|_| {});
-    let host = hub.join(Role::Host, ROOM, ip(1)).unwrap();
-    let mut dev = hub.join(Role::Device, ROOM, ip(2)).unwrap();
+    let host = hub.join(Role::Host, ROOM, ip(1), None).unwrap();
+    let mut dev = hub.join(Role::Device, ROOM, ip(2), None).unwrap();
     let frame = || HostFrame::Data {
         slot: 0,
         payload: Bytes::from_static(b"x"),
@@ -140,4 +140,56 @@ async fn a_stalled_peer_is_killed_not_buffered_and_a_slow_one_slows_its_sender()
     stuck.deliver(Duration::from_millis(50)).await;
     assert!(dev.kill.is_cancelled());
     assert!(!host.kill.is_cancelled());
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_device_cannot_starve_control_or_kill_host_data_queue() {
+    let hub = hub(|c| c.max_devices = 4);
+    let mut host = hub.join(Role::Host, ROOM, ip(1), None).unwrap();
+    let d1 = hub.join(Role::Device, ROOM, ip(2), None).unwrap();
+    let d2 = hub.join(Role::Device, ROOM, ip(3), None).unwrap();
+
+    // Fill d1's per-device inflight quota without reading from host.
+    for _ in 0..PER_DEVICE_QUEUED {
+        d1.member
+            .forward_device(b"flood")
+            .unwrap()
+            .deliver(Duration::from_secs(5))
+            .await;
+    }
+    // One more frame from d1 blocks on d1's own quota and kills d1 (not the host) on stall.
+    d1.member
+        .forward_device(b"overflow")
+        .unwrap()
+        .deliver(Duration::from_millis(50))
+        .await;
+    assert!(d1.kill.is_cancelled());
+    assert!(!host.kill.is_cancelled());
+
+    // d2 can still deliver into the host's data queue, and control frames stay unaffected.
+    d2.member
+        .forward_device(b"ok")
+        .unwrap()
+        .deliver(Duration::from_millis(50))
+        .await;
+    assert!(!d2.kill.is_cancelled());
+    assert!(!host.kill.is_cancelled());
+    assert!(host.ctrl_rx.try_recv().is_ok());
+}
+
+#[test]
+fn host_token_prevents_room_displacement() {
+    let hub = hub(|_| {});
+    let t1 = [1u8; 32];
+    let t2 = [2u8; 32];
+    let _h1 = hub.join(Role::Host, ROOM, ip(1), Some(t1)).unwrap();
+    assert_eq!(
+        hub.join(Role::Host, ROOM, ip(2), None).err(),
+        Some(Refuse::HostAlreadyConnected)
+    );
+    assert_eq!(
+        hub.join(Role::Host, ROOM, ip(2), Some(t2)).err(),
+        Some(Refuse::HostAlreadyConnected)
+    );
+    assert!(hub.join(Role::Host, ROOM, ip(2), Some(t1)).is_ok());
 }

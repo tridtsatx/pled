@@ -110,6 +110,7 @@ async fn serve_conn(stream: Stream, daemon: Arc<FakeDaemon>) {
                         daemon_version: daemon.version.into(),
                         protocol: daemon.protocol,
                         pid: 4242,
+                        host_name: None,
                     },
                     false,
                 )

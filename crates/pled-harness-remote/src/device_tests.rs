@@ -50,8 +50,10 @@ fn identity() -> DeviceIdentity {
     DeviceIdentity {
         name: "Private phone name".into(),
         relay_url: "wss://relay.example/v1/relay".into(),
-        host_key: *KeyPair::from_private([9; KEY_LEN]).unwrap().public(),
-        keypair: KeyPair::from_private([7; KEY_LEN]).unwrap(),
+        host_key: *KeyPair::from_private(Zeroizing::new([9; KEY_LEN]))
+            .unwrap()
+            .public(),
+        keypair: KeyPair::from_private(Zeroizing::new([7; KEY_LEN])).unwrap(),
     }
 }
 
@@ -179,8 +181,18 @@ fn failed_atomic_migration_preserves_the_original_file() {
     let path = dir.path().join("remote-device.json");
     identity().save(&path).unwrap();
     let before = std::fs::read(&path).unwrap();
-    std::fs::create_dir(path.with_extension("tmp")).unwrap();
-    assert!(DeviceIdentity::load_protected(&path, &TestCipher([4; 32])).is_err());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let res = DeviceIdentity::load_protected(&path, &TestCipher([4; 32]));
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(res.is_err());
+    }
+    #[cfg(not(unix))]
+    {
+        assert!(DeviceIdentity::load_protected(&path, &Failure::Seal).is_err());
+    }
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 
@@ -234,4 +246,46 @@ fn missing_identity_does_not_require_a_working_cipher_or_create_a_file() {
         assert!(identity().save_protected(&path, &failure).is_err());
         assert!(!path.exists());
     }
+}
+
+#[test]
+fn load_revalidates_remote_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("remote-device.json");
+    let bad = br#"{"name":"phone","relay_url":"ws://evil.example/v1/relay","host_key":"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk","private_key":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"}"#;
+    std::fs::write(&path, bad).unwrap();
+    assert!(DeviceIdentity::load(&path).is_err());
+
+    let bad_tcp = br#"{"name":"phone","relay_url":"tcp://192.168.1.10:47321","host_key":"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk","private_key":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"}"#;
+    std::fs::write(&path, bad_tcp).unwrap();
+    assert!(DeviceIdentity::load(&path).is_err());
+
+    let ok_tcp = br#"{"name":"phone","relay_url":"tcp://127.0.0.1:47321","host_key":"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk","private_key":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"}"#;
+    std::fs::write(&path, ok_tcp).unwrap();
+    assert_eq!(
+        DeviceIdentity::load(&path).unwrap().unwrap().relay_url,
+        "tcp://127.0.0.1:47321"
+    );
+}
+
+#[tokio::test]
+async fn recv_binary_rejects_text_frame_as_protocol_error() {
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::accept_async;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(stream).await.unwrap();
+        ws.send(Message::Text("bad".into())).await.unwrap();
+    });
+
+    let tls = relay_client::tls_config();
+    let mut socket = relay_client::connect(&format!("ws://{addr}/v1/relay"), &tls)
+        .await
+        .unwrap();
+    let err = recv_binary(&mut socket).await.unwrap_err();
+    assert!(matches!(err, RemoteError::Protocol(_)), "{err}");
+    server.await.unwrap();
 }

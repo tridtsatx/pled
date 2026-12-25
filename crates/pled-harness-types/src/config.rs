@@ -24,6 +24,7 @@ mod telemetry;
 mod tools;
 mod ui;
 mod update;
+mod voice;
 
 pub use compat::*;
 pub use context::*;
@@ -45,6 +46,7 @@ pub use telemetry::{DEFAULT_TELEMETRY_URL, TelemetryConfig};
 pub use tools::*;
 pub use ui::*;
 pub use update::{DEFAULT_UPDATE_BASE_URL, UpdateConfig};
+pub use voice::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,6 +83,8 @@ pub struct Config {
     pub telemetry: TelemetryConfig,
     /// `[update]`: release detection and automatic updating.
     pub update: UpdateConfig,
+    /// `[voice]`: voice input capture and speech-to-text preferences.
+    pub voice: VoiceConfig,
     /// Zero-data-retention routing (`zdr = "always" | "session" | "off"`).
     pub zdr: ZdrMode,
     /// `[privacy]`: the global ZDR-only switch.

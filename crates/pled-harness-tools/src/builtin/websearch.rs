@@ -10,6 +10,15 @@
 //! challenge nor a declared no-results page but still yields zero parsed results, the tool
 //! reports `Ok` with a note that the backend markup may have changed.
 
+#[path = "websearch_backends.rs"]
+mod backends;
+pub use backends::{
+    BRAVE_ENDPOINT, BraveBackend, EXA_MCP_ENDPOINT, ExaMcpBackend, FallbackSearchBackend,
+    PARALLEL_MCP_ENDPOINT, ParallelMcpBackend, SearxngBackend, TAVILY_ENDPOINT, TavilyBackend,
+    backend_from_config, parse_brave_json, parse_exa_mcp_response, parse_parallel_mcp_response,
+    parse_searxng_json, parse_tavily_json,
+};
+
 #[cfg(test)]
 #[path = "websearch_tests.rs"]
 mod websearch_tests;
@@ -144,18 +153,19 @@ impl SearchBackend for DuckDuckGoBackend {
             .header(
                 reqwest::header::USER_AGENT,
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-                 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
             )
             .header(
                 reqwest::header::ACCEPT,
                 "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             )
             .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .header(reqwest::header::REFERER, "https://html.duckduckgo.com/")
             .header(
                 reqwest::header::CONTENT_TYPE,
                 "application/x-www-form-urlencoded",
             )
-            .form(&[("q", query), ("kl", "us-en")])
+            .form(&[("q", query), ("kl", "us-en"), ("b", "")])
             .timeout(timeout)
             .send()
             .await
@@ -202,11 +212,12 @@ pub struct WebSearchTool {
 
 impl WebSearchTool {
     pub fn new() -> Self {
-        Self::with_backend_and_config(Arc::new(DuckDuckGoBackend::new()), WebConfig::default())
+        Self::with_config(WebConfig::default())
     }
 
     pub fn with_config(config: WebConfig) -> Self {
-        Self::with_backend_and_config(Arc::new(DuckDuckGoBackend::new()), config)
+        let backend = Arc::from(backend_from_config(&config));
+        Self::with_backend_and_config(backend, config)
     }
 
     pub fn with_backend(backend: Arc<dyn SearchBackend>) -> Self {

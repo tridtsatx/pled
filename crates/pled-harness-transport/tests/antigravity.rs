@@ -127,6 +127,14 @@ async fn initialize_once_for_two_sessions_custom_agent_and_last_close_shuts_down
         .iter()
         .filter_map(Value::as_str)
         .collect();
+    assert!(
+        argv.contains(&"--process-per-session"),
+        "argv missing --process-per-session: {argv:?}"
+    );
+    assert!(
+        argv.contains(&"--include-default-customizations=false"),
+        "argv missing --include-default-customizations=false: {argv:?}"
+    );
     let workspace = argv.windows(2).find(|w| w[0] == "--add-dir").unwrap()[1];
     assert_eq!(Path::new(workspace).parent(), Some(data_dir.as_path()));
     assert!(
@@ -136,8 +144,10 @@ async fn initialize_once_for_two_sessions_custom_agent_and_last_close_shuts_down
 
     let agent_file = start["agent_file"].as_str().unwrap();
     assert!(agent_file.contains("excludeDefaultComponents: true"));
-    assert!(agent_file.contains("inheritMcp: true"));
+    assert!(agent_file.contains("inheritCustomizations: false"));
+    assert!(!agent_file.contains("inheritMcp:"));
     assert!(agent_file.contains("tools: []"));
+    assert!(agent_file.contains("mcpServers:\n  - name: p\n"));
     assert!(agent_file.contains("STABLE-PROMPT-BODY"));
 
     let init_count = events
@@ -910,5 +920,60 @@ async fn shutdown_kills_agy_process_group_including_grandchildren() {
     assert!(
         gone,
         "grandchild process {gc_pid} survived agy process-group shutdown"
+    );
+}
+
+#[tokio::test]
+async fn explicit_process_and_customization_flags_in_config_are_not_duplicated() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let log_path = tmp.path().join("agy-explicit-flags.jsonl");
+    let project_dir = tmp.path().join("proj");
+    fs::create_dir_all(&project_dir).unwrap();
+
+    let transport = AntigravityTransport::new(AntigravityConfig {
+        command: PathBuf::from("python3"),
+        args: vec![
+            "-u".to_string(),
+            fake_agy_script().to_string_lossy().into_owned(),
+            "--process-per-session=false".to_string(),
+            "--include-default-customizations=true".to_string(),
+        ],
+        data_dir,
+        extra_env: vec![(
+            "FAKE_AGY_LOG".to_string(),
+            log_path.to_string_lossy().into_owned(),
+        )],
+    });
+
+    let session = transport.open(base_spec(&project_dir)).await.unwrap();
+    session.close().await;
+
+    let events = read_log(&log_path);
+    let start = events
+        .iter()
+        .find(|e| e.get("event").and_then(Value::as_str) == Some("start"))
+        .expect("start event logged");
+    let argv: Vec<&str> = start["argv"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+
+    assert_eq!(
+        argv.iter()
+            .filter(|a| **a == "--process-per-session" || a.starts_with("--process-per-session="))
+            .copied()
+            .collect::<Vec<_>>(),
+        vec!["--process-per-session=false"]
+    );
+    assert_eq!(
+        argv.iter()
+            .filter(|a| **a == "--include-default-customizations"
+                || a.starts_with("--include-default-customizations="))
+            .copied()
+            .collect::<Vec<_>>(),
+        vec!["--include-default-customizations=true"]
     );
 }

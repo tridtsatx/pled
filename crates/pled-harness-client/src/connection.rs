@@ -38,6 +38,7 @@ pub struct Client {
     session_gate: Arc<RwLock<()>>,
     writer_tx: Arc<Mutex<Option<mpsc::Sender<String>>>>,
     connected: Arc<AtomicBool>,
+    host_name: Arc<std::sync::RwLock<Option<String>>>,
     lifecycle: Arc<LifecycleState>,
     cancel_token: CancellationToken,
     interest: DesiredInterest,
@@ -146,10 +147,12 @@ impl Client {
         let hello::DaemonHello {
             daemon_version,
             pid,
+            host_name,
         } = hello;
         log::info!(
             "connected to daemon: pid={pid}, daemon_version={daemon_version}, client_id={client_id}"
         );
+        let host_name_slot = Arc::new(std::sync::RwLock::new(host_name));
 
         let (events_tx, events_rx) = EventSink::channel(cancel_token.clone());
         let dropped_events = Arc::new(AtomicUsize::new(0));
@@ -221,6 +224,7 @@ impl Client {
             writer_tx_holder: writer_tx_holder.clone(),
             writer: Some(writer),
             connected: connected.clone(),
+            host_name: host_name_slot.clone(),
             lifecycle: lifecycle.clone(),
             cancel_token: cancel_token.clone(),
             interest: interest.clone(),
@@ -236,6 +240,7 @@ impl Client {
                 session_gate,
                 writer_tx: writer_tx_holder,
                 connected,
+                host_name: host_name_slot,
                 lifecycle,
                 cancel_token,
                 interest,
@@ -267,6 +272,17 @@ impl Client {
 
     pub fn is_connected(&self) -> bool {
         self.connected.load(Ordering::Relaxed)
+    }
+
+    pub fn host_name(&self) -> Option<String> {
+        self.host_name
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn host_name_handle(&self) -> Arc<std::sync::RwLock<Option<String>>> {
+        Arc::clone(&self.host_name)
     }
 
     /// Stop the reader/reconnect loop and close the socket.

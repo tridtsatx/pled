@@ -96,6 +96,14 @@ impl ProviderRegistry {
             .clone();
 
         let prices_changed = *self.pricing.read().unwrap_or_else(|p| p.into_inner()) != cfg.pricing;
+        // The global `[provider] proxy` is baked into every provider's HTTP client
+        // and may change what its `/models` answers, so it rebuilds them all.
+        let proxy_changed = self
+            .defaults
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .proxy
+            != cfg.provider.proxy;
         let ctx = DialectContext {
             defaults: cfg.provider.clone(),
             pricing: cfg.pricing.clone(),
@@ -124,6 +132,7 @@ impl ProviderRegistry {
             next_configs.insert(id.clone(), pcfg.clone());
 
             let unchanged = !prices_changed
+                && !proxy_changed
                 && old_configs.get(&id) == Some(&pcfg)
                 && old_store_providers.get(&id) == next_store_providers.get(&id);
             if unchanged

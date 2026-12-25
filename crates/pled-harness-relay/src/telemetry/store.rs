@@ -17,10 +17,20 @@ use tokio::sync::{Mutex, MutexGuard};
 pub const MAX_REPORTS: usize = 500;
 /// File size kept per id (a line counts with its newline); the oldest lines are dropped first.
 pub const MAX_FILE_BYTES: usize = 2 << 20;
+/// Global cap on stored telemetry files across all ids.
+pub const MAX_TOTAL_FILES: usize = 4096;
+/// Global cap on total stored telemetry bytes across all ids.
+pub const MAX_TOTAL_BYTES: u64 = 512 << 20;
 /// Reports older than this (by their `received` time) are dropped.
 pub const RETENTION_SECS: u64 = 180 * 24 * 3600;
 
 const SHARDS: usize = 64;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Usage {
+    files: usize,
+    bytes: u64,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Stored {
@@ -54,13 +64,94 @@ pub struct Swept {
 pub struct Store {
     dir: PathBuf,
     locks: Vec<Mutex<()>>,
+    max_total_files: usize,
+    max_total_bytes: u64,
+    usage: Mutex<Option<Usage>>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> Self {
+        Self::with_caps(dir, MAX_TOTAL_FILES, MAX_TOTAL_BYTES)
+    }
+
+    pub(crate) fn with_caps(dir: PathBuf, max_total_files: usize, max_total_bytes: u64) -> Self {
         Self {
             dir,
             locks: (0..SHARDS).map(|_| Mutex::new(())).collect(),
+            max_total_files,
+            max_total_bytes,
+            usage: Mutex::new(None),
+        }
+    }
+
+    async fn scan_usage(&self) -> io::Result<Usage> {
+        let mut usage = Usage::default();
+        let mut rd = match tokio::fs::read_dir(&self.dir).await {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(usage),
+            Err(e) => return Err(e),
+        };
+        while let Some(e) = rd.next_entry().await? {
+            let Some(name) = e.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if name.strip_suffix(".jsonl").is_some_and(valid_id)
+                && let Ok(meta) = tokio::fs::symlink_metadata(e.path()).await
+                && meta.is_file()
+            {
+                usage.files += 1;
+                usage.bytes = usage.bytes.saturating_add(meta.len());
+            }
+        }
+        Ok(usage)
+    }
+
+    async fn reserve_usage(&self, old_bytes: Option<u64>, new_bytes: u64) -> io::Result<Usage> {
+        let mut guard = self.usage.lock().await;
+        let current = match *guard {
+            Some(usage) => usage,
+            None => self.scan_usage().await?,
+        };
+        let next_files = if old_bytes.is_some() {
+            current.files
+        } else {
+            current.files.saturating_add(1)
+        };
+        let next_bytes = current
+            .bytes
+            .saturating_sub(old_bytes.unwrap_or(0))
+            .saturating_add(new_bytes);
+        if (old_bytes.is_none() && next_files > self.max_total_files)
+            || next_bytes > self.max_total_bytes
+        {
+            *guard = Some(current);
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                "telemetry store capacity exceeded",
+            ));
+        }
+        let next = Usage {
+            files: next_files,
+            bytes: next_bytes,
+        };
+        *guard = Some(next);
+        Ok(next)
+    }
+
+    async fn release_usage(&self, old_bytes: Option<u64>, new_bytes: Option<u64>) {
+        let mut guard = self.usage.lock().await;
+        if let Some(usage) = guard.as_mut() {
+            if let Some(old) = old_bytes {
+                usage.bytes = usage.bytes.saturating_sub(old);
+                if new_bytes.is_none() {
+                    usage.files = usage.files.saturating_sub(1);
+                }
+            } else if new_bytes.is_some() {
+                usage.files = usage.files.saturating_add(1);
+            }
+            if let Some(new) = new_bytes {
+                usage.bytes = usage.bytes.saturating_add(new);
+            }
         }
     }
 
@@ -149,33 +240,65 @@ impl Store {
         .map_err(io::Error::other)?;
         let _guard = self.lock(id).await;
         tokio::fs::create_dir_all(&self.dir).await?;
+        let old_bytes = match tokio::fs::symlink_metadata(self.path(id)).await {
+            Ok(meta) if meta.is_file() => Some(meta.len()),
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "telemetry target is not a regular file",
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
         let mut loaded = self.load(id).await?;
         loaded.lines.push(Line {
             received: now,
             text,
         });
         let trimmed = trim(&mut loaded.lines, now);
-        if trimmed || loaded.dirty {
-            return self.write(id, &loaded.lines).await;
+        let new_bytes: u64 = loaded.lines.iter().map(|l| (l.text.len() + 1) as u64).sum();
+        self.reserve_usage(old_bytes, new_bytes).await?;
+        let result = if trimmed || loaded.dirty {
+            self.write(id, &loaded.lines).await
+        } else {
+            let last = &loaded.lines[loaded.lines.len() - 1];
+            async {
+                let mut f = tokio::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(self.path(id))
+                    .await?;
+                f.write_all(format!("{}\n", last.text).as_bytes()).await?;
+                // A tokio file hands the write to a blocking task: without the flush the reply
+                // (and a `list` right after it) can run before the line reached the file.
+                f.flush().await
+            }
+            .await
+        };
+        if result.is_err() {
+            *self.usage.lock().await = None;
         }
-        let last = &loaded.lines[loaded.lines.len() - 1];
-        let mut f = tokio::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.path(id))
-            .await?;
-        f.write_all(format!("{}\n", last.text).as_bytes()).await?;
-        // A tokio file hands the write to a blocking task: without the flush the reply
-        // (and a `list` right after it) can run before the line reached the file.
-        f.flush().await
+        result
     }
 
     /// The stored reports, oldest first; expired ones are pruned from the file on the way.
     pub async fn list(&self, id: &str, now: u64) -> io::Result<Vec<Stored>> {
         let _guard = self.lock(id).await;
+        let old_bytes = tokio::fs::symlink_metadata(self.path(id))
+            .await
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len());
         let mut loaded = self.load(id).await?;
         if trim(&mut loaded.lines, now) || loaded.dirty {
+            let new_bytes = if loaded.lines.is_empty() {
+                None
+            } else {
+                Some(loaded.lines.iter().map(|l| (l.text.len() + 1) as u64).sum())
+            };
             self.write(id, &loaded.lines).await?;
+            self.release_usage(old_bytes, new_bytes).await;
         }
         Ok(loaded
             .lines
@@ -186,7 +309,16 @@ impl Store {
 
     pub async fn delete(&self, id: &str) -> io::Result<()> {
         let _guard = self.lock(id).await;
-        self.write(id, &[]).await
+        let old_bytes = tokio::fs::symlink_metadata(self.path(id))
+            .await
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len());
+        self.write(id, &[]).await?;
+        if old_bytes.is_some() {
+            self.release_usage(old_bytes, None).await;
+        }
+        Ok(())
     }
 
     /// Prunes every file in the directory and removes leftovers of an interrupted rewrite.
@@ -220,6 +352,7 @@ impl Store {
             out.lines_dropped += before - loaded.lines.len();
             out.files_removed += usize::from(loaded.lines.is_empty());
         }
+        *self.usage.lock().await = None;
         Ok(out)
     }
 }
@@ -243,3 +376,7 @@ fn trim(lines: &mut Vec<Line>, now: u64) -> bool {
     lines.drain(..drop);
     lines.len() != before
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod store_tests;

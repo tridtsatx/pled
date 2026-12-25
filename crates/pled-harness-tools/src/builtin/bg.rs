@@ -5,6 +5,7 @@ use pled_harness_types::TaskId;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::bash_compact::compact_shell_output;
 use super::helpers::{parse_input, preview_body};
 use crate::{DefinitionCache, Tool, ToolCtx, ToolError, ToolKind, ToolOutput};
 
@@ -12,6 +13,11 @@ pub const NAME: &str = "bg";
 
 /// Model-facing description; see `prompts/bg.md` for the convention.
 const DESCRIPTION: &str = include_str!("../prompts/bg.md");
+
+/// `tail` lines when the call names none.
+const DEFAULT_TAIL_LINES: usize = 40;
+/// Longest command shown in `status`.
+const STATUS_CMD_CHARS: usize = 160;
 
 #[derive(Default)]
 pub struct BgTool {
@@ -50,7 +56,7 @@ impl Tool for BgTool {
             "properties": {
                 "action": {"type": "string", "enum": ["list", "status", "tail", "kill", "progress"]},
                 "task_id": {"type": "string"},
-                "lines": {"type": "integer", "minimum": 1, "default": 80},
+                "lines": {"type": "integer", "minimum": 1, "default": 40},
                 "current": {"type": "integer"},
                 "total": {"type": "integer"},
                 "percent": {"type": "number"},
@@ -64,7 +70,7 @@ impl Tool for BgTool {
     }
 
     /// `list`: one line per task `<id> <status> <label> <duration> [<progress>]`;
-    /// `status`: full TaskInfo lines; `tail`: last N lines; `kill`: `host.kill_task`;
+    /// `status`: two dense lines (state, command); `tail`: last N lines; `kill`: `host.kill_task`;
     /// `progress`: `host.report_task_progress` with source Reported. Missing
     /// task_id where required → InvalidInput.
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
@@ -112,23 +118,27 @@ impl Tool for BgTool {
                     .task_info(&id)
                     .ok_or_else(|| ToolError::invalid(format!("task not found: {id}")))?;
                 let dur_s = info.duration_ms(pled_harness_types::now_ms()) / 1000;
-                let mut out = format!(
-                    "Task: {}\nLabel: {}\nCommand: {}\nStatus: {:?}\nDuration: {}s\nExit code: {}\nCwd: {}\nSpool: {}\nBytes: {}",
-                    info.id,
-                    info.label,
-                    info.command,
-                    info.status,
-                    dur_s,
-                    info.exit_code
-                        .map(|c| c.to_string())
-                        .unwrap_or_else(|| "none".to_string()),
-                    info.cwd.display(),
-                    info.output_path.display(),
-                    info.output_bytes,
+                let exit = info
+                    .exit_code
+                    .map(|c| format!(", exit {c}"))
+                    .unwrap_or_default();
+                let progress = info
+                    .progress
+                    .as_ref()
+                    .and_then(|p| p.short_label())
+                    .map(|l| format!(", {l}"))
+                    .unwrap_or_default();
+                let status = match info.status {
+                    pled_harness_types::TaskStatus::Running => "running",
+                    pled_harness_types::TaskStatus::Completed => "completed",
+                    pled_harness_types::TaskStatus::Failed => "failed",
+                    pled_harness_types::TaskStatus::Killed => "killed",
+                };
+                let cmd = one_line(&info.command, STATUS_CMD_CHARS);
+                let out = format!(
+                    "task {}: {status} ({dur_s}s{exit}, {} B{progress})\ncmd: {cmd}",
+                    info.id, info.output_bytes,
                 );
-                if let Some(l) = info.progress.as_ref().and_then(|p| p.short_label()) {
-                    out.push_str(&format!("\nProgress: {l}"));
-                }
                 let content = out;
                 let preview = preview_body(&content);
                 Ok(ToolOutput::text(content)
@@ -140,9 +150,9 @@ impl Tool for BgTool {
                     .task_id
                     .ok_or_else(|| ToolError::invalid("task_id is required for tail"))?;
                 let id = TaskId::new(task_id_str);
-                let lines = args.lines.unwrap_or(80);
+                let lines = args.lines.unwrap_or(DEFAULT_TAIL_LINES);
                 let tail_lines = ctx.host.task_tail(&id, lines).await?;
-                let content = tail_lines.join("\n");
+                let content = compact_shell_output(&tail_lines.join("\n"));
                 let preview = preview_body(&content);
                 Ok(ToolOutput::text(content)
                     .with_title(format!("bg tail {id}"))
@@ -182,4 +192,15 @@ impl Tool for BgTool {
             other => Err(ToolError::invalid(format!("unknown action: {other}"))),
         }
     }
+}
+
+/// `text` on one line (whitespace runs folded), cut to `max` chars with `…`.
+fn one_line(text: &str, max: usize) -> String {
+    let folded = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if folded.chars().count() <= max {
+        return folded;
+    }
+    let mut out: String = folded.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
 }

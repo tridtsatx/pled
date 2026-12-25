@@ -413,6 +413,7 @@ pub fn apply_event_with<T: TranscriptRender, D>(
             } else {
                 state.auth_providers.push(info);
             }
+            crate::cache::write_after_reply(state, crate::cache::ListKind::Auth);
         }
         Event::ModelsUpdated { models } => {
             // The daemon pushed a fresh catalog (a force-refresh or a
@@ -458,6 +459,8 @@ pub fn apply_event_with<T: TranscriptRender, D>(
         Event::RemoteStatus(status) => state.apply_remote_status(status),
         // Stream-continuity logic owns snapshot requests.
         Event::Resync { .. } => {}
+        // Voice events are handled directly by the GUI voice controller.
+        Event::VoiceTranscript { .. } | Event::VoiceError { .. } => {}
     }
 }
 

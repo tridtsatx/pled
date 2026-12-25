@@ -110,10 +110,12 @@ pub(crate) struct WireSizes {
     tokens: Vec<u32>,
     blocks: Vec<u32>,
     request_ends: Vec<bool>,
+    density: f64,
 }
 
 impl WireSizes {
     pub(crate) fn of(wire: &[Arc<Message>], density: f64) -> Self {
+        let density = density.max(0.0);
         Self {
             tokens: wire
                 .iter()
@@ -121,7 +123,24 @@ impl WireSizes {
                 .collect(),
             blocks: wire.iter().map(|m| lookback_positions(m)).collect(),
             request_ends: wire.iter().map(|m| ends_request(m)).collect(),
+            density,
         }
+    }
+
+    pub(crate) fn tokens(&self) -> &[u32] {
+        &self.tokens
+    }
+
+    pub(crate) fn blocks(&self) -> &[u32] {
+        &self.blocks
+    }
+
+    pub(crate) fn request_ends(&self) -> &[bool] {
+        &self.request_ends
+    }
+
+    pub(crate) fn density(&self) -> f64 {
+        self.density
     }
 
     pub(crate) fn layout<'a>(
@@ -276,12 +295,56 @@ pub(crate) fn candidates<'a>(
     out
 }
 
-/// Reasoning tokens of one wire message (only an assistant's count).
-fn reasoning_in(message: &Message) -> u32 {
+/// One cuttable item (either a tool result or a stale injected finished report).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CutItem {
+    pub index: usize,
+    /// Tokens the stub saves (already scaled to provider tokens when evaluated).
+    pub removed: u32,
+    pub target: CutTarget,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CutTarget {
+    Tool(CallId),
+    Injected(u64),
+}
+
+/// Stale `<agent_finished`/`<task_finished` injected messages in `wire`, mapped to
+/// their history `seq` via pointer identity against `rows`.
+pub(crate) fn injected_candidates(
+    wire: &[Arc<Message>],
+    rows: &[(u64, Arc<Message>)],
+) -> Vec<CutItem> {
+    let marked = crate::context_breakdown::marks::marked_injected_messages(wire);
+    let mut out = Vec::new();
+    for index in marked.into_keys() {
+        let msg = &wire[index];
+        let Some(stub) = crate::context_breakdown::marks::stub_injected_message(msg) else {
+            continue;
+        };
+        let Some((seq, _)) = rows.iter().find(|(_, r)| Arc::ptr_eq(r, msg)) else {
+            continue;
+        };
+        let removed = msg.estimate_tokens().saturating_sub(stub.estimate_tokens());
+        if removed > 0 {
+            out.push(CutItem {
+                index,
+                removed,
+                target: CutTarget::Injected(*seq),
+            });
+        }
+    }
+    out.sort_by_key(|item| item.index);
+    out
+}
+
+/// Reasoning tokens of one wire message (only an assistant's count), scaled by `density`.
+fn reasoning_in(message: &Message, density: f64) -> u32 {
     if message.role != Role::Assistant {
         return 0;
     }
-    message
+    let raw = message
         .content
         .iter()
         .map(|block| match block {
@@ -291,14 +354,16 @@ fn reasoning_in(message: &Message) -> u32 {
             | ContentBlock::ToolResult { .. }
             | ContentBlock::Image { .. } => 0,
         })
-        .fold(0, u32::saturating_add)
+        .fold(0, u32::saturating_add);
+    (f64::from(raw) * density.max(0.0)) as u32
 }
 
 /// The chosen batch: the candidates from its start on, as one cut.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Batch {
     pub calls: Vec<CallId>,
-    /// Wire index of the earliest result it changes.
+    pub injected: Vec<u64>,
+    /// Wire index of the earliest result or injected message it changes.
     pub first: usize,
     pub cut: Cut,
 }
@@ -314,12 +379,31 @@ pub(crate) struct Suffix {
 }
 
 impl Suffix {
+    #[cfg(test)]
     pub(crate) fn batch(&self, candidates: &[Candidate<'_>]) -> Batch {
         Batch {
             calls: candidates[self.start..]
                 .iter()
                 .map(|c| c.call.clone())
                 .collect(),
+            injected: Vec::new(),
+            first: self.first,
+            cut: self.cut,
+        }
+    }
+
+    pub(crate) fn batch_all(&self, items: &[CutItem]) -> Batch {
+        let mut calls = Vec::new();
+        let mut injected = Vec::new();
+        for item in &items[self.start..] {
+            match &item.target {
+                CutTarget::Tool(id) => calls.push(id.clone()),
+                CutTarget::Injected(seq) => injected.push(*seq),
+            }
+        }
+        Batch {
+            calls,
+            injected,
             first: self.first,
             cut: self.cut,
         }
@@ -328,12 +412,39 @@ impl Suffix {
 
 /// Every suffix batch of `candidates` (sorted by index), each costed as its earliest
 /// cut point. `loss` decides whether the reasoning after the cut point is lost.
+#[cfg(test)]
 pub(crate) fn batches(
     wire: &[Arc<Message>],
     layout: &Layout<'_>,
     candidates: &[Candidate<'_>],
     granularity: CacheGranularity,
     loss: MidEditLoss,
+) -> Vec<Suffix> {
+    let pairs: Vec<(usize, u32)> = candidates.iter().map(|c| (c.index, c.removed)).collect();
+    suffixes(wire, layout, &pairs, granularity, loss, 1.0)
+}
+
+/// Every suffix batch of merged tool and injected `items` (sorted by index), scaling
+/// dropped reasoning by the route's `density`.
+pub(crate) fn batches_all(
+    wire: &[Arc<Message>],
+    layout: &Layout<'_>,
+    items: &[CutItem],
+    granularity: CacheGranularity,
+    loss: MidEditLoss,
+    density: f64,
+) -> Vec<Suffix> {
+    let pairs: Vec<(usize, u32)> = items.iter().map(|c| (c.index, c.removed)).collect();
+    suffixes(wire, layout, &pairs, granularity, loss, density)
+}
+
+fn suffixes(
+    wire: &[Arc<Message>],
+    layout: &Layout<'_>,
+    candidates: &[(usize, u32)],
+    granularity: CacheGranularity,
+    loss: MidEditLoss,
+    density: f64,
 ) -> Vec<Suffix> {
     let drops_reasoning = match loss {
         MidEditLoss::SilentDrop | MidEditLoss::Rejected => true,
@@ -343,24 +454,25 @@ pub(crate) fn batches(
     let mut reasoning_from = vec![0u32; wire.len() + 1];
     if drops_reasoning && !candidates.is_empty() {
         for i in (0..wire.len()).rev() {
-            reasoning_from[i] = reasoning_from[i + 1].saturating_add(reasoning_in(&wire[i]));
+            reasoning_from[i] =
+                reasoning_from[i + 1].saturating_add(reasoning_in(&wire[i], density));
         }
     }
     let mut out = Vec::with_capacity(candidates.len());
     let mut removed = 0u32;
-    for (i, candidate) in candidates.iter().enumerate().rev() {
-        removed = removed.saturating_add(candidate.removed);
+    for (i, &(index, item_removed)) in candidates.iter().enumerate().rev() {
+        removed = removed.saturating_add(item_removed);
         // Several results in one message: the batch starts at the first of them.
-        if i > 0 && candidates[i - 1].index == candidate.index {
+        if i > 0 && candidates[i - 1].0 == index {
             continue;
         }
         out.push(Suffix {
             start: i,
-            first: candidate.index,
+            first: index,
             cut: Cut {
                 removed,
-                rewrite: layout.rewrite(candidate.index, removed, granularity),
-                lost_reasoning: reasoning_from[candidate.index.min(wire.len())],
+                rewrite: layout.rewrite(index, removed, granularity),
+                lost_reasoning: reasoning_from[index.min(wire.len())],
             },
         });
     }

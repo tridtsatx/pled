@@ -338,3 +338,29 @@ fn compaction_that_cannot_shrink_is_not_offered() {
     assert_eq!(decide(&i, None).compact, None);
     assert_eq!(compact_break_even(&i), None);
 }
+
+#[test]
+fn soft_pressure_on_1m_window_lets_warm_cache_cut_win_before_compaction_cliff() {
+    let mut i = inputs(400_000);
+    i.horizon = 20;
+    let c = cut(30_000, 40_000);
+    let keep: f64 = i.keep_branch(i.horizon).sum();
+    let raw_cut = cut_cost(&i, &c);
+    assert!(
+        raw_cut > keep,
+        "without pressure bonus, warm-cache cut is dearer than keep: {raw_cut} vs {keep}"
+    );
+    let bonus = cut_pressure_bonus(
+        &i,
+        c.removed,
+        super::super::horizon::context_pressure(i.context, i.window),
+    );
+    assert!(bonus > 0.0);
+    assert!(
+        raw_cut - bonus < keep,
+        "with pressure bonus at 400K on 1M window, cut wins well before 80% cliff"
+    );
+    assert_eq!(cut_pressure_bonus(&i, c.removed, 0.0), 0.0);
+    i.tariff = Tariff::Requests;
+    assert_eq!(cut_pressure_bonus(&i, c.removed, 1.0), 0.0);
+}

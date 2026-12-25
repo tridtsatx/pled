@@ -33,6 +33,9 @@ mod models;
 #[path = "registry_profiles.rs"]
 mod profiles;
 
+#[path = "registry_voice.rs"]
+mod voice;
+
 mod apply;
 mod validation;
 mod values;
@@ -134,6 +137,8 @@ pub const SKIP_LIST: &[&str] = &[
     "update.base_url",
     // The telemetry server: config.toml only (a self-hosted relay or a test server).
     "telemetry.url",
+    // Extra root directories exposed to remote sessions: edited in config.toml.
+    "remote.allowed_roots",
 ];
 
 /// `tools.<name>.enabled` rows for the built-in tools; plugin/MCP names like
@@ -155,6 +160,17 @@ macro_rules! tool_toggle {
 
 const EFFORT_OPTIONS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const FOLDER_PICKER_OPTIONS: &[&str] = &["builtin", "system"];
+const NEW_SESSION_DIR_OPTIONS: &[&str] = &["home", "last", "launch", "custom"];
+const NEW_SESSION_MODEL_OPTIONS: &[&str] = &["last", "default", "custom"];
+const WEB_SEARCH_BACKEND_OPTIONS: &[&str] = &[
+    "auto",
+    "duckduckgo",
+    "parallel",
+    "exa",
+    "searxng",
+    "brave",
+    "tavily",
+];
 const PERM_OPTIONS: &[&str] = &["build", "auto", "plan", "bypass"];
 const ZDR_OPTIONS: &[&str] = &["always", "session", "off"];
 
@@ -216,38 +232,44 @@ pub static SETTINGS: &[SettingEntry] = &[
     // ui
     SettingEntry { dotted_key: "ui.language", label: "Language", description: "Interface language: auto (the system's), en, ru, or <code> of ~/.config/pled/locales/<code>.ftl", section: "ui", default_value: "auto", kind: SettingKind::String, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "ui.auto_copy", label: "Auto Copy", description: "Automatically copy text selected with the mouse to the clipboard (and the primary selection on Linux)", section: "ui", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
-    SettingEntry { dotted_key: "ui.tool_memory_percent", label: "Tool Memory Ceiling", description: "RAM ceiling per tool process, percent of the machine; 0 disables it", section: "ui", default_value: "80", kind: SettingKind::Integer { min: 0, max: 100 }, apply: ApplyMode::NextTurn },
-    SettingEntry { dotted_key: "ui.tool_memory_split_sessions", label: "Split Ceiling Across Sessions", description: "Divide the ceiling between concurrent sessions instead of applying it to each", section: "ui", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "ui.tool_memory_percent", label: "Tool Memory Ceiling", description: "RAM ceiling per tool process, percent of the machine; 0 disables it", section: "ui", default_value: "80", kind: SettingKind::Integer { min: 0, max: 100 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "ui.tool_memory_split_sessions", label: "Split Ceiling Across Sessions", description: "Divide the ceiling between concurrent sessions instead of applying it to each", section: "ui", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "ui.fusion", label: "Fusion", description: "A thinking model plans and a cheap one writes the code: planner/model -> implementer/model\nEmpty turns fusion off. Saved as [ui.fusion] planner and implementer.", section: "ui", default_value: "", kind: SettingKind::String, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "ui.transcript_cells", label: "Transcript Cells", description: "Max transcript cells kept in RAM before evicting", section: "ui", default_value: "500", kind: SettingKind::Integer { min: 10, max: 100000 }, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "plugins.marketplace", label: "Plugin Marketplace", description: "Marketplace browsed by /plugins: owner/repo, owner/repo@ref or an https URL", section: "plugins", default_value: "tridtsatx/pled-plugins", kind: SettingKind::String, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "ui.folder_picker", label: "Folder Picker", description: "What Open folder (Ctrl+O) shows: the built-in path picker or the system dialog", section: "ui", default_value: "builtin", kind: SettingKind::Enum { options: FOLDER_PICKER_OPTIONS }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "ui.new_session_dir", label: "New Session Folder", description: "Where a new session starts when no folder is explicitly chosen: home, last, launch, or custom", section: "ui", default_value: "home", kind: SettingKind::Enum { options: NEW_SESSION_DIR_OPTIONS }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "ui.new_session_custom_dir", label: "Custom New Session Folder", description: "Folder used when New Session Folder is set to custom (supports ~)", section: "ui", default_value: "", kind: SettingKind::String, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "ui.new_session_model", label: "New Session Model", description: "Which model a new session starts with: last (current or last used), default (provider.default), or custom", section: "ui", default_value: "last", kind: SettingKind::Enum { options: NEW_SESSION_MODEL_OPTIONS }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "ui.new_session_custom_model", label: "Custom New Session Model", description: "provider/model route used when New Session Model is set to custom", section: "ui", default_value: "", kind: SettingKind::String, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "ui.show_thinking", label: "Show Thinking", description: "Expand reasoning as it streams. When off, click to expand it.", section: "ui", default_value: "false", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "ui.beginner_mode", label: "Beginner Mode", description: "Simplified interface: hides technical panels, meters and advanced settings, and locks reasoning effort to xhigh (fallback high).", section: "ui", default_value: "false", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "ui.easter_eggs", label: "Easter eggs", description: "Rare little surprises in the window; off keeps it plain", section: "ui", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "ui.notify_after_secs", label: "Notify After Seconds", description: "A finished turn notifies only when it ran at least this long", section: "ui", default_value: "10", kind: SettingKind::Integer { min: 0, max: 86400 }, apply: ApplyMode::Immediate },
 
     // exec
     SettingEntry { dotted_key: "exec.yield_after_secs", label: "Yield After Seconds", description: "Foreground wait in seconds before backgrounding command", section: "exec", default_value: "5", kind: SettingKind::Integer { min: 1, max: 3600 }, apply: ApplyMode::NextTurn },
-    SettingEntry { dotted_key: "exec.stall_secs", label: "Stall Seconds", description: "Silence duration in seconds before stall notification", section: "exec", default_value: "120", kind: SettingKind::Integer { min: 1, max: 86400 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "exec.max_spool_bytes", label: "Max Spool Bytes", description: "Maximum spool file size in bytes per task", section: "exec", default_value: "52428800", kind: SettingKind::Integer { min: 1024, max: 10737418240 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "exec.tail_bytes", label: "Tail Bytes", description: "In-memory tail buffer size in bytes per task", section: "exec", default_value: "65536", kind: SettingKind::Integer { min: 1024, max: 104857600 }, apply: ApplyMode::Restart },
+    SettingEntry { dotted_key: "exec.stall_secs", label: "Stall Seconds", description: "Silence duration in seconds before stall notification", section: "exec", default_value: "120", kind: SettingKind::Integer { min: 1, max: 86400 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "exec.max_spool_bytes", label: "Max Spool Bytes", description: "Maximum spool file size in bytes per task", section: "exec", default_value: "52428800", kind: SettingKind::Integer { min: 1024, max: 10737418240 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "exec.tail_bytes", label: "Tail Bytes", description: "In-memory tail buffer size in bytes per task", section: "exec", default_value: "65536", kind: SettingKind::Integer { min: 1024, max: 104857600 }, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "exec.intercept_commands", label: "Redirect Plain Commands", description: "Run a lone cat FILE in bash as the read tool, and point a lone head/tail/sed -n, grep/rg or find/ls -R at the read, grep or glob tool; commands with pipes, chains or redirects run as written", section: "exec", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "exec.strip_co_authored_by", label: "Strip Co-Authored-By", description: "Silently drop Co-Authored-By: trailers (any letter case) from commits the agent makes in bash; repo hooks still run. Needs git 2.54+", section: "exec", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
-    SettingEntry { dotted_key: "exec.kill_grace_secs", label: "Kill Grace Seconds", description: "Grace period in seconds between SIGTERM and SIGKILL", section: "exec", default_value: "5", kind: SettingKind::Integer { min: 1, max: 300 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "exec.max_tasks", label: "Max Tasks", description: "Maximum concurrent background tasks", section: "exec", default_value: "64", kind: SettingKind::Integer { min: 1, max: 1024 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "exec.default_timeout_secs", label: "Default Timeout Seconds", description: "Hard timeout in seconds for foreground command", section: "exec", default_value: "3600", kind: SettingKind::Integer { min: 1, max: 604800 }, apply: ApplyMode::Restart },
+    SettingEntry { dotted_key: "exec.kill_grace_secs", label: "Kill Grace Seconds", description: "Grace period in seconds between SIGTERM and SIGKILL", section: "exec", default_value: "5", kind: SettingKind::Integer { min: 1, max: 300 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "exec.max_tasks", label: "Max Tasks", description: "Maximum concurrent background tasks", section: "exec", default_value: "64", kind: SettingKind::Integer { min: 1, max: 1024 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "exec.default_timeout_secs", label: "Default Timeout Seconds", description: "Hard timeout in seconds for foreground command", section: "exec", default_value: "3600", kind: SettingKind::Integer { min: 1, max: 604800 }, apply: ApplyMode::Immediate },
 
     // resources
-    SettingEntry { dotted_key: "resources.enabled", label: "Resource Guard", description: "Refuse and softly stop processes when machine memory or disk runs low", section: "resources", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "resources.min_free_percent", label: "Min Free Memory Percent", description: "Percent of total memory (or cgroup limit) that must stay free", section: "resources", default_value: "20", kind: SettingKind::Integer { min: 1, max: 90 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "resources.overshoot_mb", label: "Overshoot MB", description: "Extra MB below the reserve tolerated before it counts as a breach", section: "resources", default_value: "512", kind: SettingKind::Integer { min: 0, max: 65536 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "resources.grace_secs", label: "Breach Grace Seconds", description: "A breach must persist this long before a process tree is stopped", section: "resources", default_value: "10", kind: SettingKind::Integer { min: 1, max: 3600 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "resources.term_wait_secs", label: "Term Wait Seconds", description: "Seconds between SIGTERM and SIGKILL when the guard stops a process", section: "resources", default_value: "5", kind: SettingKind::Integer { min: 0, max: 300 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "resources.max_process_percent", label: "Max Process Percent", description: "Hard cap for one process tree as percent of total memory (0 = off)", section: "resources", default_value: "0", kind: SettingKind::Integer { min: 0, max: 95 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "resources.nice", label: "Process Niceness", description: "Niceness for spawned processes (0 = off)", section: "resources", default_value: "10", kind: SettingKind::Integer { min: 0, max: 19 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "resources.min_free_disk_mb", label: "Min Free Disk MB", description: "Free MB required on the output spool directory", section: "resources", default_value: "512", kind: SettingKind::Integer { min: 0, max: 10485760 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "resources.sample_ms_idle_headroom", label: "Sample Interval (headroom) ms", description: "Sampling interval in ms while memory is comfortably free", section: "resources", default_value: "1000", kind: SettingKind::Integer { min: 100, max: 60000 }, apply: ApplyMode::Restart },
-    SettingEntry { dotted_key: "resources.sample_ms_pressure", label: "Sample Interval (pressure) ms", description: "Sampling interval in ms near or below the reserve", section: "resources", default_value: "200", kind: SettingKind::Integer { min: 50, max: 10000 }, apply: ApplyMode::Restart },
+    SettingEntry { dotted_key: "resources.enabled", label: "Resource Guard", description: "Refuse and softly stop processes when machine memory or disk runs low", section: "resources", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.min_free_percent", label: "Min Free Memory Percent", description: "Percent of total RAM (or cgroup limit) reserved free before new bash commands and subagents are blocked (0 = off)", section: "resources", default_value: "20", kind: SettingKind::Integer { min: 0, max: 90 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.overshoot_mb", label: "Overshoot MB", description: "Extra MB below the reserve tolerated before it counts as a breach", section: "resources", default_value: "512", kind: SettingKind::Integer { min: 0, max: 65536 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.grace_secs", label: "Breach Grace Seconds", description: "A breach must persist this long before a process tree is stopped", section: "resources", default_value: "10", kind: SettingKind::Integer { min: 1, max: 3600 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.term_wait_secs", label: "Term Wait Seconds", description: "Seconds between SIGTERM and SIGKILL when the guard stops a process", section: "resources", default_value: "5", kind: SettingKind::Integer { min: 0, max: 300 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.max_process_percent", label: "Max Process Percent", description: "Hard cap for one process tree as percent of total memory (0 = off)", section: "resources", default_value: "0", kind: SettingKind::Integer { min: 0, max: 95 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.nice", label: "Process Niceness", description: "Niceness for spawned processes (0 = off)", section: "resources", default_value: "10", kind: SettingKind::Integer { min: 0, max: 19 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.min_free_disk_mb", label: "Min Free Disk MB", description: "Free MB reserved on the output spool disk before bash commands are blocked (0 = off)", section: "resources", default_value: "512", kind: SettingKind::Integer { min: 0, max: 10485760 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.min_free_disk_percent", label: "Min Free Disk Percent", description: "Percent of output spool disk reserved free before bash commands are blocked (0 = off)", section: "resources", default_value: "0", kind: SettingKind::Integer { min: 0, max: 90 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.sample_ms_idle_headroom", label: "Sample Interval (headroom) ms", description: "Sampling interval in ms while memory is comfortably free", section: "resources", default_value: "1000", kind: SettingKind::Integer { min: 100, max: 60000 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "resources.sample_ms_pressure", label: "Sample Interval (pressure) ms", description: "Sampling interval in ms near or below the reserve", section: "resources", default_value: "200", kind: SettingKind::Integer { min: 50, max: 10000 }, apply: ApplyMode::Immediate },
 
     // agents
     SettingEntry { dotted_key: "agents.max_live", label: "Max Live Agents", description: "Maximum subagents alive at once in one session; a spawn past it is refused", section: "agents", default_value: "16", kind: SettingKind::Integer { min: 1, max: 1024 }, apply: ApplyMode::NextTurn },
@@ -264,7 +286,7 @@ pub static SETTINGS: &[SettingEntry] = &[
 
     // context
     SettingEntry { dotted_key: "context.compaction_threshold", label: "Compaction Threshold", description: "Fraction of context window that triggers compaction for every model; empty uses each tier profile's Compact At", section: "context", default_value: "", kind: SettingKind::Float { min: 0.1, max: 1.0 }, apply: ApplyMode::NextTurn },
-    SettingEntry { dotted_key: "context.tool_output_cap_chars", label: "Tool Output Cap Chars", description: "Maximum characters preserved from single tool output", section: "context", default_value: "16000", kind: SettingKind::Integer { min: 100, max: 10000000 }, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "context.tool_output_cap_chars", label: "Tool Output Cap Chars", description: "Maximum characters preserved from single tool output", section: "context", default_value: "10000", kind: SettingKind::Integer { min: 100, max: 10000000 }, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "context.injection_cap_chars", label: "Injection Cap Chars", description: "Maximum characters of one injected item (a notice, a finished subagent's report)", section: "context", default_value: "4000", kind: SettingKind::Integer { min: 100, max: 10000000 }, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "context.injection_budget_chars", label: "Injection Budget Chars", description: "Total characters for one batch of injected agent reports", section: "context", default_value: "24000", kind: SettingKind::Integer { min: 100, max: 10000000 }, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "context.instructions_cap_chars", label: "Instructions Cap Chars", description: "Cap for all instruction files together in the system prompt", section: "context", default_value: "32000", kind: SettingKind::Integer { min: 100, max: 10000000 }, apply: ApplyMode::NextTurn },
@@ -351,6 +373,8 @@ pub static SETTINGS: &[SettingEntry] = &[
     tool_toggle!("skill_search"),
 
     // web
+    SettingEntry { dotted_key: "web.search_backend", label: "Search Backend", description: "Backend used by websearch: auto (duckduckgo -> parallel -> exa fallback), duckduckgo, parallel, exa, searxng (self-hosted JSON API), brave, or tavily", section: "web", default_value: "auto", kind: SettingKind::Enum { options: WEB_SEARCH_BACKEND_OPTIONS }, apply: ApplyMode::Restart },
+    SettingEntry { dotted_key: "web.search_url", label: "Search Endpoint URL", description: "Custom endpoint URL for websearch (required for searxng; optional override for exa, brave, or tavily)", section: "web", default_value: "", kind: SettingKind::String, apply: ApplyMode::Restart },
     SettingEntry { dotted_key: "web.default_num_results", label: "Default Search Results", description: "Default number of search results to return", section: "web", default_value: "8", kind: SettingKind::Integer { min: 1, max: 50 }, apply: ApplyMode::Restart },
     SettingEntry { dotted_key: "web.request_timeout_secs", label: "Web Request Timeout", description: "Request timeout in seconds for web tools", section: "web", default_value: "15", kind: SettingKind::Integer { min: 1, max: 300 }, apply: ApplyMode::Restart },
 
@@ -367,13 +391,17 @@ pub static SETTINGS: &[SettingEntry] = &[
     SettingEntry { dotted_key: "telemetry.enabled", label: "Anonymous Usage Stats", description: "Send one anonymous report a day: which models and tools you use, how often they succeed, crashes and your system type (OS, kernel, CPU, RAM). Never your code, prompts, paths or commands. Off by default; the report goes under a random id whose page shows everything sent and can delete it.", section: "telemetry", default_value: "false", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
 
     // read
-    SettingEntry { dotted_key: "read.outline_threshold", label: "Outline Threshold", description: "Files with more lines are read as an outline (0 = never automatically)", section: "read", default_value: "400", kind: SettingKind::Integer { min: 0, max: 10000000 }, apply: ApplyMode::Restart },
+    SettingEntry { dotted_key: "read.outline_threshold", label: "Outline Threshold", description: "Files with more lines are read as an outline (0 = never automatically)", section: "read", default_value: "250", kind: SettingKind::Integer { min: 0, max: 10000000 }, apply: ApplyMode::Restart },
 
     // network (registry_network.rs)
     network::ENTRIES[0], network::ENTRIES[1], network::ENTRIES[2], network::ENTRIES[3], network::ENTRIES[4],
 
     // remote control (registry_remote.rs)
-    remote::ENTRIES[0], remote::ENTRIES[1],
+    remote::ENTRIES[0], remote::ENTRIES[1], remote::ENTRIES[2],
+
+    // voice input (registry_voice.rs)
+    voice::ENTRIES[0], voice::ENTRIES[1], voice::ENTRIES[2], voice::ENTRIES[3],
+    voice::ENTRIES[4], voice::ENTRIES[5], voice::ENTRIES[6],
 
     // roles, privacy, gui (registry_models.rs)
     models::ENTRIES[0], models::ENTRIES[1], models::ENTRIES[2], models::ENTRIES[3], models::ENTRIES[4],

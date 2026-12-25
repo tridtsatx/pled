@@ -1,30 +1,34 @@
 //! GPUI keyboard action handlers and modal overlay lifecycle for [`Shell`].
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyDownEvent, Subscription, Window, point, px, size,
+    App, Bounds, Context, FocusHandle, KeyDownEvent, KeyUpEvent, Subscription, Window, point, px,
+    size,
 };
 use pled_harness_config::registry::SettingsTab;
 use pled_harness_i18n::t;
-use pled_harness_types::{AgentId, ToastLevel};
+use pled_harness_types::{AgentId, ToastLevel, VoiceInputMode};
 
 use crate::app::{AppUpdate, EvictionNotice};
-use crate::overlays::models::{ModelPicker, ModelPickerEvent};
+use crate::overlays::models::{ModelPicker, ModelPickerEvent, ModelUseFor};
 use crate::overlays::palette::{CommandPalette, CommandPaletteEvent};
 use crate::overlays::peek::{AgentPeek, AgentPeekEvent};
 use crate::overlays::sessions::{SessionSwitcher, SessionSwitcherEvent};
 use crate::overlays::shortcuts::{ShortcutsSheet, ShortcutsSheetEvent};
 use crate::views::pick_first_run_chat_model;
+use crate::voice::VoiceTrigger;
 
 use super::eviction_dialog::{EvictionDialog, EvictionDialogEvent};
 use super::keymap::{
     CycleEffort, CycleMode, EscapeOutcome, NewSession, OpenContextView, OpenModelPicker,
     OpenPalette, OpenSessions, OpenSettings, OpenShortcuts, Quit, StopOrEscape, ToggleLastTool,
-    ToggleRail, ToggleSidebar,
+    ToggleRail, ToggleSidebar, ToggleVoice,
 };
+
+const VOICE_HOLD_THRESHOLD_MS: u64 = 350;
 use super::layout::{ActiveDrawer, ActiveView, RailDetail};
 use super::overlays::{
     ActiveOverlay, build_agent_peek_data, build_model_picker_input, build_palette_items,
@@ -101,6 +105,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.app.read(cx).is_beginner_mode() {
+            return;
+        }
         if self.active_view == ActiveView::Context {
             self.close_full_view(window, cx);
         } else {
@@ -145,6 +152,9 @@ impl Shell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.app.read(cx).is_beginner_mode() {
+            return;
+        }
         self.app.update(cx, |app, cx| app.cycle_mode(cx));
     }
 
@@ -154,7 +164,119 @@ impl Shell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.app.read(cx).is_beginner_mode() {
+            return;
+        }
         self.app.update(cx, |app, cx| app.cycle_effort(cx));
+    }
+
+    pub(super) fn on_toggle_voice(
+        &mut self,
+        _: &ToggleVoice,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_voice_input(VoiceTrigger::KeyTap, cx);
+    }
+
+    pub(super) fn toggle_voice_input(&mut self, trigger: VoiceTrigger, cx: &mut Context<Self>) {
+        let (is_idle, is_recording, is_connecting) = {
+            let app = self.app.read(cx);
+            (
+                app.voice.is_idle(),
+                app.voice.is_recording(),
+                app.voice.is_connecting(),
+            )
+        };
+        if is_recording {
+            self.voice_key_down_at = None;
+            self.app.update(cx, |app, cx| app.finish_voice(cx));
+        } else if is_connecting {
+            self.voice_key_down_at = None;
+            self.app.update(cx, |app, cx| app.cancel_voice(cx));
+        } else if is_idle {
+            self.app.update(cx, |app, cx| app.start_voice(trigger, cx));
+        }
+    }
+
+    pub(super) fn capture_root_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        let is_alt_v = ks.key.eq_ignore_ascii_case("v")
+            && ks.modifiers.alt
+            && !ks.modifiers.control
+            && !ks.modifiers.platform
+            && !ks.modifiers.shift;
+        if !is_alt_v {
+            return;
+        }
+        let voice_active = self.app.read(cx).voice.is_active();
+        let can_start = self.active_view == ActiveView::Chat
+            && self.first_run.is_none()
+            && self.overlay.is_none();
+        if !voice_active && !can_start {
+            return;
+        }
+        cx.stop_propagation();
+        if event.is_held {
+            return;
+        }
+        let (input_mode, is_idle, is_recording, is_connecting) = {
+            let app = self.app.read(cx);
+            (
+                app.core.config.voice.input_mode,
+                app.voice.is_idle(),
+                app.voice.is_recording(),
+                app.voice.is_connecting(),
+            )
+        };
+        if is_recording {
+            if input_mode != VoiceInputMode::Hold {
+                self.voice_key_down_at = None;
+                self.app.update(cx, |app, cx| app.finish_voice(cx));
+            }
+        } else if is_connecting {
+            self.voice_key_down_at = None;
+            self.app.update(cx, |app, cx| app.cancel_voice(cx));
+        } else if is_idle {
+            self.voice_key_down_at = Some(Instant::now());
+            let trigger = if input_mode == VoiceInputMode::Hold {
+                VoiceTrigger::KeyHold
+            } else {
+                VoiceTrigger::KeyTap
+            };
+            self.app.update(cx, |app, cx| app.start_voice(trigger, cx));
+        }
+    }
+
+    pub(super) fn handle_root_key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.voice_key_down_at.is_some()
+            && (event.keystroke.key.eq_ignore_ascii_case("v") || !event.keystroke.modifiers.alt)
+        {
+            self.release_voice_hotkey(cx);
+        }
+    }
+
+    pub(super) fn release_voice_hotkey(&mut self, cx: &mut Context<Self>) {
+        let Some(pressed_at) = self.voice_key_down_at.take() else {
+            return;
+        };
+        let input_mode = self.app.read(cx).core.config.voice.input_mode;
+        let should_finish = input_mode == VoiceInputMode::Hold
+            || (input_mode == VoiceInputMode::Both
+                && pressed_at.elapsed() >= Duration::from_millis(VOICE_HOLD_THRESHOLD_MS));
+        if should_finish {
+            self.app.update(cx, |app, cx| app.finish_voice(cx));
+        }
     }
 
     pub(super) fn on_toggle_last_tool(
@@ -205,6 +327,11 @@ impl Shell {
     }
 
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.setup_dialog.is_some() {
+            self.close_setup_passphrase_dialog(window, cx);
+            self.reset_escape_arming(cx);
+            return true;
+        }
         if self.eviction_dialog.is_some() {
             self.close_eviction_dialog(false, false, window, cx);
             self.reset_escape_arming(cx);
@@ -216,6 +343,12 @@ impl Shell {
         }
         if self.session_menu.is_some() || self.message_jump.is_some() {
             // Both own their Esc while focused; a stray one must not stop the turn.
+            return true;
+        }
+        if self.app.read(cx).voice.is_active() {
+            self.voice_key_down_at = None;
+            self.app.update(cx, |app, cx| app.cancel_voice(cx));
+            self.reset_escape_arming(cx);
             return true;
         }
         if !self.sidebar_selection.is_empty() {
@@ -312,6 +445,9 @@ impl Shell {
     }
 
     pub(super) fn toggle_rail_inner(&mut self, cx: &mut Context<Self>) {
+        if self.app.read(cx).is_beginner_mode() {
+            return;
+        }
         self.rail_pref = !self.rail_pref;
         if self.rail_pref {
             // The rail's Context card shows the subscription windows.
@@ -321,6 +457,9 @@ impl Shell {
     }
 
     pub(super) fn toggle_context_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app.read(cx).is_beginner_mode() {
+            return;
+        }
         if matches!(self.overlay, Some(ActiveOverlay::ContextPopover { .. })) {
             self.close_overlay(window, cx);
         } else {
@@ -409,9 +548,33 @@ impl Shell {
             cx.notify();
             return;
         }
+        let target_dir = match dir {
+            Some(explicit) => explicit,
+            None if local => {
+                let resolved = self.app.read(cx).core.default_new_session_cwd();
+                if !resolved.is_dir() {
+                    self.app.update(cx, |app, cx| {
+                        app.core.push_toast(
+                            ToastLevel::Error,
+                            t!("shell-toast-not-a-folder"),
+                            Some(resolved.display().to_string()),
+                            std::time::Instant::now(),
+                        );
+                        cx.emit(AppUpdate {
+                            toasts: true,
+                            chrome: true,
+                            ..AppUpdate::default()
+                        });
+                        cx.notify();
+                    });
+                    return;
+                }
+                resolved
+            }
+            None => self.app.read(cx).core.cwd(),
+        };
         let action = {
             let app = self.app.read(cx);
-            let cwd = dir.clone().unwrap_or_else(|| app.core.cwd());
             let transcript_empty =
                 app.core.session.transcript.cells.is_empty() && self.transcript.read(cx).is_empty();
             decide_new_session_action(
@@ -419,18 +582,19 @@ impl Shell {
                 transcript_empty,
                 app.core.session.turn_active,
                 &app.core.sessions,
-                &cwd,
+                &target_dir,
                 |id| app.session_status(id),
             )
         };
         match action {
             NewSessionAction::StayOnCurrent => {}
             NewSessionAction::SwitchTo(id) => {
-                self.app.update(cx, |app, cx| app.switch_session(id, cx));
+                self.app
+                    .update(cx, |app, cx| app.reuse_empty_session(id, target_dir, cx));
             }
             NewSessionAction::CreateNew => {
                 self.app
-                    .update(cx, |app, cx| app.new_session(dir, None, cx));
+                    .update(cx, |app, cx| app.new_session(Some(target_dir), None, cx));
             }
         }
         self.focus_composer(window, cx);
@@ -490,7 +654,11 @@ impl Shell {
                     use_for,
                 } => {
                     this.close_overlay(window, cx);
-                    if let Some(first_run) = &this.first_run {
+                    if *use_for == ModelUseFor::Voice {
+                        this.app.update(cx, |app, cx| {
+                            app.apply_model_selection(route.clone(), None, ModelUseFor::Voice, cx);
+                        });
+                    } else if let Some(first_run) = &this.first_run {
                         let folder = first_run
                             .read(cx)
                             .input()

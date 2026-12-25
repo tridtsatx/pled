@@ -2,8 +2,10 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use super::output::{MAX_LINE_BYTES, floor_char_boundary};
 use super::*;
 use crate::test_support::{StubToolHost, stub_ctx};
+use std::borrow::Cow;
 
 fn ctx_in(dir: &std::path::Path) -> crate::ToolCtx {
     let mut ctx = stub_ctx(Arc::new(StubToolHost::default()));
@@ -352,4 +354,109 @@ async fn a_tree_search_skips_secret_files_and_says_so() {
     );
     let drafts_len = host.drafts.lock().unwrap_or_else(|p| p.into_inner()).len();
     assert_eq!(drafts_len, 0, "a tree search never asks");
+}
+
+fn mode_tree() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(tmp.path().join("a.txt"), "hit 1\nhit 2\nhit 3\n").expect("write");
+    std::fs::write(tmp.path().join("b.txt"), "miss\nhit 4\n").expect("write");
+    std::fs::write(tmp.path().join("c.txt"), "nothing\n").expect("write");
+    tmp
+}
+
+#[tokio::test]
+async fn files_mode_lists_each_matching_path_once() {
+    let tmp = mode_tree();
+    let ctx = ctx_in(tmp.path());
+    let out = GrepTool::default()
+        .call(json!({"pattern": "hit", "mode": "files"}), &ctx)
+        .await
+        .expect("grep");
+    let mut paths: Vec<&str> = out.content.lines().collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["a.txt", "b.txt"], "{}", out.content);
+    assert_ne!(out.preview, "no hits");
+}
+
+#[tokio::test]
+async fn files_mode_stops_at_max_results_files() {
+    let tmp = mode_tree();
+    let ctx = ctx_in(tmp.path());
+    let out = GrepTool::default()
+        .call(
+            json!({"pattern": "hit", "mode": "files", "max_results": 1}),
+            &ctx,
+        )
+        .await
+        .expect("grep");
+    let mut lines = out.content.lines();
+    let first = lines.next().expect("one path");
+    assert!(first == "a.txt" || first == "b.txt", "{first}");
+    let footer = lines.next().expect("footer");
+    assert!(
+        footer.starts_with("— stopped at max_results=1 files"),
+        "{footer}"
+    );
+    assert_eq!(lines.next(), None);
+}
+
+#[tokio::test]
+async fn count_mode_reports_hits_per_file() {
+    let tmp = mode_tree();
+    let ctx = ctx_in(tmp.path());
+    let out = GrepTool::default()
+        .call(json!({"pattern": "hit", "mode": "count"}), &ctx)
+        .await
+        .expect("grep");
+    let mut rows: Vec<&str> = out.content.lines().collect();
+    rows.sort_unstable();
+    assert_eq!(rows, ["a.txt: 3", "b.txt: 1"], "{}", out.content);
+}
+
+#[tokio::test]
+async fn count_mode_counts_past_max_results_and_names_unlisted_files() {
+    let tmp = mode_tree();
+    let ctx = ctx_in(tmp.path());
+    let out = GrepTool::default()
+        .call(
+            json!({"pattern": "hit", "mode": "count", "max_results": 1}),
+            &ctx,
+        )
+        .await
+        .expect("grep");
+    let mut lines = out.content.lines();
+    let first = lines.next().expect("one row");
+    assert!(first == "a.txt: 3" || first == "b.txt: 1", "{first}");
+    let footer = lines.next().expect("footer");
+    assert!(footer.starts_with("— 1 more files not listed"), "{footer}");
+}
+
+#[tokio::test]
+async fn summary_modes_with_no_match_say_no_hits() {
+    let tmp = mode_tree();
+    let ctx = ctx_in(tmp.path());
+    for mode in ["files", "count"] {
+        let out = GrepTool::default()
+            .call(json!({"pattern": "zzz-none", "mode": mode}), &ctx)
+            .await
+            .expect("grep");
+        assert_eq!(out.content, "");
+        assert_eq!(out.preview, "no hits");
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_mode_is_invalid_input() {
+    let tmp = mode_tree();
+    let ctx = ctx_in(tmp.path());
+    let err = GrepTool::default()
+        .call(json!({"pattern": "hit", "mode": "bogus"}), &ctx)
+        .await;
+    assert!(matches!(err, Err(ToolError::InvalidInput(_))), "{err:?}");
+}
+
+#[test]
+fn the_default_limits_are_tight() {
+    assert_eq!(DEFAULT_MAX_RESULTS, 80);
+    assert_eq!(MAX_LINE_BYTES, 240);
 }

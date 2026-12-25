@@ -192,6 +192,8 @@ fn individual_credential_files_are_protected() {
         "/home/tester/proj/.env",
         "/home/tester/proj/server.pem",
         "/home/tester/proj/credentials.json",
+        "/home/tester/proj/remote-device.json",
+        "/home/tester/proj/host.key",
     ] {
         assert!(
             is_catastrophic_target(Path::new(path), &h),
@@ -219,5 +221,36 @@ fn ordinary_config_files_remain_editable() {
         "/home/tester/Documents",
     ] {
         assert!(is_catastrophic_target(Path::new(path), &h), "{path}");
+    }
+}
+
+#[test]
+fn classify_write_target_distinguishes_service_etc_from_critical_etc() {
+    let h = home();
+    let c = cwd();
+    for raw in [
+        "/etc/haproxy/haproxy.cfg.bak",
+        "/etc/haproxy/haproxy.cfg.bak-$ts",
+        "/etc/nginx/sites-available/app.conf",
+    ] {
+        let finding = classify_write_target_on(Platform::Unix, raw, &c, &h, false).expect(raw);
+        assert_eq!(finding.level, RiskLevel::Confirm, "{raw}");
+    }
+    for raw in [
+        "/etc",
+        "/etc/*",
+        "/etc/$TARGET",
+        "/etc/passwd",
+        "/etc/shadow",
+        "/etc/sudoers.d/pwn",
+        "/etc/ssh/sshd_config",
+        "/etc/cron.d/job",
+        "/etc/hosts",
+        "/etc/profile",
+        "/etc/haproxy/server.key",
+        "/etc/haproxy/../shadow",
+    ] {
+        let finding = classify_write_target_on(Platform::Unix, raw, &c, &h, false).expect(raw);
+        assert_eq!(finding.level, RiskLevel::Catastrophic, "{raw}");
     }
 }

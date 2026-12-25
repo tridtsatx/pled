@@ -537,6 +537,47 @@ fn closed_bypasses_reach_the_gate() {
 }
 
 #[test]
+fn non_critical_etc_writes_require_confirmation_not_catastrophic_deny() {
+    for cmd in [
+        "ssh valera 'ts=$(date +%Y%m%d-%H%M%S); cp -a /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg.bak-helisound-$ts; ls -la /etc/haproxy/haproxy.cfg.bak-helisound-$ts'",
+        r#"TS=$(date +%Y%m%d-%H%M%S); ssh valera "cp -a /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg.bak-helisound-$TS && ls -la /etc/haproxy/haproxy.cfg.bak-helisound-$TS""#,
+        "cp -a /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg.bak",
+        "tee /etc/nginx/sites-available/app.conf",
+    ] {
+        assert_eq!(level(cmd), RiskLevel::Confirm, "{cmd:?}");
+        assert!(
+            matches!(gate(&assess(cmd), &none()), GateOutcome::Reflect { .. }),
+            "{cmd:?} should reflect (confirm), not hard-deny"
+        );
+    }
+
+    // Destructive ops, critical /etc paths, wildcards, dynamic top-level /etc/$X, and credentials stay Catastrophic.
+    for cmd in [
+        "rm -f /etc/haproxy/haproxy.cfg",
+        "rm -rf /etc",
+        "truncate -s 0 /etc/haproxy/haproxy.cfg",
+        "cp -t /etc a b",
+        "cp a /etc/*",
+        "cp evil /etc/$DEST",
+        "cp evil /etc/passwd",
+        "cp evil /etc/shadow",
+        "cp evil /etc/sudoers.d/pwn",
+        "cp evil /etc/ssh/sshd_config",
+        "> /etc/hosts",
+        "echo x >> /etc/profile",
+        "tee /etc/cron.d/backdoor",
+        "cp evil /etc/haproxy/tls.key",
+        "ln -sf /etc/shadow ./leak",
+    ] {
+        assert_eq!(level(cmd), RiskLevel::Catastrophic, "{cmd:?}");
+        assert!(
+            matches!(gate(&assess(cmd), &none()), GateOutcome::Deny { .. }),
+            "{cmd:?} must remain hard-denied"
+        );
+    }
+}
+
+#[test]
 fn garbage_input_is_handled_gracefully() {
     for cmd in ["", "   ", "'", "\\", ";;;", "&&", "rm -rf \"unterminated"] {
         let _ = assess(cmd);

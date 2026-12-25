@@ -139,3 +139,20 @@ fn test_expand_binary_file_left_plain() {
     assert_eq!(expanded, text);
     assert!(!expanded.contains("<attachment"));
 }
+
+#[test]
+fn test_expand_skips_protected_secret_files_and_symlinks() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join(".env"), "API_KEY=supersecret").unwrap();
+    fs::write(dir.path().join("host.key"), "privatekey").unwrap();
+    fs::write(dir.path().join("remote-device.json"), "{}").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join(".env"), dir.path().join("alias.txt")).unwrap();
+
+    let text = "see @.env @host.key @remote-device.json @alias.txt";
+    let expanded = expand_user_message(text, dir.path(), 16_000);
+    assert_eq!(expanded, text);
+    assert!(!expanded.contains("<attachment"));
+    assert!(!expanded.contains("supersecret"));
+    assert!(!expanded.contains("privatekey"));
+}

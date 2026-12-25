@@ -367,3 +367,105 @@ fn concurrent_writes_of_one_key_all_succeed_and_leave_no_tmp_files() {
         .collect();
     assert!(leftovers.is_empty(), "stray tmp files: {leftovers:?}");
 }
+
+fn auth_info(
+    id: &str,
+    state: pled_harness_types::AuthState,
+) -> pled_harness_types::ProviderAuthInfo {
+    pled_harness_types::ProviderAuthInfo {
+        id: id.to_string(),
+        display_name: id.to_string(),
+        auth_kind: "oauth".to_string(),
+        detail: String::new(),
+        recommended: false,
+        state,
+        accounts: Vec::new(),
+        active: None,
+    }
+}
+
+#[test]
+fn auth_is_a_cacheable_list_keyed_by_list_auth() {
+    assert_eq!(
+        ListKind::for_request(&pled_harness_types::Request::ListAuth),
+        Some(ListKind::Auth)
+    );
+    assert_eq!(ListKind::Auth.stem(), "auth");
+    assert_eq!(ListKind::ALL.len(), 7);
+    let stems: std::collections::BTreeSet<_> = ListKind::ALL.iter().map(|k| k.stem()).collect();
+    assert_eq!(stems.len(), ListKind::ALL.len(), "one file per kind");
+}
+
+#[test]
+fn auth_goes_stale_with_the_catalog_ttl_not_the_session() {
+    let now = 1_000_000_000u64;
+    let session_start = now - 60_000;
+    let ttl = 86_400u64;
+    // Written before this run, still inside the TTL: usable at once.
+    assert!(!is_stale(
+        ListKind::Auth,
+        session_start - 1,
+        now,
+        session_start,
+        ttl
+    ));
+    assert!(is_stale(
+        ListKind::Auth,
+        now - 90_000_000,
+        now,
+        session_start,
+        ttl
+    ));
+}
+
+#[test]
+fn auth_survives_startup_load_and_fills_state() {
+    let (_tmp, cache) = tmp_cache();
+    let providers = vec![
+        auth_info("claude-sub", pled_harness_types::AuthState::Configured),
+        auth_info("openai", pled_harness_types::AuthState::NotConfigured),
+    ];
+    cache.write("auth", ListKind::Auth.schema(), &providers);
+
+    let ctx = LoadCtx {
+        mcp_sig: String::new(),
+        marketplace_source: String::new(),
+    };
+    let load = startup_load(&cache, &ctx);
+    let entry = load
+        .snapshot
+        .auth_providers
+        .clone()
+        .expect("auth cache hit");
+    assert_eq!(entry.data, providers);
+
+    let mut state: ClientState = ClientState::new(
+        pled_harness_types::Config::default(),
+        "0.0.0-test".to_string(),
+    );
+    assert!(state.auth_providers.is_empty());
+    apply_snapshot(
+        &mut state,
+        load.snapshot,
+        pled_harness_types::time::now_ms(),
+    );
+    assert_eq!(state.auth_providers, providers);
+    assert_eq!(
+        state.lists.auth.freshness,
+        Freshness::Cached { stale: false }
+    );
+    // The auth list has its own health: the models badge is untouched.
+    assert_eq!(state.lists.models.freshness, Freshness::Empty);
+}
+
+#[test]
+fn corrupt_auth_file_is_a_miss() {
+    let (_tmp, cache) = tmp_cache();
+    std::fs::create_dir_all(cache.dir()).unwrap();
+    std::fs::write(cache.dir().join("auth.v1.json"), b"[[[").unwrap();
+    let ctx = LoadCtx {
+        mcp_sig: String::new(),
+        marketplace_source: String::new(),
+    };
+    assert!(startup_load(&cache, &ctx).snapshot.auth_providers.is_none());
+}

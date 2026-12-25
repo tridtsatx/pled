@@ -179,8 +179,11 @@ pub fn create_devin_event_stream(
                     }
 
                     if let Some(u) = resp.usage {
+                        // Devin's protobuf `input_tokens` (field 2) excludes `cached_input_tokens`
+                        // (field 5), while `pled_harness_types::Usage::input_tokens` is the total
+                        // prompt including cached tokens (matching `anthropic/stream.rs`).
                         state.pending_events.push_back(StreamEvent::Usage(Usage {
-                            input_tokens: u.input_tokens,
+                            input_tokens: u.input_tokens.saturating_add(u.cached_input_tokens),
                             output_tokens: u.output_tokens,
                             reasoning_tokens: 0,
                             cache_read_tokens: u.cached_input_tokens,

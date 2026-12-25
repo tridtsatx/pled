@@ -22,6 +22,7 @@ pled-harness-telemetry-wire = { workspace = true }
 pled-harness-sys = { workspace = true }
 pled-harness-types = { workspace = true }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws", "query"] }
+blake2 = { workspace = true }
 bytes = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 futures = { workspace = true }

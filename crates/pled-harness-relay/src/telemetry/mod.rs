@@ -32,6 +32,8 @@ use store::{Store, Stored};
 
 /// POSTs per client address and hour.
 const POSTS_PER_WINDOW: u32 = 30;
+/// GET/DELETE requests per client address and hour.
+const READ_DELETE_PER_WINDOW: u32 = 300;
 /// The retention sweep runs at startup and then this often.
 const SWEEP_EVERY: Duration = Duration::from_secs(24 * 3600);
 
@@ -44,6 +46,7 @@ const NO_STORE: &str = "no-store";
 pub(crate) struct Telemetry {
     store: Store,
     limit: PostLimit,
+    read_delete_limit: PostLimit,
 }
 
 impl Telemetry {
@@ -51,6 +54,7 @@ impl Telemetry {
         Self {
             store: Store::new(dir),
             limit: PostLimit::new(POSTS_PER_WINDOW),
+            read_delete_limit: PostLimit::new(READ_DELETE_PER_WINDOW),
         }
     }
 
@@ -98,9 +102,23 @@ fn text(status: StatusCode, msg: &'static str) -> Response {
 }
 
 fn internal(what: &str, e: &std::io::Error) -> Response {
+    if e.kind() == std::io::ErrorKind::StorageFull {
+        return text(StatusCode::SERVICE_UNAVAILABLE, "telemetry store full\n");
+    }
     // No id here: the log must not tie one to anything.
     log::warn!("telemetry {what}: {e}");
     text(StatusCode::INTERNAL_SERVER_ERROR, "storage error\n")
+}
+
+fn check_read_delete_limit(
+    app: &App,
+    t: &Telemetry,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+) -> bool {
+    let forwarded = crate::proxy::forwarded_for(headers);
+    let ip = app.cfg.trusted_proxies.client_ip(peer.ip(), forwarded);
+    t.read_delete_limit.allow(ip, Instant::now())
 }
 
 pub(crate) async fn post_report(
@@ -113,7 +131,7 @@ pub(crate) async fn post_report(
     let Some(t) = &app.telemetry else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    let forwarded = crate::proxy::forwarded_for(&headers);
     let ip = app.cfg.trusted_proxies.client_ip(peer.ip(), forwarded);
     if !t.limit.allow(ip, Instant::now()) {
         return text(StatusCode::TOO_MANY_REQUESTS, "too many reports\n");
@@ -158,10 +176,18 @@ struct Listed {
     reports: Vec<Stored>,
 }
 
-pub(crate) async fn list_json(State(app): State<App>, Path(id): Path<String>) -> Response {
+pub(crate) async fn list_json(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     let Some(t) = &app.telemetry else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if !check_read_delete_limit(&app, t, peer, &headers) {
+        return text(StatusCode::TOO_MANY_REQUESTS, "too many requests\n");
+    }
     if !valid_id(&id) {
         return text(
             StatusCode::BAD_REQUEST,
@@ -184,10 +210,18 @@ pub(crate) async fn list_json(State(app): State<App>, Path(id): Path<String>) ->
     }
 }
 
-pub(crate) async fn delete_json(State(app): State<App>, Path(id): Path<String>) -> Response {
+pub(crate) async fn delete_json(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     let Some(t) = &app.telemetry else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if !check_read_delete_limit(&app, t, peer, &headers) {
+        return text(StatusCode::TOO_MANY_REQUESTS, "too many requests\n");
+    }
     if !valid_id(&id) {
         return text(
             StatusCode::BAD_REQUEST,
@@ -202,12 +236,17 @@ pub(crate) async fn delete_json(State(app): State<App>, Path(id): Path<String>) 
 
 pub(crate) async fn show_page(
     State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     let Some(t) = &app.telemetry else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if !check_read_delete_limit(&app, t, peer, &headers) {
+        return text(StatusCode::TOO_MANY_REQUESTS, "too many requests\n");
+    }
     if !valid_id(&id) {
         return site::html(
             StatusCode::NOT_FOUND,
@@ -226,10 +265,18 @@ pub(crate) async fn show_page(
     }
 }
 
-pub(crate) async fn delete_form(State(app): State<App>, Path(id): Path<String>) -> Response {
+pub(crate) async fn delete_form(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
     let Some(t) = &app.telemetry else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if !check_read_delete_limit(&app, t, peer, &headers) {
+        return text(StatusCode::TOO_MANY_REQUESTS, "too many requests\n");
+    }
     if !valid_id(&id) {
         return StatusCode::NOT_FOUND.into_response();
     }

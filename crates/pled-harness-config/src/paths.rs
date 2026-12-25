@@ -30,28 +30,50 @@ fn home_pled() -> PathBuf {
 /// An XDG base directory: `$var` when set to an absolute path, else `$HOME/<default_rel>`.
 /// Every Unix gets the same layout, macOS included (`dirs` would pick `~/Library/...` there,
 /// where the docs, the memory tool and the secret-path rules all say `~/.config/pled`).
+/// Falls back to the `HOME` env var when `dirs::home_dir()` returns `None` (e.g. Android).
 #[cfg(unix)]
 fn base_dir(var: &str, default_rel: &str) -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os(var)
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-    {
+    base_dir_from(
+        std::env::var_os(var),
+        dirs::home_dir(),
+        std::env::var_os("HOME"),
+        default_rel,
+    )
+}
+
+#[cfg(unix)]
+fn base_dir_from(
+    xdg: Option<OsString>,
+    dirs_home: Option<PathBuf>,
+    env_home: Option<OsString>,
+    default_rel: &str,
+) -> Option<PathBuf> {
+    if let Some(dir) = xdg.map(PathBuf::from).filter(|dir| dir.is_absolute()) {
         return Some(dir);
     }
-    dirs::home_dir().map(|home| home.join(default_rel))
+    dirs_home
+        .or_else(|| env_home.filter(|s| !s.is_empty()).map(PathBuf::from))
+        .map(|home| home.join(default_rel))
 }
 
 /// The runtime dir: `$XDG_RUNTIME_DIR/pled`, else `private_fallback` as is (macOS:
-/// `<state_dir>/run`), else `/tmp/pled-<uid>`.
+/// `<state_dir>/run`), else `$TMPDIR/pled-<uid>` (Android/Termux has no `/tmp`),
+/// else `/tmp/pled-<uid>`.
 #[cfg(unix)]
 fn runtime_dir_from(
     xdg_runtime: Option<OsString>,
     private_fallback: Option<PathBuf>,
+    tmpdir: Option<OsString>,
     uid: u32,
 ) -> PathBuf {
     match xdg_runtime.filter(|s| !s.is_empty()) {
         Some(dir) => PathBuf::from(dir).join("pled"),
-        None => private_fallback.unwrap_or_else(|| PathBuf::from(format!("/tmp/pled-{uid}"))),
+        None => private_fallback.unwrap_or_else(|| {
+            match tmpdir.map(PathBuf::from).filter(|dir| dir.is_absolute()) {
+                Some(dir) => dir.join(format!("pled-{uid}")),
+                None => PathBuf::from(format!("/tmp/pled-{uid}")),
+            }
+        }),
     }
 }
 
@@ -77,6 +99,7 @@ fn platform_paths() -> Paths {
         // deletes files there that sit untouched for days, which would take a long-lived
         // daemon's socket with it; the state dir is private and never swept.
         cfg!(target_os = "macos").then(|| state_dir.join("run")),
+        std::env::var_os("TMPDIR"),
         socket::current_uid(),
     );
     Paths {
@@ -257,6 +280,12 @@ impl Paths {
 
     pub fn catalog_cache_file(&self) -> PathBuf {
         self.cache_dir.join("catalog.json")
+    }
+
+    /// The last install/sign-in probe of the external-CLI transports, so a daemon
+    /// restart answers `ListAuth` with it at once (`pled_harness_core`).
+    pub fn transport_status_cache_file(&self) -> PathBuf {
+        self.cache_dir.join("transport-status.json")
     }
 
     /// The reference model catalog as fetched (`pled_harness_provider::reference`).

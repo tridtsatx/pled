@@ -30,8 +30,9 @@ pub use apply::{
     ApplyChoices, ItemReport, Outcome, allowlist_conflict, apply, model_conflict, render_report,
 };
 pub use bundle::{
-    Bundle, Defaults, MAX_BUNDLE_BYTES, ModelsPolicy, ProviderExtra, ProviderKey, SCHEMA_VERSION,
-    UiPrefs, mask_key, render_summary, render_summary_with_context, shareable_provider,
+    Bundle, Defaults, DetectedSetup, MAX_BUNDLE_BYTES, ModelsPolicy, ProviderExtra, ProviderKey,
+    SCHEMA_VERSION, UiPrefs, detect_setup_file, is_setup_file_candidate, mask_key, render_summary,
+    render_summary_with_context, shareable_provider,
 };
 pub use create::{
     CreateOptions, DEFAULT_FILE_NAME, build_bundle, create_text, current_defaults, current_ui,

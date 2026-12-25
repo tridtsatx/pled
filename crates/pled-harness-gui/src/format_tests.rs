@@ -96,6 +96,7 @@ fn formats_composer_model_and_effort_labels() {
         privacy: Default::default(),
         price_kind: Default::default(),
         promo: None,
+        ..Default::default()
     }];
 
     assert_eq!(

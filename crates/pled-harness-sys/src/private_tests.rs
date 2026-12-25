@@ -82,4 +82,24 @@ mod unix_modes {
         write_private_atomic(&path, b"x").expect("write");
         assert_eq!(mode(&path), 0o600);
     }
+
+    #[test]
+    fn open_private_and_atomic_write_do_not_follow_symlinks() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, b"original").expect("victim");
+
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&victim, &link).expect("symlink");
+        assert!(open_private(&link).is_err());
+        assert_eq!(std::fs::read(&victim).expect("read victim"), b"original");
+
+        // Pre-planted `<path>.tmp` symlink must not be followed by atomic write.
+        let target = dir.path().join("secret");
+        let predictable_tmp = target.with_extension("tmp");
+        std::os::unix::fs::symlink(&victim, &predictable_tmp).expect("tmp symlink");
+        write_private_atomic(&target, b"new-secret").expect("atomic write");
+        assert_eq!(std::fs::read(&target).expect("read target"), b"new-secret");
+        assert_eq!(std::fs::read(&victim).expect("read victim"), b"original");
+    }
 }

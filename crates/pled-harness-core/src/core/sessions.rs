@@ -42,6 +42,19 @@ fn normalize_name(name: Option<&str>) -> Result<Option<String>, &'static str> {
     Ok(Some(name.to_string()))
 }
 
+const MESSAGE_SLOTS: u64 = 1 << 16;
+
+/// Translates a durable projected transcript `item_seq` to its SQLite `messages.seq`.
+/// Returns `None` for live-only gap slots (notices, permissions, questions) and ids
+/// outside the projected range.
+fn persisted_item_message_seq(item_seq: u64) -> Option<u64> {
+    if item_seq & MESSAGE_SLOTS == 0 {
+        return None;
+    }
+    let msg_seq = crate::transcript::store_item_message_seq(item_seq)?;
+    (msg_seq <= u64::from(u32::MAX)).then_some(msg_seq)
+}
+
 impl Core {
     pub(crate) async fn list_sessions_reply(
         &self,
@@ -251,6 +264,49 @@ impl Core {
         match self.deps.store.get_session(id).await {
             Ok(Some(meta)) => Reply::SessionPinned { meta },
             Ok(None) => error(format!("no session {id}")),
+            Err(e) => error(e.to_string()),
+        }
+    }
+
+    /// Clone or branch a stored session into a new independent session.
+    /// `upto_item_seq` is translated from the wire transcript item seq to the
+    /// SQLite `messages.seq`; live-only items are rejected.
+    pub(crate) async fn clone_session_reply(
+        &self,
+        session: &SessionId,
+        upto_item_seq: Option<u64>,
+        exclusive: bool,
+        name: Option<&str>,
+    ) -> Reply {
+        let name = match normalize_name(name) {
+            Ok(name) => name,
+            Err(message) => return error(message),
+        };
+        let upto_seq = match upto_item_seq {
+            Some(item_seq) => match persisted_item_message_seq(item_seq) {
+                Some(seq) => Some(seq),
+                None => {
+                    return error(format!(
+                        "cannot branch from live-only transcript item {item_seq}"
+                    ));
+                }
+            },
+            None => None,
+        };
+        let new_id = SessionId::generate();
+        match self
+            .deps
+            .store
+            .clone_session(session, &new_id, upto_seq, exclusive, name.as_deref())
+            .await
+        {
+            Ok(meta) => {
+                log::info!(
+                    "cloned session {session} -> {} (upto_seq={upto_seq:?}, exclusive={exclusive})",
+                    meta.id
+                );
+                Reply::SessionCloned { meta }
+            }
             Err(e) => error(e.to_string()),
         }
     }

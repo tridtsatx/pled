@@ -276,7 +276,7 @@ impl ProviderRegistry {
     ///
     /// Owned strings, not borrows: the caller must be free to drop the lock
     /// before it uses the result.
-    fn ordered_ids(&self) -> Vec<String> {
+    pub(super) fn ordered_ids(&self) -> Vec<String> {
         let configs = self.configs.read().unwrap_or_else(|p| p.into_inner());
         let mut ids: Vec<(i32, &String)> = configs.iter().map(|(id, c)| (c.priority, id)).collect();
         if ids.iter().any(|(priority, _)| *priority != 0) {

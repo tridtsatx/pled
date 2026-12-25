@@ -9,6 +9,9 @@ use clap::Parser;
 
 use crate::proxy::TrustedProxies;
 
+/// Largest relay payload accepted (matches `pled_harness_remote::relay_wire::MAX_PAYLOAD`).
+pub const MAX_PAYLOAD: usize = 65535 + 1;
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub bind: SocketAddr,
@@ -44,7 +47,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             bind: SocketAddr::from(([0, 0, 0, 0], 8080)),
-            max_frame: 1 << 20,
+            max_frame: MAX_PAYLOAD,
             max_devices: 8,
             max_rooms: 1024,
             max_conns_per_ip: 16,
@@ -76,8 +79,8 @@ pub struct Cli {
     /// Address to listen on.
     #[arg(long, env = "PLED_RELAY_BIND", default_value = "0.0.0.0:8080")]
     pub bind: SocketAddr,
-    /// Largest frame payload in bytes.
-    #[arg(long, env = "PLED_RELAY_MAX_FRAME", default_value_t = 1 << 20)]
+    /// Largest frame payload in bytes (clamped to `MAX_PAYLOAD`).
+    #[arg(long, env = "PLED_RELAY_MAX_FRAME", default_value_t = MAX_PAYLOAD)]
     pub max_frame: usize,
     /// Devices per room (1..=255).
     #[arg(long, env = "PLED_RELAY_MAX_DEVICES", default_value_t = 8)]
@@ -152,7 +155,7 @@ impl TryFrom<&Cli> for Config {
             .collect();
         Ok(Self {
             bind: cli.bind,
-            max_frame: cli.max_frame,
+            max_frame: cli.max_frame.min(MAX_PAYLOAD),
             max_devices: cli.max_devices,
             max_rooms: cli.max_rooms,
             max_conns_per_ip: cli.max_conns_per_ip,

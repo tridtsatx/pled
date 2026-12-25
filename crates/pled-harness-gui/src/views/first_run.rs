@@ -40,6 +40,8 @@ pub(super) enum FirstRunFocusId {
     OpenImport,
     ReviewImport(usize),
     StartSession,
+    BeginnerMode,
+    ImportSetup,
     OpenPalette,
     OpenShortcuts,
 }
@@ -101,6 +103,10 @@ pub enum FirstRunEvent {
     SetTelemetry(bool),
     /// The "count this install as active" switch was flipped; never blocks onboarding.
     SetHeartbeat(bool),
+    /// The Beginner Mode choice was flipped on first run.
+    SetBeginnerMode(bool),
+    /// User clicked "Import setup file…" to apply a `.toml` setup bundle without a terminal.
+    ImportSetupFile,
 }
 
 /// Full-screen 3-step first-run onboarding view.
@@ -304,6 +310,8 @@ impl Render for FirstRunView {
         let folder_step = render_folder_step(self, &theme, cx);
         let import_step = render_import_step(self, &theme, cx);
         let telemetry_step = (!self.input.remote).then(|| render_telemetry_step(self, &theme, cx));
+        let setup_strip = (!self.input.remote).then(|| render_setup_import_strip(self, &theme, cx));
+        let beginner_step = render_beginner_mode_step(self, &theme, cx);
         let start_btn = {
             let btn = Button::new(("fr-start", entity_id), start_label)
                 .primary()
@@ -353,9 +361,11 @@ impl Render for FirstRunView {
                     .child(t!("settings-first-run-welcome-tagline")),
             )
             .children(notice_banner)
+            .children(setup_strip)
             .child(provider_step)
             .child(folder_step)
             .child(import_step)
+            .child(beginner_step)
             .children(telemetry_step)
             .child(
                 div()
@@ -451,4 +461,114 @@ impl Render for FirstRunView {
                 self.scroll_handle.clone(),
             ))
     }
+}
+
+fn render_setup_import_strip(
+    view: &mut FirstRunView,
+    theme: &crate::theme::Theme,
+    cx: &mut Context<FirstRunView>,
+) -> gpui::AnyElement {
+    let entity_id = cx.entity_id();
+    let import_btn = focus_stop_wrap(
+        FirstRunFocusId::ImportSetup,
+        view,
+        theme.radii.sm,
+        theme,
+        cx,
+        Button::new(
+            ("fr-import-setup", entity_id),
+            t!("settings-first-run-setup-import-button"),
+        )
+        .small()
+        .on_click(cx.listener(|_this, _, _window, cx| {
+            cx.emit(FirstRunEvent::ImportSetupFile);
+        }))
+        .into_any_element(),
+    );
+    div()
+        .mb(theme.spacing.s16)
+        .px(theme.spacing.s12)
+        .py(theme.spacing.s8)
+        .rounded(theme.radii.md)
+        .border(theme.borders.thin)
+        .border_color(theme.line)
+        .bg(theme.surface)
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(theme.spacing.s8)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(theme.font_sizes.fs_12)
+                .text_color(theme.fg_dim)
+                .child(t!("settings-first-run-setup-hint")),
+        )
+        .child(import_btn)
+        .into_any_element()
+}
+
+fn render_beginner_mode_step(
+    view: &mut FirstRunView,
+    theme: &crate::theme::Theme,
+    cx: &mut Context<FirstRunView>,
+) -> gpui::AnyElement {
+    let selected = view.input.beginner_mode;
+    let control = crate::widgets::SegmentedControl::new(
+        "fr-beginner-mode-seg",
+        vec![
+            crate::widgets::SegmentedOption::new(false, t!("settings-first-run-mode-standard")),
+            crate::widgets::SegmentedOption::new(true, t!("settings-first-run-mode-beginner")),
+        ],
+        selected,
+    )
+    .on_change(cx.listener(|this, next: &bool, _window, cx| {
+        this.input.beginner_mode = *next;
+        cx.emit(FirstRunEvent::SetBeginnerMode(*next));
+        cx.notify();
+    }));
+    let wrapped = focus_stop_wrap(
+        FirstRunFocusId::BeginnerMode,
+        view,
+        theme.radii.sm,
+        theme,
+        cx,
+        control.into_any_element(),
+    );
+    div()
+        .py(theme.spacing.s12)
+        .border_t(theme.borders.thin)
+        .border_color(theme.line)
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(theme.spacing.s12)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(theme.spacing.s2)
+                .child(
+                    div()
+                        .text_size(theme.font_sizes.fs_13)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.fg_strong)
+                        .child(t!("settings-first-run-beginner-title")),
+                )
+                .child(
+                    div()
+                        .text_size(theme.font_sizes.fs_12)
+                        .text_color(theme.fg_dim)
+                        .child(t!("settings-first-run-beginner-desc")),
+                ),
+        )
+        .child(wrapped)
+        .into_any_element()
 }

@@ -48,6 +48,7 @@ pub(super) struct SupervisorCtx {
     pub dropped_events: Arc<AtomicUsize>,
     pub writer_tx_holder: Arc<Mutex<Option<mpsc::Sender<String>>>>,
     pub connected: Arc<AtomicBool>,
+    pub host_name: Arc<std::sync::RwLock<Option<String>>>,
     pub writer: Option<WriterGeneration>,
     pub lifecycle: Arc<LifecycleState>,
     pub cancel_token: CancellationToken,
@@ -224,7 +225,10 @@ async fn run_supervisor_loop(ctx: &mut SupervisorCtx) {
                     continue;
                 }
             };
-            let (daemon_version, pid, events) = hello;
+            let (daemon_version, pid, host_name, events) = hello;
+            if let Some(name) = host_name {
+                *ctx.host_name.write().unwrap_or_else(|e| e.into_inner()) = Some(name);
+            }
             if daemon_version != ctx.opts.app_version && !version.settled() {
                 let seen = Seen::SameProtocol(daemon_version.clone());
                 let Some(reconciled) = reconcile_or_end(ctx, seen).await else {

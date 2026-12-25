@@ -361,13 +361,13 @@ async fn test_read_offset_limit_and_binary() {
         .await
         .unwrap();
 
-    assert!(out.content.contains("     3\tline 3"));
-    assert!(out.content.contains("     6\tline 6"));
+    assert!(out.content.contains("3\tline 3"));
+    assert!(out.content.contains("6\tline 6"));
     assert!(!out.content.contains("line 2"));
     assert!(!out.content.contains("line 7"));
     // The cell body is the numbered output itself, expandable via ctrl+o.
-    assert!(out.preview.contains("     3\tline 3"));
-    assert!(out.preview.contains("     6\tline 6"));
+    assert!(out.preview.contains("3\tline 3"));
+    assert!(out.preview.contains("6\tline 6"));
 
     let bin_file = tmp.path().join("test.bin");
     tokio::fs::write(&bin_file, b"abc\0def").await.unwrap();
@@ -694,7 +694,8 @@ async fn test_bash_background_immediate() {
         .unwrap();
     assert!(start.elapsed() < Duration::from_millis(500));
     assert!(out.task.is_some());
-    assert!(out.content.contains("background"));
+    assert!(out.content.contains("status: running"));
+    assert!(out.content.contains("Do not poll"));
 }
 
 // Runs real POSIX shell commands; the Windows shell worker is the port's C2.
@@ -824,8 +825,11 @@ async fn test_plan_set_and_update() {
         .await
         .unwrap();
 
-    assert!(update_out.content.contains("[x] p2: Step 2"));
-    assert!(!update_out.content.contains("(60%)"));
+    assert_eq!(update_out.content, "Plan updated (p2 -> done, 2/3 done).");
+    // The full plan is still there for `get`.
+    let get_out = tool.call(json!({"action": "get"}), &ctx).await.unwrap();
+    assert!(get_out.content.contains("[x] p2: Step 2"));
+    assert!(!get_out.content.contains("(60%)"));
 }
 
 #[tokio::test]
@@ -1170,6 +1174,11 @@ async fn test_bg_lifecycle() {
         .await
         .unwrap();
     let task_id = spawn_res.task.unwrap();
+    assert!(
+        spawn_res.content.contains("Do not poll") && spawn_res.content.contains("<task_finished>"),
+        "{}",
+        spawn_res.content
+    );
 
     let bg = BgTool::default();
     let list_out = bg.call(json!({"action": "list"}), &ctx).await.unwrap();
@@ -1199,7 +1208,15 @@ async fn test_bg_lifecycle() {
         )
         .await
         .unwrap();
-    assert!(status_out.content.contains("Progress: 50%"));
+    let id = task_id.as_str();
+    let lines: Vec<&str> = status_out.content.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", status_out.content);
+    assert!(
+        lines[0].starts_with(&format!("task {id}: running (")) && lines[0].ends_with(", 50%)"),
+        "{}",
+        status_out.content
+    );
+    assert_eq!(lines[1], "cmd: echo 'bg line 1' && sleep 10");
 
     let kill_out = bg
         .call(

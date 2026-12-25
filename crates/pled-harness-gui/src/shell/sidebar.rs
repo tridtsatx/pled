@@ -16,7 +16,7 @@ use crate::theme::ActiveTheme as _;
 use crate::widgets::{IconButton, KbdGroup, Scrollbar};
 
 use super::sidebar_groups::sidebar_groups;
-use super::sidebar_rows::{RowClick, render_group_header, render_session_row};
+use super::sidebar_rows::{RowClick, lineage_tooltip, render_group_header, render_session_row};
 use super::sidebar_select::SidebarSelection;
 use super::{UiArgCallback, UiCallback};
 
@@ -181,6 +181,7 @@ pub fn render_sidebar(model: SidebarModel<'_>, actions: SidebarActions, cx: &App
                                         entry,
                                         now,
                                         model.selection.contains(&entry.meta.id),
+                                        lineage_tooltip(entry, model.entries),
                                         on_click.clone(),
                                         on_menu.clone(),
                                         cx,

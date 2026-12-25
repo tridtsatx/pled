@@ -11,17 +11,36 @@ use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message};
 use bytes::Bytes;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::Config;
+use crate::proxy::rate_limit_key;
 use crate::wire::{self, HostFrame};
 
 pub(crate) use crate::wire::close;
 
-/// Frames queued for one connection; a sender waits when it is full.
+/// Data frames queued for a device connection; a sender waits when it is full.
 const QUEUE_DEPTH: usize = 8;
+/// Maximum queued `DATA` frames one device may hold inside the host's data queue at once.
+const PER_DEVICE_QUEUED: usize = 4;
+/// WebSocket close code when a host tries to displace a room with a mismatched token.
+pub(crate) const CLOSE_HOST_ALREADY_CONNECTED: u16 = 4003;
+
+fn ct_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for i in 0..32 {
+        diff |= a[i] ^ b[i];
+    }
+    std::hint::black_box(diff) == 0
+}
+
+/// One queued data frame, holding an optional per-device permit released after the receiver pops it.
+pub struct Outbound {
+    pub msg: Message,
+    pub(crate) permit: Option<OwnedSemaphorePermit>,
+}
 
 pub fn close_message(code: u16, reason: &'static str) -> Message {
     Message::Close(Some(CloseFrame {
@@ -36,7 +55,7 @@ pub enum Role {
     Device,
 }
 
-/// Why a join was turned away; the server maps each to an HTTP status.
+/// Why a join was turned away; the server maps each to an HTTP status (or WS 4003 for host conflict).
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refuse {
     #[error("too many connections from this address")]
@@ -47,46 +66,61 @@ pub enum Refuse {
     NoRoom,
     #[error("the room has no free device slot")]
     RoomFull,
+    #[error("host already connected")]
+    HostAlreadyConnected,
     #[error("shutting down")]
     ShuttingDown,
 }
 
 struct Peer {
     id: u64,
-    tx: mpsc::Sender<Message>,
+    ctrl_tx: mpsc::Sender<Message>,
+    tx: mpsc::Sender<Outbound>,
     /// Cancelled when the queue is full (a stalled peer) so its task drops the connection.
     kill: CancellationToken,
 }
 
 impl Peer {
-    fn send(&self, msg: Message) {
-        if self.tx.try_send(msg).is_err() {
+    fn send_ctrl(&self, msg: Message) {
+        if self.ctrl_tx.try_send(msg).is_err() {
             self.kill.cancel();
         }
     }
 
-    fn delivery(&self, msg: Message) -> Delivery {
+    fn delivery(
+        &self,
+        msg: Message,
+        device_inflight: Option<Arc<Semaphore>>,
+        kill_on_stall: CancellationToken,
+    ) -> Delivery {
         Delivery {
             tx: self.tx.clone(),
-            kill: self.kill.clone(),
+            kill_on_stall,
+            device_inflight,
             msg,
         }
     }
 
     fn close(&self, code: u16, reason: &'static str) {
-        self.send(close_message(code, reason));
+        self.send_ctrl(close_message(code, reason));
     }
+}
+
+struct DeviceSlot {
+    peer: Peer,
+    inflight: Arc<Semaphore>,
 }
 
 struct Room {
     host: Peer,
-    devices: Vec<Option<Peer>>,
+    host_token_digest: Option<[u8; 32]>,
+    devices: Vec<Option<DeviceSlot>>,
 }
 
 impl Room {
     fn close_devices(&self, code: u16, reason: &'static str) {
         for dev in self.devices.iter().flatten() {
-            dev.close(code, reason);
+            dev.peer.close(code, reason);
         }
     }
 }
@@ -109,7 +143,8 @@ pub struct Hub {
 /// What a connection task gets from a successful join.
 pub struct Joined {
     pub member: Membership,
-    pub inbox: mpsc::Receiver<Message>,
+    pub ctrl_rx: mpsc::Receiver<Message>,
+    pub inbox: mpsc::Receiver<Outbound>,
     pub kill: CancellationToken,
 }
 
@@ -153,32 +188,58 @@ impl Hub {
         }
     }
 
-    pub fn join(self: &Arc<Self>, role: Role, room: &str, ip: IpAddr) -> Result<Joined, Refuse> {
+    pub fn join(
+        self: &Arc<Self>,
+        role: Role,
+        room: &str,
+        ip: IpAddr,
+        host_token_digest: Option<[u8; 32]>,
+    ) -> Result<Joined, Refuse> {
         if self.shutdown.is_cancelled() {
             return Err(Refuse::ShuttingDown);
         }
-        let (tx, inbox) = mpsc::channel(QUEUE_DEPTH);
+        let ip_key = rate_limit_key(ip);
+        let (ctrl_depth, data_depth) = match role {
+            Role::Host => {
+                let devices = usize::from(self.cfg.max_devices);
+                (
+                    (devices.saturating_mul(2) + 16).max(32),
+                    devices.saturating_mul(PER_DEVICE_QUEUED).clamp(16, 64),
+                )
+            }
+            Role::Device => (8, QUEUE_DEPTH),
+        };
+        let (ctrl_tx, ctrl_rx) = mpsc::channel(ctrl_depth);
+        let (tx, inbox) = mpsc::channel(data_depth);
         let kill = CancellationToken::new();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let peer = Peer {
             id,
+            ctrl_tx,
             tx,
             kill: kill.clone(),
         };
         let mut slot = 0;
         {
             let mut st = self.lock();
-            if st.per_ip.get(&ip).copied().unwrap_or(0) >= self.cfg.max_conns_per_ip {
+            if st.per_ip.get(&ip_key).copied().unwrap_or(0) >= self.cfg.max_conns_per_ip {
                 return Err(Refuse::IpLimit);
             }
             match role {
                 Role::Host => {
-                    if !st.rooms.contains_key(room) && st.rooms.len() >= self.cfg.max_rooms {
+                    if let Some(existing) = st.rooms.get(room) {
+                        if let Some(expected) = &existing.host_token_digest
+                            && !host_token_digest.is_some_and(|got| ct_eq(expected, &got))
+                        {
+                            return Err(Refuse::HostAlreadyConnected);
+                        }
+                    } else if st.rooms.len() >= self.cfg.max_rooms {
                         return Err(Refuse::RoomsFull);
                     }
-                    peer.send(Message::Binary(wire::hello(self.cfg.max_devices)));
+                    peer.send_ctrl(Message::Binary(wire::hello(self.cfg.max_devices)));
                     let new = Room {
                         host: peer,
+                        host_token_digest,
                         devices: (0..self.cfg.max_devices).map(|_| None).collect(),
                     };
                     if let Some(old) = st.rooms.insert(room.to_owned(), new) {
@@ -197,22 +258,26 @@ impl Hub {
                         .ok_or(Refuse::RoomFull)?;
                     // Fits u8: `max_devices` is a u8.
                     slot = free as u8;
-                    r.devices[free] = Some(peer);
-                    r.host.send(Message::Binary(wire::joined(slot)));
+                    r.devices[free] = Some(DeviceSlot {
+                        peer,
+                        inflight: Arc::new(Semaphore::new(PER_DEVICE_QUEUED)),
+                    });
+                    r.host.send_ctrl(Message::Binary(wire::joined(slot)));
                 }
             }
-            *st.per_ip.entry(ip).or_default() += 1;
+            *st.per_ip.entry(ip_key).or_default() += 1;
         }
         self.active.fetch_add(1, Ordering::AcqRel);
         Ok(Joined {
             member: Membership {
                 hub: Arc::clone(self),
-                ip,
+                ip: ip_key,
                 room: room.to_owned(),
                 role,
                 id,
                 slot,
             },
+            ctrl_rx,
             inbox,
             kill,
         })
@@ -233,9 +298,9 @@ impl Hub {
                 Role::Device => {
                     if let Some(r) = st.rooms.get_mut(&m.room) {
                         let slot = &mut r.devices[usize::from(m.slot)];
-                        if slot.as_ref().is_some_and(|d| d.id == m.id) {
+                        if slot.as_ref().is_some_and(|d| d.peer.id == m.id) {
                             *slot = None;
-                            r.host.send(Message::Binary(wire::left(m.slot)));
+                            r.host.send_ctrl(Message::Binary(wire::left(m.slot)));
                         }
                     }
                 }
@@ -274,25 +339,25 @@ impl Membership {
         self.role
     }
 
-    /// A device payload goes to the host, tagged with this device's slot. The caller awaits
-    /// [`Delivery::deliver`]: a full host queue holds this device's reads back instead of
-    /// dropping the host.
+    /// A device payload goes to the host, tagged with this device's slot and bounded by the
+    /// device's own in-flight quota so one device cannot fill the host queue or kill the host.
     #[must_use]
     pub fn forward_device(&self, payload: &[u8]) -> Option<Delivery> {
         let st = self.hub.lock();
         // The id check keeps a device of a replaced host from reaching the new host's room.
         let r = st.rooms.get(&self.room)?;
-        r.devices[usize::from(self.slot)]
+        let dev = r.devices[usize::from(self.slot)]
             .as_ref()
-            .filter(|d| d.id == self.id)?;
-        Some(
-            r.host
-                .delivery(Message::Binary(wire::data(self.slot, payload))),
-        )
+            .filter(|d| d.peer.id == self.id)?;
+        Some(r.host.delivery(
+            Message::Binary(wire::data(self.slot, payload)),
+            Some(Arc::clone(&dev.inflight)),
+            dev.peer.kill.clone(),
+        ))
     }
 
     /// The host's instruction. A slot that is empty (the device just left) is not an error.
-    /// `Data` is returned for the caller to deliver; a kick is queued at once.
+    /// `Data` is returned for the caller to deliver; a kick is queued at once on the control queue.
     #[must_use]
     pub fn forward_host(&self, frame: HostFrame) -> Option<Delivery> {
         let st = self.hub.lock();
@@ -303,32 +368,52 @@ impl Membership {
         };
         let dev = r.devices.get(usize::from(slot)).and_then(Option::as_ref)?;
         if kick {
-            dev.close(close::KICKED, "removed by the host");
+            dev.peer.close(close::KICKED, "removed by the host");
             None
         } else {
-            Some(dev.delivery(Message::Binary(payload)))
+            Some(
+                dev.peer
+                    .delivery(Message::Binary(payload), None, dev.peer.kill.clone()),
+            )
         }
     }
 }
 
-/// A frame on its way into a peer's queue, awaited outside the hub lock.
+/// A frame on its way into a peer's data queue, awaited outside the hub lock.
 pub struct Delivery {
-    tx: mpsc::Sender<Message>,
-    kill: CancellationToken,
+    tx: mpsc::Sender<Outbound>,
+    kill_on_stall: CancellationToken,
+    device_inflight: Option<Arc<Semaphore>>,
     msg: Message,
 }
 
 impl Delivery {
     /// Queues the frame. A full queue makes the sender wait (its own socket is not read
-    /// meanwhile, so TCP slows the sender down); a peer that takes no frame for `stall` has
-    /// stopped reading and is dropped rather than buffered.
+    /// meanwhile, so TCP slows the sender down); a stall cancels `kill_on_stall` (the device
+    /// for both directions, never the host).
     pub async fn deliver(self, stall: Duration) {
-        let msg = match self.tx.try_send(self.msg) {
-            Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => return,
-            Err(mpsc::error::TrySendError::Full(msg)) => msg,
+        let permit = if let Some(sem) = self.device_inflight {
+            match timeout(stall, sem.acquire_owned()).await {
+                Ok(Ok(permit)) => Some(permit),
+                Ok(Err(_)) => return,
+                Err(_) => {
+                    self.kill_on_stall.cancel();
+                    return;
+                }
+            }
+        } else {
+            None
         };
-        if timeout(stall, self.tx.send(msg)).await.is_err() {
-            self.kill.cancel();
+        let item = Outbound {
+            msg: self.msg,
+            permit,
+        };
+        let item = match self.tx.try_send(item) {
+            Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => return,
+            Err(mpsc::error::TrySendError::Full(item)) => item,
+        };
+        if timeout(stall, self.tx.send(item)).await.is_err() {
+            self.kill_on_stall.cancel();
         }
     }
 }

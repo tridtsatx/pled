@@ -350,4 +350,76 @@ fn lost_reasoning_counts_only_where_the_provider_drops_it() {
         MidEditLoss::Rejected,
     );
     assert!(dropped[0].cut.lost_reasoning > 500);
+
+    // `batches_all` scales lost reasoning by the route's measured token density.
+    let items = [CutItem {
+        index: 0,
+        removed: 800,
+        target: CutTarget::Tool(CallId::new("a")),
+    }];
+    let half = batches_all(
+        &wire,
+        &l,
+        &items,
+        CacheGranularity::ExactToken,
+        MidEditLoss::Rejected,
+        0.5,
+    );
+    let sesqui = batches_all(
+        &wire,
+        &l,
+        &items,
+        CacheGranularity::ExactToken,
+        MidEditLoss::Rejected,
+        1.5,
+    );
+    assert_eq!(
+        half[0].cut.lost_reasoning,
+        dropped[0].cut.lost_reasoning / 2
+    );
+    assert_eq!(
+        sesqui[0].cut.lost_reasoning,
+        (f64::from(dropped[0].cut.lost_reasoning) * 1.5) as u32
+    );
+}
+
+#[test]
+fn injected_candidates_report_freed_tokens_and_skip_stubs_and_notices() {
+    use pled_harness_types::MessageKind;
+
+    let task = Arc::new(
+        Message::user(format!(
+            "<task_finished id=\"tsk_1\" label=\"test\" exit=\"0\" duration=\"2s\">\n{}\n</task_finished>",
+            "line\n".repeat(350)
+        ))
+        .with_kind(MessageKind::Injected)
+        .hidden(),
+    );
+    let stub =
+        Arc::new(crate::context_breakdown::marks::stub_injected_message(&task).expect("stub"));
+    let notice = Arc::new(
+        Message::user(format!("<notice>{}</notice>", "n".repeat(1_500)))
+            .with_kind(MessageKind::Injected)
+            .hidden(),
+    );
+    let reply = |t: &str| {
+        Arc::new(Message::new(
+            Role::Assistant,
+            vec![ContentBlock::Text { text: t.into() }],
+        ))
+    };
+    let wire = vec![task.clone(), stub.clone(), notice, reply("r1"), reply("r2")];
+    let rows: Vec<(u64, Arc<Message>)> = wire
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (10 + i as u64, m.clone()))
+        .collect();
+    let found = injected_candidates(&wire, &rows);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].index, 0);
+    assert_eq!(found[0].target, CutTarget::Injected(10));
+    assert_eq!(
+        found[0].removed,
+        task.estimate_tokens() - stub.estimate_tokens()
+    );
 }

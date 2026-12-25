@@ -414,3 +414,6 @@ cli-run-override-failed = { $name } failed: { $error }
 cli-run-stream-closed = event stream closed before turn completion
 cli-run-stream-closed-after-disconnect = event stream closed before turn completion after disconnect
 cli-run-snapshot-recovery-error = snapshot recovery error: { $error }
+
+## pled setup items
+cli-setup-item-beginner-mode = Beginner Mode

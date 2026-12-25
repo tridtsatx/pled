@@ -184,17 +184,19 @@ fn resource_toast(core: &Core, notice: &pled_harness_exec::ResourceNotice) {
     let (level, title, detail) = match notice.level {
         pled_harness_exec::NoticeLevel::Warn => (
             ToastLevel::Warn,
-            format!("low resources: {}% free", notice.free_percent),
+            format!("low memory (RAM): {}% free", notice.free_percent),
             Some(notice.message.clone()),
         ),
         pled_harness_exec::NoticeLevel::Breach => (
             ToastLevel::Error,
-            format!("low resources: {}% free", notice.free_percent),
+            format!("low memory (RAM): {}% free", notice.free_percent),
             Some(notice.message.clone()),
         ),
-        pled_harness_exec::NoticeLevel::Clear => {
-            (ToastLevel::Success, "resources recovered".to_string(), None)
-        }
+        pled_harness_exec::NoticeLevel::Clear => (
+            ToastLevel::Success,
+            "memory pressure cleared".to_string(),
+            None,
+        ),
     };
     let sessions = core
         .sessions

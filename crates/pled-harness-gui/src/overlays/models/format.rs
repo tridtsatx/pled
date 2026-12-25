@@ -201,6 +201,16 @@ pub fn format_price_short(model: &ModelInfo, is_local: bool) -> String {
     model_price_label(model)
 }
 
+/// Formats compact in/out price for list rows, returning `None` when the model
+/// is remote and carries no pricing (so rows omit empty `· —` separators).
+pub fn format_price_short_opt(model: &ModelInfo, is_local: bool) -> Option<String> {
+    if model.pricing.is_none() && !is_local {
+        None
+    } else {
+        Some(format_price_short(model, is_local))
+    }
+}
+
 /// Formats detailed in/out price for the detail pane (`$3 / $15 per M`, `free`, `local`, or `—`).
 pub fn format_price_detail(model: &ModelInfo, is_local: bool) -> String {
     if model.pricing.is_none() && is_local {

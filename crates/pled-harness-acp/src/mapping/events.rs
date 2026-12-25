@@ -212,6 +212,8 @@ pub fn event_to_session_updates(event: &Event, state: &mut MappingState) -> Vec<
         // Remote control belongs to Pled Harness's own settings, not to an ACP session.
         | Event::RemoteStatus(_)
         // Updates are a Pled Harness client concern.
-        | Event::UpdateStatus(_) => vec![],
+        | Event::UpdateStatus(_)
+        | Event::VoiceTranscript { .. }
+        | Event::VoiceError { .. } => vec![],
     }
 }

@@ -1,5 +1,6 @@
 //! Full-screen views: Settings, FirstRun onboarding, EmptySession, and ContextView.
 
+pub mod beginner_gate;
 pub mod context;
 pub mod context_logic;
 pub mod context_math;

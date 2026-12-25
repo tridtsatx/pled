@@ -40,7 +40,10 @@ impl TaskManager {
         Ok(tail_spool(
             spool.as_ref(),
             lines,
-            self.state.config.tail_bytes.max(MIN_TAIL_SPOOL_BYTES),
+            self.state
+                .exec_config()
+                .tail_bytes
+                .max(MIN_TAIL_SPOOL_BYTES),
         )
         .await)
     }

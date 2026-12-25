@@ -18,11 +18,11 @@ use pled_harness_types::TaskId;
 pub const TAIL_LINES: usize = 80;
 /// Bytes kept of those lines (`\r` progress bars make a line arbitrarily long).
 pub const MAX_TAIL_BYTES: usize = 32 * 1024;
-pub const MAX_TASK_TAILS: usize = 16;
+pub const MAX_TASK_TAILS: usize = 64;
 /// Tasks whose row was expanded and whose tail is therefore refetched when they end.
 const MAX_WANTED: usize = 64;
 /// Fetches in flight at once.
-const MAX_IN_FLIGHT: usize = 8;
+const MAX_IN_FLIGHT: usize = 16;
 
 /// What the row draws of a finished task's output.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,9 +56,16 @@ impl TaskTail {
     }
 }
 
+/// Result of fetching a finished background task's inline tail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskTailState {
+    Loaded(TaskTail),
+    Unavailable(Option<String>),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TaskTailCache {
-    entries: HashMap<TaskId, TaskTail>,
+    entries: HashMap<TaskId, TaskTailState>,
     order: VecDeque<TaskId>,
     in_flight: HashSet<TaskId>,
     wanted: VecDeque<TaskId>,
@@ -67,6 +74,13 @@ pub struct TaskTailCache {
 
 impl TaskTailCache {
     pub fn get(&self, task: &TaskId) -> Option<&TaskTail> {
+        match self.entries.get(task) {
+            Some(TaskTailState::Loaded(tail)) => Some(tail),
+            Some(TaskTailState::Unavailable(_)) | None => None,
+        }
+    }
+
+    pub fn state(&self, task: &TaskId) -> Option<&TaskTailState> {
         self.entries.get(task)
     }
 
@@ -86,6 +100,16 @@ impl TaskTailCache {
         self.start(task)
     }
 
+    /// Explicit expand/retry: clears a cached `Unavailable` outcome and fetches again.
+    pub fn retry_fetch(&mut self, task: &TaskId) -> bool {
+        if matches!(self.entries.get(task), Some(TaskTailState::Unavailable(_))) {
+            self.entries.remove(task);
+            self.order.retain(|id| id != task);
+            self.version = self.version.wrapping_add(1);
+        }
+        self.begin_fetch(task)
+    }
+
     fn start(&mut self, task: &TaskId) -> bool {
         if self.entries.contains_key(task)
             || self.in_flight.contains(task)
@@ -102,9 +126,9 @@ impl TaskTailCache {
         self.in_flight.remove(task);
     }
 
-    pub fn insert(&mut self, task: TaskId, tail: TaskTail) {
+    fn store(&mut self, task: TaskId, state: TaskTailState) {
         self.in_flight.remove(&task);
-        if self.entries.insert(task.clone(), tail).is_none() {
+        if self.entries.insert(task.clone(), state).is_none() {
             while self.entries.len() > MAX_TASK_TAILS {
                 let Some(oldest) = self.order.pop_front() else {
                     self.entries.clear();
@@ -115,6 +139,15 @@ impl TaskTailCache {
             self.order.push_back(task);
         }
         self.version = self.version.wrapping_add(1);
+    }
+
+    pub fn insert(&mut self, task: TaskId, tail: TaskTail) {
+        self.store(task, TaskTailState::Loaded(tail));
+    }
+
+    /// Records that `task`'s output cannot be loaded so the row leaves the loading state.
+    pub fn mark_unavailable(&mut self, task: TaskId, reason: Option<String>) {
+        self.store(task, TaskTailState::Unavailable(reason));
     }
 
     /// `task` ended. A tail fetched while it ran is stale: drop it, and when a row showed the

@@ -316,7 +316,7 @@ async fn frame_size_cap() {
     let mut dev = relay.connect(ROOM, "device").await;
     binary(&mut host).await;
 
-    let max = 1 << 20;
+    let max = pled_harness_relay::config::MAX_PAYLOAD;
     send(&mut dev, &vec![7u8; max]).await;
     assert_eq!(
         binary(&mut host).await.len(),
@@ -333,6 +333,38 @@ async fn frame_size_cap() {
         0,
         "oversized host frame ends the link"
     );
+    relay.shutdown().await;
+}
+
+#[tokio::test]
+async fn host_token_rejects_impostor_with_4003_and_allows_owner_4002() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+    let relay = Relay::start(|_| {}).await;
+    let connect_host = |token: Option<&str>| {
+        let url = format!("ws://{}/v1/relay?room={ROOM}&role=host", relay.addr);
+        let mut req = url.into_client_request().unwrap();
+        if let Some(tok) = token {
+            req.headers_mut()
+                .insert("x-pled-host-token", HeaderValue::from_str(tok).unwrap());
+        }
+        tokio_tungstenite::connect_async(req)
+    };
+
+    let (mut owner, _) = connect_host(Some("secret-token")).await.unwrap();
+    assert_eq!(binary(&mut owner).await, [0x01, 1, 8]);
+
+    let (mut no_tok, _) = connect_host(None).await.unwrap();
+    assert_eq!(closed_with(&mut no_tok).await, 4003);
+
+    let (mut wrong_tok, _) = connect_host(Some("wrong-token")).await.unwrap();
+    assert_eq!(closed_with(&mut wrong_tok).await, 4003);
+
+    let (mut replacement, _) = connect_host(Some("secret-token")).await.unwrap();
+    assert_eq!(closed_with(&mut owner).await, 4002);
+    assert_eq!(binary(&mut replacement).await, [0x01, 1, 8]);
+
     relay.shutdown().await;
 }
 

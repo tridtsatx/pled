@@ -18,7 +18,20 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), RemoteError
 
 fn create_private_dir(dir: &Path) -> Result<(), RemoteError> {
     pled_harness_sys::create_private_dir(dir)
-        .map_err(|source| RemoteError::io(format!("create {}", dir.display()), source))
+        .map_err(|source| RemoteError::io(format!("create {}", dir.display()), source))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir)
+            .map_err(|source| RemoteError::io(format!("stat {}", dir.display()), source))?
+            .permissions()
+            .mode();
+        if mode & 0o077 == 0 {
+            return Ok(());
+        }
+    }
+    pled_harness_sys::restrict_dir(dir)
+        .map_err(|source| RemoteError::io(format!("restrict {}", dir.display()), source))
 }
 
 /// The file's bytes, `None` when it does not exist.

@@ -22,7 +22,7 @@ async fn a_settings_section_is_read_plainly_without_ledger_or_prompt() {
 
     assert!(out.content.contains("`agents.max_live`"), "{}", out.content);
     assert!(out.content.contains("default `16`"), "{}", out.content);
-    assert!(out.content.starts_with("     1\t# "), "{}", out.content);
+    assert!(out.content.starts_with("1\t# "), "{}", out.content);
     assert_eq!(out.title, "Read pled://docs/settings/agents");
     assert!(host.ledger.calls().is_empty(), "{:?}", host.ledger.calls());
     assert!(host.drafts.lock().expect("drafts").is_empty());
@@ -44,8 +44,11 @@ async fn offset_and_limit_page_a_doc_with_the_usual_footer() {
         .await
         .expect("read index");
 
-    assert!(out.content.starts_with("     2\t"), "{}", out.content);
-    let footer = format!("— {} more lines; read with offset=4", total - 3);
+    assert!(out.content.starts_with("2\t"), "{}", out.content);
+    let footer = format!(
+        "— {} more lines ({total} total; pass limit up to 2000 for more); read with offset=4",
+        total - 3
+    );
     assert!(out.content.ends_with(&footer), "{}", out.content);
 }
 

@@ -90,12 +90,15 @@ impl ProviderRegistry {
             .filter(|(id, p)| self.is_provider_allowed(id) && p.loop_transport().is_none())
             .map(|(k, v)| (k.clone(), Arc::clone(v)))
             .collect();
-        for (id, provider) in providers {
-            let _ = self
-                .catalog_cache
-                .get_models_for_provider(&id, &provider)
-                .await;
-        }
+        // Concurrent: the warm-up lasts as long as the slowest provider (bounded
+        // by the refresh timeout), not the sum of them.
+        let cache = &self.catalog_cache;
+        futures::future::join_all(
+            providers
+                .iter()
+                .map(|(id, provider)| cache.get_models_for_provider(id, provider)),
+        )
+        .await;
     }
 
     /// The tier `route` is rated into, from what is already known about its
@@ -165,6 +168,27 @@ impl ProviderRegistry {
         (all_models, waiters)
     }
 
+    /// Whether an allowed HTTP provider has no list at all yet (nothing in memory or
+    /// on disk) while its first fetch is running: a `ListModels` answer now would
+    /// omit it, so the handler gives that fetch a moment to land. A cold provider
+    /// whose fetch failed (back-off, nothing in flight) does not count, and
+    /// neither does a loop transport (its list spawns a CLI). Call after
+    /// [`Self::list_models_nowait`], which loads the disk copies.
+    pub fn has_cold_catalog_in_flight(&self) -> bool {
+        let ids: Vec<String> = self
+            .providers
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .filter(|(id, p)| self.is_provider_allowed(id) && p.loop_transport().is_none())
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.iter().any(|id| {
+            self.catalog_cache.get_cached_models(id).is_none()
+                && self.catalog_cache.refresh_in_flight(id).is_some()
+        })
+    }
+
     /// Force-refresh every allowed provider's catalog alongside the reference catalog,
     /// filtered by `[provider] allowed_models`.
     pub async fn refresh_all_models(&self) -> Vec<ModelInfo> {
@@ -196,7 +220,7 @@ impl ProviderRegistry {
 
     /// Apply global visibility at the source, including for remote clients
     /// whose local config need not match this daemon's.
-    fn prepare_catalog(&self, models: &mut Vec<ModelInfo>) {
+    pub(super) fn prepare_catalog(&self, models: &mut Vec<ModelInfo>) {
         self.filter_allowed_models(models);
         self.enrich_models(models);
         if self.zdr_only() {
@@ -293,6 +317,57 @@ impl ProviderRegistry {
             );
         }
         Some((info.price_kind, info.pricing?))
+    }
+
+    /// Supported reasoning effort levels for `route`, read from memory only
+    /// (provider static `model_info`, cached `/models` entry, reference catalog,
+    /// and learned 400 ladders). Returns `Some(vec![])` when the model has no
+    /// reasoning control, or `None` when no source restricts its ladder.
+    pub fn route_supported_efforts(
+        &self,
+        route: &ModelRoute,
+    ) -> Option<Vec<pled_harness_types::Effort>> {
+        let mut info = self.get(&route.provider)?.model_info(&route.model);
+        let configs = self.configs.read().unwrap_or_else(|p| p.into_inner());
+        let cfg = configs.get(&route.provider);
+        let entry = cfg.and_then(|c| c.models.iter().find(|m| m.id == route.model));
+
+        if info.supported_efforts.is_none()
+            && let Some(stated) = self
+                .catalog_cache
+                .stated_model(&route.provider, &route.model)
+        {
+            if !stated.supports_reasoning {
+                info.supports_reasoning = false;
+            }
+            if stated.supported_efforts.is_some() {
+                info.supported_efforts = stated.supported_efforts;
+            }
+        }
+        if info.supports_reasoning
+            && info.supported_efforts.is_none()
+            && let Some(index) = self.reference.snapshot()
+        {
+            let source = PriceSource::of(&route.provider, cfg.map(|c| c.base_url.as_str()), &index);
+            crate::reference::enrich::enrich(
+                &mut info,
+                &index,
+                source,
+                Pins::of(cfg, &route.model),
+            );
+        }
+        if info.supports_reasoning
+            && info.supported_efforts.is_none()
+            && entry.is_none_or(|m| m.efforts.is_none())
+        {
+            info.supported_efforts =
+                crate::learned_efforts::global().get(&route.provider, &route.model);
+        }
+        if !info.supports_reasoning {
+            Some(Vec::new())
+        } else {
+            info.supported_efforts
+        }
     }
 
     /// A refusal on this endpoint is stronger evidence than the advertised

@@ -45,17 +45,20 @@ fn an_export_needs_a_choice_and_a_long_enough_passphrase() {
         model: Some("zai/glm-5".into()),
         effort: Some(Effort::High),
     };
-    assert!(share_request(&[], None, "").is_err());
+    assert!(share_request(&[], None, false, "").is_err());
 
-    let (options, passphrase) = share_request(&[], Some(&defaults), "").unwrap();
+    let (options, passphrase) = share_request(&[], Some(&defaults), false, "").unwrap();
     assert!(options.providers.is_empty());
     assert_eq!(options.defaults, Some(defaults));
     assert_eq!(passphrase, None);
 
+    let (beginner_opts, _) = share_request(&[], None, true, "").unwrap();
+    assert_eq!(beginner_opts.ui.and_then(|u| u.beginner_mode), Some(true));
+
     let selected = ["opencode-go".to_owned()];
-    let short = share_request(&selected, None, "1234567").unwrap_err();
+    let short = share_request(&selected, None, false, "1234567").unwrap_err();
     assert!(short.contains("at least 8"), "{short}");
-    let (options, passphrase) = share_request(&selected, None, "12345678").unwrap();
+    let (options, passphrase) = share_request(&selected, None, false, "12345678").unwrap();
     assert_eq!(options.providers, selected);
     assert_eq!(passphrase.as_deref(), Some("12345678"));
 }

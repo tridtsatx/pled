@@ -80,6 +80,8 @@ pub(crate) fn overlay(base: ProviderConfig, user: &ProviderConfig) -> ProviderCo
         dialect,
         base_url,
         path,
+        stt_path,
+        stt_url,
         api_key_env,
         api_key,
         catalog,
@@ -106,6 +108,8 @@ pub(crate) fn overlay(base: ProviderConfig, user: &ProviderConfig) -> ProviderCo
         out.base_url = base_url;
     }
     out.path = user.path.clone().or(path);
+    out.stt_path = user.stt_path.clone().or(stt_path);
+    out.stt_url = user.stt_url.clone().or(stt_url);
     out.api_key_env = user.api_key_env.clone().or(api_key_env);
     out.api_key = user.api_key.clone().or(api_key);
     out.catalog = user.catalog || catalog;
@@ -119,6 +123,8 @@ pub(crate) fn overlay(base: ProviderConfig, user: &ProviderConfig) -> ProviderCo
             && pin.efforts.is_none()
             && pin.max_output_tokens.is_none()
             && pin.vision.is_none()
+            && pin.kind.is_none()
+            && pin.audio.is_none()
             && pin.supports_tools.is_none()
             && models.iter().any(|m| m.id == pin.id)
     }) {

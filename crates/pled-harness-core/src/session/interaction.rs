@@ -57,16 +57,50 @@ impl Session {
         self.inject_and_wake(&main, crate::inject::Injection::SystemNotice(text));
     }
 
+    /// Whether `agent` owns a background task that is still running, i.e. one
+    /// whose end will be announced to it (`<task_finished>`). A task's owner is
+    /// the host agent it was spawned under, which may be an alias of the agent.
+    /// A task still in its foreground wait is not counted: it is awaited inside
+    /// the call that started it and never announces its end.
+    pub(crate) fn has_running_tasks_for(&self, agent: &AgentId) -> bool {
+        self.tasks_of_session().iter().any(|task| {
+            task.backgrounded
+                && !task.status.is_terminal()
+                && (task.owner == *agent
+                    || self
+                        .agent_for_host(&task.owner)
+                        .is_some_and(|owner| owner.id() == *agent))
+        })
+    }
+
+    /// Whether something will wake `agent` once it ends its turn with no tool
+    /// calls: an announced task of its own, or — for the main agent — a live
+    /// subagent (its report starts a turn) or a live monitor (its firing does).
+    /// A subagent is only ever woken by its own tasks.
+    pub(crate) fn has_wake_source_for(&self, agent: &Agent) -> bool {
+        let id = agent.id();
+        if self.has_running_tasks_for(&id) {
+            return true;
+        }
+        id.is_main()
+            && (self.scheduler.live_monitor_count() > 0
+                || self
+                    .agent_infos()
+                    .iter()
+                    .any(|info| !info.id.is_main() && info.status.is_live()))
+    }
+
     /// Queue an injection for `agent` and, when it is the idle main agent, start
     /// the turn that delivers it. A notice pushed at an idle agent would
     /// otherwise sit in the queue until some unrelated event started a turn.
-    /// Subagents are never woken here: their only driver is their own turn.
+    /// A subagent is woken only by the end of a task of its own while it waits
+    /// for it (live, between turns): otherwise its only driver is its own turn.
     pub(crate) fn inject_and_wake(
         self: &Arc<Self>,
         agent: &Arc<Agent>,
         injection: crate::inject::Injection,
     ) {
-        let wake = agent.id().is_main();
+        let wake = agent.id().is_main() || (injection.is_task_notice() && agent.status().is_live());
         agent.injections.push(injection);
         if wake && !agent.is_running() && !agent.stop_requested() && agent.may_start_own_turn() {
             crate::turn::lifecycle::request_turn(self.clone(), agent.clone());

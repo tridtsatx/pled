@@ -8,7 +8,7 @@ use pled_harness_types::{Config, McpMode};
 
 use super::{
     allowlist, find_entry, instructions, models, network, parse_fusion_pair, parse_transport_args,
-    profiles, remote, skills, tool_toggle_key, validate_candidate,
+    profiles, remote, skills, tool_toggle_key, validate_candidate, voice,
 };
 
 pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Value) {
@@ -37,6 +37,9 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
         return;
     }
     if profiles::apply(config, dotted_key, value) {
+        return;
+    }
+    if voice::apply(config, dotted_key, value) {
         return;
     }
     match dotted_key {
@@ -166,6 +169,11 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
                 config.ui.show_thinking = *b;
             }
         }
+        "ui.beginner_mode" => {
+            if let toml::Value::Boolean(b) = value {
+                config.ui.beginner_mode = *b;
+            }
+        }
         "ui.easter_eggs" => {
             if let toml::Value::Boolean(b) = value {
                 config.ui.easter_eggs = *b;
@@ -196,6 +204,34 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
                 && let Some(parsed) = pled_harness_types::config::FolderPicker::parse(v)
             {
                 config.ui.folder_picker = parsed;
+            }
+        }
+        "ui.new_session_dir" => {
+            if let toml::Value::String(v) = value
+                && let Some(parsed) = pled_harness_types::config::NewSessionDir::parse(v)
+            {
+                config.ui.new_session_dir = parsed;
+            }
+        }
+        "ui.new_session_custom_dir" => {
+            if let toml::Value::String(v) = value {
+                let trimmed = v.trim();
+                config.ui.new_session_custom_dir =
+                    (!trimmed.is_empty()).then(|| trimmed.to_string());
+            }
+        }
+        "ui.new_session_model" => {
+            if let toml::Value::String(v) = value
+                && let Some(parsed) = pled_harness_types::config::NewSessionModel::parse(v)
+            {
+                config.ui.new_session_model = parsed;
+            }
+        }
+        "ui.new_session_custom_model" => {
+            if let toml::Value::String(v) = value {
+                let trimmed = v.trim();
+                config.ui.new_session_custom_model =
+                    (!trimmed.is_empty()).then(|| trimmed.to_string());
             }
         }
         "permissions.default_mode" => {
@@ -288,6 +324,19 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
         "plugins.hook_timeout_ms" => {
             if let toml::Value::Integer(n) = value {
                 config.plugins.hook_timeout_ms = *n as u64;
+            }
+        }
+        "web.search_backend" => {
+            if let toml::Value::String(v) = value
+                && let Some(parsed) = pled_harness_types::config::WebSearchBackend::parse(v)
+            {
+                config.web.search_backend = parsed;
+            }
+        }
+        "web.search_url" => {
+            if let toml::Value::String(v) = value {
+                let trimmed = v.trim();
+                config.web.search_url = (!trimmed.is_empty()).then(|| trimmed.to_string());
             }
         }
         "web.default_num_results" => {

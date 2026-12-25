@@ -19,6 +19,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
+use std::fs;
+use std::path::Path;
 
 use pled_harness_auth::catalog::{self, AuthKind, LoginProvider};
 use pled_harness_i18n::t;
@@ -154,11 +156,13 @@ pub struct UiPrefs {
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_thinking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beginner_mode: Option<bool>,
 }
 
 impl UiPrefs {
     pub fn is_empty(&self) -> bool {
-        self.theme.is_none() && self.show_thinking.is_none()
+        self.theme.is_none() && self.show_thinking.is_none() && self.beginner_mode.is_none()
     }
 }
 
@@ -177,8 +181,121 @@ pub fn shareable_provider(id: &str) -> Option<&'static LoginProvider> {
 
 const HEADER: &str = "\
 # pled setup file. It contains live API keys: send it privately, delete it after use.
-# Apply it on the other machine with:  pled setup <this file or its https:// URL>
+# Drag and drop this .toml file into Pled Harness, or run:  pled setup <this file or its https:// URL>
 ";
+
+/// What [`detect_setup_file`] found at a dropped or chosen `.toml` path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DetectedSetup {
+    /// Valid plaintext setup bundle ready to apply.
+    Plain(Bundle),
+    /// Age-encrypted armor text (leading comments stripped) needing a passphrase.
+    Encrypted(String),
+}
+
+const SETUP_HEADER_MARKERS: &[&str] = &[
+    "pled setup",
+    "pled-setup",
+    "pled harness setup",
+    "сетап для пледа",
+];
+
+fn has_toml_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+}
+
+fn has_setup_header(text: &str) -> bool {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some(comment) = trimmed.strip_prefix('#') else {
+            break;
+        };
+        let lower = comment.to_lowercase();
+        if SETUP_HEADER_MARKERS.iter().any(|m| lower.contains(m)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn strip_leading_comments(text: &str) -> &str {
+    let mut rest = text.strip_prefix('\u{feff}').unwrap_or(text);
+    loop {
+        let line_end = rest.find('\n').map_or(rest.len(), |i| i + 1);
+        let line = rest[..line_end].trim();
+        if line.is_empty() || line.starts_with('#') {
+            if line_end == 0 {
+                break;
+            }
+            rest = &rest[line_end..];
+        } else {
+            break;
+        }
+    }
+    rest
+}
+
+fn read_small_toml_utf8(path: &Path) -> Option<String> {
+    if !has_toml_extension(path) {
+        return None;
+    }
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_BUNDLE_BYTES as u64 {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() > MAX_BUNDLE_BYTES {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// Fast synchronous sniff for drag-and-drop: returns `true` when `path` is a small `.toml`
+/// file carrying a Pled setup header comment or an age-encrypted setup payload.
+pub fn is_setup_file_candidate(path: &Path) -> bool {
+    let Some(text) = read_small_toml_utf8(path) else {
+        return false;
+    };
+    has_setup_header(&text) || crate::crypto::is_encrypted(strip_leading_comments(&text))
+}
+
+/// Inspects `path` as a potential Pled setup `.toml` file.
+///
+/// - Returns `Ok(None)` for non-`.toml` files, directories, oversized files, or normal `.toml`
+///   files without a Pled setup header comment (so e.g. `Cargo.toml` passes through untouched).
+/// - Returns `Ok(Some(DetectedSetup::Encrypted(armor)))` when the body (after optional leading
+///   comments) is age-encrypted armor.
+/// - Returns `Ok(Some(DetectedSetup::Plain(bundle)))` when the setup header is present and the
+///   bundle parses cleanly, or `Err(SetupError)` if a file *with* the setup header is invalid
+///   (so a broken setup file containing API keys is never attached to chat).
+pub fn detect_setup_file(path: &Path) -> Result<Option<DetectedSetup>, SetupError> {
+    if !has_toml_extension(path) {
+        return Ok(None);
+    }
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(_) => return Ok(None),
+    };
+    if !meta.is_file() || meta.len() > MAX_BUNDLE_BYTES as u64 {
+        return Ok(None);
+    }
+    let text = crate::source::read_path(path)?;
+    let body = strip_leading_comments(&text);
+    if crate::crypto::is_encrypted(body) {
+        return Ok(Some(DetectedSetup::Encrypted(body.to_owned())));
+    }
+    if !has_setup_header(&text) {
+        return Ok(None);
+    }
+    let bundle = Bundle::parse(&text)?;
+    Ok(Some(DetectedSetup::Plain(bundle)))
+}
 
 impl Bundle {
     /// Parse and validate a plaintext setup file. Unknown keys anywhere are errors,

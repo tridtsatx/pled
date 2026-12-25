@@ -22,7 +22,7 @@ use crate::{Tool, ToolCtx, ToolError, ToolKind, ToolOutput};
 
 pub const NAME: &str = "read";
 
-pub(super) const DEFAULT_LINE_LIMIT: usize = 2000;
+pub(super) const DEFAULT_LINE_LIMIT: usize = 400;
 
 /// Text files above this size are never loaded whole: only a window of lines is
 /// streamed from disk (the first [`DEFAULT_LINE_LIMIT`] without `offset`/`limit`, else
@@ -81,7 +81,7 @@ pub(super) struct ReadInput {
     pub(super) path: String,
     pub(super) offset: Option<usize>,
     pub(super) limit: Option<usize>,
-    /// `false` opts out of anchors and gives plain `{:>6}\t{line}` numbering.
+    /// `false` opts out of anchors and gives plain `{number}\t{line}` numbering.
     pub(super) anchors: Option<bool>,
     /// Text: `auto` (default) / `full` / `outline`. PDF: `markdown` (default) / `images` / `render`.
     pub(super) mode: Option<InputMode>,
@@ -140,7 +140,7 @@ impl Tool for ReadTool {
             "properties": {
                 "path": {"type": "string", "description": "File path, absolute or relative to the working directory."},
                 "offset": {"type": "integer", "minimum": 1, "description": "Line read: start here (1-based). Omit for symbol/expand."},
-                "limit": {"type": "integer", "minimum": 1, "description": "Line read: at most this many lines (default 2000). Omit for symbol/expand."},
+                "limit": {"type": "integer", "minimum": 1, "description": "Line read: at most this many lines (default 400; explicit limit accepted up to 2000). Omit for symbol/expand."},
                 "anchors": {"type": "boolean", "description": "Edit anchors on each line; default: on when you can `edit`, off in Plan mode. false = plain line numbers."},
                 "mode": {"type": "string", "enum": ["auto", "full", "outline", "markdown", "images", "render"], "default": "auto", "description": "Text: auto (outline big source), full, outline. PDF: markdown (default), images (extract by id), render (page bitmaps)."},
                 "symbol": {"type": "string", "description": "Outline read: show a declaration in full, e.g. Foo::bar. Omit offset/limit."},
@@ -312,7 +312,7 @@ impl ReadTool {
                     let next = offset.saturating_add(lines.len());
                     let _ = write!(
                         listing.text,
-                        "\n— file is larger than the {MAX_READ_BYTES} byte read cap, so it was not read whole; read on with offset={next}, or search it with `grep` instead"
+                        "\n— file is larger than the {MAX_READ_BYTES} byte read cap, so it was not read whole; read on with offset={next}, limit={DEFAULT_LINE_LIMIT}, or search it with `grep` instead"
                     );
                 }
                 let version = ctx
@@ -348,7 +348,9 @@ pub(super) fn continuation(total_lines: usize, offset: usize, shown: usize) -> O
     let remaining = total_lines.saturating_sub(next_offset.saturating_sub(1));
     (remaining > 0).then(|| {
         let noun = if remaining == 1 { "line" } else { "lines" };
-        format!("{remaining} more {noun}; read with offset={next_offset}")
+        format!(
+            "{remaining} more {noun} ({total_lines} total; pass limit up to 2000 for more); read with offset={next_offset}"
+        )
     })
 }
 
@@ -434,15 +436,17 @@ impl Listing {
             self.text.push('\n');
         }
         let start = self.text.len();
+        // A row clipped for display is no longer the file's line: it earns no provenance.
+        let clipped =
+            line.len() > MAX_DISPLAY_CHARS && line.chars().nth(MAX_DISPLAY_CHARS).is_some();
         if self.anchors {
             self.text.push_str(&annotated_line(number, line));
+        } else if let Some((cut, _)) = line.char_indices().nth(MAX_DISPLAY_CHARS) {
+            let _ = write!(self.text, "{number}\t{}… [truncated]", &line[..cut]);
         } else {
-            let _ = write!(self.text, "{number:>6}\t{line}");
+            let _ = write!(self.text, "{number}\t{line}");
         }
-        if !self.anchors
-            || line.len() <= MAX_DISPLAY_CHARS
-            || line.chars().nth(MAX_DISPLAY_CHARS).is_none()
-        {
+        if !clipped {
             self.rows.push(index, start..self.text.len());
         }
         self.count += 1;

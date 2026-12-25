@@ -60,6 +60,8 @@ pub struct MockProvider {
     /// What [`Provider::fallback_models`] shows while a live fetch fails.
     fallback: Mutex<Vec<ModelInfo>>,
     prompt_cache_ttl: Mutex<Option<Duration>>,
+    stt_responses: Mutex<VecDeque<Result<String, String>>>,
+    stt_stream_events: Mutex<VecDeque<Vec<crate::SttStreamEvent>>>,
 }
 
 impl MockProvider {
@@ -81,6 +83,20 @@ impl MockProvider {
             list_models_error: Mutex::new(None),
             fallback: Mutex::new(Vec::new()),
             prompt_cache_ttl: Mutex::new(None),
+            stt_responses: Mutex::new(VecDeque::new()),
+            stt_stream_events: Mutex::new(VecDeque::new()),
+        }
+    }
+
+    pub fn push_stt(&self, response: Result<String, String>) {
+        if let Ok(mut guard) = self.stt_responses.lock() {
+            guard.push_back(response);
+        }
+    }
+
+    pub fn push_stt_stream(&self, events: Vec<crate::SttStreamEvent>) {
+        if let Ok(mut guard) = self.stt_stream_events.lock() {
+            guard.push_back(events);
         }
     }
 
@@ -325,6 +341,80 @@ impl Provider for MockProvider {
 
     fn prompt_cache_ttl(&self, _model: &str) -> Option<Duration> {
         self.prompt_cache_ttl.lock().ok().and_then(|g| *g)
+    }
+
+    fn supports_stt(&self) -> bool {
+        true
+    }
+
+    fn supports_stt_stream(&self, _model: &str) -> bool {
+        self.stt_stream_events
+            .lock()
+            .ok()
+            .is_some_and(|g| !g.is_empty())
+    }
+
+    async fn transcribe(&self, _req: crate::SttRequest) -> Result<String, ProviderError> {
+        let next = self
+            .stt_responses
+            .lock()
+            .map_err(|_| ProviderError::Config("mock lock poisoned".to_string()))?
+            .pop_front()
+            .unwrap_or_else(|| Ok("mock transcript".to_string()));
+        next.map_err(ProviderError::Transport)
+    }
+
+    async fn start_stt_stream(
+        &self,
+        _req: crate::SttRequest,
+    ) -> Result<crate::SttSession, ProviderError> {
+        let scripted = self
+            .stt_stream_events
+            .lock()
+            .map_err(|_| ProviderError::Config("mock lock poisoned".to_string()))?
+            .pop_front()
+            .ok_or_else(|| ProviderError::Config("mock: no scripted STT stream".to_string()))?;
+        let (input_tx, mut input_rx) = tokio::sync::mpsc::channel(16);
+        let (event_tx, event_rx) = tokio::sync::mpsc::channel(16);
+        tokio::spawn(async move {
+            let mut partials = Vec::new();
+            let mut final_ev = None;
+            for ev in scripted {
+                match ev {
+                    crate::SttStreamEvent::Partial(_) => partials.push(ev),
+                    other => {
+                        final_ev = Some(other);
+                        break;
+                    }
+                }
+            }
+            let mut emitted_partials = false;
+            while let Some(cmd) = input_rx.recv().await {
+                match cmd {
+                    crate::SttStreamInput::Chunk(_) if !emitted_partials => {
+                        emitted_partials = true;
+                        for ev in partials.drain(..) {
+                            let _ = event_tx.send(ev).await;
+                        }
+                    }
+                    crate::SttStreamInput::Chunk(_) => {}
+                    crate::SttStreamInput::Finish => {
+                        for ev in partials.drain(..) {
+                            let _ = event_tx.send(ev).await;
+                        }
+                        if let Some(ev) = final_ev.take() {
+                            let _ = event_tx.send(ev).await;
+                        }
+                        break;
+                    }
+                    crate::SttStreamInput::Cancel => break,
+                }
+            }
+        });
+        Ok(crate::SttSession {
+            input: input_tx,
+            events: event_rx,
+        })
     }
 }
 

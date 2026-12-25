@@ -60,7 +60,7 @@ impl Default for ContextConfig {
     fn default() -> Self {
         Self {
             compaction_threshold: None,
-            tool_output_cap_chars: 16_000,
+            tool_output_cap_chars: 10_000,
             injection_cap_chars: 4_000,
             injection_budget_chars: 24_000,
             instructions_cap_chars: 32_000,

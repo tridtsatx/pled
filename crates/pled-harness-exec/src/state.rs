@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 use pled_harness_types::{ExecConfig, TaskId, TaskInfo, TaskStatus};
 use tokio::sync::broadcast;
@@ -75,12 +75,12 @@ pub(crate) struct TaskEntry {
 
 pub(crate) struct SharedState {
     pub(crate) spool_dir: PathBuf,
-    pub(crate) config: ExecConfig,
+    pub(crate) config: RwLock<ExecConfig>,
     pub(crate) tasks: Mutex<HashMap<TaskId, TaskEntry>>,
     pub(crate) events: broadcast::Sender<TaskEvent>,
     pub(crate) guard: ResourceGuard,
     /// Niceness applied to spawned processes (0 = off).
-    pub(crate) nice: i32,
+    pub(crate) nice: AtomicI32,
     /// Admission queue for `exec.max_tasks` process slots (F4).
     pub(crate) admission: Arc<Admission>,
     /// When the next spool sweep is due (F5, see `spool.rs`).
@@ -143,10 +143,17 @@ impl GuardHost for SharedState {
 pub(crate) const MAX_TERMINAL_TASKS: usize = 256;
 
 impl SharedState {
+    pub(crate) fn exec_config(&self) -> ExecConfig {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// Terminal tasks kept: [`MAX_TERMINAL_TASKS`], or `exec.max_tasks` when raised
     /// above it.
     pub(crate) fn terminal_keep(&self) -> usize {
-        MAX_TERMINAL_TASKS.max(self.config.max_tasks)
+        MAX_TERMINAL_TASKS.max(self.exec_config().max_tasks)
     }
 
     /// Evict the oldest terminal tasks beyond [`Self::terminal_keep`]; their spools are

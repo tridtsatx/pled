@@ -595,6 +595,12 @@ fn requests_a_client_can_send_validate() {
             session: SessionId::new("ses_1"),
             name: Some("socket race".into()),
         },
+        Request::CloneSession {
+            session: SessionId::new("ses_1"),
+            upto_item_seq: Some(12),
+            exclusive: true,
+            name: Some("branch".into()),
+        },
         Request::SearchSessions {
             query: "socket race".into(),
             limit: MAX_SESSION_SEARCH_HITS,
@@ -658,6 +664,7 @@ fn requests_a_client_can_send_validate() {
         },
         Request::RemoteStatus,
         Request::RemoteStartPairing,
+        Request::RemoteStartLocalPairing,
         Request::RemoteCancelPairing,
         Request::RemoteRenameDevice {
             device: "0123456789abcdef".into(),
@@ -770,6 +777,24 @@ fn a_request_past_a_cap_names_the_field() {
                 name: Some("n".repeat(TITLE_MAX_CHARS + 1)),
             },
             "session name",
+        ),
+        (
+            Request::CloneSession {
+                session: SessionId::new("ses_1"),
+                upto_item_seq: None,
+                exclusive: false,
+                name: Some("n".repeat(TITLE_MAX_CHARS + 1)),
+            },
+            "session name",
+        ),
+        (
+            Request::CloneSession {
+                session: SessionId::new("s".repeat(ID_MAX_CHARS + 1)),
+                upto_item_seq: None,
+                exclusive: false,
+                name: None,
+            },
+            "cloned session",
         ),
         (
             Request::GetTaskOutput {
@@ -1106,4 +1131,49 @@ fn request_throughput_round_trips_as_a_session_event() {
     let json = serde_json::to_value(&ev).unwrap();
     assert_eq!(json["type"], "request_throughput");
     assert_eq!(serde_json::from_value::<Event>(json).unwrap(), ev);
+}
+
+#[test]
+fn clone_session_and_local_pairing_round_trip() {
+    let clone = Request::CloneSession {
+        session: SessionId::new("ses_src"),
+        upto_item_seq: Some(9),
+        exclusive: true,
+        name: Some("fork".into()),
+    };
+    assert_eq!(clone.name(), "clone_session");
+    let json = serde_json::to_value(&clone).unwrap();
+    assert_eq!(json["type"], "clone_session");
+    assert_eq!(json["session"], "ses_src");
+    assert_eq!(json["upto_item_seq"], 9);
+    assert_eq!(json["exclusive"], true);
+    assert_eq!(json["name"], "fork");
+    assert_eq!(serde_json::from_value::<Request>(json).unwrap(), clone);
+
+    let minimal = serde_json::json!({"type": "clone_session", "session": "ses_src"});
+    assert_eq!(
+        serde_json::from_value::<Request>(minimal).unwrap(),
+        Request::CloneSession {
+            session: SessionId::new("ses_src"),
+            upto_item_seq: None,
+            exclusive: false,
+            name: None,
+        }
+    );
+
+    let reply = Reply::SessionCloned {
+        meta: session_meta(),
+    };
+    let json = serde_json::to_value(&reply).unwrap();
+    assert_eq!(json["type"], "session_cloned");
+    assert_eq!(serde_json::from_value::<Reply>(json).unwrap(), reply);
+
+    let local_pair = Request::RemoteStartLocalPairing;
+    assert_eq!(local_pair.name(), "remote_start_local_pairing");
+    let json = serde_json::to_value(&local_pair).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"type": "remote_start_local_pairing"})
+    );
+    assert_eq!(serde_json::from_value::<Request>(json).unwrap(), local_pair);
 }

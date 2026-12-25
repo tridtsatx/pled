@@ -7,8 +7,9 @@ use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, FollowMode, ListAlignment, ListScrollEvent,
-    ListState, Render, ScrollHandle, SharedString, Subscription, Window, div, list, px,
+    Context, Entity, EventEmitter, FocusHandle, FollowMode, ListAlignment, ListOffset,
+    ListScrollEvent, ListState, Render, ScrollHandle, SharedString, Subscription, Window, div,
+    list, px,
 };
 use pled_harness_app::state::PermExplain;
 use pled_harness_app::state::activity::Phase;
@@ -24,7 +25,9 @@ use crate::prompts::{InlineInput, PermissionCard, QuestionCard};
 use crate::theme::ActiveTheme as _;
 use crate::widgets::{Button, ButtonSize, ButtonVariant, Scrollbar, format_error_text};
 
-use super::diff::{TimelinePatch, diff_timeline};
+use super::diff::{
+    ScrollAnchorKey, TimelineOp, TimelinePatch, capture_anchor, diff_timeline, resolve_anchor,
+};
 use super::file_links::CellLinks;
 use super::model::{TimelineBuildInput, TimelineEntry, TimelineEntryKind, build_timeline};
 use super::navigate::FindState;
@@ -56,11 +59,19 @@ pub enum TranscriptViewEvent {
     ShowToolDetails(CallId),
     /// `Show all` on a row whose output the row cuts: open the whole of it.
     ShowToolOutput(CallId),
-    /// A background task's row was expanded: its output tail is wanted.
+    /// A background task's row was expanded: its output tail is wanted (retrying unavailable).
     ShowTaskTail(TaskId),
+    /// An already-open finished background task row has no cached tail yet (passive fetch).
+    EnsureTaskTail(TaskId),
     OpenTask(TaskId),
     LoadOlderHistory,
     OpenModelPicker,
+    /// Create a branched session at `item_seq` (optionally exclusive with composer prefill).
+    BranchFrom {
+        item_seq: u64,
+        exclusive: bool,
+        prefill: Option<String>,
+    },
     /// The find bar closed (Esc or its button): the host returns focus to the composer.
     FindClosed,
     /// The image lightbox closed: the host returns focus to the composer.
@@ -154,7 +165,7 @@ impl EventEmitter<TranscriptViewEvent> for TranscriptView {}
 impl TranscriptView {
     /// Creates an empty bottom-aligned, tail-following [`TranscriptView`].
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let list_state = ListState::new(0, ListAlignment::Bottom, px(400.0));
+        let list_state = ListState::new(0, ListAlignment::Bottom, px(800.0));
         list_state.set_follow_mode(FollowMode::Tail);
 
         let weak = cx.weak_entity();
@@ -334,6 +345,7 @@ impl TranscriptView {
                 .meta
                 .as_ref()
                 .map(|meta| meta.effort.as_str()),
+            rail_tasks: &app.core.session.rail.tasks,
         };
         let mut next_entries = build_timeline(&build_input);
         if !self.dismissed_notices.is_empty() {
@@ -352,7 +364,29 @@ impl TranscriptView {
         for call_id in take_finished(&mut self.details_after_finish, &next_entries) {
             cx.emit(TranscriptViewEvent::ShowToolDetails(call_id));
         }
+        for entry in &next_entries {
+            if let TimelineEntryKind::Tool { cell_id, row, .. } = &entry.kind
+                && self.expanded_tools.contains(cell_id)
+                && let Some(task) = &row.background_task
+                && task
+                    .outcome
+                    .is_some_and(|o| o.status != pled_harness_types::TaskStatus::Running)
+                && task.tail.is_none()
+            {
+                cx.emit(TranscriptViewEvent::EnsureTaskTail(TaskId::new(&task.id)));
+            }
+        }
         let patch = diff_timeline(&self.entries, &next_entries, reset);
+        let anchor = (!self.list_state.is_following_tail()
+            && matches!(
+                patch,
+                TimelinePatch::Splice { .. } | TimelinePatch::Batch(_)
+            ))
+        .then(|| {
+            let top = self.list_state.logical_scroll_top();
+            capture_anchor(&self.entries, top.item_ix).map(|key| (key, top.offset_in_item))
+        })
+        .flatten();
         let mut caret_flips = self.sync_entities(&next_entries, window, cx);
         self.entries = next_entries;
         let streaming = streaming_answer(&self.entries, self.turn_active);
@@ -369,11 +403,12 @@ impl TranscriptView {
         }));
         self.track_reveals(cx);
 
+        let mut spliced = false;
         match patch {
             TimelinePatch::Noop if thinking_ixs.is_empty() => return,
             TimelinePatch::Noop => {}
             TimelinePatch::Reset(count) => {
-                self.list_state.reset(count);
+                self.list_state.reset_with_uniform_height(count, px(64.0));
                 self.list_state.set_follow_mode(FollowMode::Tail);
                 self.behind_tail = false;
                 self.has_unseen_output = false;
@@ -389,9 +424,41 @@ impl TranscriptView {
                 new_count,
             } => {
                 self.list_state.splice(old_range, new_count);
+                spliced = true;
                 if self.behind_tail {
                     self.has_unseen_output = true;
                 }
+            }
+            TimelinePatch::Batch(ops) => {
+                for op in ops {
+                    match op {
+                        TimelineOp::Remeasure(range) => self.list_state.remeasure_items(range),
+                        TimelineOp::Splice {
+                            old_range,
+                            new_count,
+                        } => {
+                            self.list_state.splice(old_range, new_count);
+                            spliced = true;
+                        }
+                    }
+                }
+                if self.behind_tail {
+                    self.has_unseen_output = true;
+                }
+            }
+        }
+        if spliced
+            && let Some((saved, offset_in_item)) = anchor
+            && let Some(new_ix) = resolve_anchor(&saved, &self.entries)
+        {
+            let after = self.list_state.logical_scroll_top();
+            let is_banner = matches!(saved, ScrollAnchorKey::AfterBanner(_));
+            let target_off = if is_banner { px(0.0) } else { offset_in_item };
+            if is_banner || after.item_ix != new_ix || after.offset_in_item != target_off {
+                self.list_state.scroll_to(ListOffset {
+                    item_ix: new_ix,
+                    offset_in_item: target_off,
+                });
             }
         }
         for ix in thinking_ixs {

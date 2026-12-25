@@ -95,7 +95,7 @@ async fn slow_catalog_is_pushed_as_models_updated_when_it_lands() {
     // the first reply and make the "not waited for" check meaningless.
     let gate = slow.gate_list_models();
     let (core, dir) = core_with(vec![fast, slow]).await;
-    let session = core
+    let _session = core
         .open_session(Attach::New {
             cwd: dir.path().to_path_buf(),
             model: Some(ModelRoute::new("fast", "quick")),
@@ -104,7 +104,7 @@ async fn slow_catalog_is_pushed_as_models_updated_when_it_lands() {
         })
         .await
         .expect("open session");
-    let mut events = core.subscribe(&session).expect("session events");
+    let mut events = core.subscribe_global();
 
     let started = Instant::now();
     let first = list(&core).await;

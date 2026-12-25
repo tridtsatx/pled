@@ -11,6 +11,9 @@ use crate::{DefinitionCache, Tool, ToolCtx, ToolError, ToolKind, ToolOutput};
 
 pub const NAME: &str = "ls";
 
+/// Entries listed before the `… N more` line.
+const DEFAULT_MAX_ENTRIES: usize = 200;
+
 /// Model-facing description; see `prompts/ls.md` for the convention.
 const DESCRIPTION: &str = include_str!("../prompts/ls.md");
 
@@ -54,7 +57,7 @@ impl Tool for LsTool {
     }
 
     /// `tokio::fs::read_dir`; sorted directories first then files, alphabetical; cap
-    /// 500 entries with a `… N more` line.
+    /// 200 entries with a `… N more` line.
     async fn call(&self, input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
         let args = parse_input::<LsInput>(input)?;
         let dir_path = args
@@ -114,7 +117,7 @@ impl Tool for LsTool {
 
                 let total = items.len();
                 let mut formatted_lines = Vec::new();
-                let cap = 500;
+                let cap = DEFAULT_MAX_ENTRIES;
                 let take_count = items.len().min(cap);
 
                 for item in items.iter().take(take_count) {

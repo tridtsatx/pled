@@ -12,6 +12,8 @@ pub(crate) struct AttachAttempt {
     pub(crate) request_id: u64,
     pub(crate) idempotency_key: String,
     pub(crate) target: Attach,
+    pub(crate) history_limit: Option<u32>,
+    pub(crate) after_item_seq: Option<u64>,
     pub(crate) session_epoch: u64,
     pub(crate) connection_epoch: u64,
 }
@@ -64,17 +66,31 @@ impl LifecycleState {
         lock(&self.attached_session).clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn begin_attach(
         &self,
         target: Attach,
         request_id: u64,
         idempotency_key: String,
     ) -> AttachAttempt {
+        self.begin_attach_with_window(target, request_id, idempotency_key, None, None)
+    }
+
+    pub(crate) fn begin_attach_with_window(
+        &self,
+        target: Attach,
+        request_id: u64,
+        idempotency_key: String,
+        history_limit: Option<u32>,
+        after_item_seq: Option<u64>,
+    ) -> AttachAttempt {
         let _transition = lock(&self.transition_lock);
         let attempt = AttachAttempt {
             request_id,
             idempotency_key,
             target,
+            history_limit,
+            after_item_seq,
             session_epoch: self.session_epoch.fetch_add(1, Ordering::AcqRel) + 1,
             connection_epoch: self.connection_epoch.load(Ordering::Acquire),
         };
@@ -109,6 +125,8 @@ impl LifecycleState {
             request_id,
             idempotency_key: desired.idempotency_key,
             target: desired.target,
+            history_limit: desired.history_limit,
+            after_item_seq: desired.after_item_seq,
             session_epoch: desired.session_epoch,
             connection_epoch: self.connection_epoch.load(Ordering::Acquire),
         };
@@ -301,6 +319,8 @@ impl LifecycleState {
             target: Attach::Resume {
                 session: snapshot.meta.id.clone(),
             },
+            history_limit: attempt.history_limit,
+            after_item_seq: None,
             session_epoch: attempt.session_epoch,
             connection_epoch: self.connection_epoch.load(Ordering::Acquire),
         });

@@ -23,6 +23,7 @@ pub use reload::ReloadReport;
 pub use routing::resolve_default_route;
 pub(crate) use setup::opencode_config;
 pub use setup::{synthesize_builtin_providers, synthesize_opencode};
+pub use stt_routing::SttRoute;
 
 mod catalog;
 mod credentials;
@@ -30,6 +31,7 @@ mod mock_script;
 mod reload;
 mod routing;
 mod setup;
+mod stt_routing;
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

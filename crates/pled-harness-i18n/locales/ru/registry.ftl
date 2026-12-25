@@ -35,6 +35,7 @@ registry-group-flash-profile = Профиль Flash
 registry-group-nano-profile = Профиль Nano
 registry-group-keys = Клавиши
 registry-group-mouse = Мышь
+registry-group-voice = Голос
 registry-group-compaction = Сжатие
 registry-group-idle-cache = Кэш при простое
 registry-group-cost-formula = Формула стоимости
@@ -103,6 +104,14 @@ registry-provider-default-desc = Маршрут provider/model по умолча
 # provider-effort
 registry-provider-effort-label = Уровень рассуждений
 registry-provider-effort-desc = Уровень рассуждений новой сессии; пусто — уровень по умолчанию из профиля класса модели
+
+# ui-new-session-model
+registry-ui-new-session-model-label = Модель для новой сессии
+registry-ui-new-session-model-desc = Какая модель выбирается для новой сессии: last (текущая или последняя), default (provider.default) или custom (своя)
+
+# ui-new-session-custom-model
+registry-ui-new-session-custom-model-label = Своя модель для новой сессии
+registry-ui-new-session-custom-model-desc = Маршрут provider/model, когда для новой сессии выбран режим custom
 
 # provider-allowed-models
 registry-provider-allowed-models-label = Разрешённые модели
@@ -272,6 +281,14 @@ registry-read-outline-threshold-desc = Для файлов длиннее это
 registry-ui-folder-picker-label = Выбор папки
 registry-ui-folder-picker-desc = Что показывает «Открыть папку» (Ctrl+O): встроенный выбор пути или системный диалог
 
+# ui-new-session-dir
+registry-ui-new-session-dir-label = Папка для новой сессии
+registry-ui-new-session-dir-desc = Где открывается новая сессия, если папка не указана явно: home (домашняя), last (последняя), launch (папка запуска) или custom (своя)
+
+# ui-new-session-custom-dir
+registry-ui-new-session-custom-dir-label = Своя папка для новой сессии
+registry-ui-new-session-custom-dir-desc = Путь к папке, когда для новой сессии выбран режим custom (поддерживается ~)
+
 ## Shell
 
 # exec-yield-after-secs
@@ -324,7 +341,7 @@ registry-resources-enabled-desc = Не запускать новые и мягк
 
 # resources-min-free-percent
 registry-resources-min-free-percent-label = Мин. свободной памяти, %
-registry-resources-min-free-percent-desc = Сколько процентов всей памяти (или лимита cgroup) должно оставаться свободным
+registry-resources-min-free-percent-desc = Резерв свободной оперативной памяти (RAM или лимита cgroup) в процентах, ниже которого блокируется запуск bash и субагентов (0 = выкл)
 
 # resources-overshoot-mb
 registry-resources-overshoot-mb-label = Допуск ниже резерва, МБ
@@ -468,6 +485,14 @@ registry-agents-allow-restricted-desc = Разрешить запускать с
 registry-agents-restricted-models-label = Ограниченные модели
 registry-agents-restricted-models-desc = Подстроки ID моделей через запятую; такие модели нельзя запускать как субагентов, пока agents.allow_restricted не true
 
+# web-search-backend
+registry-web-search-backend-label = Поисковый бэкенд
+registry-web-search-backend-desc = Бэкенд инструмента websearch: auto (цепочка duckduckgo -> parallel -> exa), duckduckgo, parallel, exa, searxng (свой JSON API), brave или tavily
+
+# web-search-url
+registry-web-search-url-label = Адрес поискового сервиса
+registry-web-search-url-desc = Пользовательский URL для websearch (обязателен для searxng; необязательный для exa, brave и tavily)
+
 # web-default-num-results
 registry-web-default-num-results-label = Результатов поиска по умолчанию
 registry-web-default-num-results-desc = Сколько результатов поиска возвращать по умолчанию
@@ -596,6 +621,12 @@ registry-remote-relay-url-desc =
     Адрес relay, к которому подключается daemon: wss://host[/path]
     Привязанные устройства находят этот компьютер через комнату на relay, поэтому после смены адреса нужен новый код привязки (уже привязанные устройства остаются на старом адресе).
 
+# remote-local-listen
+registry-remote-local-listen-label = Локальный адрес прослушивания
+registry-remote-local-listen-desc =
+    Необязательный loopback TCP-адрес (например 127.0.0.1:0 или [::1]:47321) для локальной привязки и управления
+    Пустое значение отключает локальный прослушиватель.
+
 ## Обновления
 
 # update-check
@@ -620,7 +651,11 @@ registry-telemetry-enabled-desc = Раз в день отправлять ано
 
 # resources-min-free-disk-mb
 registry-resources-min-free-disk-mb-label = Мин. свободное место на диске, МБ
-registry-resources-min-free-disk-mb-desc = Сколько МБ должно оставаться свободными в папке с выводом задач
+registry-resources-min-free-disk-mb-desc = Резерв свободного места на диске в МБ для папки вывода задач, ниже которого блокируется bash (0 = выкл)
+
+# resources-min-free-disk-percent
+registry-resources-min-free-disk-percent-label = Мин. свободного места на диске, %
+registry-resources-min-free-disk-percent-desc = Резерв свободного места на диске в процентах для папки вывода задач, ниже которого блокируется bash (0 = выкл)
 
 ## Плагины
 
@@ -684,7 +719,7 @@ registry-skills-auto-pinned-desc = Сколько наиболее часто з
 registry-profiles-frontier-prompt-label = Frontier: system prompt
 registry-profiles-frontier-prompt-desc =
     System prompt для моделей класса frontier
-    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по желанию, для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
+    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по умолчанию для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
 
 # profiles.frontier.edit
 registry-profiles-frontier-edit-label = Frontier: формат правок
@@ -726,7 +761,7 @@ registry-profiles-frontier-counter-line-desc = Добавлять к резул�
 registry-profiles-standard-prompt-label = Standard: system prompt
 registry-profiles-standard-prompt-desc =
     System prompt для моделей класса standard
-    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по желанию, для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
+    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по умолчанию для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
 
 # profiles.standard.edit
 registry-profiles-standard-edit-label = Standard: формат правок
@@ -768,7 +803,7 @@ registry-profiles-standard-counter-line-desc = Добавлять к резул�
 registry-profiles-flash-prompt-label = Flash: system prompt
 registry-profiles-flash-prompt-desc =
     System prompt для моделей класса flash
-    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по желанию, для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
+    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по умолчанию для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
 
 # profiles.flash.edit
 registry-profiles-flash-edit-label = Flash: формат правок
@@ -810,7 +845,7 @@ registry-profiles-flash-counter-line-desc = Добавлять к результ
 registry-profiles-nano-prompt-label = Nano: system prompt
 registry-profiles-nano-prompt-desc =
     System prompt для моделей класса nano
-    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по желанию, для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
+    full — полный; standard — без длинных примеров; compact — короткий список правил; minimal — только основные правила; freehand — по умолчанию для frontier-моделей: только bash и context, короткий описательный промпт, модель сама управляет контекстом, а harness сжимает его только при переполнении окна. Правки через shell обходят проверку конфликтов edit, file ledger и панель Changes.
 
 # profiles.nano.edit
 registry-profiles-nano-edit-label = Nano: формат правок
@@ -868,3 +903,36 @@ registry-value-profiles-pruning-model-marks = модель помечает, Ple
 registry-value-profiles-pruning-rules-with-hints = правила Pled Harness, подсказки модели
 registry-value-profiles-pruning-rules = правила Pled Harness
 registry-value-profiles-pruning-aggressive-rules = строгое сокращение по правилам Pled Harness
+
+# voice.model
+registry-voice-model-label = Модель для голоса
+registry-voice-model-desc = Маршрут провайдер/модель для распознавания речи; пусто — выбор автоматически
+
+# voice.language
+registry-voice-language-label = Язык речи
+registry-voice-language-desc = Необязательный код языка ISO-639-1 (например, en, ru); пусто — автоопределение
+
+# voice.input_mode
+registry-voice-input-mode-label = Режим голосового ввода
+registry-voice-input-mode-desc = Поведение кнопки и горячей клавиши: both (нажатие переключает, удержание записывает), toggle или hold
+
+# voice.transport
+registry-voice-transport-label = Транспорт STT
+registry-voice-transport-desc = Предпочитаемый транспорт: auto (поток, если поддерживается, иначе пакетно), streaming (WebSocket) или batch (REST)
+
+# voice.auto_send
+registry-voice-auto-send-label = Автоотправка текста
+registry-voice-auto-send-desc = Сразу отправлять готовый текст сообщением вместо вставки в поле ввода
+
+# voice.max_duration_secs
+registry-voice-max-duration-secs-label = Макс. длительность записи (с)
+registry-voice-max-duration-secs-desc = Максимальная длина одной записи в секундах перед автоматическим завершением
+
+# voice.device
+registry-voice-device-label = Микрофон
+registry-voice-device-desc = Идентификатор или имя устройства ввода; пусто — системный микрофон по умолчанию
+
+# ui.beginner_mode
+registry-group-interface = Интерфейс
+registry-ui-beginner-mode-label = Режим новичка
+registry-ui-beginner-mode-desc = Упрощённый интерфейс: скрывает технические панели, счётчики и сложные настройки, а также фиксирует усилие рассуждений на xhigh (или high).

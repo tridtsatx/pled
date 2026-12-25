@@ -33,7 +33,7 @@ macro_rules! tier_rows {
                 label: concat!($Tier, ": System Prompt"),
                 description: concat!(
                     "System prompt of ", $tier, "-tier models",
-                    "\nfull; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: opt-in for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel."
+                    "\nfull; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: default for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel."
                 ),
                 section: concat!("profiles.", $tier),
                 default_value: $prompt,
@@ -122,7 +122,7 @@ macro_rules! tier_rows {
 const FRONTIER: [SettingEntry; 8] = tier_rows!(
     "frontier",
     "Frontier",
-    "full",
+    "freehand",
     "str_replace",
     "200",
     "model_marks",

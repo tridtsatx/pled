@@ -134,3 +134,63 @@ async fn even_a_queue_full_of_reliable_events_applies_backpressure_in_order() {
     drop(rx);
     assert!(!queue.forward(delta(10004)).await);
 }
+
+#[test]
+fn build_user_message_populates_idempotency_message_id() {
+    let req = build_user_message("hello".into(), "msg-123".into());
+    match req {
+        Request::UserMessage {
+            text, message_id, ..
+        } => {
+            assert_eq!(text, "hello");
+            assert_eq!(message_id.as_deref(), Some("msg-123"));
+        }
+        other => panic!("unexpected request: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn global_ui_events_pass_delivery_filter_while_noise_drops() {
+    let (tx, mut rx) = mpsc::channel(CAPACITY);
+    let mut queue = Delivery::new(3, tx);
+
+    let models_ev = message(0, Event::ModelsUpdated { models: Vec::new() });
+    let login_ev = message(
+        0,
+        Event::LoginProgress {
+            provider: "openai".into(),
+            stage: pled_harness_types::LoginStage::Waiting,
+        },
+    );
+    let auth_ev = message(
+        0,
+        Event::AuthUpdated(pled_harness_types::ProviderAuthInfo {
+            id: "openai".into(),
+            display_name: "OpenAI".into(),
+            auth_kind: "oauth".into(),
+            detail: String::new(),
+            recommended: true,
+            state: pled_harness_types::AuthState::Configured,
+            accounts: Vec::new(),
+            active: None,
+        }),
+    );
+    let noise_status = message(
+        0,
+        Event::SessionStatus {
+            session: pled_harness_types::SessionId::new("ses_1"),
+            status: pled_harness_types::SessionStatusKind::Working,
+        },
+    );
+
+    assert!(queue.forward(noise_status).await);
+    assert!(queue.forward(models_ev.clone()).await);
+    assert!(queue.forward(login_ev.clone()).await);
+    assert!(queue.forward(auth_ev.clone()).await);
+
+    let mut received = Vec::new();
+    while let Ok((3, NetMsg::Client(ev))) = rx.try_recv() {
+        received.push(ev);
+    }
+    assert_eq!(received, vec![models_ev, login_ev, auth_ev]);
+}

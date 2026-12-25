@@ -35,24 +35,38 @@ impl TaskMeter {
 
 pub(super) fn task_meter(task: &TaskInfo) -> TaskMeter {
     let progress = task.progress.as_ref();
-    let label = progress.and_then(|p| p.short_label());
     match task.status {
-        TaskStatus::Running => match (progress.and_then(|p| p.percent_known()), label) {
-            (Some(percent), label) => TaskMeter::Bar {
-                fraction: percent / 100.0,
-                label: label.unwrap_or_else(|| format!("{}%", percent.round() as u32)),
-            },
-            (None, Some(label)) => TaskMeter::Label(label),
-            (None, None) => TaskMeter::Idle,
-        },
-        // Over: a bar would be a lie about the end; the old outcome text.
-        TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Killed => label
-            .or_else(|| {
-                task.exit_code
-                    .map(|code| t!("shell-rail-task-exit-code", code = code))
-            })
-            .map_or(TaskMeter::Idle, TaskMeter::Label),
+        TaskStatus::Running => {
+            let label = progress.and_then(|p| p.short_label());
+            match (progress.and_then(|p| p.percent_known()), label) {
+                (Some(percent), label) => TaskMeter::Bar {
+                    fraction: percent / 100.0,
+                    label: label.unwrap_or_else(|| format!("{}%", percent.round() as u32)),
+                },
+                (None, Some(label)) => TaskMeter::Label(label),
+                (None, None) => TaskMeter::Idle,
+            }
+        }
+        // Over: a bar or the last progress ("15/16") would be a lie about the end;
+        // the outcome is what counts.
+        TaskStatus::Killed => TaskMeter::Label(
+            task.exit_code
+                .map_or_else(|| t!("transcript-task-killed"), exit_text),
+        ),
+        TaskStatus::Completed => TaskMeter::Label(
+            task.exit_code
+                .map_or_else(|| t!("transcript-task-done"), exit_text),
+        ),
+        TaskStatus::Failed => TaskMeter::Label(match task.exit_code {
+            Some(code) => exit_text(code),
+            None if task.timed_out => t!("transcript-task-timed-out"),
+            None => t!("transcript-task-failed"),
+        }),
     }
+}
+
+fn exit_text(code: i32) -> String {
+    t!("shell-rail-task-exit-code", code = code)
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::bash_compact::compact_shell_output;
 use super::helpers::{parse_input, preview_body};
 use crate::{
     DefinitionCache, PermissionSubject, Tool, ToolCtx, ToolError, ToolKind, ToolOutput, WaitOutcome,
@@ -146,8 +147,8 @@ impl Tool for BashTool {
     ///    `ToolOutput.task = Some(id)`.
     /// 4. Foreground: `host.wait_task(id, yield_after, false)`; `Finished` → output from
     ///    `host.task_output` (head+tail, capped) + exit code line; `Timeout` → the task
-    ///    keeps running: output `Command still running after Ns; moved to background as
-    ///    task <id>. Latest output:\n<tail>`, `ToolOutput.task = Some(id)`.
+    ///    keeps running: output `Command still running after Ns; backgrounded as
+    ///    <id>. Do not poll ...\nLatest output:\n<tail>`, `ToolOutput.task = Some(id)`.
     ///    The wait itself hands the task to the background, so its end arrives as
     ///    `<task_finished>`; a `Finished` wait means this result is the only report.
     /// `yield_after` comes from `ctx` (`ToolCtx::exec_yield_after`, added below).
@@ -241,8 +242,10 @@ impl Tool for BashTool {
 
         // Judged before the run: "rewrites an existing file" must not see a file
         // the command itself is about to create. An in-process pipeline above
-        // never writes, so only a real shell run can earn the hint.
-        let in_place = pled_harness_risk::edits_files_in_place(&args.command, &ctx.cwd);
+        // never writes, so only a real shell run can earn the hint. Freehand
+        // sessions have no `edit` tool, so omit the hint there.
+        let in_place =
+            !self.freehand && pled_harness_risk::edits_files_in_place(&args.command, &ctx.cwd);
         let mut out = run_authorized(args, ctx, Some(ctx.call_id.clone())).await?;
         for hint in [in_place.then_some(IN_PLACE_HINT), hint.as_deref()]
             .into_iter()
@@ -352,7 +355,9 @@ pub(crate) async fn run_authorized(
     let id = spawned.id;
 
     if args.background {
-        let content = format!("task_id: {id}\nstatus: running\nTask started in background.");
+        let content = format!(
+            "task_id: {id}\nstatus: running\nDo not poll. Continue other work or end your turn; <task_finished> wakes you when it ends."
+        );
         let preview = format!("task {id} running in background");
         return Ok(ToolOutput::text(content)
             .with_title(tool_title)
@@ -412,6 +417,9 @@ async fn foreground_result(
             // in the middle the char cap cuts away, so the real size is named
             // on the last line whenever the model is not seeing all of it.
             let shown_all = total_bytes <= content.len() as u64;
+            // Noise the model never needs (colour codes, progress redraws, build
+            // chatter) is cut here; the row preview above keeps the raw view.
+            content = compact_shell_output(&content);
             if !content.ends_with('\n') {
                 content.push('\n');
             }
@@ -446,14 +454,14 @@ async fn foreground_result(
             let tail_lines = ctx.host.task_tail(&id, 40).await.unwrap_or_default();
             // 40 lines can still be the whole 64 KB tail buffer (progress
             // bars redraw with `\r`, never `\n`); the turn loop's cap bounds it.
-            let tail_joined = tail_lines.join("\n");
+            let tail_joined = compact_shell_output(&tail_lines.join("\n"));
             let secs = if ctx.exec_yield_after.subsec_millis() == 0 {
                 format!("{}s", ctx.exec_yield_after.as_secs())
             } else {
                 format!("{:.1}s", ctx.exec_yield_after.as_secs_f32())
             };
             let content = format!(
-                "Command still running after {secs}; moved to background as task {id}. Latest output:\n{tail_joined}"
+                "Command still running after {secs}; backgrounded as {id}. Do not poll — continue other work or end your turn; <task_finished> wakes you.\nLatest output:\n{tail_joined}"
             );
             let preview = if tail_joined.trim().is_empty() {
                 format!("task {id} moved to background")

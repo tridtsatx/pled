@@ -233,6 +233,8 @@ shell-shortcut-redo = Повторить
 shell-shortcut-paste-plain = Вставить без форматирования
 shell-shortcut-slash-commands = Команды /
 shell-shortcut-mention-files = Упомянуть файлы проекта
+shell-shortcut-voice-input = Голосовой ввод
+shell-shortcut-note-voice-input = Короткое нажатие переключает запись, удержание пишет пока зажата клавиша.
 shell-shortcut-quit = Выйти из Pled Harness
 
 ## Модальное окно перехода к сообщению.
@@ -412,3 +414,23 @@ shell-cli-install-user = Только для моей учётной запис�
 shell-cli-user-done = Установлено в { $path }. Если Terminal не находит pled, добавьте эту строку в ~/.zshrc и откройте новое окно:
 shell-cli-copy-line = Скопировать строку
 shell-cli-ok = ОК
+
+## Уведомления голосового ввода
+shell-voice-start-failed = Не удалось запустить голосовой ввод
+shell-voice-mic-failed = Не удалось открыть микрофон
+shell-voice-error = Ошибка голосового ввода
+shell-voice-too-short = Запись слишком короткая
+shell-voice-empty = Речь не распознана
+
+## Горячие клавиши и импорт файла настройки
+shell-shortcut-send-now = Отправить сейчас (на следующем шаге; дважды — прервать и выполнить)
+shell-setup-import-dialog-title = Выберите файл настройки Pled (.toml)
+shell-setup-import-remote = Файлы настройки можно импортировать только локально
+shell-setup-import-not-setup = Этот файл не является файлом настройки Pled
+shell-setup-import-failed = Не удалось прочитать файл настройки
+shell-setup-import-applied = Настройка применена (пунктов: { $count })
+shell-setup-import-partial = Настройка применена: успешно { $applied }, ошибок { $failed }
+shell-setup-passphrase-title = Зашифрованный файл настройки
+shell-setup-passphrase-desc = Введите парольную фразу, чтобы расшифровать и применить этот файл.
+shell-setup-passphrase-placeholder = Парольная фраза
+shell-setup-passphrase-apply = Расшифровать и применить

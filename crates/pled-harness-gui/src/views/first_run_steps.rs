@@ -58,6 +58,13 @@ pub(super) fn activate_focused_tab_stop(
             }
         }
         FirstRunFocusId::StartSession => view.emit_start(cx),
+        FirstRunFocusId::BeginnerMode => {
+            let next = !view.input.beginner_mode;
+            view.input.beginner_mode = next;
+            cx.emit(FirstRunEvent::SetBeginnerMode(next));
+            cx.notify();
+        }
+        FirstRunFocusId::ImportSetup => cx.emit(FirstRunEvent::ImportSetupFile),
         FirstRunFocusId::OpenPalette => cx.emit(FirstRunEvent::OpenPalette),
         FirstRunFocusId::OpenShortcuts => cx.emit(FirstRunEvent::OpenShortcuts),
     }
@@ -139,19 +146,23 @@ pub(super) fn render_folder_step(
             change_btn,
         );
         div()
+            .w_full()
             .flex()
             .flex_row()
             .items_center()
-            .gap(theme.spacing.s8)
+            .justify_between()
+            .gap(theme.spacing.s12)
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .font_family(theme.fonts.mono.clone())
                     .text_size(theme.font_sizes.fs_12)
                     .text_color(theme.fg_dim)
                     .truncate()
                     .child(compact_home_path(&folder)),
             )
-            .child(change_el)
+            .child(div().flex_shrink_0().child(change_el))
             .into_any_element()
     } else {
         let options = view.input.folder_options.clone();

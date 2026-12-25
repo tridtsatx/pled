@@ -9,7 +9,7 @@ use pled_harness_i18n::t;
 
 use crate::icons::{ban_icon, check_icon, chevron_icon, x_icon};
 use crate::theme::ActiveTheme as _;
-use crate::widgets::activity::spinner_if;
+use crate::widgets::activity::{spinner, spinner_if};
 use crate::widgets::{Chip, ChipTone, path_label};
 
 use super::bash_view::{bash_text, render_bash_text};
@@ -215,6 +215,7 @@ fn render_header(
         .justify_between()
         .w_full()
         .h(theme.components.tool_card.header_height)
+        .overflow_hidden()
         .pl(if view.nested {
             theme.spacing.s20
         } else {
@@ -262,28 +263,40 @@ fn render_header(
                         .child(row.title.clone()),
                 )
                 .children(summary_el)
-                .when_some(row.meta.clone(), |this, meta| {
-                    this.child(
-                        div()
-                            .min_w_0()
-                            .flex_shrink_1()
-                            .text_size(theme.font_sizes.fs_12)
-                            .text_color(theme.fg_dim)
-                            .truncate()
-                            .child(meta),
-                    )
-                })
-                .when_some(row.note.clone(), |this, note| {
-                    this.child(
-                        div()
-                            .min_w_0()
-                            .flex_shrink_1()
-                            .text_size(theme.font_sizes.fs_12)
-                            .text_color(theme.fg_faint)
-                            .truncate()
-                            .child(format!("· {note}")),
-                    )
-                }),
+                .when_some(
+                    row.meta
+                        .as_deref()
+                        .map(header_line)
+                        .filter(|s| !s.is_empty()),
+                    |this, meta| {
+                        this.child(
+                            div()
+                                .min_w_0()
+                                .flex_shrink_1()
+                                .text_size(theme.font_sizes.fs_12)
+                                .text_color(theme.fg_dim)
+                                .truncate()
+                                .child(meta),
+                        )
+                    },
+                )
+                .when_some(
+                    row.note
+                        .as_deref()
+                        .map(header_line)
+                        .filter(|s| !s.is_empty()),
+                    |this, note| {
+                        this.child(
+                            div()
+                                .min_w_0()
+                                .flex_shrink_1()
+                                .text_size(theme.font_sizes.fs_12)
+                                .text_color(theme.fg_faint)
+                                .truncate()
+                                .child(format!("· {note}")),
+                        )
+                    },
+                ),
         )
         .child(right_el)
         .into_any_element()
@@ -317,7 +330,7 @@ fn render_header_summary(row: &ToolCallRow, cx: &App) -> Option<AnyElement> {
             .font_family(theme.fonts.mono.clone())
             .text_size(theme.font_sizes.fs_12)
             .truncate()
-            .child(div().flex_shrink_0().text_color(theme.fg_faint).child("$ "))
+            .child(div().flex_shrink_0().text_color(theme.fg_dim).child("$ "))
             .child(
                 div()
                     .min_w_0()
@@ -467,7 +480,25 @@ fn render_status_indicator(view: &ToolRow, cx: &App) -> AnyElement {
         ToolRowStatus::Backgrounded => match &row.background_task {
             Some(task) => {
                 let (tone, label) = background_chip(task);
-                Chip::new(label).tone(tone).mono(true).into_any_element()
+                let chip = Chip::new(label).tone(tone).mono(true);
+                // Still running: the spinner unmounts the moment the outcome lands, so
+                // nothing animates once the task is over.
+                if task.live && task.outcome.is_none() {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(theme.spacing.s6)
+                        .child(spinner(
+                            (view.id.clone(), "bg-spinner"),
+                            theme.accent,
+                            px(12.0),
+                        ))
+                        .child(chip)
+                        .into_any_element()
+                } else {
+                    chip.into_any_element()
+                }
             }
             None => Chip::new(t!("transcript-tool-chip-background"))
                 .tone(ChipTone::Cyan)

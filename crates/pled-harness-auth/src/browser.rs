@@ -22,7 +22,14 @@ pub fn build_browser_command(url: &str) -> Command {
         cmd
     }
 
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    {
+        let mut cmd = Command::new("termux-open-url");
+        cmd.arg(url);
+        cmd
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "android")))]
     {
         let mut cmd = Command::new("xdg-open");
         cmd.arg(url);

@@ -148,6 +148,8 @@ pub struct FirstRunInput {
     pub telemetry_enabled: bool,
     /// `[telemetry] heartbeat`: the "active installs" count, on unless the user turned it off.
     pub heartbeat_enabled: bool,
+    /// `[ui] beginner_mode`: simplified interface offered on first run.
+    pub beginner_mode: bool,
     pub config_notice: Option<String>,
 }
 
@@ -170,6 +172,7 @@ impl FirstRunInput {
             input.telemetry_enabled = self.telemetry_enabled;
         }
         input.heartbeat_enabled = self.heartbeat_enabled;
+        input.beginner_mode = self.beginner_mode;
         *self = input;
     }
 
@@ -253,6 +256,7 @@ impl FirstRunInput {
             telemetry_status: None,
             telemetry_enabled: false,
             heartbeat_enabled: true,
+            beginner_mode: false,
             config_notice: None,
         }
     }

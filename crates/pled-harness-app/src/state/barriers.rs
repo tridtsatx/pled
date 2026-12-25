@@ -46,6 +46,7 @@ impl RequestBarrier {
             | Request::ListSessions { .. }
             | Request::DeleteSession { .. }
             | Request::RenameSession { .. }
+            | Request::CloneSession { .. }
             | Request::ArchiveSession { .. }
             | Request::PinSession { .. }
             | Request::BulkSessions { .. }
@@ -75,6 +76,7 @@ impl RequestBarrier {
             | Request::NetworkRetest
             | Request::RemoteStatus
             | Request::RemoteStartPairing
+            | Request::RemoteStartLocalPairing
             | Request::RemoteCancelPairing
             | Request::RemoteRenameDevice { .. }
             | Request::RemoteRevokeDevice { .. }
@@ -89,6 +91,10 @@ impl RequestBarrier {
             | Request::DiskClearCache
             | Request::DiskDeleteOldLogs
             | Request::UploadChunk { .. }
+            | Request::VoiceStart { .. }
+            | Request::VoiceChunk { .. }
+            | Request::VoiceFinish { .. }
+            | Request::VoiceCancel { .. }
             | Request::SetApiKey { .. }
             | Request::Logout { .. }
             | Request::SetAuthAccount { .. }

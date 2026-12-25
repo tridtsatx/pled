@@ -57,3 +57,27 @@ fn wait_odds_come_from_past_runs() {
     };
     assert_eq!(p_wait_longer(&[c], 300), 1.0);
 }
+
+#[test]
+fn tool_loop_horizon_scales_up_only_for_high_tool_step_loops() {
+    // Too few tool steps or low ratio stays at base.
+    assert_eq!(tool_loop_horizon(11, 3, 0), 11);
+    assert_eq!(tool_loop_horizon(11, 4, 2), 11);
+    // High tool-to-prose ratios scale upward up to 32.
+    assert_eq!(tool_loop_horizon(11, 6, 2), 16);
+    assert_eq!(tool_loop_horizon(11, 8, 2), 20);
+    assert_eq!(tool_loop_horizon(11, 6, 0), 24);
+    assert_eq!(tool_loop_horizon(11, 8, 0), 28);
+    assert_eq!(tool_loop_horizon(11, 12, 0), TOOL_LOOP_MAX_HORIZON);
+    // Never lowers a larger base horizon.
+    assert_eq!(tool_loop_horizon(40, 6, 0), 40);
+}
+
+#[test]
+fn context_pressure_applies_only_above_160k_on_large_windows() {
+    assert_eq!(context_pressure(250_000, 200_000), 0.0);
+    assert_eq!(context_pressure(160_000, 1_000_000), 0.0);
+    assert!((context_pressure(280_000, 1_000_000) - 0.5).abs() < 1e-12);
+    assert_eq!(context_pressure(400_000, 1_000_000), 1.0);
+    assert_eq!(context_pressure(700_000, 1_000_000), 1.0);
+}

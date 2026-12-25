@@ -203,7 +203,7 @@ pub(crate) async fn post_alive(
     let Some(alive) = &app.alive else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let forwarded = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok());
+    let forwarded = crate::proxy::forwarded_for(&headers);
     let ip = app.cfg.trusted_proxies.client_ip(peer.ip(), forwarded);
     if !alive.limit.allow(ip, Instant::now()) {
         return text(StatusCode::TOO_MANY_REQUESTS, "too many requests\n");

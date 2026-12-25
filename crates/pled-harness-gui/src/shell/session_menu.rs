@@ -32,6 +32,7 @@ pub enum SessionMenuEvent {
         id: SessionId,
         name: String,
     },
+    Clone(SessionId),
     Pin {
         id: SessionId,
         pinned: bool,
@@ -173,6 +174,9 @@ impl SessionMenu {
                 self.rename_input.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }
+            (SessionMenuAction::Clone, MenuTarget::Session { id, .. }) => {
+                self.finish(SessionMenuEvent::Clone(id), window, cx);
+            }
             (SessionMenuAction::Pin | SessionMenuAction::Unpin, MenuTarget::Session { id, .. }) => {
                 let pinned = action == SessionMenuAction::Pin;
                 self.finish(SessionMenuEvent::Pin { id, pinned }, window, cx);
@@ -207,6 +211,7 @@ impl SessionMenu {
             // The item list never offers an action the target cannot do.
             (
                 SessionMenuAction::Rename
+                | SessionMenuAction::Clone
                 | SessionMenuAction::Pin
                 | SessionMenuAction::Unpin
                 | SessionMenuAction::CopyId

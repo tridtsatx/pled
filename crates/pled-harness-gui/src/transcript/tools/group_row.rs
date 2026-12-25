@@ -12,7 +12,7 @@ use crate::widgets::activity::spinner_if;
 
 use super::model::ToolGroup;
 use super::model::ToolRowStatus;
-use super::tool_row::ToolRow;
+use super::tool_row::{ToolRow, header_line};
 use super::tool_row_extras::ToolExtras;
 
 /// Maximum nested tool rows rendered inside a single expanded group.
@@ -136,6 +136,7 @@ impl RenderOnce for GroupRow {
             .justify_between()
             .w_full()
             .h(theme.components.tool_card.header_height)
+            .overflow_hidden()
             .pl(theme.spacing.s4)
             .pr(theme.spacing.s8)
             .gap(theme.spacing.s8)
@@ -171,7 +172,7 @@ impl RenderOnce for GroupRow {
                             .text_size(theme.font_sizes.fs_13)
                             .text_color(if live { theme.fg_strong } else { theme.fg })
                             .whitespace_nowrap()
-                            .child(self.group.title.clone()),
+                            .child(header_line(&self.group.title)),
                     )
                     .child(
                         div()
@@ -180,7 +181,7 @@ impl RenderOnce for GroupRow {
                             .text_size(theme.font_sizes.fs_12)
                             .text_color(theme.fg_dim)
                             .truncate()
-                            .child(self.group.summary.clone()),
+                            .child(header_line(&self.group.summary)),
                     ),
             )
             .child(status_el);

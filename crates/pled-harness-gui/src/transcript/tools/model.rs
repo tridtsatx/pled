@@ -4,7 +4,7 @@ use pled_harness_i18n::t;
 use pled_harness_types::transcript::ToolStatus;
 use pled_harness_types::{ImageRef, TaskOutcome, ToolFilePatch};
 
-use crate::app::TaskTail;
+use crate::app::TaskTailState;
 
 use super::model_transcript::capitalize_tool_name;
 
@@ -140,8 +140,11 @@ pub struct BackgroundTaskMeta {
     pub outcome: Option<TaskOutcome>,
     pub progress_percent: Option<u8>,
     pub progress_label: Option<String>,
-    /// What a finished task printed last; `None` until it has been read.
-    pub tail: Option<TaskTail>,
+    /// The task is running right now (a live rail entry says so): only then does the row
+    /// spin. A row whose task the rail does not know stays still.
+    pub live: bool,
+    /// What a finished task printed last (or unavailable); `None` until it has been read.
+    pub tail: Option<TaskTailState>,
 }
 
 impl BackgroundTaskMeta {
@@ -153,6 +156,7 @@ impl BackgroundTaskMeta {
             outcome: None,
             progress_percent: None,
             progress_label: None,
+            live: false,
             tail: None,
         }
     }

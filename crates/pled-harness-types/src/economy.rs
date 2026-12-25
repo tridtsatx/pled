@@ -8,7 +8,8 @@ use crate::model::{Effort, ModelTier};
 
 /// Which system prompt a model gets: shorter variants drop examples and long guidance.
 /// `Freehand` is not a shorter rule list but another way of working (see
-/// [`PromptVariant::is_freehand`]): opt-in, never a built-in default.
+/// [`PromptVariant::is_freehand`]): the default for [`ModelTier::Frontier`], opt-in on
+/// other tiers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptVariant {
@@ -104,7 +105,7 @@ impl ModelProfile {
     pub fn builtin(tier: ModelTier) -> Self {
         match tier {
             ModelTier::Frontier => Self {
-                prompt: PromptVariant::Full,
+                prompt: PromptVariant::Freehand,
                 edit: EditFormat::StrReplace,
                 pruning: PruningMode::ModelMarks,
                 compact_ceiling: 0.85,

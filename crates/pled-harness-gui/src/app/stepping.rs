@@ -52,6 +52,9 @@ fn shift(idx: usize, step: WheelStep) -> Option<usize> {
 impl AppModel {
     /// Steps the reasoning effort one level along the current model's ladder.
     pub fn step_effort(&mut self, step: WheelStep, cx: &mut Context<Self>) {
+        if self.is_beginner_mode() {
+            return;
+        }
         let confirmed = self.core.effort();
         let base = if self.core.session.settings_in_flight > 0 {
             self.step_pending.effort.unwrap_or(confirmed)

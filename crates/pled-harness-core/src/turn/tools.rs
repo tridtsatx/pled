@@ -15,8 +15,8 @@ mod budget;
 mod call;
 
 #[cfg(test)]
-use budget::{BudgetLimits, TurnBudget};
-use budget::{turn_budget, turn_budget_limits};
+use budget::TurnBudget;
+use budget::turn_budget;
 pub(crate) use call::ToolOutcome;
 pub(crate) use call::call_bounded;
 #[cfg(test)]
@@ -173,18 +173,8 @@ pub(crate) async fn execute_one(
 ) -> ToolOutcome {
     let registry_snapshot = session.offered_tools(agent);
     let budget = turn_budget(session, agent);
-    let limits = turn_budget_limits(session);
     let mut info = prepare_tool_call(session, agent, &registry_snapshot, call);
-    let checks = precheck(
-        session,
-        agent,
-        cancel,
-        &registry_snapshot,
-        &budget,
-        limits,
-        &mut info,
-    )
-    .await;
+    let checks = precheck(session, agent, cancel, &budget, &mut info).await;
     let outcome = run_single_tool(
         session.clone(),
         agent.clone(),
@@ -198,6 +188,15 @@ pub(crate) async fn execute_one(
     outcome
 }
 
+/// Whether the turn should end now so `agent` sleeps until its work wakes it:
+/// its last status polls of running work were refused, in a row, and
+/// something will wake it (a task of its own, or, for the main agent, a live
+/// subagent or monitor). Without a wake source the refusals stand and the turn
+/// goes on: ending it would strand the agent.
+pub(crate) fn should_sleep_for_wake(session: &Arc<Session>, agent: &Arc<Agent>) -> bool {
+    turn_budget(session, agent).should_force_sleep() && session.has_wake_source_for(agent)
+}
+
 pub async fn execute_tool_calls(
     session: &Arc<Session>,
     agent: &Arc<Agent>,
@@ -206,7 +205,6 @@ pub async fn execute_tool_calls(
 ) -> bool {
     let registry_snapshot = session.offered_tools(agent);
     let budget = turn_budget(session, agent);
-    let limits = turn_budget_limits(session);
     let mut prepared_calls = Vec::with_capacity(tool_calls.len());
     for call in tool_calls {
         prepared_calls.push(prepare_tool_call(session, agent, &registry_snapshot, call));
@@ -214,7 +212,7 @@ pub async fn execute_tool_calls(
 
     // Consecutive calls that may run side by side form a group; any other
     // call runs alone, in call order. Each call's pre-dispatch checks
-    // (budget, plugin and user hooks) run before it joins: a plugin hook may
+    // (anti-poll guard, plugin and user hooks) run before it joins: a plugin hook may
     // rewrite the input, so whether it runs alongside its neighbours is
     // decided on the input it will actually run. A call that runs alone
     // first lets the reads queued before it finish, so its hooks still run
@@ -237,16 +235,7 @@ pub async fn execute_tool_calls(
         if !runs_concurrently(&call) {
             interrupted |= run.group(std::mem::take(&mut group)).await;
         }
-        let checks = precheck(
-            session,
-            agent,
-            cancel,
-            &registry_snapshot,
-            &budget,
-            limits,
-            &mut call,
-        )
-        .await;
+        let checks = precheck(session, agent, cancel, &budget, &mut call).await;
         if runs_concurrently(&call) {
             group.push((call, checks));
         } else {
@@ -283,7 +272,9 @@ impl Run<'_> {
         interrupted
     }
 
-    /// Run a group side by side and commit the results in call order.
+    /// Run a group side by side and commit the results in call order, applying a fair
+    /// aggregate step output budget across the group while preserving full outputs in
+    /// `ToolInspection` (written inside `run_single_tool` before this returns).
     async fn group(&self, group: Vec<(ToolCallInfo, Precheck)>) -> bool {
         let futures = group.into_iter().map(|(call, checks)| {
             run_single_tool(
@@ -295,12 +286,134 @@ impl Run<'_> {
                 checks,
             )
         });
+        let mut outcomes: Vec<ToolOutcome> = futures::future::join_all(futures).await;
+        if outcomes.len() > 1 {
+            cap_group_outcomes(
+                &mut outcomes,
+                self.session.config.context.tool_output_cap_chars,
+            );
+        }
         let mut interrupted = false;
-        for outcome in futures::future::join_all(futures).await {
+        for outcome in outcomes {
             interrupted |= outcome.interrupted;
             commit_tool_outcome(self.session, self.agent, outcome).await;
         }
         interrupted
+    }
+}
+
+/// Max-min fair split of `budget` chars across results of `lens` chars: shortest first,
+/// each takes its full length or an equal share of what remains, whichever is smaller.
+fn fair_shares(lens: &[usize], budget: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..lens.len()).collect();
+    order.sort_by_key(|&index| lens[index]);
+    let mut shares = vec![0; lens.len()];
+    let mut left = budget;
+    for (done, &index) in order.iter().enumerate() {
+        let share = (left / (lens.len() - done)).min(lens[index]);
+        shares[index] = share;
+        left -= share;
+    }
+    shares
+}
+
+/// Aggregate char budget for a parallel tool group of `count` calls with per-call `cap`.
+fn group_step_budget(count: usize, cap: usize) -> usize {
+    cap.saturating_mul(2)
+        .min(cap.saturating_add(count.saturating_sub(1).saturating_mul(cap / 4)))
+}
+
+/// Trim oversized `ToolResult` messages in a parallel step so the group's combined
+/// model-facing char count stays within [`group_step_budget`], appending a footer
+/// pointing at `ReadToolOutput` for the full output saved in `ToolInspection`.
+pub(super) fn cap_group_outcomes(outcomes: &mut [ToolOutcome], cap_chars: usize) {
+    if cap_chars == 0 || outcomes.len() <= 1 {
+        return;
+    }
+    let budget = group_step_budget(outcomes.len(), cap_chars);
+    let lens: Vec<usize> = outcomes
+        .iter()
+        .map(|o| {
+            o.result
+                .content
+                .iter()
+                .filter_map(|b| match b {
+                    ContentBlock::ToolResult { content, .. } => Some(content.chars().count()),
+                    ContentBlock::Text { .. }
+                    | ContentBlock::Reasoning { .. }
+                    | ContentBlock::ToolUse { .. }
+                    | ContentBlock::Image { .. } => None,
+                })
+                .sum()
+        })
+        .collect();
+    if lens.iter().copied().sum::<usize>() <= budget {
+        return;
+    }
+    let shares = fair_shares(&lens, budget);
+    for (outcome, (&len, &share)) in outcomes.iter_mut().zip(lens.iter().zip(&shares)) {
+        if len <= share {
+            continue;
+        }
+        let mut trimmed = false;
+        for block in &mut outcome.result.content {
+            let ContentBlock::ToolResult {
+                call_id, content, ..
+            } = block
+            else {
+                continue;
+            };
+            let next = trim_for_group_share(content, call_id, share);
+            if next != *content {
+                *content = next;
+                trimmed = true;
+            }
+        }
+        if trimmed {
+            outcome.result.meta.full_reads.clear();
+        }
+    }
+}
+
+fn trim_for_group_share(content: &str, call_id: &CallId, share: usize) -> String {
+    // Keep a trailing economy handle/counter line (`\n[pled #c...]`) when it fits.
+    let (body, tag) = match content.rfind("\n[pled #c") {
+        Some(at) => (&content[..at], &content[at..]),
+        None => (content, ""),
+    };
+    let body_chars = body.chars().count();
+    let tag_chars = tag.chars().count();
+    let max_footer = format!(
+        "\n[... truncated for parallel step budget ({body_chars} chars omitted); call ReadToolOutput with call_id=\"{call_id}\" for full output ...]"
+    );
+    let max_footer_chars = max_footer.chars().count();
+    if share >= max_footer_chars + tag_chars {
+        let keep = share - max_footer_chars - tag_chars;
+        let head_len = keep * 2 / 3;
+        let tail_len = keep - head_len;
+        let omitted = body_chars.saturating_sub(keep);
+        let footer = format!(
+            "\n[... truncated for parallel step budget ({omitted} chars omitted); call ReadToolOutput with call_id=\"{call_id}\" for full output ...]"
+        );
+        let head: String = body.chars().take(head_len).collect();
+        let tail: String = if tail_len > 0 {
+            body.chars()
+                .skip(body_chars.saturating_sub(tail_len))
+                .collect()
+        } else {
+            String::new()
+        };
+        format!("{head}{footer}{tail}{tag}")
+    } else if share >= max_footer_chars {
+        let keep = share - max_footer_chars;
+        let omitted = content.chars().count().saturating_sub(keep);
+        let footer = format!(
+            "\n[... truncated for parallel step budget ({omitted} chars omitted); call ReadToolOutput with call_id=\"{call_id}\" for full output ...]"
+        );
+        let head: String = content.chars().take(keep).collect();
+        format!("{head}{footer}")
+    } else {
+        content.chars().take(share).collect()
     }
 }
 

@@ -10,7 +10,7 @@ use pled_harness_types::{
 };
 
 use super::marks::{self, Call};
-use crate::compaction::{STUB_PREFIX, key_arg};
+use crate::compaction::{PINNED_TOOLS, STUB_PREFIX, key_arg};
 
 /// What the request carries before the history.
 pub(crate) struct PromptParts<'a> {
@@ -234,8 +234,36 @@ fn fold_oldest(items: Vec<ContextItem>, room: usize) -> Vec<ContextItem> {
     out
 }
 
-/// Builds the breakdown. No I/O; every figure is `estimate_tokens`.
+/// [`build_with_milestones`] without the model's own marks or extra cache milestones.
+#[cfg(test)]
 pub(crate) fn build(prompt: &PromptParts<'_>, history: &HistoryParts<'_>) -> ContextBreakdown {
+    build_with_milestones(prompt, history, &[], &[])
+}
+
+/// [`build_with_milestones`] without extra cache milestones.
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn build_with_marks(
+    prompt: &PromptParts<'_>,
+    history: &HistoryParts<'_>,
+    model_marks: &[CallId],
+) -> ContextBreakdown {
+    build_with_milestones(prompt, history, model_marks, &[])
+}
+
+/// Why an item the model marked (and no rule did) shows as prunable.
+const MODEL_MARK: &str = "Marked stale by model";
+
+/// Builds the breakdown. No I/O; every figure is `estimate_tokens`. `model_marks` are
+/// the agent's own pending marks (`context` tool); they join the rules' marks.
+/// `milestone_tokens` are cumulative history token offsets (from the end of the static
+/// prefix) for placed cache milestones.
+pub(crate) fn build_with_milestones(
+    prompt: &PromptParts<'_>,
+    history: &HistoryParts<'_>,
+    model_marks: &[CallId],
+    milestone_tokens: &[u32],
+) -> ContextBreakdown {
     let mut items = prompt_items(prompt);
     let prompt_tokens: u32 = items.iter().map(|i| i.tokens).sum();
     let head = items.len();
@@ -251,6 +279,7 @@ pub(crate) fn build(prompt: &PromptParts<'_>, history: &HistoryParts<'_>) -> Con
 
     let calls = marks::collect(history.rows);
     let marked = marks::marked(history.rows, &calls);
+    let injected_marks = marks::marked_injected(history.rows);
     let call_at: HashMap<&CallId, &Call<'_>> = calls.iter().map(|c| (c.id, c)).collect();
     let mut tool_slot: HashMap<&CallId, usize> = HashMap::new();
     let mut last_tool: Option<usize> = None;
@@ -281,7 +310,16 @@ pub(crate) fn build(prompt: &PromptParts<'_>, history: &HistoryParts<'_>) -> Con
                     msg.estimate_tokens(),
                 ));
             }
-            Role::User | Role::System => items.push(agent_item(*seq, msg)),
+            Role::User | Role::System => {
+                let mut it = agent_item(*seq, msg);
+                if msg.role == Role::User && msg.meta.kind == MessageKind::Injected {
+                    if marks::has_pruned_injected_report(&msg.text()) {
+                        pruned_items += 1;
+                    }
+                    it.mark = injected_marks.get(seq).cloned();
+                }
+                items.push(it);
+            }
             Role::Assistant => {
                 for block in &msg.content {
                     match block {
@@ -289,7 +327,10 @@ pub(crate) fn build(prompt: &PromptParts<'_>, history: &HistoryParts<'_>) -> Con
                             if let Some(call) = call_at.get(id) {
                                 let mut it = tool_item(call);
                                 it.tokens = it.tokens.saturating_add(block_tokens(block));
-                                it.mark = marked.get(id).cloned();
+                                it.mark = marked.get(id).cloned().or_else(|| {
+                                    (model_marks.contains(id) && markable(call))
+                                        .then(|| MODEL_MARK.to_string())
+                                });
                                 tool_slot.insert(id, items.len());
                                 last_tool = Some(items.len());
                                 items.push(it);
@@ -374,17 +415,30 @@ pub(crate) fn build(prompt: &PromptParts<'_>, history: &HistoryParts<'_>) -> Con
         note: Some("system prompt, tools, project files".to_string()),
         at_tokens: prompt_tokens,
     }];
-    if history.wire_len > 0 {
+    let last_at = (history.wire_len > 0).then(|| {
         let sent: u32 = history.rows[..history.wire_len.min(history.rows.len())]
             .iter()
             .map(|(_, m)| m.estimate_tokens())
             .sum();
+        prompt_tokens
+            .saturating_add(summary_tokens)
+            .saturating_add(sent)
+    });
+    for &at in milestone_tokens {
+        let at_tokens = prompt_tokens.saturating_add(at);
+        if at_tokens > prompt_tokens && last_at.is_none_or(|last| at_tokens < last) {
+            breakpoints.push(CacheBreakpoint {
+                label: "Cache milestone".to_string(),
+                note: Some("extra cache breakpoint inside the history".to_string()),
+                at_tokens,
+            });
+        }
+    }
+    if let Some(at_tokens) = last_at {
         breakpoints.push(CacheBreakpoint {
             label: "Last request".to_string(),
             note: Some("the provider's cache is estimated to reach here".to_string()),
-            at_tokens: prompt_tokens
-                .saturating_add(summary_tokens)
-                .saturating_add(sent),
+            at_tokens,
         });
     }
     ContextBreakdown {
@@ -396,11 +450,19 @@ pub(crate) fn build(prompt: &PromptParts<'_>, history: &HistoryParts<'_>) -> Con
     }
 }
 
+/// A model mark counts on a live result: not a stub, not a pinned tool's.
+fn markable(call: &Call<'_>) -> bool {
+    call.result
+        .as_ref()
+        .is_some_and(|r| !r.text.starts_with(STUB_PREFIX))
+        && !PINNED_TOOLS.contains(&call.name)
+}
+
 fn agent_item(seq: u64, msg: &Message) -> ContextItem {
     let text = msg.text();
-    let label = if text.contains("<agent_finished>") {
+    let label = if text.contains("<agent_finished") {
         "Subagent result"
-    } else if text.contains("<task_finished>") {
+    } else if text.contains("<task_finished") {
         "Background task result"
     } else {
         "Harness message"

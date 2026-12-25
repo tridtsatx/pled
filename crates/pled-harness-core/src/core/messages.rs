@@ -124,6 +124,15 @@ impl Core {
         files: Vec<FileAttachment>,
         caller: Caller,
     ) -> Reply {
+        if caller == Caller::Remote
+            && images
+                .iter()
+                .any(|source| matches!(source, ImageSource::Path(_)))
+        {
+            return Reply::Error {
+                message: "a remote client attaches images as bytes, not host paths".to_owned(),
+            };
+        }
         // Prompt images (paths, bytes) and base64 attachments are prepared
         // and stored first: the message keeps only `Stored` refs, so it
         // outlives the client's files, and a rejected image leaves the
@@ -168,7 +177,7 @@ impl Core {
         };
         match attached {
             Ok(attached) => {
-                self.submit_client_user_message(&session, text, images, attached, admission)
+                self.submit_client_user_message(&session, text, images, attached, admission, caller)
                     .await
             }
             Err(e) => Reply::Error {
@@ -184,9 +193,10 @@ impl Core {
         images: Vec<ImageSource>,
         files: Vec<FileRef>,
         admission: Option<(String, u64)>,
+        caller: Caller,
     ) -> Reply {
         let result = session
-            .submit_user_message_inner(text, images, files, admission.clone())
+            .submit_user_message_inner(text, images, files, admission.clone(), caller)
             .await;
 
         if let Some((message_id, fingerprint)) = admission

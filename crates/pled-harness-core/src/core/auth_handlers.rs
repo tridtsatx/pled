@@ -59,7 +59,11 @@ impl Core {
     /// by lag-recovery paths that cannot block on subprocesses.
     pub fn handle_list_auth_sync(&self) -> Reply {
         let store = self.load_auth_store();
-        let providers = crate::auth::build_auth_status(&store, &self.config().providers);
+        let providers = crate::auth::build_auth_status_with_transports(
+            &store,
+            &self.config().providers,
+            &self.cached_transport_statuses(),
+        );
         Reply::AuthStatus { providers }
     }
 
@@ -405,6 +409,9 @@ impl Core {
         let _ = self
             .providers()
             .rebuild_provider_from_store(&canonical, &store);
+        // The signed-out account's models must not outlive it, neither in memory
+        // nor in the disk copy a restart would serve first.
+        self.providers().catalog_cache().invalidate(&canonical);
         self.announce_catalog(&canonical);
 
         if let Some(info) =

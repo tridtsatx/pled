@@ -71,3 +71,49 @@ fn the_resolved_shell_is_posix_and_stable() {
     assert!(super::is_posix(first), "{first:?}");
     assert!(std::ptr::eq(first, super::task_shell()));
 }
+
+#[test]
+fn android_prefers_real_bash_unless_forced_or_missing() {
+    let termux_bash = PathBuf::from("/data/data/com.termux/files/usr/bin/bash");
+    let exists = |p: &Path| p == termux_bash.as_path();
+
+    // Termux $SHELL=bash wins when not forced.
+    assert_eq!(
+        super::choose_android_shell(false, true, Some(termux_bash.as_os_str()), exists, || None),
+        Some(termux_bash.clone())
+    );
+    // Forced embedded overrides even when bash exists.
+    assert_eq!(
+        super::choose_android_shell(true, true, Some(termux_bash.as_os_str()), exists, || {
+            Some(termux_bash.clone())
+        }),
+        None
+    );
+    // No bash (Shizuku /system/bin/sh is mksh) falls back to embedded worker.
+    assert_eq!(
+        super::choose_android_shell(
+            false,
+            true,
+            Some(OsStr::new("/system/bin/sh")),
+            |_| true,
+            || None,
+        ),
+        None
+    );
+    // bash on PATH is used when $SHELL is not bash.
+    assert_eq!(
+        super::choose_android_shell(
+            false,
+            true,
+            Some(OsStr::new("/system/bin/sh")),
+            |_| true,
+            || Some(termux_bash.clone()),
+        ),
+        Some(termux_bash)
+    );
+    // Without a registered worker, falls back to sh.
+    assert_eq!(
+        super::choose_android_shell(true, false, None, |_| false, || None),
+        Some(PathBuf::from("sh"))
+    );
+}

@@ -38,6 +38,7 @@ actions!(
         ToggleRail,
         CycleMode,
         CycleEffort,
+        ToggleVoice,
         ToggleLastTool,
         StopOrEscape,
         Quit,
@@ -442,6 +443,11 @@ pub fn default_shortcuts() -> Vec<ShortcutEntry> {
         ShortcutEntry::new(composer.clone(), t!("shell-shortcut-send-steer"), ["Enter"]),
         ShortcutEntry::new(
             composer.clone(),
+            t!("shell-shortcut-send-now"),
+            ["Ctrl", "Enter"],
+        ),
+        ShortcutEntry::new(
+            composer.clone(),
             t!("shell-shortcut-recall-history"),
             ["Up"],
         )
@@ -455,7 +461,9 @@ pub fn default_shortcuts() -> Vec<ShortcutEntry> {
             ["Ctrl", "Shift", "V"],
         ),
         ShortcutEntry::new(composer.clone(), t!("shell-shortcut-slash-commands"), ["/"]),
-        ShortcutEntry::new(composer, t!("shell-shortcut-mention-files"), ["@"]),
+        ShortcutEntry::new(composer.clone(), t!("shell-shortcut-mention-files"), ["@"]),
+        ShortcutEntry::new(composer, t!("shell-shortcut-voice-input"), ["Alt", "V"])
+            .note(t!("shell-shortcut-note-voice-input")),
         ShortcutEntry::new(app, t!("shell-shortcut-quit"), ["Ctrl", "Q"]),
     ]
 }

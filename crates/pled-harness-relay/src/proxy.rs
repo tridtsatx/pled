@@ -4,6 +4,32 @@
 
 use std::net::IpAddr;
 
+use axum::http::HeaderMap;
+
+/// Extracts the right-most `X-Forwarded-For` header line (the one appended by the closest proxy).
+pub(crate) fn forwarded_for(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|v| v.to_str().ok())
+}
+
+/// Groups IPv6 addresses by their `/64` prefix so rotating interface identifiers cannot bypass
+/// per-address limits; IPv4-mapped IPv6 addresses unwrap to their IPv4 peer.
+pub(crate) fn rate_limit_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                IpAddr::V4(v4)
+            } else {
+                IpAddr::V6((u128::from(v6) & !((1u128 << 64) - 1)).into())
+            }
+        }
+        v4 => v4,
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TrustedProxies(Vec<(IpAddr, u8)>);
 

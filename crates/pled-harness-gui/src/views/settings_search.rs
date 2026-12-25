@@ -70,13 +70,20 @@ pub fn rank_settings_search_with_input(input: &SettingsInput, query: &str) -> Ra
     let mut items = Vec::with_capacity(static_rows.len() + dynamic_rows.len());
     items.extend(static_rows.into_iter().map(SearchableRow::Static));
     items.extend(dynamic_rows.into_iter().map(SearchableRow::Dynamic));
-    // A remote window finds only what it shows.
+    // A remote window or Beginner Mode finds only what it shows.
     let remote = input.remote_host.is_some();
+    let beginner = input.config.ui.beginner_mode;
     items.retain(|item| {
         gate::settings_tab_shown(item.tab(), remote)
+            && super::beginner_gate::settings_tab_shown(item.tab(), beginner)
             && match item {
-                SearchableRow::Static(row) => gate::setting_shown(row.entry.dotted_key, remote),
-                SearchableRow::Dynamic(_) => true,
+                SearchableRow::Static(row) => {
+                    gate::setting_shown(row.entry.dotted_key, remote)
+                        && super::beginner_gate::setting_shown(row.entry.dotted_key, beginner)
+                }
+                SearchableRow::Dynamic(dyn_row) => {
+                    super::beginner_gate::dynamic_row_shown(&dyn_row.target, beginner)
+                }
             }
     });
     rank_settings_search_in(&items, query)

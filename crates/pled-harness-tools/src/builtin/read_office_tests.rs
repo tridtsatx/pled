@@ -50,7 +50,7 @@ async fn read_dispatches_docx_pptx_xlsx_as_plain_numbered_markdown() {
         .await
         .expect("read docx");
     assert!(
-        out_docx.content.contains("     1\t# Spec"),
+        out_docx.content.contains("1\t# Spec"),
         "{}",
         out_docx.content
     );
@@ -117,7 +117,7 @@ async fn corrupt_office_file_returns_tool_error() {
     assert!(err.to_string().contains("bad.docx"), "{err}");
 }
 
-/// Row numbers (`{n:>6}\t…`) of a plain-numbered listing.
+/// Row numbers (`{n}\t…`) of a plain-numbered listing.
 fn row_numbers(content: &str) -> Vec<usize> {
     content
         .lines()

@@ -29,6 +29,7 @@ async fn hello_then_drop(stream: DuplexStream) {
             daemon_version: "t".into(),
             protocol: PROTOCOL_VERSION,
             pid: 1,
+            host_name: None,
         },
     };
     let mut out = serde_json::to_string(&reply).expect("serialize");

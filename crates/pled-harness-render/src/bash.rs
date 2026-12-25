@@ -349,13 +349,15 @@ fn leading_cd(input: &str) -> Option<(String, usize)> {
     let mut stop = input.len();
     while let Some((ix, c)) = chars.next() {
         if single {
-            if c == '\'' {
-                single = false;
-            } else {
-                path.push(c);
+            match c {
+                // A literal newline crosses the first physical line: leave it to the shell.
+                '\n' | '\r' => return None,
+                '\'' => single = false,
+                _ => path.push(c),
             }
         } else if double {
             match c {
+                '\n' | '\r' => return None,
                 '\\' => match chars.peek().map(|(_, next)| *next) {
                     // A continuation crosses the first physical line: leave it to the shell.
                     Some('\n' | '\r') => return None,
@@ -437,11 +439,17 @@ fn shell_word_end(text: &str, start: usize) -> Option<usize> {
     let mut chars = text[start..].char_indices();
     while let Some((ix, c)) = chars.next() {
         if single {
+            if matches!(c, '\n' | '\r') {
+                return None;
+            }
             single = c != '\'';
         } else if double {
             match c {
+                '\n' | '\r' => return None,
                 '\\' => {
-                    chars.next();
+                    if matches!(chars.next(), Some((_, '\n' | '\r'))) {
+                        return None;
+                    }
                 }
                 '"' => double = false,
                 _ => {}
@@ -451,7 +459,9 @@ fn shell_word_end(text: &str, start: usize) -> Option<usize> {
                 '\'' => single = true,
                 '"' => double = true,
                 '\\' => {
-                    chars.next();
+                    if matches!(chars.next(), Some((_, '\n' | '\r'))) {
+                        return None;
+                    }
                 }
                 ' ' | '\t' | '\n' | '\r' => return Some(start + ix),
                 _ => {}

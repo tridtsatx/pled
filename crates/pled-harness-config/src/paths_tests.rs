@@ -7,11 +7,12 @@ fn os(s: &str) -> Option<OsString> {
 
 #[cfg(unix)]
 #[test]
-fn runtime_dir_prefers_xdg_then_per_user_state_then_tmp_uid() {
+fn runtime_dir_prefers_xdg_then_per_user_state_then_tmpdir_then_tmp_uid() {
     assert_eq!(
         runtime_dir_from(
             os("/run/user/7"),
             Some(PathBuf::from("/Users/a/.local/state/pled/run")),
+            os("/data/tmp"),
             7
         ),
         PathBuf::from("/run/user/7/pled")
@@ -20,14 +21,41 @@ fn runtime_dir_prefers_xdg_then_per_user_state_then_tmp_uid() {
         runtime_dir_from(
             None,
             Some(PathBuf::from("/Users/a/.local/state/pled/run")),
+            os("/data/tmp"),
             7
         ),
         PathBuf::from("/Users/a/.local/state/pled/run")
     );
     assert_eq!(
-        runtime_dir_from(os(""), None, 7),
+        runtime_dir_from(os(""), None, os("/data/data/com.termux/files/usr/tmp"), 7),
+        PathBuf::from("/data/data/com.termux/files/usr/tmp/pled-7")
+    );
+    assert_eq!(
+        runtime_dir_from(os(""), None, os("relative/tmp"), 7),
         PathBuf::from("/tmp/pled-7")
     );
+    assert_eq!(
+        runtime_dir_from(os(""), None, None, 7),
+        PathBuf::from("/tmp/pled-7")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn base_dir_falls_back_to_env_home_when_dirs_home_is_none() {
+    assert_eq!(
+        base_dir_from(os("/custom/cfg"), None, os("/termux/home"), ".config"),
+        Some(PathBuf::from("/custom/cfg"))
+    );
+    assert_eq!(
+        base_dir_from(None, None, os("/termux/home"), ".config"),
+        Some(PathBuf::from("/termux/home/.config"))
+    );
+    assert_eq!(
+        base_dir_from(None, Some(PathBuf::from("/home/u")), os("/other"), ".cache"),
+        Some(PathBuf::from("/home/u/.cache"))
+    );
+    assert_eq!(base_dir_from(None, None, os(""), ".config"), None);
 }
 
 #[cfg(unix)]

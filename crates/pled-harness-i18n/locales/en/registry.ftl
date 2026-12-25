@@ -36,6 +36,7 @@ registry-group-flash-profile = Flash profile
 registry-group-nano-profile = Nano profile
 registry-group-keys = Keys
 registry-group-mouse = Mouse
+registry-group-voice = Voice
 registry-group-compaction = Compaction
 registry-group-idle-cache = Idle cache
 registry-group-cost-formula = Cost formula
@@ -104,6 +105,14 @@ registry-provider-default-desc = Default provider/model route (e.g. openrouter/o
 # provider.effort
 registry-provider-effort-label = Reasoning Effort
 registry-provider-effort-desc = Reasoning effort of a new session; empty uses the default effort of the model's tier profile
+
+# ui.new_session_model
+registry-ui-new-session-model-label = New Session Model
+registry-ui-new-session-model-desc = Which model a new session starts with: last (current or last used), default (provider.default), or custom
+
+# ui.new_session_custom_model
+registry-ui-new-session-custom-model-label = Custom New Session Model
+registry-ui-new-session-custom-model-desc = provider/model route used when New Session Model is set to custom
 
 # provider.allowed_models
 registry-provider-allowed-models-label = Allowed Models
@@ -273,6 +282,14 @@ registry-read-outline-threshold-desc = Files with more lines are read as an outl
 registry-ui-folder-picker-label = Folder Picker
 registry-ui-folder-picker-desc = What Open folder (Ctrl+O) shows: the built-in path picker or the system dialog
 
+# ui.new_session_dir
+registry-ui-new-session-dir-label = New Session Folder
+registry-ui-new-session-dir-desc = Where a new session starts when no folder is explicitly chosen: home, last, launch, or custom
+
+# ui.new_session_custom_dir
+registry-ui-new-session-custom-dir-label = Custom New Session Folder
+registry-ui-new-session-custom-dir-desc = Folder used when New Session Folder is set to custom (supports ~)
+
 ## Shell
 
 # exec.yield_after_secs
@@ -325,7 +342,7 @@ registry-resources-enabled-desc = Refuse and softly stop processes when machine 
 
 # resources.min_free_percent
 registry-resources-min-free-percent-label = Min Free Memory Percent
-registry-resources-min-free-percent-desc = Percent of total memory (or cgroup limit) that must stay free
+registry-resources-min-free-percent-desc = Percent of total RAM (or cgroup limit) reserved free before new bash commands and subagents are blocked (0 = off)
 
 # resources.overshoot_mb
 registry-resources-overshoot-mb-label = Overshoot MB
@@ -469,6 +486,14 @@ registry-agents-allow-restricted-desc = Allow restricted models (agents.restrict
 registry-agents-restricted-models-label = Restricted Models
 registry-agents-restricted-models-desc = Comma-separated model id substrings refused for subagents unless agents.allow_restricted is true
 
+# web.search_backend
+registry-web-search-backend-label = Search Backend
+registry-web-search-backend-desc = Backend used by websearch: auto (duckduckgo -> parallel -> exa fallback), duckduckgo, parallel, exa, searxng (self-hosted JSON API), brave, or tavily
+
+# web.search_url
+registry-web-search-url-label = Search Endpoint URL
+registry-web-search-url-desc = Custom endpoint URL for websearch (required for searxng; optional override for exa, brave, or tavily)
+
 # web.default_num_results
 registry-web-default-num-results-label = Default Search Results
 registry-web-default-num-results-desc = Default number of search results to return
@@ -597,6 +622,12 @@ registry-remote-relay-url-desc =
     The relay the daemon dials: wss://host[/path]
     Paired devices find this machine through the relay's room, so changing it needs a new pairing code (existing devices keep the old address).
 
+# remote.local_listen
+registry-remote-local-listen-label = Local Listen Address
+registry-remote-local-listen-desc =
+    Optional loopback TCP address (e.g. 127.0.0.1:0 or [::1]:47321) for local pairing and control
+    Empty disables the local listener.
+
 ## Updates
 
 # update.check
@@ -621,7 +652,11 @@ registry-telemetry-enabled-desc = Send one anonymous report a day: which models 
 
 # resources.min_free_disk_mb
 registry-resources-min-free-disk-mb-label = Min Free Disk MB
-registry-resources-min-free-disk-mb-desc = Free MB required on the output spool directory
+registry-resources-min-free-disk-mb-desc = Free MB reserved on the output spool disk before bash commands are blocked (0 = off)
+
+# resources.min_free_disk_percent
+registry-resources-min-free-disk-percent-label = Min Free Disk Percent
+registry-resources-min-free-disk-percent-desc = Percent of output spool disk reserved free before bash commands are blocked (0 = off)
 
 ## Plugins
 
@@ -685,7 +720,7 @@ registry-skills-auto-pinned-desc = How many of the most-loaded skills are listed
 registry-profiles-frontier-prompt-label = Frontier: System Prompt
 registry-profiles-frontier-prompt-desc =
     System prompt of frontier-tier models
-    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: opt-in for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
+    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: default for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
 
 # profiles.frontier.edit
 registry-profiles-frontier-edit-label = Frontier: Edit Format
@@ -727,7 +762,7 @@ registry-profiles-frontier-counter-line-desc = Append the one-line context count
 registry-profiles-standard-prompt-label = Standard: System Prompt
 registry-profiles-standard-prompt-desc =
     System prompt of standard-tier models
-    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: opt-in for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
+    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: default for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
 
 # profiles.standard.edit
 registry-profiles-standard-edit-label = Standard: Edit Format
@@ -769,7 +804,7 @@ registry-profiles-standard-counter-line-desc = Append the one-line context count
 registry-profiles-flash-prompt-label = Flash: System Prompt
 registry-profiles-flash-prompt-desc =
     System prompt of flash-tier models
-    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: opt-in for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
+    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: default for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
 
 # profiles.flash.edit
 registry-profiles-flash-edit-label = Flash: Edit Format
@@ -811,7 +846,7 @@ registry-profiles-flash-counter-line-desc = Append the one-line context counter 
 registry-profiles-nano-prompt-label = Nano: System Prompt
 registry-profiles-nano-prompt-desc =
     System prompt of nano-tier models
-    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: opt-in for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
+    full; standard: no long examples; compact: a short list of rules; minimal: core rules only; freehand: default for frontier models, only bash and context with a short descriptive prompt, the model manages its own context and the harness compacts only when the window overflows. Edits through the shell skip the edit tool's conflict checks, file ledger and the Changes panel.
 
 # profiles.nano.edit
 registry-profiles-nano-edit-label = Nano: Edit Format
@@ -869,3 +904,36 @@ registry-value-profiles-pruning-model-marks = model marks, harness applies
 registry-value-profiles-pruning-rules-with-hints = harness rules, model hints
 registry-value-profiles-pruning-rules = harness rules
 registry-value-profiles-pruning-aggressive-rules = aggressive harness rules
+
+# voice.model
+registry-voice-model-label = Voice Model
+registry-voice-model-desc = Provider/model route used for speech-to-text; empty chooses automatically
+
+# voice.language
+registry-voice-language-label = Voice Language
+registry-voice-language-desc = Optional ISO-639-1 language hint for transcription (e.g. en, ru); empty auto-detects
+
+# voice.input_mode
+registry-voice-input-mode-label = Voice Input Mode
+registry-voice-input-mode-desc = How the voice button and hotkey behave: both (tap toggles, hold pushes to talk), toggle, or hold
+
+# voice.transport
+registry-voice-transport-label = Voice Transport
+registry-voice-transport-desc = Preferred STT transport: auto (stream when supported, else batch), streaming (WebSocket), or batch (REST)
+
+# voice.auto_send
+registry-voice-auto-send-label = Auto-Send Transcript
+registry-voice-auto-send-desc = Send the finalized transcript immediately as a user message instead of leaving it in the composer
+
+# voice.max_duration_secs
+registry-voice-max-duration-secs-label = Max Recording Seconds
+registry-voice-max-duration-secs-desc = Maximum length of a single voice recording in seconds before finishing automatically
+
+# voice.device
+registry-voice-device-label = Microphone Device
+registry-voice-device-desc = Audio input device id or name; empty uses the system default microphone
+
+# ui.beginner_mode
+registry-group-interface = Interface
+registry-ui-beginner-mode-label = Beginner Mode
+registry-ui-beginner-mode-desc = Simplified interface: hides technical panels, meters and advanced settings, and locks reasoning effort to xhigh (fallback high).

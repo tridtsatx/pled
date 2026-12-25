@@ -16,13 +16,19 @@ pub(crate) const AGENT_NAME: &str = "pled";
 /// Render the custom agent markdown with frontmatter disabling built-in tools
 /// and default system components.
 ///
-/// `mcpServers: [p]` is load-bearing, verified live against agy 1.5.24: inside
-/// a custom agent agy filters session-injected MCP servers unless the server
-/// name appears in the agent's frontmatter list — every `tools/call` then
-/// fails with "server <name> is not allowed in this context" and the model
-/// never even sees the tools. `inheritMcp` does not cover session-injected
-/// servers; it only governs inheritance from the user's MCP config.
+/// Verified live against `agy 1.5.24`:
+/// - `mcpServers` must be a YAML list of objects (`- name: p`), never a list
+///   of strings (`[p]`). With `[p]`, `agy` silently fails to parse `pled.md`,
+///   logs `Agent "pled" not found, falling back to default`, drops the stable
+///   prompt, and exposes all built-in tools (including `schedule`).
+/// - Declaring `p` in `mcpServers` is also load-bearing: without it, `agy`
+///   filters out the session-injected MCP server inside a custom agent and the
+///   model never sees Pled's tools.
+/// - `inheritCustomizations: false` prevents ambient user/workspace skills,
+///   rules, plugins, subagents, and MCP servers from leaking into Pled's
+///   managed agent while keeping the explicitly declared session `p` server.
 pub(crate) fn render_agent_file(stable_prompt: &str) -> String {
+    let server = crate::MCP_SERVER_NAME;
     let frontmatter = format!(
         "\
 ---
@@ -31,12 +37,12 @@ description: Pled Harness managed agent with no built-in tools; only client-prov
 mainAgent: true
 subagent: false
 excludeDefaultComponents: true
-inheritMcp: true
+inheritCustomizations: false
 tools: []
-mcpServers: [{}]
+mcpServers:
+  - name: {server}
 ---
-",
-        crate::MCP_SERVER_NAME
+"
     );
     if stable_prompt.is_empty() {
         frontmatter

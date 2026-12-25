@@ -64,7 +64,10 @@ fn main() {
     }
     // Register this binary as the document worker so `read` re-executes `pled doc-worker`.
     if let Ok(exe) = std::env::current_exe() {
-        pled_harness_docworker::set_worker_exe(exe);
+        pled_harness_docworker::set_worker_exe(exe.clone());
+        // Tasks may run in this binary's embedded shell (`pled shell-worker`) on Windows and Android.
+        #[cfg(any(windows, target_os = "android"))]
+        pled_harness_exec::shell::set_shell_worker(exe);
     }
     // A Windows update renames the running exe aside instead of replacing it: remove
     // the leftover here, once, before anything else starts. Failed if the old daemon
@@ -72,8 +75,6 @@ fn main() {
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
         pled_harness_update::remove_old(&exe);
-        // Tasks run in this binary's embedded shell (`pled shell-worker`).
-        pled_harness_exec::shell::set_shell_worker(exe);
         // An update left the old version in "Installed apps".
         cli::refresh_install_record();
     }

@@ -15,14 +15,19 @@ fn render_and_write_agent_file_with_0700_dir() {
     assert!(contents.contains("mainAgent: true\n"));
     assert!(contents.contains("subagent: false\n"));
     assert!(contents.contains("excludeDefaultComponents: true\n"));
-    assert!(contents.contains("inheritMcp: true\n"));
+    assert!(contents.contains("inheritCustomizations: false\n"));
+    assert!(!contents.contains("inheritMcp:"));
     assert!(contents.contains("tools: []\n"));
-    // agy rejects session-injected MCP servers inside a custom agent unless the
-    // server is named in the frontmatter ("server <name> is not allowed in this
-    // context"); dropping this key silently kills every tool call.
+    // Verified live on agy 1.5.24: `mcpServers` must be a list of objects (`- name: p`);
+    // string-list syntax `[p]` causes silent fallback to the default agent.
+    let server = crate::MCP_SERVER_NAME;
     assert!(
-        contents.contains(&format!("mcpServers: [{}]\n", crate::MCP_SERVER_NAME)),
-        "frontmatter must whitelist the injected MCP server, got:\n{contents}"
+        contents.contains(&format!("mcpServers:\n  - name: {server}\n")),
+        "frontmatter must whitelist the injected MCP server as an object list, got:\n{contents}"
+    );
+    assert!(
+        !contents.contains(&format!("mcpServers: [{server}]")),
+        "frontmatter must not use string-list mcpServers syntax, got:\n{contents}"
     );
     assert!(contents.ends_with("---\n\nYou are Pled Harness.\nBe concise.\n"));
 

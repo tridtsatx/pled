@@ -290,7 +290,7 @@ pub struct SpawnPlan {
 }
 
 struct MemoryInner {
-    policy: MemoryPolicy,
+    policy: std::sync::RwLock<MemoryPolicy>,
     sessions: SessionRegistry,
     backend: Arc<dyn LimitBackend>,
 }
@@ -306,7 +306,7 @@ pub struct MemoryLimiter {
 impl fmt::Debug for MemoryLimiter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MemoryLimiter")
-            .field("policy", &self.inner.policy)
+            .field("policy", &self.policy())
             .field("backend", &self.inner.backend.kind())
             .field("live_sessions", &self.inner.sessions.live())
             .finish()
@@ -351,15 +351,32 @@ impl MemoryLimiter {
     pub fn with_backend(policy: MemoryPolicy, backend: Arc<dyn LimitBackend>) -> Self {
         Self {
             inner: Arc::new(MemoryInner {
-                policy,
+                policy: std::sync::RwLock::new(policy),
                 sessions: SessionRegistry::new(),
                 backend,
             }),
         }
     }
 
-    pub fn policy(&self) -> &MemoryPolicy {
-        &self.inner.policy
+    pub fn policy(&self) -> MemoryPolicy {
+        *self.inner.policy.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Update `tool_memory_percent` and `tool_memory_split_sessions` live while
+    /// preserving the probed machine RAM size.
+    pub fn reconfigure(&self, percent: u8, split_sessions: bool) {
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            let mut guard = self.inner.policy.write().unwrap_or_else(|e| e.into_inner());
+            guard.percent = percent;
+            guard.split_sessions = split_sessions;
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            let _ = (percent, split_sessions);
+            let mut guard = self.inner.policy.write().unwrap_or_else(|e| e.into_inner());
+            *guard = MemoryPolicy::disabled();
+        }
     }
 
     pub fn backend_kind(&self) -> LimitKind {
@@ -398,22 +415,20 @@ impl MemoryLimiter {
     /// limit, and that arrives separately.
     pub fn ceiling(&self) -> Option<MemoryCeiling> {
         let live = self.inner.sessions.live();
+        let policy = self.policy();
         // Hoisted out of the `map` below: the hard limit is a property of the
         // policy, not of the computed share, and it is also what says there is
         // a cap at all — a policy with no hard limit has nothing to raise toward.
-        let hard_max_bytes = self.inner.policy.hard_max_bytes()?;
-        self.inner
-            .policy
-            .ceiling_for(live)
-            .map(|bytes| MemoryCeiling {
-                bytes,
-                hard_max_bytes,
-                kind: self.inner.backend.kind(),
-                live_sessions: live,
-                percent: self.inner.policy.percent,
-                split_sessions: self.inner.policy.split_sessions,
-                machine_ram_bytes: self.inner.policy.machine_ram_bytes,
-            })
+        let hard_max_bytes = policy.hard_max_bytes()?;
+        policy.ceiling_for(live).map(|bytes| MemoryCeiling {
+            bytes,
+            hard_max_bytes,
+            kind: self.inner.backend.kind(),
+            live_sessions: live,
+            percent: policy.percent,
+            split_sessions: policy.split_sessions,
+            machine_ram_bytes: policy.machine_ram_bytes,
+        })
     }
 
     /// Plan one spawn: what the child does before exec, and what the tool is
@@ -444,7 +459,7 @@ impl MemoryLimiter {
     /// Ask for more room. Never self-approves: the answer comes from `gate`,
     /// and an answer that is not a human's is not an answer.
     pub async fn request_raise(&self, gate: &dyn RaiseGate, request: RaiseRequest) -> RaiseOutcome {
-        let Some(hard_max_bytes) = self.inner.policy.hard_max_bytes() else {
+        let Some(hard_max_bytes) = self.policy().hard_max_bytes() else {
             return RaiseOutcome::Inactive;
         };
         if request.requested_bytes > hard_max_bytes {

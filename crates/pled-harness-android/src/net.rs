@@ -3,6 +3,7 @@
 //! GPUI's executor is not a tokio reactor. One bounded FIFO hands events and replies to
 //! the foreground task. Under pressure a burst of streaming output costs one snapshot.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::mpsc as std_mpsc;
@@ -13,13 +14,15 @@ use std::time::Duration;
 use pled_harness_client::{Client, ClientError, ClientEvent, ClientEventContext, EventReceiver};
 use pled_harness_remote_client::{self as remote, PairingCode, RemoteClientError};
 use pled_harness_types::{
-    AgentId, Attach, Event, PermissionDecision, PermissionId, QuestionAnswer, QuestionId, Reply,
-    Request, SessionMeta, SessionSnapshot,
+    AgentId, Attach, Effort, Event, Mode, ModelInfo, ModelRoute, PermissionDecision, PermissionId,
+    ProviderAuthInfo, QuestionAnswer, QuestionId, Reply, Request, SessionId, SessionMeta,
+    SessionSearchHit, SessionSnapshot, TranscriptItem,
 };
 use tokio::runtime::{Builder, Handle};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
+use crate::hosts::next_message_id;
 use crate::phone::{Phone, Prompt};
 
 #[cfg(test)]
@@ -45,11 +48,22 @@ pub enum NetMsg {
     CatchUp(Arc<ClientEventContext>),
     LinkEnded,
     Sessions(Result<Vec<SessionMeta>, String>),
+    SessionSearch {
+        query: String,
+        result: Result<Vec<SessionSearchHit>, String>,
+    },
+    SessionCloned(Result<SessionMeta, String>),
+    SessionRenamed(Result<SessionMeta, String>),
+    SessionArchived(Result<SessionMeta, String>),
     Attached {
         token: u64,
         result: Result<SessionSnapshot, String>,
     },
     Snapshot(Result<SessionSnapshot, String>),
+    History {
+        session: Option<SessionId>,
+        result: Result<(Vec<TranscriptItem>, bool), String>,
+    },
     /// A message the user sent; `Err` carries the refusal and the text to give back.
     Sent {
         text: String,
@@ -65,8 +79,33 @@ pub enum NetMsg {
         typed: Option<String>,
         result: Result<(), String>,
     },
+    AuthList(Result<Vec<ProviderAuthInfo>, String>),
+    ApiKeySaved(Result<Vec<ProviderAuthInfo>, String>),
+    LoginStarted {
+        provider: String,
+        result: Result<(), String>,
+    },
+    LoginCancelled {
+        provider: String,
+        result: Result<(), String>,
+    },
+    ModelsList(Result<Vec<ModelInfo>, String>),
+    ModelSet(Result<(), String>),
+    EffortSet(Result<(), String>),
+    ModeSet(Result<(), String>),
     Interrupted(Result<(), String>),
     Detached(Result<(), String>),
+}
+
+/// Builds a `Request::UserMessage` with an idempotency `message_id`.
+pub fn build_user_message(text: String, message_id: String) -> Request {
+    Request::UserMessage {
+        text,
+        images: Vec::new(),
+        message_id: Some(message_id),
+        attachments: Vec::new(),
+        files: Vec::new(),
+    }
 }
 
 pub struct Net {
@@ -194,6 +233,71 @@ impl Net {
         });
     }
 
+    pub fn search_sessions(&mut self, client: Arc<Client>, query: String, limit: u32) {
+        self.spawn(async move {
+            let reply = client
+                .request(Request::SearchSessions {
+                    query: query.clone(),
+                    limit,
+                    cwd: None,
+                })
+                .await;
+            let result = match reply {
+                Ok(Reply::SessionSearch {
+                    hits, failed: None, ..
+                }) => Ok(hits),
+                Ok(Reply::SessionSearch {
+                    failed: Some(reason),
+                    ..
+                }) => Err(reason),
+                other => Err(refusal(other).unwrap_or_else(|| "search failed".to_string())),
+            };
+            NetMsg::SessionSearch { query, result }
+        });
+    }
+
+    pub fn clone_session(&mut self, client: Arc<Client>, session: SessionId, name: Option<String>) {
+        self.spawn(async move {
+            NetMsg::SessionCloned(
+                client
+                    .clone_session(session, None, false, name)
+                    .await
+                    .map_err(|error| error.to_string()),
+            )
+        });
+    }
+
+    pub fn rename_session(
+        &mut self,
+        client: Arc<Client>,
+        session: SessionId,
+        name: Option<String>,
+    ) {
+        self.spawn(async move {
+            let reply = client
+                .request(Request::RenameSession { session, name })
+                .await;
+            let result = match reply {
+                Ok(Reply::SessionRenamed { meta }) => Ok(meta),
+                other => Err(refusal(other).unwrap_or_else(|| "rename failed".to_string())),
+            };
+            NetMsg::SessionRenamed(result)
+        });
+    }
+
+    pub fn archive_session(&mut self, client: Arc<Client>, session: SessionId, archived: bool) {
+        self.spawn(async move {
+            let reply = client
+                .request(Request::ArchiveSession { session, archived })
+                .await;
+            let result = match reply {
+                Ok(Reply::SessionArchived { meta }) => Ok(meta),
+                other => Err(refusal(other).unwrap_or_else(|| "archive failed".to_string())),
+            };
+            NetMsg::SessionArchived(result)
+        });
+    }
+
     /// Opens a session and narrows the event stream to the main agent: a phone shows no
     /// subagent output, so the daemon need not send it.
     pub fn attach(&mut self, client: Arc<Client>, token: u64, attach: Attach) {
@@ -238,16 +342,36 @@ impl Net {
         });
     }
 
+    pub fn get_history(
+        &mut self,
+        client: Arc<Client>,
+        session: Option<SessionId>,
+        before_seq: Option<u64>,
+        limit: u32,
+    ) {
+        self.spawn(async move {
+            let reply = client
+                .request(Request::GetHistory {
+                    agent: AgentId::main(),
+                    before_seq,
+                    limit,
+                })
+                .await;
+            let result = match reply {
+                Ok(Reply::History {
+                    items, has_more, ..
+                }) => Ok((items, has_more)),
+                other => Err(refusal(other).unwrap_or_else(|| "history unavailable".to_string())),
+            };
+            NetMsg::History { session, result }
+        });
+    }
+
     pub fn send(&mut self, client: Arc<Client>, text: String) {
+        let message_id = next_message_id();
         self.submissions += 1;
         self.spawn(async move {
-            let request = Request::UserMessage {
-                text: text.clone(),
-                images: Vec::new(),
-                message_id: None,
-                attachments: Vec::new(),
-                files: Vec::new(),
-            };
+            let request = build_user_message(text.clone(), message_id);
             let result = accepted(client.request(request).await);
             NetMsg::Sent { text, result }
         });
@@ -299,6 +423,103 @@ impl Net {
             }
         });
     }
+
+    pub fn list_auth(&mut self, client: Arc<Client>) {
+        self.spawn(async move {
+            let reply = client.request(Request::ListAuth).await;
+            let result = match reply {
+                Ok(Reply::AuthStatus { providers }) => Ok(providers),
+                other => Err(refusal(other).unwrap_or_else(|| "auth unavailable".to_string())),
+            };
+            NetMsg::AuthList(result)
+        });
+    }
+
+    pub fn set_api_key(&mut self, client: Arc<Client>, provider: String, key: String) {
+        self.spawn(async move {
+            let reply = client
+                .request(Request::SetApiKey {
+                    provider,
+                    key,
+                    new_account: false,
+                    extra: BTreeMap::new(),
+                })
+                .await;
+            let result = match reply {
+                Ok(Reply::AuthStatus { providers }) => Ok(providers),
+                other => Err(refusal(other).unwrap_or_else(|| "could not save key".to_string())),
+            };
+            NetMsg::ApiKeySaved(result)
+        });
+    }
+
+    pub fn login(&mut self, client: Arc<Client>, provider: String) {
+        self.spawn(async move {
+            let result = accepted(
+                client
+                    .request(Request::Login {
+                        provider: provider.clone(),
+                    })
+                    .await,
+            );
+            NetMsg::LoginStarted { provider, result }
+        });
+    }
+
+    pub fn cancel_login(&mut self, client: Arc<Client>, provider: String) {
+        self.spawn(async move {
+            let result = accepted(
+                client
+                    .request(Request::CancelLogin {
+                        provider: provider.clone(),
+                    })
+                    .await,
+            );
+            NetMsg::LoginCancelled { provider, result }
+        });
+    }
+
+    pub fn list_models(&mut self, client: Arc<Client>) {
+        self.spawn(async move {
+            NetMsg::ModelsList(
+                client
+                    .list_models()
+                    .await
+                    .map_err(|error| error.to_string()),
+            )
+        });
+    }
+
+    pub fn refresh_models(&mut self, client: Arc<Client>) {
+        self.spawn(async move {
+            let reply = client.request(Request::RefreshModels).await;
+            let result = match reply {
+                Ok(Reply::Models { models }) => Ok(models),
+                other => Err(refusal(other).unwrap_or_else(|| "model refresh failed".to_string())),
+            };
+            NetMsg::ModelsList(result)
+        });
+    }
+
+    pub fn set_model(&mut self, client: Arc<Client>, route: ModelRoute) {
+        self.spawn(async move {
+            NetMsg::ModelSet(accepted(client.request(Request::SetModel(route)).await))
+        });
+    }
+
+    pub fn set_effort(&mut self, client: Arc<Client>, effort: Effort) {
+        self.spawn(async move {
+            NetMsg::EffortSet(accepted(
+                client.request(Request::SetEffort { effort }).await,
+            ))
+        });
+    }
+
+    pub fn set_mode(&mut self, client: Arc<Client>, mode: Mode) {
+        self.spawn(async move {
+            NetMsg::ModeSet(accepted(client.request(Request::SetMode { mode }).await))
+        });
+    }
 }
 
 impl Drop for Net {
@@ -338,8 +559,12 @@ impl Delivery {
 
     async fn forward(&mut self, event: ClientEvent) -> bool {
         if let ClientEvent::Event { context, event, .. } = &event {
-            if event.is_global() || matches!(event, Event::ReasoningDelta { .. }) {
-                // Global status and reasoning have no phone rows or prompt notifications.
+            let ui_global = matches!(
+                event,
+                Event::ModelsUpdated { .. } | Event::LoginProgress { .. } | Event::AuthUpdated(_)
+            );
+            if (event.is_global() && !ui_global) || matches!(event, Event::ReasoningDelta { .. }) {
+                // Other global status and reasoning have no phone rows or prompt notifications.
                 return true;
             }
             if self.tx.capacity() <= RELIABLE_RESERVE

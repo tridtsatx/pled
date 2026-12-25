@@ -26,7 +26,7 @@ pub struct SymbolsTool {
 
 const DEFAULT_MAX_FILES: usize = 100;
 const MAX_FILES_CAP: usize = 500;
-const DEFAULT_MAX_SYMBOLS: usize = 400;
+const DEFAULT_MAX_SYMBOLS: usize = 200;
 const MAX_SYMBOLS_CAP: usize = 2000;
 const DEFAULT_HEAD_LINES: usize = 3;
 const DEFAULT_TAIL_LINES: usize = 1;
@@ -170,7 +170,7 @@ impl Tool for SymbolsTool {
                 "head_lines": {"type": "integer", "minimum": 0, "description": "Context mode: leading body lines per symbol (default 3, max 20)."},
                 "tail_lines": {"type": "integer", "minimum": 0, "description": "Context mode: trailing body lines per symbol (default 1, max 20)."},
                 "max_files": {"type": "integer", "minimum": 1, "description": "Cap on parsed files (default 100, max 500)."},
-                "max_symbols": {"type": "integer", "minimum": 1, "description": "Cap on emitted symbol rows (default 400, max 2000)."}
+                "max_symbols": {"type": "integer", "minimum": 1, "description": "Cap on emitted symbol rows (default 200, max 2000)."}
             }
         })
     }
@@ -496,7 +496,7 @@ fn render(scan: &Scan, opts: &Options) -> String {
             let range = format!("{}-{}", sym.start_line, sym.end_line);
             let _ = writeln!(
                 out,
-                "{indent}{range:<10}{kind:<8}{name}",
+                "{indent}{range} {kind} {name}",
                 kind = sym.kind.name(),
                 name = sym.name
             );
@@ -529,7 +529,7 @@ fn render_context(out: &mut String, lines: &[&str], sym: &Symbol, depth: usize, 
     let body: Vec<(usize, &str)> = (start..=end).map(|n| (n, lines[n - 1])).collect();
     let whole = body.len() <= opts.head_lines + opts.tail_lines + 2;
     let emit = |out: &mut String, (n, text): (usize, &str)| {
-        let _ = writeln!(out, "{indent}{n:>6}\t{}", abbreviate(text));
+        let _ = writeln!(out, "{indent}{n}\t{}", abbreviate(text));
     };
     if whole {
         for row in body {

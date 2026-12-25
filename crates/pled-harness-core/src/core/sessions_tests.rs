@@ -604,3 +604,123 @@ async fn search_answers_short_queries_empty_and_never_with_an_error() {
         }
     );
 }
+
+#[tokio::test]
+async fn clone_session_supports_full_inclusive_exclusive_and_rejects_live_only_items() {
+    let (core, tmp) = setup().await;
+    let src = open(&core, &tmp.path().join("proj")).await;
+    let store = &core.deps.store;
+    let messages = [
+        (0u64, Message::user("first question")),
+        (1, Message::assistant_text("first answer")),
+        (2, Message::user("second question")),
+        (3, Message::assistant_text("second answer")),
+    ];
+    for (seq, msg) in &messages {
+        store
+            .append_message(&src, &AgentId::main(), *seq, msg)
+            .await
+            .unwrap();
+    }
+
+    // Full clone copies all messages with parent_session set and branched_from_seq None.
+    let full = global(
+        &core,
+        Request::CloneSession {
+            session: src.clone(),
+            upto_item_seq: None,
+            exclusive: false,
+            name: Some("  Full Clone  ".into()),
+        },
+    )
+    .await;
+    let Reply::SessionCloned { meta: full_meta } = full else {
+        panic!("{full:?}");
+    };
+    assert_ne!(full_meta.id, src);
+    assert_eq!(full_meta.parent_session.as_ref(), Some(&src));
+    assert_eq!(full_meta.branched_from_seq, None);
+    assert_eq!(full_meta.name.as_deref(), Some("Full Clone"));
+    let full_msgs = store
+        .load_messages(&full_meta.id, &AgentId::main())
+        .await
+        .unwrap();
+    assert_eq!(full_msgs.len(), 4);
+
+    // Inclusive branch via encoded store_item_seq keeps messages <= seq 1.
+    let inclusive = global(
+        &core,
+        Request::CloneSession {
+            session: src.clone(),
+            upto_item_seq: Some(crate::transcript::store_item_seq(1, 0)),
+            exclusive: false,
+            name: None,
+        },
+    )
+    .await;
+    let Reply::SessionCloned { meta: inc_meta } = inclusive else {
+        panic!("{inclusive:?}");
+    };
+    assert_eq!(inc_meta.parent_session.as_ref(), Some(&src));
+    assert_eq!(inc_meta.branched_from_seq, Some(1));
+    let inc_msgs = store
+        .load_messages(&inc_meta.id, &AgentId::main())
+        .await
+        .unwrap();
+    assert_eq!(inc_msgs.len(), 2);
+
+    // Exclusive branch via encoded store_item_seq keeps messages < seq 2 (i.e. seq 0, 1).
+    let exclusive = global(
+        &core,
+        Request::CloneSession {
+            session: src.clone(),
+            upto_item_seq: Some(crate::transcript::store_item_seq(2, 0)),
+            exclusive: true,
+            name: Some("before second".into()),
+        },
+    )
+    .await;
+    let Reply::SessionCloned { meta: exc_meta } = exclusive else {
+        panic!("{exclusive:?}");
+    };
+    assert_eq!(exc_meta.parent_session.as_ref(), Some(&src));
+    assert_eq!(exc_meta.branched_from_seq, Some(1));
+    assert_eq!(exc_meta.name.as_deref(), Some("before second"));
+    let exc_msgs = store
+        .load_messages(&exc_meta.id, &AgentId::main())
+        .await
+        .unwrap();
+    assert_eq!(exc_msgs.len(), 2);
+
+    // Live-only item seqs (below base, gap slot, client id) are rejected cleanly.
+    for live_seq in [
+        42u64,
+        crate::transcript::HISTORY_ITEM_BASE,
+        crate::transcript::HISTORY_ITEM_BASE + 2 * (1 << 16),
+        (1u64 << 63) | (1 << 16),
+    ] {
+        let refused = global(
+            &core,
+            Request::CloneSession {
+                session: src.clone(),
+                upto_item_seq: Some(live_seq),
+                exclusive: false,
+                name: None,
+            },
+        )
+        .await;
+        assert!(
+            matches!(&refused, Reply::Error { message } if message.contains("live-only")),
+            "expected live-only error for {live_seq}, got {refused:?}"
+        );
+    }
+
+    // RemoteStartLocalPairing falls back to the explicit daemon-only error.
+    let pairing = global(&core, Request::RemoteStartLocalPairing).await;
+    assert_eq!(
+        pairing,
+        Reply::Error {
+            message: "remote_start_local_pairing is handled by the daemon".into(),
+        }
+    );
+}

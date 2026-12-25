@@ -387,6 +387,7 @@ impl Core {
             | Request::DebugStats
             | Request::RemoteStatus
             | Request::RemoteStartPairing
+            | Request::RemoteStartLocalPairing
             | Request::RemoteCancelPairing
             | Request::RemoteRenameDevice { .. }
             | Request::RemoteRevokeDevice { .. }
@@ -417,6 +418,7 @@ impl Core {
             | Request::RenameSession { .. }
             | Request::ArchiveSession { .. }
             | Request::PinSession { .. }
+            | Request::CloneSession { .. }
             | Request::BulkSessions { .. }
             | Request::SearchSessions { .. }
             | Request::NetworkStatus
@@ -432,6 +434,10 @@ impl Core {
             | Request::DiskClearCache
             | Request::DiskDeleteOldLogs
             | Request::UploadChunk { .. }
+            | Request::VoiceStart { .. }
+            | Request::VoiceChunk { .. }
+            | Request::VoiceFinish { .. }
+            | Request::VoiceCancel { .. }
             | Request::ListModels
             | Request::RefreshModels => {
                 self.handle_global(&req)

@@ -21,6 +21,7 @@ fn model(id: &str, name: &str, tier: Option<ModelTier>, iq: f32) -> ModelInfo {
         tier_estimated: false,
         privacy: Default::default(),
         promo: None,
+        ..Default::default()
     }
 }
 

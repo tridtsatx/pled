@@ -175,6 +175,11 @@ impl Shell {
                     app.rename_session(id.clone(), name.clone(), cx)
                 });
             }
+            SessionMenuEvent::Clone(id) => {
+                self.app.update(cx, |app, cx| {
+                    app.clone_session(id.clone(), None, false, None, None, cx)
+                });
+            }
             SessionMenuEvent::Pin { id, pinned } => {
                 self.app
                     .update(cx, |app, cx| app.pin_session(id.clone(), *pinned, cx));

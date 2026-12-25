@@ -99,11 +99,36 @@ fn an_ended_task_shows_its_outcome_not_a_bar() {
         Some(progress(Some(100.0), None, ProgressSource::Parsed)),
         Some(0),
     );
-    assert_eq!(task_meter(&done), TaskMeter::Label("100%".into()));
+    assert_eq!(task_meter(&done), TaskMeter::Label("exit 0".into()));
     let failed = task(TaskStatus::Failed, None, Some(2));
     assert_eq!(task_meter(&failed), TaskMeter::Label("exit 2".into()));
     assert_eq!(
         task_meter(&task(TaskStatus::Killed, None, None)),
-        TaskMeter::Idle
+        TaskMeter::Label("killed".into())
     );
+    assert_eq!(
+        task_meter(&task(TaskStatus::Completed, None, None)),
+        TaskMeter::Label("done".into())
+    );
+    assert_eq!(
+        task_meter(&task(TaskStatus::Failed, None, None)),
+        TaskMeter::Label("failed".into())
+    );
+}
+
+#[test]
+fn a_finished_task_does_not_keep_its_stale_progress() {
+    let mut p = progress(None, None, ProgressSource::Parsed);
+    p.current = Some(15);
+    p.total = Some(16);
+    let meter = task_meter(&task(TaskStatus::Completed, Some(p), Some(0)));
+    assert_eq!(meter, TaskMeter::Label("exit 0".into()));
+    assert_eq!(meter.fraction(), None);
+}
+
+#[test]
+fn a_timed_out_task_without_an_exit_code_says_so() {
+    let mut timed_out = task(TaskStatus::Failed, None, None);
+    timed_out.timed_out = true;
+    assert_eq!(task_meter(&timed_out), TaskMeter::Label("timed out".into()));
 }

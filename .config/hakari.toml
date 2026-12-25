@@ -31,7 +31,7 @@ workspace-hack-line-style = "workspace-dotted"
 # build (`--no-default-features --features acp,mimalloc`) must not pull it in through the
 # workspace-hack. The installer and the Android app are GUI-only too.
 [traversal-excludes]
-workspace-members = ["pled-harness-gui", "pled-harness-android", "pled-harness-installer"]
+workspace-members = ["pled-harness-gui", "pled-harness-android", "pled-harness-installer", "pled-harness-remote-proto", "pled-harness-remote-wasm", "pled-harness-remote-ffi"]
 
 # Write out exact versions rather than a semver range. (Defaults to false.)
 # exact-versions = true

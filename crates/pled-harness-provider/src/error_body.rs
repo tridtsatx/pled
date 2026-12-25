@@ -175,6 +175,27 @@ pub(crate) async fn read_catalog_body(
     read_catalog_body_with_timeout(response, CATALOG_READ_TIMEOUT).await
 }
 
+pub(crate) async fn read_json_body(
+    response: &mut reqwest::Response,
+) -> Result<String, crate::ProviderError> {
+    use pled_harness_net::ReadBodyError;
+    match pled_harness_net::read_body_capped_with_timeout(
+        response,
+        pled_harness_net::MAX_JSON_BODY_BYTES,
+        Duration::from_secs(15),
+    )
+    .await
+    {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(err @ ReadBodyError::TooLarge { .. }) => {
+            Err(crate::ProviderError::Malformed(err.to_string()))
+        }
+        Err(err @ (ReadBodyError::TimedOut { .. } | ReadBodyError::Read(_))) => {
+            Err(crate::ProviderError::Transport(err.to_string()))
+        }
+    }
+}
+
 pub(crate) async fn read_catalog_body_with_timeout(
     response: &mut reqwest::Response,
     timeout: Duration,

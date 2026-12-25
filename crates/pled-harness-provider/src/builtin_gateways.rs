@@ -9,6 +9,7 @@ use crate::builtin::{BuiltinProvider, model};
 use crate::builtin_compat::{DASHSCOPE_COMPAT, DEEPSEEK_COMPAT, MISTRAL_COMPAT};
 use crate::compat::{Compat, ReasoningHistory};
 use crate::limits::QuotaKind;
+use pled_harness_types::ProviderDialect;
 
 pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
     BuiltinProvider::api(
@@ -44,7 +45,11 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
             model("llama-3.3-70b-versatile", "Llama 3.3 70B", Some(131_072)),
         ],
         Compat::DEFAULT,
-    ),
+    )
+    .stt_models(&[
+        model("whisper-large-v3-turbo", "Whisper Large v3 Turbo", None),
+        model("whisper-large-v3", "Whisper Large v3", None),
+    ]),
     BuiltinProvider::api(
         "cerebras",
         "Cerebras",
@@ -68,7 +73,8 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
         ],
         MISTRAL_COMPAT,
     )
-    .hosts(&["api.mistral.ai"]),
+    .hosts(&["api.mistral.ai"])
+    .stt_models(&[model("voxtral-mini-latest", "Voxtral Mini", None)]),
     BuiltinProvider::api(
         "togetherai",
         "Together AI",
@@ -79,7 +85,8 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
             model("openai/gpt-oss-120b", "GPT-OSS 120B", Some(131_072)),
         ],
         Compat::DEFAULT,
-    ),
+    )
+    .stt_models(&[model("openai/whisper-large-v3", "Whisper Large v3", None)]),
     BuiltinProvider::api(
         "fireworks-ai",
         "Fireworks AI",
@@ -102,7 +109,9 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
             ..Compat::DEFAULT
         },
     )
-    .hosts(&["api.fireworks.ai"]),
+    .hosts(&["api.fireworks.ai"])
+    .stt_url("https://audio-turbo.api.fireworks.ai/v1/audio/transcriptions")
+    .stt_models(&[model("whisper-v3-turbo", "Whisper v3 Turbo", None)]),
     BuiltinProvider::api(
         "deepinfra",
         "DeepInfra",
@@ -117,7 +126,15 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
             model("openai/gpt-oss-120b", "GPT-OSS 120B", Some(131_072)),
         ],
         Compat::DEFAULT,
-    ),
+    )
+    .stt_models(&[
+        model(
+            "openai/whisper-large-v3-turbo",
+            "Whisper Large v3 Turbo",
+            None,
+        ),
+        model("openai/whisper-large-v3", "Whisper Large v3", None),
+    ]),
     BuiltinProvider::api(
         "nebius",
         "Nebius Token Factory",
@@ -197,7 +214,12 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
             ),
         ],
         Compat::DEFAULT,
-    ),
+    )
+    .stt_models(&[model(
+        "FunAudioLLM/SenseVoiceSmall",
+        "SenseVoice Small",
+        None,
+    )]),
     BuiltinProvider::api(
         "siliconflow-cn",
         "SiliconFlow (CN)",
@@ -212,7 +234,12 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
             ),
         ],
         Compat::DEFAULT,
-    ),
+    )
+    .stt_models(&[model(
+        "FunAudioLLM/SenseVoiceSmall",
+        "SenseVoice Small",
+        None,
+    )]),
     BuiltinProvider::api(
         "ollama-cloud",
         "Ollama Cloud",
@@ -264,7 +291,8 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
         ],
         DASHSCOPE_COMPAT,
     )
-    .hosts(&["dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com"]),
+    .hosts(&["dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com"])
+    .stt_models(&[model("qwen3-asr-flash", "Qwen3 ASR Flash", None)]),
     BuiltinProvider::api(
         "alibaba-cn",
         "Alibaba DashScope (CN)",
@@ -277,7 +305,8 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
         ],
         DASHSCOPE_COMPAT,
     )
-    .hosts(&["dashscope.aliyuncs.com"]),
+    .hosts(&["dashscope.aliyuncs.com"])
+    .stt_models(&[model("qwen3-asr-flash", "Qwen3 ASR Flash", None)]),
     BuiltinProvider::api(
         "zhipuai",
         "Zhipu GLM (CN)",
@@ -288,5 +317,42 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
             model("glm-5.3", "GLM-5.3", Some(1_000_000)),
         ],
         crate::builtin::ZAI_COMPAT,
-    ),
+    )
+    .stt_models(&[model("glm-asr-2512", "GLM-ASR 2512", None)]),
+    BuiltinProvider::api(
+        "deepgram",
+        "Deepgram",
+        "https://api.deepgram.com/v1",
+        "DEEPGRAM_API_KEY",
+        &[
+            model("nova-3", "Nova 3", None),
+            model("nova-2", "Nova 2", None),
+            model("flux-general-en", "Flux General EN", None),
+        ],
+        Compat::DEFAULT,
+    )
+    .dialect(ProviderDialect::Deepgram)
+    .stt_models(&[
+        model("nova-3", "Nova 3", None),
+        model("nova-2", "Nova 2", None),
+        model("flux-general-en", "Flux General EN", None),
+    ]),
+    BuiltinProvider::api(
+        "elevenlabs",
+        "ElevenLabs",
+        "https://api.elevenlabs.io/v1",
+        "ELEVENLABS_API_KEY",
+        &[
+            model("scribe_v2", "Scribe v2", None),
+            model("scribe_v2_realtime", "Scribe v2 Realtime", None),
+            model("scribe_v1", "Scribe v1", None),
+        ],
+        Compat::DEFAULT,
+    )
+    .dialect(ProviderDialect::ElevenLabs)
+    .stt_models(&[
+        model("scribe_v2", "Scribe v2", None),
+        model("scribe_v2_realtime", "Scribe v2 Realtime", None),
+        model("scribe_v1", "Scribe v1", None),
+    ]),
 ];

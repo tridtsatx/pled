@@ -173,7 +173,16 @@ impl crate::core::Core {
         pled_harness_risk::own_secrets::register([
             self.deps.paths.providers_file(),
             self.deps.paths.auth_file(),
+            self.deps.paths.state_dir.join("remote").join("host.key"),
+            self.deps
+                .paths
+                .state_dir
+                .join("remote")
+                .join("devices.json"),
         ]);
+        pled_harness_risk::own_secrets::register_remotes_dir(
+            self.deps.paths.state_dir.join("remotes"),
+        );
         self.refresh_secrets(&self.config(), &self.load_auth_store());
         let weak = std::sync::Arc::downgrade(self);
         self.deps

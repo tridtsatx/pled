@@ -303,3 +303,70 @@ fn stubbed_results_are_counted_as_pruned_and_never_marked_again() {
     assert_eq!(b.pruned_items, 1);
     assert_eq!(mark_of(&b, &id), None);
 }
+
+#[test]
+fn injected_reports_with_attributes_get_proper_labels_marks_and_pruned_count() {
+    use pled_harness_types::MessageKind;
+
+    let task = Message::user(format!(
+        "<task_finished id=\"tsk_1\" label=\"cargo build\" exit=\"0\" duration=\"12s\">\n{}\n</task_finished>",
+        "line\n".repeat(350)
+    ))
+    .with_kind(MessageKind::Injected)
+    .hidden();
+    let agent = Message::user(format!(
+        "<agent_finished id=\"agt_1\" name=\"reviewer\">\n{}\n</agent_finished>",
+        "note\n".repeat(350)
+    ))
+    .with_kind(MessageKind::Injected)
+    .hidden();
+    let stubbed = marks::stub_injected_message(&agent).expect("agent stub");
+    let msgs = vec![
+        Message::user("go"),
+        task,
+        stubbed,
+        assistant("first reply"),
+        assistant("second reply"),
+    ];
+    let rows = rows(msgs);
+    let b = build(&prompt(None), &history(&rows, 0));
+    let task_item = b
+        .items
+        .iter()
+        .find(|i| i.label == "Background task result")
+        .expect("task label");
+    assert!(task_item.mark.is_some(), "stale task injection is marked");
+    let agent_item = b
+        .items
+        .iter()
+        .find(|i| i.label == "Subagent result")
+        .expect("agent label");
+    assert_eq!(
+        agent_item.mark, None,
+        "already pruned injection not re-marked"
+    );
+    assert_eq!(b.pruned_items, 1);
+}
+
+#[test]
+fn cache_milestones_appear_between_static_prefix_and_last_request() {
+    let rows = rows(vec![
+        Message::user("a".repeat(800)),
+        assistant(&"b".repeat(800)),
+        Message::user("c".repeat(800)),
+    ]);
+    let b = build_with_milestones(&prompt(None), &history(&rows, 3), &[], &[150, 350, 9_999]);
+    let labels: Vec<&str> = b.breakpoints.iter().map(|bp| bp.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "Static prefix",
+            "Cache milestone",
+            "Cache milestone",
+            "Last request"
+        ]
+    );
+    assert!(b.breakpoints[0].at_tokens < b.breakpoints[1].at_tokens);
+    assert!(b.breakpoints[1].at_tokens < b.breakpoints[2].at_tokens);
+    assert!(b.breakpoints[2].at_tokens < b.breakpoints[3].at_tokens);
+}

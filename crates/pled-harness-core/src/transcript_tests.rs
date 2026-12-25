@@ -560,6 +560,32 @@ fn tool_title_truncates_long_args() {
     assert_eq!(title, format!("bash {}…", "x".repeat(160)));
 }
 
+/// A heredoc or script titles by its first non-blank line: a newline in the
+/// title would leak into `agent.activity` and the running-tool phase.
+#[test]
+fn tool_title_of_a_multi_line_command_is_its_first_line() {
+    let keys = crate::turn::tools::TITLE_KEYS;
+    let input = serde_json::json!({"command": "\n  cargo build\n  cargo test\n"});
+    let title = tool_title("bash", &input, keys);
+    assert_eq!(title, "bash cargo build …");
+    assert!(!title.contains('\n'));
+
+    // Trailing blank lines are not "more".
+    let input = serde_json::json!({"command": "cargo build\n\n  \n"});
+    assert_eq!(tool_title("bash", &input, keys), "bash cargo build");
+
+    // The cap applies after the first line is taken.
+    let input = serde_json::json!({"command": format!("{}\nsecond", "x".repeat(200))});
+    assert_eq!(
+        tool_title("bash", &input, keys),
+        format!("bash {}…", "x".repeat(160))
+    );
+
+    // Only `command` is collapsed; a multi-line pattern keeps its text.
+    let input = serde_json::json!({"pattern": "a\nb"});
+    assert_eq!(tool_title("grep", &input, keys), "grep a\nb");
+}
+
 /// A real project path (a dozen folders deep) keeps its file name in the title, and a
 /// cut one says so with an ellipsis. The title was cut at 60 characters, silently.
 #[test]
@@ -572,4 +598,29 @@ fn tool_title_keeps_a_long_path_whole_and_marks_a_cut() {
     let exact = "y".repeat(160);
     let input = serde_json::json!({"path": exact});
     assert_eq!(tool_title("read", &input, keys), format!("read {exact}"));
+}
+
+#[test]
+fn history_to_items_skips_injected_and_system_reminder_even_when_not_hidden() {
+    use pled_harness_types::MessageKind;
+
+    let agent = AgentId::main();
+    let injected = Message::user(
+        "<task_finished id=\"tsk_1\" label=\"cargo build\" exit=\"0\" duration=\"12s\">\nok\n</task_finished>",
+    )
+    .with_kind(MessageKind::Injected);
+    let reminder = Message::user("remember the plan").with_kind(MessageKind::SystemReminder);
+    assert!(!injected.meta.hidden && !reminder.meta.hidden);
+
+    let msgs = vec![
+        (0, Arc::new(Message::user("real prompt"))),
+        (1, Arc::new(injected)),
+        (2, Arc::new(reminder)),
+    ];
+    let items = history_to_items(&agent, &msgs);
+    assert_eq!(items.len(), 1);
+    assert!(
+        matches!(&items[0].item.kind, TranscriptKind::User { text } if text == "real prompt"),
+        "{items:?}"
+    );
 }

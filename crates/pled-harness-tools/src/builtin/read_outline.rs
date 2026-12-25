@@ -93,10 +93,9 @@ pub(super) async fn smart_read(
     };
     let lines: Vec<_> = text.lines().collect();
     let header = format!(
-        "outline of {shown_path} ({} lines, {} shown); use symbol:\"name\" or \
-         expand:[\"a-b\"] to see hidden code; mode:\"full\" for everything",
-        outline.total_lines,
-        outline.shown_lines()
+        "[outline: {shown_path} ({}/{} lines); expand:[\"a-b\"] | symbol:\"name\" | mode:\"full\"]",
+        outline.shown_lines(),
+        outline.total_lines
     );
     let segments = outline.segments();
     if args.mode == ReadMode::Auto {

@@ -19,7 +19,7 @@ use crate::session::Session;
 mod build;
 pub(crate) mod marks;
 
-use build::{HistoryParts, PromptParts, build};
+use build::{HistoryParts, PromptParts, build_with_milestones};
 
 /// The main agent's context as its next request would carry it.
 pub(crate) async fn breakdown(session: &Arc<Session>) -> Result<ContextBreakdown, CoreError> {
@@ -49,14 +49,24 @@ pub(crate) async fn breakdown(session: &Arc<Session>) -> Result<ContextBreakdown
         let hist = agent.history.lock().unwrap_or_else(|p| p.into_inner());
         (hist.rows(), hist.summary.clone(), hist.wire_len)
     };
-    Ok(build(
+    let milestone_tokens = crate::economy::milestone_tokens(session, &agent, &route);
+    Ok(build_with_milestones(
         &prompt,
         &HistoryParts {
             summary: summary.as_deref(),
             rows: &rows,
             wire_len,
         },
+        &model_marks(&agent),
+        &milestone_tokens,
     ))
+}
+
+/// The results the agent itself marked stale (`context` tool) and no cut has used yet.
+fn model_marks(agent: &Agent) -> Vec<CallId> {
+    let generation = agent.compaction_generation();
+    let state = agent.economy.lock(generation);
+    state.marks.iter().cloned().collect()
 }
 
 /// Replaces the marked tool results, except the ids in `keep`, with stubs. Returns the
@@ -85,6 +95,7 @@ pub(crate) async fn prune(
     let calls = marks::collect(&rows);
     let targets: HashSet<CallId> = marks::marked(&rows, &calls)
         .into_keys()
+        .chain(model_marks(&agent))
         .filter(|id| !keep.iter().any(|kept| *kept == format!("t:{id}")))
         .collect();
     let stubbed = stub_results(session, &agent, &targets).await;

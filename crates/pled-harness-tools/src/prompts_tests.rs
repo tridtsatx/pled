@@ -117,8 +117,8 @@ fn the_freehand_forms_serve_their_files_and_name_no_missing_tool() {
     let names: Vec<&str> = freehand.names().collect();
     assert_eq!(
         names,
-        ["ask_parent", "bash", "context", "report_status"],
-        "a subagent's channel plus the two tools"
+        ["ask_parent", "bash", "context", "delegate", "report_status"],
+        "a subagent's channel, Fusion's delegate, plus the two tools"
     );
     for name in ["bash", "context"] {
         let text = std::fs::read_to_string(format!("{}/{name}_freehand.md", prompts_dir()))

@@ -432,7 +432,12 @@ fn render_chunk_row(
                         .gap(theme.spacing.s6)
                         .text_size(theme.font_sizes.fs_13)
                         .text_color(theme.fg_strong)
-                        .child(div().min_w_0().truncate().child(chunk.label.clone()))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .child(crate::transcript::cells::single_line_label(&chunk.label)),
+                        )
                         .when(not_cached_yet, |this| {
                             this.child(
                                 div()

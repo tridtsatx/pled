@@ -109,18 +109,122 @@ impl AppModel {
         model: Option<ModelRoute>,
         cx: &mut Context<Self>,
     ) {
-        let dir = cwd.unwrap_or_else(|| self.core.cwd());
+        let dir = cwd.unwrap_or_else(|| {
+            if self.remote().is_none() {
+                self.core.default_new_session_cwd()
+            } else {
+                self.core.cwd()
+            }
+        });
         self.core.cwd = dir.clone();
         let mut update = AppUpdate::default();
         if self.clear_toasts() {
             update.toasts = true;
         }
         // On what the user was using, not the config default — the Fusion pair included.
-        let attach = self.core.new_session_attach(dir, model.clone());
+        let mut attach = self.core.new_session_attach(dir, model.clone());
+        if self.is_beginner_mode()
+            && let pled_harness_types::Attach::New { effort, model, .. } = &mut attach
+        {
+            *effort = model
+                .as_ref()
+                .and_then(|r| self.beginner_effort_for_route(r))
+                .or_else(|| super::beginner_locked_effort(None));
+        }
         let fusion = self.core.new_session_fusion(model.as_ref());
         self.dispatch_ui_action_into(Action::SwitchSession { attach }, &mut update);
         if let Some(fusion) = fusion {
             // No session yet: the request waits in the pending queue and rides the attach.
+            self.dispatch_ui_action_into(fusion, &mut update);
+        }
+        if !update.is_empty() {
+            cx.emit(update);
+            cx.notify();
+        }
+    }
+
+    /// Reuses an existing idle empty session in `cwd`, syncing it to the model,
+    /// effort, and mode a fresh session would start on according to `[ui] new_session_model`.
+    pub fn reuse_empty_session(
+        &mut self,
+        session: SessionId,
+        cwd: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let mut target_attach = self.core.new_session_attach(cwd.clone(), None);
+        if self.is_beginner_mode()
+            && let Attach::New { effort, model, .. } = &mut target_attach
+        {
+            *effort = model
+                .as_ref()
+                .and_then(|r| self.beginner_effort_for_route(r))
+                .or_else(|| super::beginner_locked_effort(None));
+        }
+        let fusion = self.core.new_session_fusion(None);
+        let (target_model, target_effort, target_mode) = match target_attach {
+            Attach::New {
+                model,
+                effort,
+                mode,
+                ..
+            } => (model, effort, mode),
+            _ => (None, None, None),
+        };
+        let configured_default = self
+            .core
+            .config
+            .provider
+            .default
+            .as_deref()
+            .and_then(ModelRoute::parse_lossy);
+        if self.core.config.ui.new_session_model == pled_harness_types::NewSessionModel::Default
+            && configured_default.is_none()
+        {
+            self.new_session(Some(cwd), None, cx);
+            return;
+        }
+        let desired_model = target_model.or(configured_default);
+        let existing = self.core.sessions.iter().find(|s| s.id == session);
+        let existing_model = existing.map(|e| &e.model);
+        let existing_effort = existing.map(|e| e.effort);
+        let existing_mode = existing.map(|e| e.mode);
+
+        let mut requests = Vec::new();
+        let mut model_changed = false;
+        if let Some(m) = desired_model
+            && existing_model != Some(&m)
+        {
+            requests.push(Request::SetModel(m));
+            model_changed = true;
+        }
+        if let Some(eff) = target_effort
+            && (model_changed || existing_effort != Some(eff))
+        {
+            requests.push(Request::SetEffort { effort: eff });
+        }
+        if let Some(mode) = target_mode
+            && existing_mode != Some(mode)
+        {
+            requests.push(Request::SetMode { mode });
+        }
+
+        let mut update = AppUpdate::default();
+        if self.clear_toasts() {
+            update.toasts = true;
+        }
+        self.dispatch_ui_action_into(
+            Action::SwitchSession {
+                attach: Attach::Resume { session },
+            },
+            &mut update,
+        );
+        if !requests.is_empty() {
+            let batch = pled_harness_app::action::prompt_batch_action(
+                pled_harness_app::state::PromptBatch { requests },
+            );
+            self.dispatch_ui_action_into(batch, &mut update);
+        }
+        if let Some(fusion) = fusion {
             self.dispatch_ui_action_into(fusion, &mut update);
         }
         if !update.is_empty() {
@@ -145,6 +249,43 @@ impl AppModel {
     pub fn delete_session(&mut self, session: SessionId, cx: &mut Context<Self>) {
         self.session_statuses.remove(&session);
         self.dispatch_ui_action(Action::Send(Request::DeleteSession { session }), cx);
+    }
+
+    /// Clones or branches a session; when `prefill` is given, the composer is
+    /// prefilled with that text after attaching to the newly created branch.
+    pub fn clone_session(
+        &mut self,
+        session: SessionId,
+        upto_item_seq: Option<u64>,
+        exclusive: bool,
+        name: Option<String>,
+        prefill: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        match prefill {
+            Some(text) => self.core.set_pending_branch_prefill(text),
+            None => self.core.clear_pending_branch_prefill(),
+        }
+        self.dispatch_ui_action(
+            Action::Send(Request::CloneSession {
+                session,
+                upto_item_seq,
+                exclusive,
+                name,
+            }),
+            cx,
+        );
+    }
+
+    /// Branches the active session from its latest persisted transcript item
+    /// (falling back to a full clone when no persisted item is loaded).
+    pub fn branch_from_latest(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.core.session.meta.as_ref().map(|meta| meta.id.clone()) else {
+            return;
+        };
+        let upto_item_seq =
+            pled_harness_app::state::latest_persisted_item_seq(&self.core.session.transcript.cells);
+        self.clone_session(session, upto_item_seq, false, None, None, cx);
     }
 
     /// Refreshes the session list from the daemon (all projects).
@@ -400,10 +541,17 @@ impl AppModel {
         }
     }
 
+    /// Explicit expand/retry: clears a cached unavailable marker before requesting again.
+    pub fn retry_task_tail(&mut self, task: TaskId) {
+        if self.task_tails.retry_fetch(&task) {
+            self.send_task_tail(task);
+        }
+    }
+
     /// Sends the read the cache has already booked as in flight.
     pub(crate) fn send_task_tail(&mut self, task: TaskId) {
         let (Some(client), Some(bridge)) = (self.client.clone(), &self.bridge) else {
-            self.task_tails.fail_fetch(&task);
+            self.task_tails.mark_unavailable(task, None);
             return;
         };
         let context = self.core.session_context();
@@ -552,6 +700,22 @@ impl AppModel {
             self.core.config.gui.theme = Some(raw.to_owned());
             let mut update = AppUpdate::default();
             self.apply_theme_name(raw, &mut update, cx);
+            self.emit_update(update, cx);
+            cx.notify();
+        }
+        if key == "ui.beginner_mode"
+            && let Some(on) = value.as_bool()
+        {
+            self.core.config.ui.beginner_mode = on;
+            self.last_enforced_beginner_effort = None;
+            let mut update = AppUpdate {
+                settings: true,
+                chrome: true,
+                ..AppUpdate::default()
+            };
+            if on {
+                self.enforce_beginner_effort(&mut update);
+            }
             self.emit_update(update, cx);
             cx.notify();
         }

@@ -105,15 +105,41 @@ fn store_source(source: &ImageSource) -> Result<Option<ImageRef>, String> {
     let (prepared, name) = match source {
         ImageSource::Stored { .. } => return Ok(None),
         ImageSource::Path(path) => {
-            // Checked before reading: a path can name anything, of any size.
-            let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-            if size > pled_harness_image::prepare::MAX_INPUT_BYTES as u64 {
+            use std::io::Read;
+            // Checked before opening/reading: a path can name a device, FIFO, secret, or huge file.
+            let pre_meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+            if !pre_meta.is_file() {
+                return Err("image path is not a regular file".to_owned());
+            }
+            let canonical = path.canonicalize().map_err(|e| e.to_string())?;
+            let path_str = path.to_string_lossy();
+            let canonical_str = canonical.to_string_lossy();
+            if pled_harness_risk::is_protected_read(&path_str)
+                || pled_harness_risk::is_protected_read(&canonical_str)
+                || pled_harness_risk::is_never_attachable(&path_str)
+                || pled_harness_risk::is_never_attachable(&canonical_str)
+            {
+                return Err("image path holds secrets and cannot be attached".to_owned());
+            }
+            let limit = pled_harness_image::prepare::MAX_INPUT_BYTES as u64;
+            if pre_meta.len() > limit {
                 return Err(format!(
-                    "image file is {size} bytes, over the {} byte limit",
-                    pled_harness_image::prepare::MAX_INPUT_BYTES
+                    "image file is {} bytes, over the {limit} byte limit",
+                    pre_meta.len()
                 ));
             }
-            let raw = std::fs::read(path).map_err(|e| e.to_string())?;
+            let file = std::fs::File::open(&canonical).map_err(|e| e.to_string())?;
+            let meta = file.metadata().map_err(|e| e.to_string())?;
+            if !meta.is_file() {
+                return Err("image path is not a regular file".to_owned());
+            }
+            let mut raw = Vec::new();
+            file.take(limit + 1)
+                .read_to_end(&mut raw)
+                .map_err(|e| e.to_string())?;
+            if raw.len() as u64 > limit {
+                return Err(format!("image file is over the {limit} byte limit"));
+            }
             (
                 pled_harness_image::prepare::prepare(&raw).map_err(|e| e.to_string())?,
                 Some(path.display().to_string()),

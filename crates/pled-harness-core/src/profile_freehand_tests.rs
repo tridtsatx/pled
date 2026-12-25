@@ -96,8 +96,13 @@ fn freehand_words_the_two_tools_without_pointing_at_missing_ones() {
 }
 
 #[test]
-fn every_builtin_profile_is_still_off_freehand() {
-    for tier in ModelTier::ALL {
+fn frontier_defaults_to_freehand_while_other_tiers_keep_their_tools() {
+    assert!(
+        ModelProfile::builtin(ModelTier::Frontier)
+            .prompt
+            .is_freehand()
+    );
+    for tier in [ModelTier::Standard, ModelTier::Flash, ModelTier::Nano] {
         assert!(
             !ModelProfile::builtin(tier).prompt.is_freehand(),
             "{tier:?}"
@@ -107,10 +112,16 @@ fn every_builtin_profile_is_still_off_freehand() {
         the_orchestrators_tools(),
         &ModelProfile::builtin(ModelTier::Frontier),
     );
-    let defs = frontier.definitions();
+    assert_eq!(names(&frontier), ["bash", "context"]);
+
+    let standard = offered(
+        the_orchestrators_tools(),
+        &ModelProfile::builtin(ModelTier::Standard),
+    );
+    let defs = standard.definitions();
     let wire: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
     for name in ["read", "edit", "grep", "bash", "context", "plan", "agent"] {
-        assert!(wire.contains(&name), "the default frontier lost {name}");
+        assert!(wire.contains(&name), "the default standard lost {name}");
     }
 }
 
@@ -129,12 +140,16 @@ fn prefix_chars(profile: &ModelProfile) -> (usize, usize) {
 }
 
 #[test]
-fn the_freehand_prefix_is_a_fraction_of_the_default_frontier_one() {
-    let (default_prompt, default_tools) = prefix_chars(&ModelProfile::builtin(ModelTier::Frontier));
+fn the_freehand_prefix_is_a_fraction_of_the_full_frontier_one() {
+    let full_frontier = ModelProfile {
+        prompt: PromptVariant::Full,
+        ..ModelProfile::builtin(ModelTier::Frontier)
+    };
+    let (default_prompt, default_tools) = prefix_chars(&full_frontier);
     let (prompt, tools) = prefix_chars(&freehand_profile(ModelTier::Frontier));
     let (default_total, total) = (default_prompt + default_tools, prompt + tools);
     eprintln!(
-        "prefix chars: default frontier {default_total} (prompt {default_prompt} + tools \
+        "prefix chars: full frontier {default_total} (prompt {default_prompt} + tools \
          {default_tools}, ~{} tokens); freehand {total} (prompt {prompt} + tools {tools}, ~{} tokens)",
         default_total / 4,
         total / 4

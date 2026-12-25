@@ -112,12 +112,13 @@ use SettingsTab::{
 /// screen.
 #[rustfmt::skip]
 pub static LAYOUT: &[SettingsGroup] = &[
+    group(Appearance, "Interface", &["ui.beginner_mode"]),
     group(Appearance, "Transcript", &["ui.show_thinking", "ui.transcript_cells"]),
     group(Appearance, "Motion", &["ui.easter_eggs"]),
     group(Appearance, "Notifications", &["ui.notify_after_secs"]),
     group(Appearance, "Language", &["ui.language"]),
 
-    group(Model, "Defaults", &["provider.default", "provider.effort", "provider.allowed_models"]),
+    group(Model, "Defaults", &["provider.default", "provider.effort", "ui.new_session_model", "ui.new_session_custom_model", "provider.allowed_models"]),
     group(Model, "Fusion", &["ui.fusion"]),
     group(Model, "Role defaults", &["roles.subagent", "roles.title", "roles.compaction", "roles.sidekick"]),
     group(Model, "Helper models", &["session.title_model", "context.compaction_model", "permissions.explain_model"]),
@@ -128,6 +129,7 @@ pub static LAYOUT: &[SettingsGroup] = &[
 
     group(Input, "Keys", &["keys.double_shift", "keys.double_shift_ms"]),
     group(Input, "Mouse", &["ui.auto_copy"]),
+    group(Input, "Voice", &["voice.model", "voice.language", "voice.input_mode", "voice.transport", "voice.auto_send", "voice.max_duration_secs", "voice.device"]),
 
     group(Context, "Compaction", &["context.compaction_threshold", "context.compaction_target_ratio", "context.keep_recent_messages", "context.keep_recent_turns", "context.default_context_window"]),
     group(Context, "Idle cache", &["context.idle.mode", "context.idle.warm_for", "context.idle.compact_min_tokens", "context.idle.ttl"]),
@@ -138,7 +140,7 @@ pub static LAYOUT: &[SettingsGroup] = &[
     group(Context, "Session", &["session.history_page", "session.plan_reminders", "session.plan_reminders_max"]),
 
     group(Files, "Reading", &["read.outline_threshold"]),
-    group(Files, "Folders", &["ui.folder_picker"]),
+    group(Files, "Folders", &["ui.folder_picker", "ui.new_session_dir", "ui.new_session_custom_dir"]),
 
     group(Shell, "Execution", &["exec.yield_after_secs", "exec.default_timeout_secs", "exec.stall_secs", "exec.kill_grace_secs", "exec.max_tasks", "exec.intercept_commands", "exec.strip_co_authored_by"]),
     group(Shell, "Output", &["exec.max_spool_bytes", "exec.tail_bytes"]),
@@ -149,7 +151,7 @@ pub static LAYOUT: &[SettingsGroup] = &[
     group(Tools, "Built-in tools", &["tools.read.enabled", "tools.write.enabled", "tools.edit.enabled", "tools.bash.enabled", "tools.batch.enabled", "tools.ask_question.enabled", "tools.bg.enabled", "tools.cron.enabled", "tools.monitor.enabled", "tools.grep.enabled", "tools.glob.enabled", "tools.ls.enabled", "tools.plan.enabled", "tools.agent.enabled", "tools.webfetch.enabled", "tools.websearch.enabled", "tools.report_status.enabled", "tools.memory.enabled", "tools.skill.enabled", "tools.skill_search.enabled"]),
     group(Tools, "Permissions", &["permissions.default_mode", "permissions.allow_catastrophic"]),
     group(Tools, "Subagents", &["agents.max_live", "agents.max_turns", "agents.allow_restricted", "agents.restricted_models"]),
-    group(Tools, "Web", &["web.default_num_results", "web.request_timeout_secs"]),
+    group(Tools, "Web", &["web.search_backend", "web.search_url", "web.default_num_results", "web.request_timeout_secs"]),
     group(Tools, "MCP", &["mcp.sampling", "mcp.sampling_max_tokens", "mcp.idle_timeout_secs", "mcp.mode", "mcp.cli_threshold_tokens"]),
 
     group(Providers, "Subscriptions via CLI", &["transports.claude.command", "transports.claude.max_live", "transports.antigravity.command", "transports.antigravity.args"]),
@@ -162,13 +164,13 @@ pub static LAYOUT: &[SettingsGroup] = &[
     group(Network, "DNS", &["network.dns.mode", "network.dns.encrypted_only"]),
     group(Network, "Connections", &["network.ip_family", "network.autotune.http1_fallback", "network.autotune.prewarm"]),
 
-    group(Remote, "Remote control", &["remote.enabled", "remote.relay_url"]),
+    group(Remote, "Remote control", &["remote.enabled", "remote.relay_url", "remote.local_listen"]),
 
     group(Updates, "Updates", &["update.check", "update.auto"]),
 
     group(Privacy, "Anonymous usage stats", &["telemetry.enabled", "telemetry.heartbeat"]),
 
-    group(Disk, "Free space", &["resources.min_free_disk_mb"]),
+    group(Disk, "Free space", &["resources.min_free_disk_mb", "resources.min_free_disk_percent"]),
 
     group(Plugins, "Plugins", &["plugins.enabled", "plugins.wasm_memory_mb", "plugins.lua_memory_mb", "plugins.hook_timeout_ms"]),
     group(Plugins, "Marketplace", &["plugins.marketplace"]),

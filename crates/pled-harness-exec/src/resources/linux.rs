@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use super::sampler::{HostSample, ResourceSampler, TreeRoot, TreeSample, disk_free_bytes};
+use super::sampler::{HostSample, ResourceSampler, TreeRoot, TreeSample, disk_space};
 
 pub(crate) use super::sampler::MAX_TREE_PIDS;
 const CGROUP_ROOT: &str = "/sys/fs/cgroup";
@@ -362,11 +362,13 @@ impl ResourceSampler for LinuxSampler {
             .as_ref()
             .and_then(read_cgroup_mem);
         let (total, available) = effective_memory(&mem, cg);
+        let disk = disk_space(spool_dir);
         Some(HostSample {
             total,
             available,
             swap_used: mem.swap_total.saturating_sub(mem.swap_free),
-            disk_free: disk_free_bytes(spool_dir),
+            disk_free: disk.map(|d| d.free),
+            disk_total: disk.map(|d| d.total),
         })
     }
 

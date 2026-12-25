@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PledRc" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF161616</item>
+        <item name="android:statusBarColor">#FF161616</item>
+        <item name="android:navigationBarColor">#FF161616</item>
+    </style>
+
+    <style name="Theme.PledRc.Scanner" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#FF161616</item>
+        <item name="android:statusBarColor">#FF161616</item>
+        <item name="android:navigationBarColor">#FF161616</item>
+    </style>
+</resources>

@@ -77,6 +77,9 @@ impl Shell {
     fn find_in_transcript(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.chat_visible() {
             self.transcript.update(cx, |t, cx| t.open_find(window, cx));
+        } else {
+            // Not over the chat: let a page that handles Ctrl+F itself (Settings) see it.
+            cx.propagate();
         }
     }
 

@@ -1,8 +1,10 @@
+use std::path::Path;
+
 use pled_harness_config::Prefs;
 use pled_harness_types::state::{Mode, SessionMeta};
-use pled_harness_types::{Attach, Effort, ModelRoute, SessionId};
+use pled_harness_types::{Attach, Effort, ModelRoute, NewSessionDir, NewSessionModel, SessionId};
 
-use super::inherited_attach;
+use super::{inherited_attach, resolve_new_session_attach, resolve_new_session_cwd};
 
 fn meta(model: &str, effort: Effort, mode: Mode) -> SessionMeta {
     SessionMeta {
@@ -83,5 +85,127 @@ fn an_explicit_model_wins_and_drops_the_other_models_effort() {
     assert_eq!(
         parts(attach),
         (Some(same), Some(Effort::Max), Some(Mode::Plan))
+    );
+}
+
+#[test]
+fn resolve_new_session_cwd_honors_all_modes_and_fallbacks() {
+    let home = Path::new("/home/alice");
+    let last = Path::new("/work/last");
+    let launch = Path::new("/work/launch");
+
+    assert_eq!(
+        resolve_new_session_cwd(NewSessionDir::Home, None, last, launch, Some(home)),
+        Path::new("/home/alice")
+    );
+    assert_eq!(
+        resolve_new_session_cwd(NewSessionDir::Home, None, last, launch, None),
+        Path::new("/work/launch")
+    );
+    assert_eq!(
+        resolve_new_session_cwd(NewSessionDir::Last, None, last, launch, Some(home)),
+        Path::new("/work/last")
+    );
+    assert_eq!(
+        resolve_new_session_cwd(NewSessionDir::Launch, None, last, launch, Some(home)),
+        Path::new("/work/launch")
+    );
+    assert_eq!(
+        resolve_new_session_cwd(
+            NewSessionDir::Custom,
+            Some(" ~/projects/app "),
+            last,
+            launch,
+            Some(home)
+        ),
+        Path::new("/home/alice/projects/app")
+    );
+    assert_eq!(
+        resolve_new_session_cwd(NewSessionDir::Custom, Some("~"), last, launch, Some(home)),
+        Path::new("/home/alice")
+    );
+    assert_eq!(
+        resolve_new_session_cwd(
+            NewSessionDir::Custom,
+            Some("/opt/repo"),
+            last,
+            launch,
+            Some(home)
+        ),
+        Path::new("/opt/repo")
+    );
+    assert_eq!(
+        resolve_new_session_cwd(NewSessionDir::Custom, Some("   "), last, launch, Some(home)),
+        Path::new("/home/alice")
+    );
+    assert_eq!(
+        resolve_new_session_cwd(NewSessionDir::Custom, None, last, launch, None),
+        Path::new("/work/launch")
+    );
+}
+
+#[test]
+fn resolve_new_session_attach_honors_model_policy() {
+    let current = meta("deepseek-v4.1", Effort::Max, Mode::Bypass);
+
+    let last = resolve_new_session_attach(
+        NewSessionModel::Last,
+        None,
+        Some(&current),
+        no_prefs,
+        "/p".into(),
+        None,
+    );
+    assert_eq!(
+        parts(last),
+        (
+            Some(ModelRoute::new("prov", "deepseek-v4.1")),
+            Some(Effort::Max),
+            Some(Mode::Bypass)
+        )
+    );
+
+    let def = resolve_new_session_attach(
+        NewSessionModel::Default,
+        None,
+        Some(&current),
+        no_prefs,
+        "/p".into(),
+        None,
+    );
+    assert_eq!(parts(def), (None, None, Some(Mode::Bypass)));
+
+    let custom = resolve_new_session_attach(
+        NewSessionModel::Custom,
+        Some(" openai/gpt-5 "),
+        Some(&current),
+        no_prefs,
+        "/p".into(),
+        None,
+    );
+    assert_eq!(
+        parts(custom),
+        (
+            Some(ModelRoute::new("openai", "gpt-5")),
+            None,
+            Some(Mode::Bypass)
+        )
+    );
+
+    let custom_empty = resolve_new_session_attach(
+        NewSessionModel::Custom,
+        Some("   "),
+        Some(&current),
+        no_prefs,
+        "/p".into(),
+        None,
+    );
+    assert_eq!(
+        parts(custom_empty),
+        (
+            Some(ModelRoute::new("prov", "deepseek-v4.1")),
+            Some(Effort::Max),
+            Some(Mode::Bypass)
+        )
     );
 }

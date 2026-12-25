@@ -177,6 +177,24 @@ pub const COMMANDS: &[SlashCommand] = &[
         arg_hint: Cow::Borrowed(""),
     },
     SlashCommand {
+        name: Cow::Borrowed("clone"),
+        usage: Cow::Borrowed("/clone [name]"),
+        help: Cow::Borrowed("Clone the active session (history, compaction, and plan)"),
+        arg_hint: Cow::Borrowed("[name]"),
+    },
+    SlashCommand {
+        name: Cow::Borrowed("branch"),
+        usage: Cow::Borrowed("/branch [name]"),
+        help: Cow::Borrowed("Branch the active session from the latest message"),
+        arg_hint: Cow::Borrowed("[name]"),
+    },
+    SlashCommand {
+        name: Cow::Borrowed("fork"),
+        usage: Cow::Borrowed("/fork [name]"),
+        help: Cow::Borrowed("Branch the active session from the latest message (alias of /branch)"),
+        arg_hint: Cow::Borrowed("[name]"),
+    },
+    SlashCommand {
         name: Cow::Borrowed("export"),
         usage: Cow::Borrowed("/export [path]"),
         help: Cow::Borrowed(key!("app-cmd-export-help")),

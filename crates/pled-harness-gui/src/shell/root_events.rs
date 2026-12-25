@@ -47,7 +47,12 @@ impl Shell {
         let sub = cx.subscribe_in(
             &pane,
             window,
-            |this, _, _: &SettingsPaneEvent, window, cx| this.close_full_view(window, cx),
+            |this, _, event: &SettingsPaneEvent, window, cx| match event {
+                SettingsPaneEvent::Close => this.close_full_view(window, cx),
+                SettingsPaneEvent::ImportSetupFile => {
+                    this.prompt_import_setup_file(window, cx);
+                }
+            },
         );
         self.settings_pane = Some(pane);
         self.context_view = None;
@@ -225,6 +230,10 @@ impl Shell {
             }
             TranscriptViewEvent::ShowTaskTail(task_id) => {
                 self.app
+                    .update(cx, |app, _| app.retry_task_tail(task_id.clone()));
+            }
+            TranscriptViewEvent::EnsureTaskTail(task_id) => {
+                self.app
                     .update(cx, |app, _| app.request_task_tail(task_id.clone()));
             }
             TranscriptViewEvent::OpenTask(task_id) => {
@@ -236,6 +245,20 @@ impl Shell {
             }
             TranscriptViewEvent::OpenModelPicker => {
                 self.open_model_picker(None, window, cx);
+            }
+            TranscriptViewEvent::BranchFrom {
+                item_seq,
+                exclusive,
+                prefill,
+            } => {
+                let item_seq = *item_seq;
+                let exclusive = *exclusive;
+                let prefill = prefill.clone();
+                self.app.update(cx, |app, cx| {
+                    if let Some(session) = app.core.session.meta.as_ref().map(|m| m.id.clone()) {
+                        app.clone_session(session, Some(item_seq), exclusive, None, prefill, cx);
+                    }
+                });
             }
             TranscriptViewEvent::FindClosed | TranscriptViewEvent::LightboxClosed => {
                 self.focus_composer(window, cx);
@@ -267,6 +290,28 @@ impl Shell {
                         cx,
                     );
                 });
+            }
+            ComposerEvent::SendNow {
+                text,
+                images,
+                files,
+            } => {
+                self.double_esc.reset();
+                self.composer.update(cx, |c, cx| c.set_esc_armed(false, cx));
+                self.app.update(cx, |app, cx| {
+                    app.send_prompt_now_with_files(text.clone(), images.clone(), files.clone(), cx);
+                });
+            }
+            ComposerEvent::SendQueuedNow => {
+                self.app
+                    .update(cx, |app, cx| app.send_queued_prompt_now(cx));
+                self.sync_composer_chrome(cx);
+            }
+            ComposerEvent::InterruptAndRunNow => {
+                self.app.update(cx, |app, cx| app.interrupt(cx));
+            }
+            ComposerEvent::SetupFileDropped(path) => {
+                self.import_setup_from_path(path.clone(), false, window, cx);
             }
             ComposerEvent::AttachRejected(rejection) => {
                 self.toast_error(&t!("shell-attach-failed"), Some(rejection.message()), cx);
@@ -312,6 +357,17 @@ impl Shell {
                 let prior = self.capture_pre_overlay_focus(window, cx);
                 let anchor = self.composer.read(cx).effort_anchor_bounds(window, cx);
                 self.set_overlay(ActiveOverlay::EffortPopover { anchor }, None, prior, cx);
+            }
+            ComposerEvent::VoiceToggle => {
+                self.toggle_voice_input(crate::voice::VoiceTrigger::Button, cx);
+            }
+            ComposerEvent::VoiceFinish => {
+                self.voice_key_down_at = None;
+                self.app.update(cx, |app, cx| app.finish_voice(cx));
+            }
+            ComposerEvent::VoiceCancel => {
+                self.voice_key_down_at = None;
+                self.app.update(cx, |app, cx| app.cancel_voice(cx));
             }
         }
     }
@@ -416,14 +472,39 @@ impl Shell {
         if let Some(action_id) = id.strip_prefix("action:") {
             match action_id {
                 "new_session" => self.trigger_new_session(window, cx),
+                "clone_session" => {
+                    self.app.update(cx, |app, cx| {
+                        if let Some(session) = app.core.session.meta.as_ref().map(|m| m.id.clone())
+                        {
+                            app.clone_session(session, None, false, None, None, cx);
+                        }
+                    });
+                }
+                "branch_latest" => {
+                    self.app.update(cx, |app, cx| app.branch_from_latest(cx));
+                }
                 "sessions" => self.open_sessions(window, cx),
                 "model_picker" => self.open_model_picker(None, window, cx),
                 "cycle_mode" => self.app.update(cx, |app, cx| app.cycle_mode(cx)),
                 "cycle_effort" => self.app.update(cx, |app, cx| app.cycle_effort(cx)),
+                "voice" => {
+                    self.focus_composer(window, cx);
+                    self.toggle_voice_input(crate::voice::VoiceTrigger::Button, cx);
+                }
                 "context" => self.open_context_view(window, cx),
                 "compact" => self.app.update(cx, |app, cx| app.compact_now(cx)),
                 "clear" => self.app.update(cx, |app, cx| app.clear_context(cx)),
                 "settings" => self.open_settings(SettingsTab::Appearance, window, cx),
+                "toggle_beginner_mode" => {
+                    let next = !self.app.read(cx).is_beginner_mode();
+                    self.app.update(cx, |app, cx| {
+                        app.update_setting(
+                            "ui.beginner_mode",
+                            pled_harness_config::toml::Value::Boolean(next),
+                            cx,
+                        );
+                    });
+                }
                 super::root_remote::CONNECT_REMOTE => self.open_connect_remote(cx),
                 "shortcuts" => self.open_shortcuts(window, cx),
                 "toggle_sidebar" => self.toggle_sidebar_inner(window, cx),
@@ -534,6 +615,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !ev.modifiers.alt && self.voice_key_down_at.is_some() {
+            self.release_voice_hotkey(cx);
+        }
         let (enabled, threshold_ms) = {
             let keys = &self.app.read(cx).core.config.keys;
             (

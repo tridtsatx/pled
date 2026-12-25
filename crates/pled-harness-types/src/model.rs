@@ -418,6 +418,12 @@ pub struct ModelInfo {
     /// Unknown models default to `false`.
     #[serde(default, alias = "vision")]
     pub supports_vision: bool,
+    /// Accepts audio input (dedicated STT or multimodal chat audio input).
+    #[serde(default)]
+    pub supports_audio: bool,
+    /// Supports real-time WebSocket streaming speech-to-text.
+    #[serde(default)]
+    pub supports_realtime_stt: bool,
     /// Effort levels the model supports, weakest first; `None` means every
     /// [`Effort`] is selectable (spec §6). Only meaningful when
     /// `supports_reasoning` is set. `efforts` is the name a pre-merge branch
@@ -473,6 +479,11 @@ impl ModelInfo {
             None => Some(effort),
             Some(levels) => effort.clamp_to(levels),
         }
+    }
+
+    /// Whether this model can transcribe speech (dedicated STT or audio-capable chat model).
+    pub fn is_stt_capable(&self) -> bool {
+        self.kind == ModelKind::Stt || self.supports_audio
     }
 }
 

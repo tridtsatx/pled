@@ -502,8 +502,12 @@ const TITLE_ARG_MAX_CHARS: usize = 160;
 /// *meaningful* string field: preferred keys (`command`, `path`, `pattern`, …)
 /// win over field order, so `write {content, path}` still titles by the path.
 pub(crate) fn tool_title(name: &str, input: &serde_json::Value, preferred: &[&str]) -> String {
-    let with_arg = |s: &str| {
-        let s = s.trim();
+    let with_arg = |key: &str, s: &str| {
+        let s = if key == "command" {
+            first_line_title(s)
+        } else {
+            s.trim().to_string()
+        };
         let mut arg: String = s.chars().take(TITLE_ARG_MAX_CHARS).collect();
         if s.chars().nth(TITLE_ARG_MAX_CHARS).is_some() {
             arg.push('…');
@@ -515,7 +519,7 @@ pub(crate) fn tool_title(name: &str, input: &serde_json::Value, preferred: &[&st
             if let Some(s) = obj.get(*key).and_then(serde_json::Value::as_str)
                 && !s.trim().is_empty()
             {
-                return with_arg(s);
+                return with_arg(key, s);
             }
         }
         for (k, v) in obj {
@@ -524,11 +528,26 @@ pub(crate) fn tool_title(name: &str, input: &serde_json::Value, preferred: &[&st
                 && let Some(s) = v.as_str()
                 && !s.trim().is_empty()
             {
-                return with_arg(s);
+                return with_arg(k, s);
             }
         }
     }
     name.to_string()
+}
+
+/// A multi-line command titles by its first non-blank line, ` …` marking the
+/// rest: a newline in a title leaks into `agent.activity` and the tool phase.
+fn first_line_title(command: &str) -> String {
+    let mut lines = command
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first = lines.next().unwrap_or_default();
+    if lines.next().is_some() {
+        format!("{first} …")
+    } else {
+        first.to_string()
+    }
 }
 
 /// Each message has 2^16 live-only slots before its 2^16 projected cells.
@@ -568,13 +587,18 @@ pub struct HistoryItem {
 /// `GetHistory` beyond the in-memory tail). Hidden messages are skipped; tool_use and
 /// tool_result pairs become one `ToolCall` item with the final status.
 pub fn history_to_items(agent: &AgentId, messages: &[(u64, Arc<Message>)]) -> Vec<HistoryItem> {
-    use pled_harness_types::{ContentBlock, Role, ToolStatus, TranscriptKind};
+    use pled_harness_types::{ContentBlock, MessageKind, Role, ToolStatus, TranscriptKind};
 
     let mut items: Vec<HistoryItem> = Vec::new();
     let mut tool_indices: HashMap<CallId, usize> = HashMap::new();
 
     for (msg_seq, msg) in messages {
-        if msg.meta.hidden {
+        if msg.meta.hidden
+            || matches!(
+                msg.meta.kind,
+                MessageKind::Injected | MessageKind::SystemReminder
+            )
+        {
             continue;
         }
         let start = items.len();

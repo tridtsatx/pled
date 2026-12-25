@@ -548,6 +548,56 @@ pub fn palette_icon(color: Hsla, size: Pixels) -> impl IntoElement {
     })
 }
 
+/// Draws a microphone voice-input icon inside `size`.
+pub fn mic_icon(color: Hsla, size: Pixels) -> impl IntoElement {
+    stroke_icon(color, size, 1.35, |path, ox, oy, s| {
+        let r = s * 0.13;
+        // Capsule body
+        path.move_to(point(px(ox + s * 0.37), px(oy + s * 0.28)));
+        path.arc_to(
+            point(px(r), px(r)),
+            px(0.0),
+            false,
+            true,
+            point(px(ox + s * 0.63), px(oy + s * 0.28)),
+        );
+        path.line_to(point(px(ox + s * 0.63), px(oy + s * 0.48)));
+        path.arc_to(
+            point(px(r), px(r)),
+            px(0.0),
+            false,
+            true,
+            point(px(ox + s * 0.37), px(oy + s * 0.48)),
+        );
+        path.close();
+        // U-cup
+        let cup_r = s * 0.25;
+        path.move_to(point(px(ox + s * 0.25), px(oy + s * 0.46)));
+        path.arc_to(
+            point(px(cup_r), px(cup_r)),
+            px(0.0),
+            false,
+            false,
+            point(px(ox + s * 0.75), px(oy + s * 0.46)),
+        );
+        // Stem and base
+        add_line(
+            path,
+            ox + s * 0.50,
+            oy + s * 0.71,
+            ox + s * 0.50,
+            oy + s * 0.86,
+        );
+        add_line(
+            path,
+            ox + s * 0.34,
+            oy + s * 0.86,
+            ox + s * 0.66,
+            oy + s * 0.86,
+        );
+    })
+}
+
 /// Draws a wrench tool icon inside `size`.
 pub fn tool_icon(color: Hsla, size: Pixels) -> impl IntoElement {
     stroke_icon(color, size, 1.35, |path, ox, oy, s| {

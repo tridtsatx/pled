@@ -92,7 +92,33 @@ pub enum GuiBgResponse {
         context: SessionContext,
         request: Box<Request>,
         host: String,
+        send_now: bool,
         result: Result<Vec<pled_harness_types::FileAttachment>, super::file_upload::UploadFailure>,
+    },
+    /// Daemon `VoiceStart` and local microphone capture both settled.
+    VoiceReady {
+        trigger: crate::voice::VoiceTrigger,
+        result: Result<super::voice::VoiceReadyPayload, super::voice::VoiceStartFailure>,
+    },
+    /// RMS energy sample from the capture thread for the composer waveform meter.
+    VoiceLevel {
+        stream_id: String,
+        level: f32,
+        bytes: usize,
+    },
+    /// Forwarding a captured audio chunk failed.
+    VoiceChunkFailed { stream_id: String, message: String },
+    /// Final transcription reply for `Request::VoiceFinish`.
+    VoiceFinished {
+        stream_id: String,
+        result: Result<Reply, ClientError>,
+    },
+    /// A shareable setup `.toml` bundle finished applying in the background.
+    SetupApplied {
+        reports: Vec<pled_harness_setup::ItemReport>,
+        config: Box<Config>,
+        default_model: Option<pled_harness_types::ModelRoute>,
+        default_effort: Option<pled_harness_types::Effort>,
     },
 }
 

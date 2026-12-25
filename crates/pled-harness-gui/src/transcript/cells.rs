@@ -9,11 +9,54 @@ use pled_harness_types::ToastLevel;
 
 use crate::app::is_model_unavailable_error;
 
-use crate::icons::{alert_triangle_icon, check_icon, hierarchy_icon, terminal_icon, x_icon};
+use crate::icons::{
+    alert_triangle_icon, check_icon, git_branch_icon, hierarchy_icon, terminal_icon, x_icon,
+};
 use crate::theme::ActiveTheme as _;
 use crate::widgets::{Button, ButtonSize, ButtonVariant, Chip, ChipTone, ErrorText};
 
+pub use super::cells_extra::single_line_label;
 use super::tools::format_duration_ms;
+
+/// Whether a user cell maps to a durable message that can be branched.
+pub fn can_branch_user(cell_id: u64) -> bool {
+    pled_harness_app::state::is_persisted_item_seq(cell_id)
+}
+
+/// Whether an assistant cell is completed and backed by a durable message.
+pub fn can_branch_assistant(cell_id: u64, complete: bool) -> bool {
+    complete && pled_harness_app::state::is_persisted_item_seq(cell_id)
+}
+
+/// Renders a subtle inline branching action button used in transcript message footers.
+pub fn render_branch_button(
+    id: (&'static str, u64),
+    label: &'static str,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(theme.spacing.s4)
+        .px(theme.spacing.s4)
+        .py(px(1.0))
+        .rounded(theme.radii.sm)
+        .cursor_pointer()
+        .text_size(theme.font_sizes.fs_11)
+        .text_color(theme.fg_faint)
+        .hover(|s| s.text_color(theme.fg).bg(theme.hover))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .child(git_branch_icon(theme.fg_faint, px(11.0)))
+        .child(label)
+        .into_any_element()
+}
 
 /// Renders a user message block per mockup: surface background, no border, selectable
 /// text, and `Turn N · time` metadata below. `images` is the preview row of the attached images and
@@ -27,6 +70,7 @@ pub fn render_user_cell(
     ts_ms: u64,
     images: Option<AnyElement>,
     files: Option<AnyElement>,
+    branch_controls: Option<AnyElement>,
     now_ms: u64,
     cx: &App,
 ) -> AnyElement {
@@ -67,9 +111,12 @@ pub fn render_user_cell(
                 .flex()
                 .flex_row()
                 .items_center()
+                .justify_between()
+                .gap(theme.spacing.s8)
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg_faint)
-                .child(meta_label),
+                .child(meta_label)
+                .children(branch_controls),
         )
         .into_any_element()
 }
@@ -291,6 +338,7 @@ pub fn render_background_result_cell(
         .id(("transcript-bg-result", cell_id))
         .w_full()
         .h(theme.layout.row_h)
+        .overflow_hidden()
         .px(theme.spacing.s8)
         .rounded(theme.radii.sm)
         .border(theme.borders.thin)
@@ -300,8 +348,8 @@ pub fn render_background_result_cell(
         .flex_row()
         .items_center()
         .gap(theme.spacing.s8)
-        .child(icon_el)
-        .child(kind_icon)
+        .child(div().flex_shrink_0().flex().items_center().child(icon_el))
+        .child(div().flex_shrink_0().flex().items_center().child(kind_icon))
         .child(
             div()
                 .flex_1()
@@ -310,11 +358,17 @@ pub fn render_background_result_cell(
                 .font_family(theme.fonts.mono.clone())
                 .text_size(theme.font_sizes.fs_12)
                 .text_color(theme.fg)
-                .child(result.label.clone()),
+                .child(single_line_label(&result.label)),
         )
-        .child(Chip::new(outcome_label).tone(tone).mono(true))
         .child(
             div()
+                .flex_shrink_0()
+                .child(Chip::new(outcome_label).tone(tone).mono(true)),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .whitespace_nowrap()
                 .font_family(theme.fonts.mono.clone())
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg_faint)
@@ -341,3 +395,7 @@ pub fn format_relative_ts(ts_ms: u64, now_ms: u64) -> String {
         t!("transcript-time-days-ago", count = delta_secs / 86_400)
     }
 }
+
+#[cfg(test)]
+#[path = "cells_tests.rs"]
+mod cells_tests;

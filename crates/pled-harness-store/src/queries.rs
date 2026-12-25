@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use pled_harness_types::{AgentId, ClientId, Message, SessionId, SessionMeta, TaskId, TurnId};
 
 pub(crate) mod clear;
+pub(crate) mod clone;
 pub(crate) mod cron;
 pub(crate) mod message;
 pub(crate) mod search;
@@ -12,6 +13,7 @@ pub(crate) mod session;
 pub(crate) mod state;
 pub(crate) mod tool_inspection;
 pub use clear::clear_context;
+pub use clone::clone_session;
 pub use cron::{delete_cron_job, list_cron_jobs, sessions_with_enabled_cron, upsert_cron_job};
 pub use message::{
     DEFAULT_ADMISSION_PAGE, DEFAULT_MESSAGE_PAGE, TERMINAL_ERROR_MAX_CHARS, append_message,

@@ -40,3 +40,14 @@ impl RemoteError {
         }
     }
 }
+
+impl From<pled_harness_remote_proto::ProtoError> for RemoteError {
+    fn from(error: pled_harness_remote_proto::ProtoError) -> Self {
+        match error {
+            pled_harness_remote_proto::ProtoError::Noise(err) => Self::Noise(err),
+            pled_harness_remote_proto::ProtoError::PairingCode(msg) => Self::PairingCode(msg),
+            pled_harness_remote_proto::ProtoError::Protocol(msg) => Self::Protocol(msg),
+            pled_harness_remote_proto::ProtoError::Invalid(msg) => Self::Invalid(msg),
+        }
+    }
+}

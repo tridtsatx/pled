@@ -232,6 +232,18 @@ pub fn working_detail(tokens: u64, effort: Option<&str>) -> String {
     parts.join(" · ")
 }
 
+/// The first non-blank line of `text`, marked with `…` when more follow (a multi-line
+/// command would otherwise wrap the one-line working row onto several lines).
+pub fn single_line_label(text: &str) -> String {
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next().unwrap_or_default();
+    if lines.next().is_some() {
+        format!("{first} …")
+    } else {
+        first.to_owned()
+    }
+}
+
 /// Renders the trailing working row; it exists only while a turn is active, so
 /// everything in it animates. Like Claude Code's status line it reads
 /// "Thinking… 12s · ↓ 1.2k tokens · xhigh effort" from the first second.
@@ -248,13 +260,27 @@ pub fn render_working_cell(row: WorkingRow<'_>, cx: &App) -> AnyElement {
             .child(loading_dots("transcript-working-dots"))
             .into_any_element()
     } else {
-        pulse(text.child(row.label.to_owned()), "transcript-working-pulse").into_any_element()
+        // One line however long the phase title is (a bash heredoc): the label gives
+        // way, the meta next to it keeps its room.
+        let pulsing = pulse(
+            text.truncate().child(single_line_label(row.label)),
+            "transcript-working-pulse",
+        );
+        div()
+            .min_w_0()
+            .flex_1()
+            .overflow_hidden()
+            .truncate()
+            .child(pulsing)
+            .into_any_element()
     };
     let detail = working_detail(row.tokens, row.effort);
     let meta = div()
         .flex()
         .flex_row()
         .items_center()
+        .flex_shrink_0()
+        .whitespace_nowrap()
         .font_family(theme.fonts.ui.clone())
         .text_size(theme.font_sizes.fs_11)
         .text_color(theme.fg_faint)

@@ -6,6 +6,37 @@ use std::mem::size_of;
 use pled_harness_i18n::t;
 use pled_harness_types::{ExplainLevel, Question, TranscriptKind};
 
+/// Same encoding constants as `pled-harness-core::transcript` so clients can
+/// distinguish durable projected items from live-only gap slots and client ids.
+const HISTORY_ITEM_BASE: u64 = 1 << 48;
+const MESSAGE_SLOTS: u64 = 1 << 16;
+const MAX_STORED_ITEM_SEQ: u64 = HISTORY_ITEM_BASE + ((u32::MAX as u64) + 1) * (2 * MESSAGE_SLOTS);
+
+/// Returns `true` when `seq` addresses a durable message item projected by the
+/// daemon (not a live-only gap slot or client-allocated cell id).
+pub fn is_persisted_item_seq(seq: u64) -> bool {
+    (HISTORY_ITEM_BASE + MESSAGE_SLOTS..MAX_STORED_ITEM_SEQ).contains(&seq)
+        && (seq & MESSAGE_SLOTS) != 0
+}
+
+/// Returns the latest durable, non-streaming transcript item seq in `cells`.
+pub fn latest_persisted_item_seq(cells: &std::collections::VecDeque<Cell>) -> Option<u64> {
+    cells.iter().rev().find_map(|cell| {
+        if !is_persisted_item_seq(cell.id)
+            || matches!(
+                cell.kind,
+                CellKind::Item(TranscriptKind::Assistant {
+                    complete: false,
+                    ..
+                })
+            )
+        {
+            return None;
+        }
+        Some(cell.id)
+    })
+}
+
 /// One transcript row group. `id` is the item seq from the daemon for daemon
 /// rows, and a client-allocated id above `CLIENT_ID_TAG` for rows the client
 /// invents itself (notices, gaps, finished background jobs, a permission row

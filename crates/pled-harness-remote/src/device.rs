@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use tokio::io::DuplexStream;
+use tokio::io::{AsyncWriteExt, DuplexStream};
+use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::devices::sanitize_name;
 use crate::error::RemoteError;
@@ -29,6 +30,10 @@ use crate::pairing::PairingCode;
 use crate::pump::{self, End};
 use crate::relay_client::{self, Socket};
 use crate::relay_wire::{Role, endpoint};
+use crate::tcp_frame;
+
+/// How long establishing a local TCP connection may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long each step of a handshake may take.
 const STEP: Duration = Duration::from_secs(15);
@@ -61,6 +66,12 @@ struct IdentityFile {
     private_key: String,
 }
 
+impl Drop for IdentityFile {
+    fn drop(&mut self) {
+        self.private_key.zeroize();
+    }
+}
+
 impl DeviceIdentity {
     pub fn load(path: &Path) -> Result<Option<Self>, RemoteError> {
         let Some(bytes) = read_optional(path)? else {
@@ -76,16 +87,18 @@ impl DeviceIdentity {
         };
         let file: IdentityFile =
             serde_json::from_slice(bytes).map_err(|error| store(error.to_string()))?;
-        let private = Zeroizing::new(
+        pled_harness_types::validate_remote_url(&file.relay_url).map_err(store)?;
+        let raw_private = Zeroizing::new(
             crate::keys::from_b64(&file.private_key).map_err(|error| store(error.to_string()))?,
         );
-        let private: [u8; KEY_LEN] = private
-            .as_slice()
-            .try_into()
-            .map_err(|_| store("the private key is not 32 bytes".into()))?;
+        if raw_private.len() != KEY_LEN {
+            return Err(store("the private key is not 32 bytes".into()));
+        }
+        let mut private = Zeroizing::new([0u8; KEY_LEN]);
+        private.copy_from_slice(&raw_private);
         Ok(Self {
-            name: file.name,
-            relay_url: file.relay_url,
+            name: file.name.clone(),
+            relay_url: file.relay_url.clone(),
             host_key: key_from_b64(&file.host_key).map_err(|error| store(error.to_string()))?,
             keypair: KeyPair::from_private(private)?,
         })
@@ -117,7 +130,7 @@ impl DeviceIdentity {
             };
         let identity = Self::from_bytes(path, &plain)
             .map_err(|_| Self::protected_error(path, "invalid protected identity"))?;
-        pled_harness_types::validate_relay_url(&identity.relay_url)
+        pled_harness_types::validate_remote_url(&identity.relay_url)
             .map_err(|_| Self::protected_error(path, "invalid protected identity"))?;
         if legacy {
             identity.save_protected(path, cipher)?;
@@ -131,7 +144,7 @@ impl DeviceIdentity {
         path: &Path,
         cipher: &(impl IdentityCipher + ?Sized),
     ) -> Result<(), RemoteError> {
-        pled_harness_types::validate_relay_url(&self.relay_url)
+        pled_harness_types::validate_remote_url(&self.relay_url)
             .map_err(|_| Self::protected_error(path, "invalid protected identity"))?;
         let plain = self
             .serialized(path)
@@ -234,26 +247,32 @@ impl DeviceLink {
 }
 
 async fn recv_binary(socket: &mut Socket) -> Result<Vec<u8>, RemoteError> {
-    loop {
-        match tokio::time::timeout(STEP, socket.next()).await {
-            Err(_) => return Err(RemoteError::Timeout("waiting for the host")),
-            Ok(None) => {
-                return Err(RemoteError::Closed(
-                    "the relay closed the connection".into(),
-                ));
+    tokio::time::timeout(STEP, async {
+        loop {
+            match socket.next().await {
+                None => {
+                    return Err(RemoteError::Closed(
+                        "the relay closed the connection".into(),
+                    ));
+                }
+                Some(Err(error)) => return Err(RemoteError::Relay(error.to_string())),
+                Some(Ok(Message::Binary(bytes))) => return Ok(bytes.to_vec()),
+                Some(Ok(Message::Text(_))) => {
+                    return Err(RemoteError::Protocol("unexpected text frame from the host"));
+                }
+                Some(Ok(Message::Close(frame))) => {
+                    let reason = frame
+                        .map(|frame| frame.reason.to_string())
+                        .filter(|reason| !reason.is_empty())
+                        .unwrap_or_else(|| "the relay closed the connection".into());
+                    return Err(RemoteError::Closed(reason));
+                }
+                Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {}
             }
-            Ok(Some(Err(error))) => return Err(RemoteError::Relay(error.to_string())),
-            Ok(Some(Ok(Message::Binary(bytes)))) => return Ok(bytes.to_vec()),
-            Ok(Some(Ok(Message::Close(frame)))) => {
-                let reason = frame
-                    .map(|frame| frame.reason.to_string())
-                    .filter(|reason| !reason.is_empty())
-                    .unwrap_or_else(|| "the relay closed the connection".into());
-                return Err(RemoteError::Closed(reason));
-            }
-            Ok(Some(Ok(_))) => {}
         }
-    }
+    })
+    .await
+    .map_err(|_| RemoteError::Timeout("waiting for the host"))?
 }
 
 async fn send_binary(socket: &mut Socket, bytes: Vec<u8>) -> Result<(), RemoteError> {
@@ -276,9 +295,43 @@ fn handshake_reply(frame: Vec<u8>) -> Result<Vec<u8>, RemoteError> {
     }
 }
 
-async fn dial(relay_url: &str, host: &PublicKey) -> Result<Socket, RemoteError> {
+enum TransportSocket {
+    Relay(Box<Socket>),
+    Tcp(TcpStream),
+}
+
+async fn recv_frame(socket: &mut TransportSocket) -> Result<Vec<u8>, RemoteError> {
+    match socket {
+        TransportSocket::Relay(ws) => recv_binary(ws).await,
+        TransportSocket::Tcp(stream) => tokio::time::timeout(STEP, tcp_frame::read_frame(stream))
+            .await
+            .map_err(|_| RemoteError::Timeout("waiting for the host"))?,
+    }
+}
+
+async fn send_frame(socket: &mut TransportSocket, bytes: Vec<u8>) -> Result<(), RemoteError> {
+    match socket {
+        TransportSocket::Relay(ws) => send_binary(ws, bytes).await,
+        TransportSocket::Tcp(stream) => tcp_frame::write_frame(stream, &bytes).await,
+    }
+}
+
+async fn dial(url: &str, host: &PublicKey) -> Result<TransportSocket, RemoteError> {
+    if let Some(host_port) = url.strip_prefix("tcp://") {
+        pled_harness_types::validate_remote_url(url)
+            .map_err(|reason| RemoteError::Invalid(format!("invalid remote URL: {reason}")))?;
+        let stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(host_port))
+            .await
+            .map_err(|_| RemoteError::Timeout("connecting to local host"))?
+            .map_err(|err| RemoteError::io(format!("connect to {host_port}"), err))?;
+        stream
+            .set_nodelay(true)
+            .map_err(|err| RemoteError::io("set TCP_NODELAY", err))?;
+        return Ok(TransportSocket::Tcp(stream));
+    }
     let tls = relay_client::tls_config();
-    relay_client::connect(&endpoint(relay_url, host, Role::Device), &tls).await
+    let socket = relay_client::connect(&endpoint(url, host, Role::Device), &tls).await?;
+    Ok(TransportSocket::Relay(Box::new(socket)))
 }
 
 /// Pairs with the host named by `code` as a device called `name`. The returned identity
@@ -302,21 +355,19 @@ pub async fn pair(
 
     let mut hello = vec![Mode::Pair as u8];
     hello.extend_from_slice(&msg1);
-    send_binary(&mut socket, hello).await?;
-    let msg2 = handshake_reply(recv_binary(&mut socket).await?)?;
+    send_frame(&mut socket, hello).await?;
+    let msg2 = handshake_reply(recv_frame(&mut socket).await?)?;
     let (msg3, mut transport) = initiator.finish(&msg2)?;
-    send_binary(&mut socket, msg3).await?;
+    send_frame(&mut socket, msg3).await?;
 
     // The host confirms with a sealed message once it stored this device; if it did
     // not accept the secret it just closes.
-    let confirmation = recv_binary(&mut socket)
-        .await
-        .map_err(|error| match error {
-            RemoteError::Closed(_) => RemoteError::PairingRefused(
-                "the host closed the connection: wrong or expired code".into(),
-            ),
-            other => other,
-        })?;
+    let confirmation = recv_frame(&mut socket).await.map_err(|error| match error {
+        RemoteError::Closed(_) => RemoteError::PairingRefused(
+            "the host closed the connection: wrong or expired code".into(),
+        ),
+        other => other,
+    })?;
     match transport.open(&confirmation)? {
         Received::Paired => {}
         Received::Close(reason) => return Err(RemoteError::PairingRefused(reason)),
@@ -339,17 +390,17 @@ pub async fn connect(identity: &DeviceIdentity) -> Result<DeviceLink, RemoteErro
     let mut socket = dial(&identity.relay_url, &identity.host_key).await?;
     let mut hello = vec![Mode::Resume as u8];
     hello.extend_from_slice(&msg1);
-    send_binary(&mut socket, hello).await?;
-    let msg2 = handshake_reply(recv_binary(&mut socket).await?)?;
+    send_frame(&mut socket, hello).await?;
+    let msg2 = handshake_reply(recv_frame(&mut socket).await?)?;
     let mut transport = initiator.finish(&msg2)?;
     // Proves this is a live device and not a replayed hello; the host starts nothing
     // before it.
     let ready = transport.seal_control(Kind::Ready, "")?;
-    send_binary(&mut socket, ready).await?;
+    send_frame(&mut socket, ready).await?;
     Ok(start(socket, transport))
 }
 
-fn start(socket: Socket, transport: Transport) -> DeviceLink {
+fn start(socket: TransportSocket, transport: Transport) -> DeviceLink {
     let (app_end, pump_end) = tokio::io::duplex(STREAM_BYTES);
     let (inbound_tx, inbound_rx) = mpsc::channel(FRAME_QUEUE);
     let (outbound_tx, outbound_rx) = mpsc::channel(FRAME_QUEUE);
@@ -361,12 +412,77 @@ fn start(socket: Socket, transport: Transport) -> DeviceLink {
         outbound_tx,
         cancel.clone(),
     ));
-    tokio::spawn(io_loop(socket, inbound_tx, outbound_rx));
+    match socket {
+        TransportSocket::Relay(ws) => {
+            tokio::spawn(io_loop(*ws, inbound_tx, outbound_rx));
+        }
+        TransportSocket::Tcp(stream) => {
+            tokio::spawn(io_loop_tcp(stream, inbound_tx, outbound_rx));
+        }
+    }
     DeviceLink {
         stream: app_end,
         handle: LinkHandle { pump, cancel },
     }
 }
+
+/// Carries length-prefixed frames between a loopback TCP stream and the pump.
+/// Uses separate reader and writer tasks so `read_frame` is never dropped mid-frame.
+async fn io_loop_tcp(
+    stream: TcpStream,
+    inbound: mpsc::Sender<Vec<u8>>,
+    mut outbound: mpsc::Receiver<Vec<u8>>,
+) {
+    let (mut reader, mut writer) = stream.into_split();
+    let cancel = CancellationToken::new();
+
+    let read_cancel = cancel.clone();
+    let read_task = tokio::spawn(async move {
+        loop {
+            let frame = tokio::select! {
+                biased;
+                () = read_cancel.cancelled() => break,
+                // Cancel-safe because `read_cancel` breaks the loop and drops the socket.
+                result = tcp_frame::read_frame(&mut reader) => match result {
+                    Ok(frame) => frame,
+                    Err(_) => break,
+                },
+            };
+            if inbound.send(frame).await.is_err() {
+                break;
+            }
+        }
+        read_cancel.cancel();
+    });
+
+    let write_cancel = cancel.clone();
+    let write_task = tokio::spawn(async move {
+        loop {
+            let frame = tokio::select! {
+                biased;
+                () = write_cancel.cancelled() => break,
+                maybe = outbound.recv() => match maybe {
+                    Some(frame) => frame,
+                    None => break,
+                },
+            };
+            if tcp_frame::write_frame(&mut writer, &frame).await.is_err() {
+                break;
+            }
+        }
+        let _ = writer.shutdown().await;
+        write_cancel.cancel();
+    });
+
+    let _ = tokio::join!(read_task, write_task);
+}
+
+/// How often a quiet device relay socket sends a WebSocket ping to prove liveness.
+const WS_PING_AFTER: Duration = Duration::from_secs(20);
+/// Close a silent device relay socket after this long so the client reconnects cleanly.
+const WS_IDLE_DEAD: Duration = Duration::from_secs(50);
+/// Upper bound on flushing a single frame over the relay WebSocket.
+const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Carries frames between the socket and the pump until either side is done.
 async fn io_loop(
@@ -374,26 +490,69 @@ async fn io_loop(
     inbound: mpsc::Sender<Vec<u8>>,
     mut outbound: mpsc::Receiver<Vec<u8>>,
 ) {
+    let mut last_rx = tokio::time::Instant::now();
+    let mut ping_sent = false;
     loop {
+        let next_deadline = if ping_sent {
+            last_rx + WS_IDLE_DEAD
+        } else {
+            last_rx + WS_PING_AFTER
+        };
         tokio::select! {
             message = socket.next() => match message {
                 Some(Ok(Message::Binary(bytes))) => {
+                    last_rx = tokio::time::Instant::now();
+                    ping_sent = false;
                     if inbound.send(bytes.to_vec()).await.is_err() {
                         break;
                     }
                 }
-                Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Text(_) | Message::Frame(_))) => {}
+                Some(Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_))) => {
+                    last_rx = tokio::time::Instant::now();
+                    ping_sent = false;
+                }
+                Some(Ok(Message::Text(_))) => {
+                    log::warn!("remote: unexpected text frame from the relay; closing session");
+                    break;
+                }
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break,
             },
             frame = outbound.recv() => match frame {
                 Some(frame) => {
-                    if socket.send(Message::Binary(frame.into())).await.is_err() {
-                        break;
+                    match tokio::time::timeout(
+                        WS_WRITE_TIMEOUT,
+                        socket.send(Message::Binary(frame.into())),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) | Err(_) => break,
                     }
                 }
                 // The pump ended and every frame it queued (a Close notice included) is out.
                 None => break,
             },
+            () = tokio::time::sleep_until(next_deadline) => {
+                if !ping_sent {
+                    match tokio::time::timeout(
+                        WS_WRITE_TIMEOUT,
+                        socket.send(Message::Ping(Default::default())),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {
+                            ping_sent = true;
+                        }
+                        Ok(Err(_)) | Err(_) => break,
+                    }
+                } else {
+                    log::warn!(
+                        "remote: device relay socket silent for {}s; closing to reconnect",
+                        WS_IDLE_DEAD.as_secs()
+                    );
+                    break;
+                }
+            }
         }
     }
     let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;

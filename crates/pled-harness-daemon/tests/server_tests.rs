@@ -534,10 +534,15 @@ async fn full_flow_hello_attach_message_events_snapshot_shutdown() {
             daemon_version,
             protocol,
             pid,
+            host_name,
         } => {
             assert_eq!(daemon_version, "0.1.0");
             assert_eq!(protocol, PROTOCOL_VERSION);
             assert!(pid > 0);
+            assert!(
+                host_name.as_deref().is_some_and(|s| !s.is_empty()),
+                "expected non-empty system hostname in Reply::Hello, got {host_name:?}"
+            );
         }
         other => panic!("expected Reply::Hello, got {other:?}"),
     }
@@ -1477,6 +1482,7 @@ async fn writer_failure_ends_the_connection_and_frees_its_slot() {
         connections: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         app_version: "0.1.0".to_string(),
         pid: std::process::id(),
+        host_name: Some("test-host".to_string()),
         paths,
         disconnected: Arc::new(tokio::sync::Notify::new()),
         attach_store: Store::open_in_memory().unwrap(),
@@ -1879,6 +1885,7 @@ fn test_control(paths: pled_harness_config::Paths) -> ServerControl {
         connections: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         app_version: "0.1.0".to_string(),
         pid: std::process::id(),
+        host_name: Some("test-host".to_string()),
         paths,
         disconnected: Arc::new(tokio::sync::Notify::new()),
         attach_store: Store::open_in_memory().unwrap(),
@@ -2096,6 +2103,78 @@ async fn a_disconnect_releases_the_lease_and_a_reattach_resumes() {
         Reply::Attached(snapshot) => assert_eq!(snapshot.meta.id, session_id),
         other => panic!("expected the resumed session, got {other:?}"),
     }
+    connection.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn attach_window_chunks_tail_and_serves_delta() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = pled_harness_config::Paths::under(tmp.path());
+    let config = test_config(3600);
+    let mock = Arc::new(MockProvider::new("mock"));
+    for i in 0..3 {
+        mock.push(MockResponse::Text(format!("reply-{i}")));
+    }
+    let marketplace = Arc::new(Marketplace::new(
+        Arc::new(HttpFetcher::new()),
+        paths.cache_dir.join("marketplace"),
+        paths.cache_dir.join("plugins"),
+        pled_harness_plugin::marketplace::cache::DEFAULT_TTL_SECS,
+    ));
+    let core =
+        build_test_core_with_marketplace_and_mock(&tmp, Arc::clone(&config), marketplace, mock)
+            .await;
+    let (mut writer, mut lines, connection) = serve_pair(Arc::clone(&core), paths.clone()).await;
+    initialize_client(&mut writer, &mut lines, ClientId::new("window-test")).await;
+    let session_id = attach_new(&mut writer, &mut lines, 2, tmp.path()).await;
+    let mut events = core.subscribe(&session_id).unwrap();
+    for i in 0..3 {
+        core.session(&session_id)
+            .unwrap()
+            .submit_user_message(format!("item-{i}"))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !matches!(events.recv().await.unwrap().1, Event::TurnEnded { .. }) {}
+        })
+        .await
+        .expect("turn did not finish");
+    }
+    send_detach(&mut writer, &mut lines, 3).await;
+
+    let chunk_env = AttachEnvelope::new(
+        4,
+        Attach::Resume {
+            session: session_id.clone(),
+        },
+        "window-chunk",
+    )
+    .with_history_window(Some(2), None);
+    send_attach(&mut writer, &chunk_env).await;
+    let chunk_snap = match read_reply(&mut lines, 4).await {
+        Reply::Attached(snapshot) => snapshot,
+        other => panic!("expected Attached chunk, got {other:?}"),
+    };
+    assert_eq!(chunk_snap.transcript.len(), 2);
+    assert!(chunk_snap.has_more_history);
+    let last_seq = chunk_snap.transcript.last().unwrap().seq;
+
+    let delta_env = AttachEnvelope::new(
+        5,
+        Attach::Resume {
+            session: session_id.clone(),
+        },
+        "window-delta",
+    )
+    .with_history_window(Some(10), Some(last_seq));
+    send_attach(&mut writer, &delta_env).await;
+    let delta_snap = match read_reply(&mut lines, 5).await {
+        Reply::Attached(snapshot) => snapshot,
+        other => panic!("expected Attached delta, got {other:?}"),
+    };
+    assert_eq!(delta_snap.transcript.len(), 1);
+    assert_eq!(delta_snap.transcript[0].seq, last_seq);
+    assert!(delta_snap.has_more_history);
     connection.abort();
 }
 

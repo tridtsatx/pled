@@ -19,6 +19,13 @@ fn test_build_browser_command() {
         assert_eq!(args, vec![url]);
     }
 
+    #[cfg(target_os = "android")]
+    {
+        assert_eq!(cmd.get_program(), "termux-open-url");
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(args, vec![url]);
+    }
+
     #[cfg(target_os = "windows")]
     {
         assert_eq!(cmd.get_program(), "cmd");

@@ -26,6 +26,8 @@ fn committed_attach_timeout_preserves_retry_state() {
         },
         session_epoch: attempt.session_epoch,
         connection_epoch: attempt.connection_epoch,
+        history_limit: None,
+        after_item_seq: None,
     });
     *lock(&lifecycle.attached_session) = Some(session.clone());
 

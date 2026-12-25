@@ -53,6 +53,17 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
         })
     }
 
+    pub fn begin_steer_user_message(
+        &mut self,
+        context: SessionContext,
+        request: Request,
+    ) -> UserMessageInFlight {
+        if self.turn_active {
+            self.steer_turn_pending = true;
+        }
+        self.begin_user_message(context, request)
+    }
+
     pub fn begin_user_message_sequence(
         &mut self,
         context: SessionContext,
@@ -147,6 +158,7 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
             return None;
         }
         if failed {
+            self.steer_turn_pending = false;
             self.push_retry_batch(ticket.sequence.clone().without_detach_turn());
             if self.user_msgs_in_flight == 0 {
                 self.turn_boundary_pending = false;

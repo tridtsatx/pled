@@ -10,12 +10,12 @@ use pled_harness_app::state::{
 use pled_harness_i18n::t;
 use pled_harness_types::{
     AgentId, AgentMessageDirection, AgentReply, CallId, FileRef, ImageRef, PermissionRequest,
-    Question, QuestionAnswer, QuestionId, ToastLevel, TranscriptKind,
+    Question, QuestionAnswer, QuestionId, TaskInfo, ToastLevel, TranscriptKind,
 };
 
 use crate::app::{GuiTranscriptRender, TaskTailCache, ToolDetailsCache};
 
-use super::model_tools::{build_tool_row, flush_pending_tools};
+use super::model_tools::{build_tool_row, flush_pending_tools, working_entry};
 use super::tools::{ToolCallRow, ToolGroup, is_groupable_tool};
 
 /// Stable logical identity of one rendered timeline row (independent of content version).
@@ -153,6 +153,9 @@ pub struct TimelineBuildInput<'a> {
     pub turn_started_at: Option<Instant>,
     /// Reasoning effort of the session, shown on the working row.
     pub effort: Option<&'a str>,
+    /// The session's tasks: a backgrounded call follows its live progress, and the
+    /// working row waits on the running ones once the turn is over.
+    pub rail_tasks: &'a [TaskInfo],
 }
 
 /// Projects `input` into an ordered list of [`TimelineEntry`] items ready for `gpui::list`.
@@ -293,6 +296,7 @@ pub fn build_timeline(input: &TimelineBuildInput<'_>) -> Vec<TimelineEntry> {
                     input.transcript,
                     input.tool_details,
                     input.task_tails,
+                    input.rail_tasks,
                     input.turn_active,
                 ) {
                     if is_groupable_tool(&row) {
@@ -319,6 +323,7 @@ pub fn build_timeline(input: &TimelineBuildInput<'_>) -> Vec<TimelineEntry> {
                     input.transcript,
                     input.tool_details,
                     input.task_tails,
+                    input.rail_tasks,
                     input.turn_active,
                 ) {
                     if row.id.is_empty() {
@@ -459,32 +464,7 @@ pub fn build_timeline(input: &TimelineBuildInput<'_>) -> Vec<TimelineEntry> {
         ));
     }
 
-    if input.turn_active {
-        let label = input
-            .wait_label
-            .or(input.working_label)
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| t!("transcript-phase-thinking"));
-        let awaiting_approval = input.transcript.pending_permissions() > 0;
-        let tokens = input.transcript.turn_output_tokens();
-        // The timer animates on its own; the token count re-renders the row in
-        // 50-token steps so a fast stream does not rebuild it on every chunk.
-        let ver = mix_hash(
-            mix_hash(label.len() as u64, u64::from(awaiting_approval)),
-            tokens / 50,
-        );
-        entries.push(TimelineEntry::new(
-            TimelineKey::Working,
-            ver,
-            TimelineEntryKind::Working {
-                label,
-                started_at: input.turn_started_at,
-                awaiting_approval,
-                tokens,
-                effort: input.effort.map(ToOwned::to_owned),
-            },
-        ));
-    }
+    entries.extend(working_entry(input));
 
     entries
 }

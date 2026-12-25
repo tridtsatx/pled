@@ -165,6 +165,8 @@ pub struct EmptySessionInput {
     pub context_files: Vec<ContextFileEntry>,
     pub recent_sessions: Vec<RecentSessionItem>,
     pub shortcuts: Vec<EmptySessionShortcut>,
+    /// Beginner Mode hides context files, git branch, effort, and shortcut pills.
+    pub beginner_mode: bool,
 }
 
 impl Default for EmptySessionInput {
@@ -179,6 +181,7 @@ impl Default for EmptySessionInput {
             context_files: Vec::new(),
             recent_sessions: Vec::new(),
             shortcuts: EmptySessionShortcut::defaults(),
+            beginner_mode: false,
         }
     }
 }
@@ -204,6 +207,7 @@ impl EmptySessionInput {
             context_files,
             recent_sessions,
             shortcuts: EmptySessionShortcut::defaults(),
+            beginner_mode: false,
         }
     }
 }
@@ -300,7 +304,12 @@ impl Render for EmptySessionView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let entity_id = cx.entity_id();
-        let subtitle = format_session_subtitle(&self.input);
+        let beginner = self.input.beginner_mode;
+        let subtitle = if beginner {
+            self.input.model_label.to_string()
+        } else {
+            format_session_subtitle(&self.input)
+        };
 
         let content = div()
             .w_full()
@@ -334,13 +343,27 @@ impl Render for EmptySessionView {
                             .gap(theme.spacing.s6)
                             .text_size(theme.font_sizes.fs_12)
                             .text_color(theme.fg_dim)
-                            .child(git_branch_icon(theme.fg_dim, px(13.0)))
+                            .when(!beginner, |this| {
+                                this.child(git_branch_icon(theme.fg_dim, px(13.0)))
+                            })
                             .child(div().min_w_0().truncate().child(subtitle)),
                     ),
             )
-            .child(render_context_block(self, &theme, cx))
+            .when(beginner, |this| {
+                this.child(
+                    div()
+                        .text_size(theme.font_sizes.fs_12)
+                        .text_color(theme.fg_dim)
+                        .child(t!("settings-empty-session-beginner-hint")),
+                )
+            })
+            .when(!beginner, |this| {
+                this.child(render_context_block(self, &theme, cx))
+            })
             .children(render_recent_block(self, &theme, cx))
-            .children(render_shortcuts_block(self, &theme, cx));
+            .when(!beginner, |this| {
+                this.children(render_shortcuts_block(self, &theme, cx))
+            });
 
         div()
             .id(("empty-session-view", entity_id))
