@@ -210,7 +210,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 if !self.accepts_event_snapshot(&context, &snapshot) {
                     return false;
                 }
-                self.apply_snapshot_with(snapshot, now, hooks)
+                self.apply_snapshot_with(*snapshot, now, hooks)
             }
             ClientEvent::ResyncNeeded { context } => {
                 if !self.observe_connection_context(&context)

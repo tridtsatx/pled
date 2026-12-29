@@ -144,11 +144,7 @@ pub fn disk_message(p: &PolicyParams, free: u64) -> String {
 }
 
 pub fn disk_percent_message(p: &PolicyParams, free: u64, total: u64) -> String {
-    let pct = if total == 0 {
-        100
-    } else {
-        free.saturating_mul(100) / total
-    };
+    let pct = free.saturating_mul(100).checked_div(total).unwrap_or(100);
     format!(
         "low resources: disk {} free of {} ({}%) on the output spool filesystem, reserve is {}% (resources.min_free_disk_percent); free some disk space, clear old task output, or adjust/disable in Settings › Disk",
         fmt_bytes(free),

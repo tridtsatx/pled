@@ -108,6 +108,7 @@ pub fn resolve(
     if let Some(appearance) = layers.iter().rev().find_map(|doc| doc.meta.appearance) {
         theme.mode = appearance;
     }
+    theme.id = SharedString::from(id.to_owned());
     theme.name = chain
         .first()
         .map(|(file_id, doc)| doc.meta.name.clone().unwrap_or_else(|| file_id.clone()))

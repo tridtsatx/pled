@@ -64,6 +64,7 @@ async fn handshake_rejects_oversized_hello_fields() {
         disconnected: Arc::default(),
         attach_store: store,
         remote: Default::default(),
+        config_stamp: Default::default(),
     };
     let (wire, mut wire_rx, writer) = test_wire(4);
     let env = AttachEnvelope {

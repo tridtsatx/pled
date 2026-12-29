@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use anyhow::Context;
 use pled_harness_i18n::t;
 use pled_harness_types::{
-    Attach, Config, Effort, Mode, ModelRoute, PROMPT_MAX_BYTES, Request, SessionId,
+    Attach, Config, Effort, FileAttachment, Mode, ModelRoute, PROMPT_MAX_BYTES, PromptVariant,
+    Request, SessionId,
 };
 
 pub fn build_attach(
@@ -28,6 +29,9 @@ pub fn build_attach(
             model,
             effort,
             mode,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         },
     }
 }
@@ -88,10 +92,6 @@ pub fn parse_model_override(
     let Some(s) = raw else {
         return Ok(None);
     };
-    let default_provider = config
-        .default_route()
-        .map(|r| r.provider)
-        .or_else(|| config.providers.keys().next().cloned());
     // A provider can exist purely because the user logged in to it, with no entry in
     // config.toml; the daemon synthesizes those, so accept them here too.
     let logged_in: Vec<String> = pled_harness_auth::store::AuthStore::load()
@@ -107,16 +107,22 @@ pub fn parse_model_override(
     // Pled Harness's AuthStore — the credential lives inside the vendor CLI — so the
     // logged-in scan above never lists them, yet the daemon registers their
     // transports unconditionally. Accept them here the same way.
-    let external_cli = pled_harness_auth::catalog::LOGIN_PROVIDERS
+    let external_cli: Vec<&str> = pled_harness_auth::catalog::LOGIN_PROVIDERS
         .iter()
         .filter(|p| p.auth_kind == pled_harness_auth::catalog::AuthKind::ExternalCli)
-        .map(|p| p.id);
-    let known = config
+        .map(|p| p.id)
+        .collect();
+    let known: Vec<&str> = config
         .providers
         .keys()
         .map(String::as_str)
         .chain(logged_in.iter().map(String::as_str))
-        .chain(external_cli);
+        .chain(external_cli.iter().copied())
+        .collect();
+    let default_provider = config
+        .default_route_with(known.iter().copied())
+        .map(|r| r.provider)
+        .or_else(|| config.providers.keys().next().cloned());
     let route = ModelRoute::parse(s, known, default_provider.as_deref())
         .or_else(|| ModelRoute::parse_lossy(s))
         .ok_or_else(|| anyhow::anyhow!("{}", t!("cli-invalid-model", value = s)))?;
@@ -143,4 +149,63 @@ pub fn parse_mode_override(raw: Option<&str>) -> anyhow::Result<Option<Mode>> {
     let mode =
         Mode::parse(s).ok_or_else(|| anyhow::anyhow!("{}", t!("cli-invalid-mode", value = s)))?;
     Ok(Some(mode))
+}
+
+pub fn parse_profile_override(
+    raw: Option<&str>,
+    freehand: bool,
+) -> anyhow::Result<Option<PromptVariant>> {
+    if freehand {
+        return Ok(Some(PromptVariant::Freehand));
+    }
+    let Some(s) = raw else {
+        return Ok(None);
+    };
+    let variant = PromptVariant::parse(s).ok_or_else(|| {
+        anyhow::anyhow!(
+            "invalid --profile '{s}'; expected one of: {}",
+            PromptVariant::OPTIONS.join(", ")
+        )
+    })?;
+    Ok(Some(variant))
+}
+
+pub fn apply_attach_options(
+    attach: &mut Attach,
+    profile: Option<PromptVariant>,
+    max_turns: Option<u32>,
+    max_budget_usd: Option<f64>,
+) -> anyhow::Result<()> {
+    if max_turns == Some(0) {
+        anyhow::bail!("--max-turns must be at least 1");
+    }
+    if let Some(budget) = max_budget_usd
+        && (!budget.is_finite() || budget <= 0.0)
+    {
+        anyhow::bail!("--max-budget-usd must be a positive finite number");
+    }
+    if let Attach::New {
+        profile: slot_profile,
+        max_turns: slot_turns,
+        max_budget_usd: slot_budget,
+        ..
+    } = attach
+    {
+        *slot_profile = profile;
+        *slot_turns = max_turns;
+        *slot_budget = max_budget_usd;
+    }
+    Ok(())
+}
+
+pub fn resolve_attachments(paths: &[PathBuf]) -> anyhow::Result<Vec<FileAttachment>> {
+    let mut out = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let canonical = std::fs::canonicalize(raw)
+            .with_context(|| format!("failed to resolve --attach path '{}'", raw.display()))?;
+        out.push(FileAttachment::Path {
+            path: canonical.to_string_lossy().into_owned(),
+        });
+    }
+    Ok(out)
 }

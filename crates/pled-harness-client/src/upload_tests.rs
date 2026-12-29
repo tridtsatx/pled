@@ -191,3 +191,104 @@ async fn a_host_that_loses_count_stops_the_upload() {
     .expect_err("the host's count does not match");
     assert!(err.to_string().contains("changed while"), "{err}");
 }
+
+#[tokio::test]
+async fn upload_bytes_chunks_in_order_and_hashes() {
+    let bytes: Vec<u8> = (0..(2 * UPLOAD_CHUNK_BYTES + 123) as u32)
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+
+    let uploaded = upload_bytes_with("clip.png", &bytes, host(seen.clone()))
+        .await
+        .expect("upload bytes");
+
+    assert_eq!(uploaded.name, "clip.png");
+    assert_eq!(uploaded.size, bytes.len() as u64);
+    assert_eq!(uploaded.hash, hex(&bytes));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.chunks.len(), 3);
+    assert_eq!(seen.name, "clip.png");
+    assert_eq!(seen.size, bytes.len() as u64);
+    let offsets: Vec<u64> = seen.chunks.iter().map(|(offset, _)| *offset).collect();
+    assert_eq!(
+        offsets,
+        vec![0, UPLOAD_CHUNK_BYTES as u64, 2 * UPLOAD_CHUNK_BYTES as u64]
+    );
+    let joined: Vec<u8> = seen.chunks.iter().flat_map(|(_, c)| c.clone()).collect();
+    assert_eq!(joined, bytes);
+    assert_eq!(
+        seen.ids,
+        vec![None, Some(UPLOAD_ID.to_owned()), Some(UPLOAD_ID.to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn upload_bytes_empty_sends_one_empty_chunk() {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let uploaded = upload_bytes_with("empty.bin", b"", host(seen.clone()))
+        .await
+        .expect("upload empty bytes");
+    assert_eq!(uploaded.hash, hex(b""));
+    assert_eq!(uploaded.size, 0);
+    assert_eq!(seen.lock().unwrap().chunks, vec![(0, Vec::new())]);
+}
+
+#[tokio::test]
+async fn upload_bytes_deduplicates_when_host_replies_done() {
+    let bytes = vec![7u8; 2 * UPLOAD_CHUNK_BYTES];
+    let total = bytes.len() as u64;
+    let count = Arc::new(Mutex::new(0));
+    let counter = count.clone();
+    let uploaded = upload_bytes_with("dup.png", &bytes, move |_| {
+        *counter.lock().unwrap() += 1;
+        std::future::ready(Ok(Reply::Upload(UploadProgress {
+            received: total,
+            done: true,
+            upload: None,
+        })))
+    })
+    .await
+    .expect("dedup upload");
+    assert_eq!(*count.lock().unwrap(), 1);
+    assert_eq!(uploaded.size, total);
+}
+
+#[tokio::test]
+async fn upload_bytes_refuses_oversize_before_sending() {
+    let never = |_: Request| -> std::future::Ready<Result<Reply, ClientError>> {
+        panic!("nothing may be sent")
+    };
+    let err = upload_bytes_with_limit("big.bin", b"12345", 4, never)
+        .await
+        .expect_err("oversize");
+    assert!(err.to_string().contains("upload limit"), "{err}");
+    assert!(matches!(err, ClientError::Io(ref e) if e.kind() == std::io::ErrorKind::InvalidInput));
+}
+
+#[tokio::test]
+async fn upload_bytes_reports_mismatch_and_daemon_refusal() {
+    let bytes = vec![3u8; UPLOAD_CHUNK_BYTES + 10];
+    let err = upload_bytes_with("bad.bin", &bytes, |_| {
+        std::future::ready(Ok(Reply::Upload(UploadProgress {
+            received: 4,
+            done: false,
+            upload: Some(UPLOAD_ID.to_owned()),
+        })))
+    })
+    .await
+    .expect_err("mismatch");
+    assert!(err.to_string().contains("changed while"), "{err}");
+
+    let err = upload_bytes_with("refused.bin", b"abc", |_| {
+        std::future::ready(Ok(Reply::Error {
+            message: "quota exceeded".into(),
+        }))
+    })
+    .await
+    .expect_err("refused");
+    assert!(
+        matches!(err, ClientError::Daemon(ref m) if m.contains("quota exceeded")),
+        "{err}"
+    );
+}

@@ -73,6 +73,90 @@ pub(crate) fn strip_mcp_prefix(name: &str) -> String {
     name.strip_prefix(&prefix).unwrap_or(name).to_string()
 }
 
+/// Whether `name` belongs to Pled Harness's MCP server (`mcp__p__*`).
+pub(crate) fn is_mcp_tool_name(name: &str) -> bool {
+    let prefix = format!("mcp__{MCP_SERVER_NAME}__");
+    name.starts_with(&prefix)
+}
+
+/// Extract readable text from a `tool_result` or `web_search_tool_result` `content` field.
+pub(crate) fn extract_tool_result_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| {
+                if let Some(text) = item.get("text").and_then(Value::as_str) {
+                    return (!text.is_empty()).then(|| text.to_string());
+                }
+                if let Some(url) = item.get("url").and_then(Value::as_str) {
+                    let title = item.get("title").and_then(Value::as_str).unwrap_or("");
+                    return if title.is_empty() {
+                        Some(url.to_string())
+                    } else {
+                        Some(format!("- [{title}]({url})"))
+                    };
+                }
+                None
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(Value::Object(map)) => {
+            if map.get("type").and_then(Value::as_str) == Some("web_search_tool_result_error") {
+                let code = map
+                    .get("error_code")
+                    .or_else(|| map.get("message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                format!("web search error: {code}")
+            } else {
+                Value::Object(map.clone()).to_string()
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+/// Extract [`TransportEvent::NativeToolResult`] items for tracked native calls from a `user` line.
+pub(crate) fn decode_user_native_results(
+    value: &Value,
+    native_tool_ids: &mut std::collections::HashSet<String>,
+) -> Vec<crate::TransportEvent> {
+    if value
+        .get("parent_tool_use_id")
+        .is_some_and(|parent| !parent.is_null())
+    {
+        return Vec::new();
+    }
+    let Some(items) = value
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut events = Vec::new();
+    for block in items {
+        if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+            continue;
+        }
+        let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if native_tool_ids.remove(id) {
+            events.push(crate::TransportEvent::NativeToolResult {
+                call_id: pled_harness_types::CallId::new(id),
+                output: extract_tool_result_text(block.get("content")),
+                is_error: block
+                    .get("is_error")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            });
+        }
+    }
+    events
+}
+
 pub(crate) fn map_stop_reason(raw: &str) -> StopReason {
     match raw {
         "end_turn" | "stop_sequence" => StopReason::EndTurn,

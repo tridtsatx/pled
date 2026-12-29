@@ -101,6 +101,21 @@ impl LedgerState {
         self.entries.contains_key(path)
     }
 
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+        self.tick = 0;
+    }
+
+    /// Snapshot of `agent`'s clean whole-file base for delta-read comparison, if eligible.
+    pub(super) fn peek_delta_base(&self, agent: &AgentId, path: &Path) -> Option<Arc<Snapshot>> {
+        let seen = self.entries.get(path)?.seen.get(agent)?;
+        if seen.whole_clean && !seen.base.whole_only {
+            Some(seen.base.clone())
+        } else {
+            None
+        }
+    }
+
     /// `agent`'s base version of `path`: the older side of the diff its next
     /// check/read/ack will need.
     pub fn peek_base(&self, agent: &AgentId, path: &Path) -> Option<Arc<Snapshot>> {
@@ -200,6 +215,9 @@ impl LedgerState {
         seen.partial = None;
         if whole || entry.unacked(&seen, &self.memo).is_empty() {
             seen.base = current;
+            if whole {
+                seen.whole_clean = true;
+            }
         }
         entry.seen.insert(agent.clone(), seen);
     }
@@ -365,6 +383,13 @@ impl LedgerState {
         let writer = Writer::agent(agent, name);
         let created = !self.entries.contains_key(path);
         let before = self.entries.get(path).map(|e| e.current.clone());
+        let was_whole_clean = self
+            .entries
+            .get(path)
+            .and_then(|e| e.seen.get(agent))
+            .is_some_and(|s| {
+                s.whole_clean && before.as_ref().is_some_and(|b| s.base.hash == b.hash)
+            });
         let (entry, tick) = self.sync(path, snap.clone(), stat, writer.clone());
         let mut fresh = LineRanges::default();
         match before {
@@ -387,6 +412,7 @@ impl LedgerState {
                 wrote: true,
                 at: tick,
                 partial: None,
+                whole_clean: created || was_whole_clean,
             },
         );
     }

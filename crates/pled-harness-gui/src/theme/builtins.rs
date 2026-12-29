@@ -11,6 +11,7 @@ impl Theme {
     /// Neutral gray dark palette (no hue in surfaces or accent).
     pub fn dark() -> Self {
         let mut theme = Self {
+            id: SharedString::new_static("graphite"),
             name: SharedString::new_static("Graphite"),
             mode: ThemeMode::Dark,
             bg: rgb(0x161616).into(),
@@ -25,7 +26,7 @@ impl Theme {
             fg: rgb(0xd4d4d4).into(),
             fg_strong: rgb(0xf0f0f0).into(),
             fg_dim: rgb(0x8f8f8f).into(),
-            fg_faint: rgb(0x6f6f6f).into(),
+            fg_faint: rgb(0x7c7c7c).into(),
             accent: rgb(0xd9d9d9).into(),
             accent_text: rgb(0xe8e8e8).into(),
             on_accent: rgb(0x141414).into(),
@@ -78,6 +79,7 @@ impl Theme {
     /// Neutral gray light palette (no hue in surfaces or accent).
     pub fn light() -> Self {
         let mut theme = Self {
+            id: SharedString::new_static("pled-light"),
             name: SharedString::new_static("Pled Light"),
             mode: ThemeMode::Light,
             bg: rgb(0xfafafa).into(),
@@ -92,7 +94,7 @@ impl Theme {
             fg: rgb(0x2b2b2b).into(),
             fg_strong: rgb(0x111111).into(),
             fg_dim: rgb(0x5f5f5f).into(),
-            fg_faint: rgb(0x8a8a8a).into(),
+            fg_faint: rgb(0x727272).into(),
             accent: rgb(0x262626).into(),
             accent_text: rgb(0x1f1f1f).into(),
             on_accent: rgb(0xfafafa).into(),

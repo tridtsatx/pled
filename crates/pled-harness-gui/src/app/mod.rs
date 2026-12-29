@@ -4,6 +4,7 @@
 pub mod auth_commands;
 pub mod bridge;
 pub mod commands;
+mod draft_restore;
 pub mod eviction;
 mod file_commands;
 mod file_plan;
@@ -54,9 +55,11 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
 pub use bridge::{BridgeMsg, BridgeRuntime, DaemonBridge, MAX_PUMP_BATCH, spawn_foreground_pump};
-pub use commands::{MAX_IMAGE_INPUT_BYTES, MAX_TOTAL_IMAGE_BYTES, convert_composer_images};
+pub use commands::{MAX_IMAGE_INPUT_BYTES, MAX_TOTAL_IMAGE_BYTES};
+pub use draft_restore::RestoredDraft;
 pub use eviction::{EvictionNotice, EvictionNoticeState, format_eviction_message};
-pub use file_viewer::FileViewer;
+pub use file_plan::{ImageSlot, plan_images, ready_images};
+pub use file_viewer::{FileViewMode, FileViewer};
 pub use hooks::{GuiAppHooks, GuiBg, GuiBgResponse, GuiClientState, GuiHookContext, HookEffects};
 pub use observe::{is_model_unavailable_error, pick_first_run_model, provider_matches_id};
 pub use output_viewer::OutputViewer;
@@ -128,7 +131,9 @@ pub struct AppUpdate {
     pub eviction_notice: Option<EvictionNotice>,
     pub ui_commands: Vec<UiCommand>,
     pub prompt_insertions: Vec<String>,
+    pub restored_drafts: Vec<RestoredDraft>,
     pub auth_save_outcomes: Vec<crate::views::AuthSaveOutcome>,
+    pub pending_alerts: Vec<(pled_harness_app::state::AlertKind, String)>,
     pub voice: bool,
     pub voice_transcript: Option<VoiceTranscriptUpdate>,
 }
@@ -157,7 +162,9 @@ impl AppUpdate {
             && self.eviction_notice.is_none()
             && self.ui_commands.is_empty()
             && self.prompt_insertions.is_empty()
+            && self.restored_drafts.is_empty()
             && self.auth_save_outcomes.is_empty()
+            && self.pending_alerts.is_empty()
     }
 
     pub fn merge(&mut self, other: Self) {
@@ -187,7 +194,9 @@ impl AppUpdate {
         }
         self.ui_commands.extend(other.ui_commands);
         self.prompt_insertions.extend(other.prompt_insertions);
+        self.restored_drafts.extend(other.restored_drafts);
         self.auth_save_outcomes.extend(other.auth_save_outcomes);
+        self.pending_alerts.extend(other.pending_alerts);
     }
 
     pub fn all() -> Self {
@@ -214,7 +223,9 @@ impl AppUpdate {
             eviction_notice: None,
             ui_commands: Vec::new(),
             prompt_insertions: Vec::new(),
+            restored_drafts: Vec::new(),
             auth_save_outcomes: Vec::new(),
+            pending_alerts: Vec::new(),
         }
     }
 }
@@ -251,6 +262,10 @@ pub struct AppModel {
     pub peek_cache: PeekTranscriptCache,
     pub daemon_info: DaemonInfo,
     pub eviction_state: EvictionNoticeState,
+    /// Live permission rules returned by `Request::ListPermissionRules` / `MutatePermissionRule`.
+    pub permission_rules: Option<Vec<pled_harness_types::PermissionRuleWire>>,
+    /// MCP server names with an active OAuth login flow (`LoginProgress` for `mcp:<server>`).
+    pub mcp_auth_in_progress: std::collections::BTreeSet<String>,
     /// The model picker's Simple / Advanced view (`gui_prefs.json`).
     pub picker_view: crate::overlays::models::ModelPickerView,
     /// Onboarding was finished without a provider (`gui_prefs.json`): with no model the shell
@@ -278,6 +293,9 @@ pub struct AppModel {
         pled_harness_types::ModelRoute,
         pled_harness_types::Effort,
     )>,
+    /// Bounded queue of in-flight composer payloads keyed by `message_id` so raw image bytes
+    /// and pasted-text files can be restored verbatim if upload or send fails.
+    pub(crate) in_flight_drafts: std::collections::VecDeque<(String, RestoredDraft)>,
 }
 
 /// Picks the reasoning effort locked by Beginner Mode: `xhigh`, falling back to `high`,
@@ -348,6 +366,8 @@ impl AppModel {
             peek_cache: PeekTranscriptCache::default(),
             daemon_info,
             eviction_state: EvictionNoticeState::new(eviction_dismissed),
+            permission_rules: None,
+            mcp_auth_in_progress: std::collections::BTreeSet::new(),
             picker_view: gui_prefs::load_model_picker_view(&paths),
             onboarding_skipped: gui_prefs::load_onboarding_skipped(&paths),
             voice: crate::voice::VoiceState::Idle,
@@ -365,7 +385,13 @@ impl AppModel {
             theme_rt: theme_runtime::ThemeRuntime::default(),
             remote,
             last_enforced_beginner_effort: None,
+            in_flight_drafts: std::collections::VecDeque::new(),
         }
+    }
+
+    /// Returns the Tokio runtime handle backing this window's daemon bridge.
+    pub fn rt_handle(&self) -> Handle {
+        self.rt_handle.clone()
     }
 
     /// Whether Beginner Mode (`ui.beginner_mode`) is enabled.
@@ -611,7 +637,7 @@ impl AppModel {
                     self.fold_client_event(ev, now, &mut update);
                 }
                 BridgeMsg::Bg(bg) => {
-                    self.fold_bg_response(bg, now, &mut update, cx);
+                    self.fold_bg_response(*bg, now, &mut update, cx);
                 }
                 BridgeMsg::ResyncDue => {
                     self.resync_wake_armed = false;

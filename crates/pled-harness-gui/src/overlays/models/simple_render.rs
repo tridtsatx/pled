@@ -41,12 +41,20 @@ impl ModelPicker {
         let modal_h = modal_height(viewport_h, 620.0);
         let top_bar = self.render_simple_top_bar(theme, cx);
         let list = self.render_simple_list(theme, cx);
-        let fusion_panel = self.render_fusion_panel(theme, cx);
+        let fusion_panel = self.render_fusion_panel(theme, cx).map(|panel| {
+            div()
+                .flex_shrink_0()
+                .mt(theme.spacing.s8)
+                .pt(theme.spacing.s8)
+                .border_t(theme.borders.thin)
+                .border_color(theme.line)
+                .child(panel)
+        });
         let footer = (!is_compact(modal_h)).then(|| {
             render_keyboard_footer(ModelPickerView::Simple, self.fusion_row_selected(), theme)
         });
         let modal = self
-            .modal_frame(640.0, modal_h, theme, cx)
+            .modal_frame(640.0, modal_h, viewport_h, theme, cx)
             .child(top_bar)
             .child(
                 div()
@@ -61,7 +69,7 @@ impl ModelPicker {
                     .children(fusion_panel),
             )
             .children(footer);
-        Self::scrim(modal, theme, cx)
+        Self::scrim(modal, viewport_h, theme, cx)
     }
 
     fn render_simple_top_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -188,21 +196,28 @@ impl ModelPicker {
         } else {
             theme.fg_dim
         };
-        let fusion_tag =
-            is_fusion_route(&route).then(|| Chip::new("Fusion").tone(ChipTone::Accent));
-        let tier = row.profile.map(|tier| {
-            let tone = match tier {
-                ModelTier::Frontier => ChipTone::Accent,
-                ModelTier::Standard | ModelTier::Flash | ModelTier::Nano => ChipTone::Neutral,
-            };
-            Chip::new(super::format::profile_summary(Some(tier)).localized_name()).tone(tone)
-        });
+        let is_fusion = is_fusion_route(&route);
+        let fusion_tag = is_fusion.then(|| Chip::new("Fusion").tone(ChipTone::Accent));
+        let tier = (!is_fusion)
+            .then(|| {
+                row.profile.map(|tier| {
+                    let tone = match tier {
+                        ModelTier::Frontier => ChipTone::Accent,
+                        ModelTier::Standard | ModelTier::Flash | ModelTier::Nano => {
+                            ChipTone::Neutral
+                        }
+                    };
+                    Chip::new(super::format::profile_summary(Some(tier)).localized_name())
+                        .tone(tone)
+                })
+            })
+            .flatten();
         let ctx_color = if row.fits_context {
             theme.fg_dim
         } else {
             theme.red
         };
-        let effort = selected
+        let effort = (selected && !is_fusion)
             .then(|| self.render_effort_stepper(line, row, theme, cx))
             .flatten();
 
@@ -243,7 +258,8 @@ impl ModelPicker {
             .child(
                 div()
                     .min_w_0()
-                    .flex_shrink_0()
+                    .flex_shrink_1()
+                    .truncate()
                     .font_family(theme.fonts.ui.clone())
                     .text_size(theme.font_sizes.fs_14)
                     .font_weight(FontWeight::SEMIBOLD)
@@ -262,17 +278,19 @@ impl ModelPicker {
             })
             .child(div().flex_1().min_w_0())
             .children(row_promo_badge(("msx-row-promo", line), &row.model, cx))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .w(px(52.0))
-                    .flex()
-                    .justify_end()
-                    .font_family(theme.fonts.mono.clone())
-                    .text_size(theme.font_sizes.fs_12)
-                    .text_color(ctx_color)
-                    .child(row_window_label(&row.model)),
-            )
+            .when(!is_fusion, |this| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .w(px(52.0))
+                        .flex()
+                        .justify_end()
+                        .font_family(theme.fonts.mono.clone())
+                        .text_size(theme.font_sizes.fs_12)
+                        .text_color(ctx_color)
+                        .child(row_window_label(&row.model)),
+                )
+            })
             .children(effort)
             .child(
                 div()

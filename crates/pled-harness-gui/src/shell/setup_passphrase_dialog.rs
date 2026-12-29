@@ -116,7 +116,9 @@ impl Render for SetupPassphraseDialog {
                 .on_key_down(cx.listener(Self::handle_key_down))
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(theme.scrim)
+                .p(theme.spacing.s16)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -126,7 +128,8 @@ impl Render for SetupPassphraseDialog {
                 )
                 .child(
                     div()
-                        .w(px(380.0))
+                        .w_full()
+                        .max_w(px(380.0))
                         .p(theme.spacing.s16)
                         .rounded(theme.radii.md)
                         .border(theme.borders.thin)
@@ -136,6 +139,7 @@ impl Render for SetupPassphraseDialog {
                         .flex()
                         .flex_col()
                         .gap(theme.spacing.s12)
+                        .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
@@ -180,6 +184,7 @@ impl Render for SetupPassphraseDialog {
                             div()
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .justify_end()
                                 .gap(theme.spacing.s6)
                                 .child(

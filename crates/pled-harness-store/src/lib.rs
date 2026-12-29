@@ -24,10 +24,11 @@ mod reader;
 mod txn;
 
 pub use queries::{
-    AdmissionCursor, AgentRestore, CompactionRecord, ExternalSessionRef, MessageAdmission,
-    MessageAdmissionPage, MessageAdmissionResult, MessageAdmissionState, MessagePage, MessageRow,
-    PinOutcome, SearchHit, SessionCursor, SessionFilter, SessionPage, SpawnHistory, TaskAdmission,
-    TaskAdmissionResult, ToolInspectionRecord,
+    AdmissionCursor, AgentRestore, CompactionRecord, ExternalSessionRef, LocalProviderRollup,
+    LocalUsageBreakdown, MessageAdmission, MessageAdmissionPage, MessageAdmissionResult,
+    MessageAdmissionState, MessagePage, MessageRow, PinOutcome, SearchHit, SessionCursor,
+    SessionFilter, SessionPage, SpawnHistory, TaskAdmission, TaskAdmissionResult,
+    ToolInspectionRecord,
 };
 pub use worker::Store;
 

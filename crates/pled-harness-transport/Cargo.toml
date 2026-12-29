@@ -14,6 +14,7 @@ description = "Loop transports: drive official agent CLIs (Claude Code, Antigrav
 pled-harness-types = { workspace = true }
 pled-harness-sys = { workspace = true }
 async-trait = { workspace = true }
+chrono = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

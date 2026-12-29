@@ -9,11 +9,11 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use pled_harness_exec::SecretSet;
 use pled_harness_telemetry_wire::{
     BugReport, FeedbackReport, MAX_BUG_REPORT_BYTES, MAX_FEEDBACK_BYTES, MAX_LOG_LINE_BYTES,
     MAX_LOG_LINES,
 };
+use pled_harness_types::SecretSet;
 
 use crate::privacy_scan::{
     collapse_secret_labels, contains_email, contains_non_loopback_ip, contains_user_path,
@@ -354,6 +354,9 @@ fn check_diagnostics_leaks(diag_json: &str, ctx: &AuditContext) -> Result<(), Pr
 fn check_body_leaks(body: &str, ctx: &AuditContext) -> Result<(), PrivacyViolation> {
     if contains_user_path(body) {
         return Err(PrivacyViolation::PathLeak("absolute filesystem path"));
+    }
+    if contains_email(body) {
+        return Err(PrivacyViolation::PiiLeak("email address"));
     }
     let normalized = body.replace('\\', "/");
     if ctx.session_paths.iter().any(|p| {

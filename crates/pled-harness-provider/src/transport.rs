@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use pled_harness_transport::{
-    ANTIGRAVITY_ID, CLAUDE_ID, LoopTransport, MCP_SERVER_NAME, TransportModel,
+    ANTIGRAVITY_ID, CLAUDE_ID, LoopTransport, MCP_SERVER_NAME, TransportError, TransportModel,
 };
 use pled_harness_types::{Effort, ModelInfo, ModelKind, ModelRoute, prettify_model_name};
 
@@ -32,6 +32,35 @@ const CLAUDE_DEFAULT_CONTEXT_WINDOW: u32 = 1_000_000;
 struct CachedModel {
     info: ModelInfo,
     default_effort: Option<Effort>,
+}
+
+/// Map a [`TransportError`] into a [`ProviderError`] exhaustively.
+pub fn map_transport_error(err: TransportError) -> ProviderError {
+    match err {
+        TransportError::NotInstalled(msg) => ProviderError::Config(msg),
+        TransportError::NotSignedIn(msg) => ProviderError::Auth(msg),
+        TransportError::Spawn { command, source } => {
+            ProviderError::Transport(format!("failed to start {command}: {source}"))
+        }
+        TransportError::BatchArguments { command, reason } => ProviderError::Config(format!(
+            "failed to start {command}: invalid batch launcher arguments ({reason})"
+        )),
+        TransportError::Protocol(msg) => ProviderError::Malformed(msg),
+        TransportError::Exited {
+            command,
+            status,
+            stderr_tail,
+        } => ProviderError::Transport(format!("{command} exited ({status}): {stderr_tail}")),
+        TransportError::Remote(msg) => ProviderError::Transport(msg),
+        TransportError::SessionNotFound(msg) => {
+            ProviderError::Rejected(format!("external session not found: {msg}"))
+        }
+        TransportError::Unsupported(what) => {
+            ProviderError::Config(format!("not supported: {what}"))
+        }
+        TransportError::Cancelled => ProviderError::Cancelled,
+        TransportError::Io(err) => ProviderError::Transport(err.to_string()),
+    }
 }
 
 /// Bridges a [`LoopTransport`] into [`ProviderRegistry`] so route parsing, model
@@ -120,11 +149,7 @@ impl Provider for TransportProvider {
             }
         }
 
-        let raw = self
-            .transport
-            .models()
-            .await
-            .map_err(|e| ProviderError::Transport(e.to_string()))?;
+        let raw = self.transport.models().await.map_err(map_transport_error)?;
 
         let mut next_cache = BTreeMap::new();
         let mut infos = Vec::with_capacity(raw.len().min(MAX_CACHED_MODELS));
@@ -247,5 +272,28 @@ impl Provider for TransportProvider {
 
     fn loop_transport(&self) -> Option<Arc<dyn LoopTransport>> {
         Some(Arc::clone(&self.transport))
+    }
+
+    async fn fetch_rate_limits(
+        &self,
+    ) -> Result<Option<Vec<pled_harness_types::RateWindowInfo>>, ProviderError> {
+        let Some(windows) = self
+            .transport
+            .fetch_rate_limits()
+            .await
+            .map_err(map_transport_error)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            windows
+                .into_iter()
+                .map(|w| pled_harness_types::RateWindowInfo {
+                    id: w.id,
+                    utilization: w.utilization,
+                    resets_at: w.resets_at,
+                })
+                .collect(),
+        ))
     }
 }

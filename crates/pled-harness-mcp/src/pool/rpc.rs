@@ -17,9 +17,14 @@ impl McpPool {
         let (client, guard) = self.acquire_client(server).await?;
         let res = f(Arc::clone(&client)).await;
         drop(guard);
+        if let Err(ref err @ McpError::AuthRequired { .. }) = res {
+            self.record_auth_required(server, err);
+            return res;
+        }
         let should_retry = match &res {
             Ok(_) => false,
             Err(McpError::Closed) => true,
+            Err(McpError::AuthRequired { .. }) => false,
             Err(
                 McpError::UnknownServer(_)
                 | McpError::ServerDisabled(_)
@@ -41,6 +46,9 @@ impl McpPool {
             let (fresh, guard) = self.acquire_client(server).await?;
             let res = f(fresh).await;
             drop(guard);
+            if let Err(ref err @ McpError::AuthRequired { .. }) = res {
+                self.record_auth_required(server, err);
+            }
             res
         } else {
             res

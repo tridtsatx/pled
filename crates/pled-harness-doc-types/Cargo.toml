@@ -1,0 +1,17 @@
+[package]
+name = "pled-harness-doc-types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Wire types, limits, and lightweight sniffers shared between pled-harness-docworker, pled-doc-worker, pled-harness-pdf, and pled-harness-office"
+
+[dependencies]
+base64 = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+pled-harness-workspace-hack.workspace = true

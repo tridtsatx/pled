@@ -129,3 +129,22 @@ fn shrinking_text_clamps_the_cursor() {
     set.observe(1, "short", true, start);
     assert_eq!(set.visible(1, "short"), "short");
 }
+
+#[test]
+fn thinking_streams_only_for_the_single_active_streaming_thought() {
+    let kind = TimelineEntryKind::Thinking {
+        cell_id: 42,
+        text: "weighing options".to_owned(),
+        complete: false,
+        duration_label: None,
+        wait_label: None,
+        ts_ms: 0,
+    };
+    assert_eq!(
+        streaming_text(&kind, true, Some(42)),
+        Some((42, "weighing options"))
+    );
+    assert_eq!(streaming_text(&kind, true, None), None);
+    assert_eq!(streaming_text(&kind, true, Some(99)), None);
+    assert_eq!(streaming_text(&kind, false, None), None);
+}

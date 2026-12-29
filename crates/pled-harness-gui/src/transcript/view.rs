@@ -72,22 +72,35 @@ pub enum TranscriptViewEvent {
         exclusive: bool,
         prefill: Option<String>,
     },
+    /// A lazily materialized assistant cell needs its file links resolved.
+    SyncFileLinks,
     /// The find bar closed (Esc or its button): the host returns focus to the composer.
     FindClosed,
     /// The image lightbox closed: the host returns focus to the composer.
     LightboxClosed,
 }
 
+pub(super) const MAX_CACHED_MARKDOWN_VIEWS: usize = 48;
+const EAGER_TAIL_MARKDOWN_VIEWS: usize = 12;
+const VISIBLE_EVICT_PAD: usize = 4;
+
 pub(super) struct CachedMarkdown {
     pub(super) version: u64,
+    pub(super) last_used: u64,
     pub(super) entity: Entity<MarkdownView>,
     _sub: Subscription,
 }
 
 impl CachedMarkdown {
-    pub(super) fn new(version: u64, entity: Entity<MarkdownView>, sub: Subscription) -> Self {
+    pub(super) fn new(
+        version: u64,
+        last_used: u64,
+        entity: Entity<MarkdownView>,
+        sub: Subscription,
+    ) -> Self {
         Self {
             version,
+            last_used,
             entity,
             _sub: sub,
         }
@@ -112,6 +125,9 @@ pub struct TranscriptView {
     pub(super) markdown_views: HashMap<u64, CachedMarkdown>,
     pub(super) user_views: HashMap<u64, CachedMarkdown>,
     pub(super) notice_views: HashMap<u64, CachedMarkdown>,
+    pub(super) view_lru_clock: u64,
+    pub(super) last_visible_range: std::ops::Range<usize>,
+    pub(super) pending_file_link_sync: bool,
     pub(super) permission_cards: HashMap<PermissionId, Entity<PermissionCard>>,
     pub(super) question_card: Option<(Vec<QuestionId>, Entity<QuestionCard>)>,
     pub(super) expanded_tools: HashSet<u64>,
@@ -134,6 +150,8 @@ pub struct TranscriptView {
     pub(super) autoscroll_ticking: bool,
     pub(super) expanded_notices: HashSet<u64>,
     pub(super) dismissed_notices: HashSet<u64>,
+    /// Most recently copied completed assistant cell `(cell_id, version)` for inline feedback.
+    pub(super) copied_assistant: Option<(u64, u64)>,
     behind_tail: bool,
     has_unseen_output: bool,
     pub(super) turn_active: bool,
@@ -214,6 +232,9 @@ impl TranscriptView {
             markdown_views: HashMap::new(),
             user_views: HashMap::new(),
             notice_views: HashMap::new(),
+            view_lru_clock: 0,
+            last_visible_range: 0..0,
+            pending_file_link_sync: false,
             permission_cards: HashMap::new(),
             question_card: None,
             expanded_tools: HashSet::new(),
@@ -228,6 +249,7 @@ impl TranscriptView {
             autoscroll_ticking: false,
             expanded_notices: HashSet::new(),
             dismissed_notices: HashSet::new(),
+            copied_assistant: None,
             behind_tail: false,
             has_unseen_output: false,
             turn_active: false,
@@ -275,6 +297,11 @@ impl TranscriptView {
         cx.notify();
     }
 
+    /// Returns the cell id of the most recently copied assistant reply, if any.
+    pub fn copied_assistant_cell(&self) -> Option<u64> {
+        self.copied_assistant.map(|(cell_id, _)| cell_id)
+    }
+
     /// Returns `true` when there are no timeline entries rendered.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
@@ -305,6 +332,12 @@ impl TranscriptView {
                     self.expanded_groups.remove(&id);
                     self.thinking.remove(id);
                     self.expanded_notices.remove(&id);
+                    if self
+                        .copied_assistant
+                        .is_some_and(|(copied_id, _)| copied_id == id)
+                    {
+                        self.copied_assistant = None;
+                    }
                 }
             }
         }
@@ -387,7 +420,7 @@ impl TranscriptView {
             capture_anchor(&self.entries, top.item_ix).map(|key| (key, top.offset_in_item))
         })
         .flatten();
-        let mut caret_flips = self.sync_entities(&next_entries, window, cx);
+        let mut caret_flips = self.sync_entities(&next_entries, reset, window, cx);
         self.entries = next_entries;
         let streaming = streaming_answer(&self.entries, self.turn_active);
         caret_flips.extend(self.sync_file_links(app, streaming, cx));
@@ -476,6 +509,13 @@ impl TranscriptView {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_behind_tail_for_test(&mut self, cx: &mut Context<Self>) {
+        self.behind_tail = true;
+        self.has_unseen_output = true;
+        cx.notify();
+    }
+
     fn clear_caches(&mut self, cx: &mut Context<Self>) {
         self.thumbs.update(cx, |thumbs, cx| thumbs.clear(cx));
         self.web_previews
@@ -485,6 +525,9 @@ impl TranscriptView {
         self.markdown_views.clear();
         self.user_views.clear();
         self.notice_views.clear();
+        self.view_lru_clock = 0;
+        self.last_visible_range = 0..0;
+        self.pending_file_link_sync = false;
         self.permission_cards.clear();
         self.question_card = None;
         self.expanded_tools.clear();
@@ -493,6 +536,75 @@ impl TranscriptView {
         self.thinking.clear();
         self.expanded_notices.clear();
         self.dismissed_notices.clear();
+        self.copied_assistant = None;
+        self.selection_drag = false;
+        self.has_unseen_output = false;
+        self.thinking_scroll
+            .set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
+        if let Some(find) = &mut self.find {
+            find.current = None;
+        }
+    }
+
+    pub(super) fn next_view_tick(&mut self) -> u64 {
+        self.view_lru_clock = self.view_lru_clock.wrapping_add(1);
+        self.view_lru_clock
+    }
+
+    pub(super) fn evict_lru_views(
+        map: &mut HashMap<u64, CachedMarkdown>,
+        entries: &[TimelineEntry],
+        visible: &std::ops::Range<usize>,
+        streaming_id: Option<u64>,
+        keep_id: u64,
+        kind_id: fn(&TimelineEntryKind) -> Option<u64>,
+    ) {
+        if map.len() <= MAX_CACHED_MARKDOWN_VIEWS {
+            return;
+        }
+        let protected: HashSet<u64> = if visible.is_empty() {
+            HashSet::new()
+        } else {
+            let start = visible.start.saturating_sub(VISIBLE_EVICT_PAD);
+            let end = visible
+                .end
+                .saturating_add(VISIBLE_EVICT_PAD)
+                .min(entries.len());
+            entries
+                .get(start..end)
+                .unwrap_or(&[])
+                .iter()
+                .filter_map(|e| kind_id(&e.kind))
+                .collect()
+        };
+        while map.len() > MAX_CACHED_MARKDOWN_VIEWS {
+            let victim = map
+                .iter()
+                .filter(|(id, _)| {
+                    **id != keep_id && streaming_id != Some(**id) && !protected.contains(id)
+                })
+                .min_by_key(|(_, cached)| cached.last_used)
+                .map(|(id, _)| *id);
+            let Some(victim) = victim else {
+                break;
+            };
+            map.remove(&victim);
+        }
+    }
+
+    pub(crate) fn flush_pending_file_links(&mut self, app: &mut AppModel, cx: &mut Context<Self>) {
+        self.pending_file_link_sync = false;
+        let streaming = streaming_answer(&self.entries, self.turn_active);
+        let resized = self.sync_file_links(app, streaming, cx);
+        if !resized.is_empty() {
+            for (ix, entry) in self.entries.iter().enumerate() {
+                if matches!(entry.kind, TimelineEntryKind::Assistant { cell_id, .. } if resized.contains(&cell_id))
+                {
+                    self.list_state.remeasure_items(ix..ix + 1);
+                }
+            }
+            cx.notify();
+        }
     }
 
     /// Syncs the cached entities with `next`; returns the assistant cells whose
@@ -500,11 +612,42 @@ impl TranscriptView {
     fn sync_entities(
         &mut self,
         next: &[TimelineEntry],
+        reset: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<u64> {
         let theme = cx.theme().clone();
         let streaming_answer = streaming_answer(next, self.turn_active);
+        let eager_all_tail = reset || self.markdown_views.is_empty();
+        let mut eager_md_ids = HashSet::new();
+        let mut eager_user_ids = HashSet::new();
+        let mut eager_notice_ids = HashSet::new();
+        if let Some(sid) = streaming_answer {
+            eager_md_ids.insert(sid);
+        }
+        if eager_all_tail {
+            for entry in next.iter().rev() {
+                match &entry.kind {
+                    TimelineEntryKind::Assistant { cell_id, .. }
+                        if eager_md_ids.len() < EAGER_TAIL_MARKDOWN_VIEWS =>
+                    {
+                        eager_md_ids.insert(*cell_id);
+                    }
+                    TimelineEntryKind::User { cell_id, text, .. }
+                        if !text.is_empty() && eager_user_ids.len() < EAGER_TAIL_MARKDOWN_VIEWS =>
+                    {
+                        eager_user_ids.insert(*cell_id);
+                    }
+                    TimelineEntryKind::Notice { cell_id, .. }
+                        if eager_notice_ids.len() < EAGER_TAIL_MARKDOWN_VIEWS =>
+                    {
+                        eager_notice_ids.insert(*cell_id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let tick = self.next_view_tick();
         let mut caret_flips = Vec::new();
         let mut live_md_ids = HashSet::new();
         let mut live_user_ids = HashSet::new();
@@ -527,6 +670,8 @@ impl TranscriptView {
                             text_size: theme.font_sizes.fs_14,
                             line_height: px(22.0),
                         },
+                        eager_user_ids.contains(cell_id),
+                        tick,
                         cx,
                     );
                 }
@@ -536,30 +681,35 @@ impl TranscriptView {
                     text,
                 } => {
                     live_notice_ids.insert(*cell_id);
-                    let formatted = format_error_text(text);
-                    let fg = match level {
-                        ToastLevel::Info => theme.fg_dim,
-                        ToastLevel::Success => theme.green,
-                        ToastLevel::Warn => theme.yellow,
-                        ToastLevel::Error => theme.red,
-                    };
-                    let display_text = match &formatted.hint {
-                        Some(hint) => format!("{}\n{hint}", formatted.summary),
-                        None => formatted.summary,
-                    };
-                    sync_plain_view(
-                        &mut self.notice_views,
-                        ("transcript-notice-md", *cell_id),
-                        *cell_id,
-                        entry.version,
-                        &display_text,
-                        PlainStyle {
-                            color: fg,
-                            text_size: theme.font_sizes.fs_12,
-                            line_height: px(18.0),
-                        },
-                        cx,
-                    );
+                    if self.notice_views.contains_key(cell_id) || eager_notice_ids.contains(cell_id)
+                    {
+                        let formatted = format_error_text(text);
+                        let fg = match level {
+                            ToastLevel::Info => theme.fg_dim,
+                            ToastLevel::Success => theme.green,
+                            ToastLevel::Warn => theme.yellow,
+                            ToastLevel::Error => theme.red,
+                        };
+                        let display_text = match &formatted.hint {
+                            Some(hint) => format!("{}\n{hint}", formatted.summary),
+                            None => formatted.summary,
+                        };
+                        sync_plain_view(
+                            &mut self.notice_views,
+                            ("transcript-notice-md", *cell_id),
+                            *cell_id,
+                            entry.version,
+                            &display_text,
+                            PlainStyle {
+                                color: fg,
+                                text_size: theme.font_sizes.fs_12,
+                                line_height: px(18.0),
+                            },
+                            true,
+                            tick,
+                            cx,
+                        );
+                    }
                 }
                 TimelineEntryKind::Assistant { cell_id, text, .. } => {
                     live_md_ids.insert(*cell_id);
@@ -569,6 +719,8 @@ impl TranscriptView {
                         entry.version,
                         text,
                         streaming_answer == Some(*cell_id),
+                        eager_md_ids.contains(cell_id),
+                        tick,
                         cx,
                     ) {
                         caret_flips.push(*cell_id);
@@ -582,7 +734,9 @@ impl TranscriptView {
                         let req_clone = (**request).clone();
                         let exp_clone = explain.clone();
                         card.update(cx, |card, cx| {
-                            card.set_request(req_clone, window, cx);
+                            if card.request() != &req_clone {
+                                card.set_request(req_clone, window, cx);
+                            }
                             match exp_clone {
                                 None => card.clear_explanation(cx),
                                 Some(PermExplain::Requested) => card.set_explain_requested(cx),
@@ -694,6 +848,7 @@ impl TranscriptView {
     }
 
     fn on_list_scroll(&mut self, ev: &ListScrollEvent, cx: &mut Context<Self>) {
+        self.last_visible_range = ev.visible_range.clone();
         let mut changed = false;
         let next_behind = !ev.is_following_tail && ev.is_scrolled;
         if self.behind_tail != next_behind {
@@ -732,30 +887,42 @@ impl Render for TranscriptView {
         div()
             .id("transcript-timeline-root")
             .relative()
+            .flex()
+            .flex_col()
             .flex_1()
             .w_full()
             .min_h_0()
             .overflow_hidden()
             .child(
-                list(self.list_state.clone(), move |ix, _window, cx| {
-                    entity.update(cx, |this, cx| this.render_entry(ix, cx))
-                })
-                .size_full()
-                .py(theme.spacing.s12),
+                div()
+                    .relative()
+                    .flex_1()
+                    .w_full()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(
+                        list(self.list_state.clone(), move |ix, _window, cx| {
+                            entity.update(cx, |this, cx| this.render_entry(ix, cx))
+                        })
+                        .size_full()
+                        .py(theme.spacing.s12),
+                    )
+                    .child(Scrollbar::vertical(
+                        "transcript-v-scrollbar",
+                        self.list_state.clone(),
+                    )),
             )
-            .child(Scrollbar::vertical(
-                "transcript-v-scrollbar",
-                self.list_state.clone(),
-            ))
             .children(find_bar)
             .children(lightbox)
             .when(show_new_output, |this| {
                 this.child(
                     div()
-                        .absolute()
-                        .bottom(theme.spacing.s12)
-                        .left_0()
-                        .right_0()
+                        .flex_shrink_0()
+                        .w_full()
+                        .py(theme.spacing.s6)
+                        .border_t(theme.borders.thin)
+                        .border_color(theme.line)
+                        .bg(theme.bg)
                         .flex()
                         .justify_center()
                         .child(

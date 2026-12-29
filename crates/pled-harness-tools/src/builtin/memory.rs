@@ -107,9 +107,27 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| ToolError::failed(format!("memory task failed: {e}")))?
 }
 
+fn resolve_write_scope(
+    raw: &str,
+    default: pled_harness_types::MemoryDefaultScope,
+) -> Result<Scope, ToolError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(match default {
+            pled_harness_types::MemoryDefaultScope::Project => Scope::Project,
+            pled_harness_types::MemoryDefaultScope::Global => Scope::Global,
+        });
+    }
+    if trimmed.eq_ignore_ascii_case("local") {
+        return Ok(Scope::Project);
+    }
+    Scope::parse(trimmed).map_err(map_err)
+}
+
 fn parse_scopes(scope: Option<&str>) -> Result<Vec<Scope>, ToolError> {
     match scope.map(str::trim) {
         None | Some("") | Some("both") => Ok(Scope::ALL.to_vec()),
+        Some(s) if s.eq_ignore_ascii_case("local") => Ok(vec![Scope::Project]),
         Some(s) => Ok(vec![Scope::parse(s).map_err(map_err)?]),
     }
 }
@@ -202,7 +220,7 @@ pub(crate) fn run_write(
     args: WriteInput,
     source: Option<String>,
 ) -> Result<String, ToolError> {
-    let scope = Scope::parse(&args.scope).map_err(map_err)?;
+    let scope = resolve_write_scope(&args.scope, pled_harness_types::MemoryDefaultScope::Project)?;
     let kind = parse_kind(args.kind.as_deref())?.unwrap_or(Kind::Fact);
     let mut entry = NewEntry::new(kind, args.title.unwrap_or_default(), args.text);
     entry.tags = args.tags;
@@ -224,8 +242,9 @@ pub(crate) fn run_write(
 }
 
 async fn call_write(input: Value, ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
-    let args = parse_input::<WriteInput>(input)?;
-    let scope = Scope::parse(&args.scope).map_err(map_err)?;
+    let mut args = parse_input::<WriteInput>(input)?;
+    let scope = resolve_write_scope(&args.scope, ctx.host.default_memory_scope())?;
+    args.scope = scope.as_str().to_string();
     // Project scope writes inside the repository: ask like any other project write.
     // Global scope is Pled Harness-owned configuration and needs no prompt.
     if scope == Scope::Project {
@@ -372,7 +391,7 @@ impl Tool for MemoryTool {
             "properties": {
                 "action": {"type": "string", "enum": ["write", "recall", "list", "forget"]},
                 "scope": {"type": "string", "enum": ["global", "project", "both"],
-                    "description": "write: 'global' (all projects) or 'project' (this repo only), required. recall, list: default 'both'."},
+                    "description": "write: 'global' (all projects) or 'project' (this repo only); defaults to the configured default scope ('project') when omitted. recall, list: default 'both'."},
                 "kind": {"type": "string",
                     "enum": ["fact", "preference", "decision", "lesson", "gotcha"],
                     "description": "write: default 'fact'. recall, list: filter."},

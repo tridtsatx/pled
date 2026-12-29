@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use super::OrchestrationHooks;
 use super::attach::switch_session;
 use super::bg_response::BgResponse;
-use super::panel::{load_agents, load_history, load_panel};
+use super::panel::{load_agents, load_history, load_older_agent_history, load_panel};
 use super::prompt::{continue_prompt_batch, queue_user_message_request, send_sequence};
 use super::reply::{send_request, send_request_now};
 use crate::action::Action;
@@ -69,8 +69,14 @@ fn dispatch_action_inner<T: TranscriptRender, D, F: Send + 'static>(
             let run_id = state.start_bash_run(cancel_tx);
             let tx = bg_tx.clone();
             let cwd = state.cwd();
+            let bash_env = crate::bash::BashEnv {
+                exe: client.exe_path(),
+                socket: client.socket_path().map(std::path::Path::to_path_buf),
+                session: client_context.session.clone(),
+            };
             tokio::spawn(async move {
-                let result = crate::bash::run_captured(&command, &cwd, cancel_rx).await;
+                let result =
+                    crate::bash::run_captured_with_env(&command, &cwd, &bash_env, cancel_rx).await;
                 let _ = tx.send(BgResponse::BashCompleted {
                     run_id,
                     context,
@@ -80,6 +86,7 @@ fn dispatch_action_inner<T: TranscriptRender, D, F: Send + 'static>(
             });
         }
         Action::LoadPanel => load_panel(state, client, bg_tx),
+        Action::LoadAgentHistory => load_older_agent_history(state, client, bg_tx),
         Action::LoadHistory => load_history(state, client, bg_tx),
         Action::LoadAgents => load_agents(state, client, bg_tx),
     }

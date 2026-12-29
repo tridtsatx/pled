@@ -324,7 +324,7 @@ impl Tool for MonitorTool {
                     .host
                     .add_monitor(label, condition, args.poll_interval_secs)?;
                 let content = format!(
-                    "monitor_id: {}\nlabel: {}\nwatching: {}\nchecking every {}s",
+                    "monitor_id: {}\nlabel: {}\nwatching: {}\nchecking every {}s\nDo not poll, sleep, or run filler commands — continue independent work or end your turn (no tool calls); you wake automatically when it fires.",
                     info.id,
                     info.label,
                     info.condition.describe(),

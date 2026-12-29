@@ -29,12 +29,12 @@ pub(super) fn load_file(file: &mut File, args: &ReadInput) -> Result<Loaded, Too
     file.by_ref()
         .take(BINARY_SNIFF_BYTES as u64)
         .read_to_end(&mut bytes)?;
-    if pled_harness_pdf::looks_like_pdf(&bytes)
-        || pled_harness_pdf::has_pdf_extension(Path::new(&args.path))
+    if pled_harness_doc_types::pdf::looks_like_pdf(&bytes)
+        || pled_harness_doc_types::pdf::has_pdf_extension(Path::new(&args.path))
     {
-        let limit = pled_harness_pdf::limits::MAX_INPUT_BYTES;
+        let limit = pled_harness_doc_types::pdf::limits::MAX_INPUT_BYTES;
         if size > limit {
-            let error = pled_harness_pdf::PdfError::InputTooLarge { size, limit };
+            let error = pled_harness_doc_types::pdf::PdfError::InputTooLarge { size, limit };
             return Err(ToolError::failed(format!(
                 "cannot read pdf {}: {error}",
                 args.path

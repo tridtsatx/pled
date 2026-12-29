@@ -65,3 +65,56 @@ fn a_whole_file_and_a_folder_have_short_status_lines() {
     assert!(viewer.apply(dir));
     assert_eq!(viewer.status(), "1+ items");
 }
+
+#[test]
+fn reload_preserves_back_stack_and_bumps_generation() {
+    let mut viewer = FileViewer::new("src/main.rs".into());
+    assert_eq!(viewer.open(), Some(0));
+    assert!(viewer.apply(page(0, "a\n", Some(2), 4096)));
+    assert!(!viewer.pager().can(PageNav::Prev));
+    assert!(viewer.pager().is_multi_page());
+    let gen1 = viewer.generation();
+
+    assert_eq!(viewer.go(PageNav::Next), Some(2));
+    assert!(viewer.apply(page(2, "b\n", None, 4096)));
+    assert!(viewer.pager().can(PageNav::Prev));
+    let gen2 = viewer.generation();
+    assert!(gen2 > gen1);
+
+    assert_eq!(viewer.reload(), Some(2));
+    assert!(viewer.apply(page(2, "c\n", None, 4096)));
+    assert!(viewer.pager().can(PageNav::Prev));
+    assert!(viewer.generation() > gen2);
+}
+
+#[test]
+fn markdown_view_mode_applies_only_to_first_page_of_text_markdown() {
+    let mut viewer = FileViewer::new("docs/README.md".into());
+    assert!(!viewer.can_render_markdown());
+    assert_eq!(viewer.effective_view_mode(), FileViewMode::Source);
+
+    viewer.open();
+    let mut md_page = page(0, "# Hello\n", None, 8);
+    md_page.asked = "docs/README.md".into();
+    md_page.path = "/work/docs/README.md".into();
+    assert!(viewer.apply(md_page));
+    assert!(!viewer.pager().is_multi_page());
+    assert!(viewer.can_render_markdown());
+    assert_eq!(viewer.effective_view_mode(), FileViewMode::Rendered);
+
+    let gen_before = viewer.generation();
+    assert!(viewer.set_view_mode(FileViewMode::Source));
+    assert!(!viewer.set_view_mode(FileViewMode::Source));
+    assert!(viewer.generation() > gen_before);
+    assert_eq!(viewer.effective_view_mode(), FileViewMode::Source);
+
+    // Later page forces Source even when Rendered was requested.
+    assert!(viewer.set_view_mode(FileViewMode::Rendered));
+    assert_eq!(viewer.reload(), Some(0));
+    let mut later = page(100, "tail", None, 104);
+    later.asked = "docs/README.md".into();
+    later.path = "/work/docs/README.md".into();
+    assert!(viewer.apply(later));
+    assert!(!viewer.can_render_markdown());
+    assert_eq!(viewer.effective_view_mode(), FileViewMode::Source);
+}

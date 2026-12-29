@@ -82,6 +82,19 @@ pub(super) async fn emit_turn_end(
             output_tokens,
         })
         .await;
+    let ledger_delta = session.ledger.take_metrics();
+    if !ledger_delta.is_empty() {
+        crate::measurements::record_ledger_metrics(session, agent, ledger_delta).await;
+    }
+    if !agent.id().is_main() && !agent.status().is_live() {
+        session.ledger.release_agent(&agent.id());
+        let stop_reason = match stop {
+            TurnStop::Completed => "completed",
+            TurnStop::Interrupted => "interrupted",
+            TurnStop::Failed { .. } => "failed",
+        };
+        crate::hooks::subagent_stop(session, agent, stop_reason);
+    }
     session.events.emit(Event::TurnEnded {
         agent: agent.id(),
         turn: turn_id.clone(),

@@ -369,7 +369,7 @@ pub(crate) fn load_image_payload(source: &ImageSource) -> Option<(String, String
                 None
             }
         },
-        ImageSource::Path(_) | ImageSource::Bytes { .. } => {
+        ImageSource::Path(_) | ImageSource::Bytes { .. } | ImageSource::Upload { .. } => {
             crate::image::load_image_data(source, crate::image::MAX_IMAGE_BYTES)
         }
     }

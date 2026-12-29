@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pled_harness_exec::SecretSet;
 use pled_harness_telemetry_wire::{
     App, BUG_REPORT_SCHEMA, BugCategory, BugDiagnostics, BugReport, FEEDBACK_SCHEMA,
     FeedbackCategory, FeedbackReport, ReportSource, System,
 };
+use pled_harness_types::SecretSet;
 
 use super::*;
 
@@ -235,4 +235,21 @@ fn scrub_preserves_urls_and_handles_ipv6_username_and_hostname() {
         verify_bug_report_preview(&draft_leak, &ctx, 0),
         Err(PrivacyViolation::SecretDetected("known daemon secret"))
     );
+
+    // Emails in user title/description/feedback are blocked, while asset/code tokens pass.
+    let email_desc = sample_report(
+        "Crash report",
+        "Contact me at qa@example.com for more details.",
+        vec![],
+    );
+    assert_eq!(
+        verify_bug_report(&email_desc, &ctx),
+        Err(PrivacyViolation::PiiLeak("email address"))
+    );
+    let non_emails = sample_report(
+        "Asset icon@2x.png and @scope/pkg",
+        "See foo@bar.rs and crate@1.2.3 and a@.com for repro.",
+        vec![],
+    );
+    assert!(verify_bug_report(&non_emails, &ctx).is_ok());
 }

@@ -195,6 +195,7 @@ fn launch(
 ) {
     // Set the taskbar and notification identity before opening any window.
     cx.set_app_identity(crate::window_title::APP_ID, crate::window_title::PRODUCT);
+    crate::notifications::install_response_handler(cx);
     render_metrics::install(&opts.client.paths.state_dir, cx);
     cx.on_window_closed(|cx, _window_id| {
         if cx.windows().is_empty() {
@@ -243,6 +244,25 @@ fn unpaired_remote(opts: &GuiOptions) -> Option<Option<String>> {
             error = error.to_string()
         ))),
     }
+}
+
+/// Opens a main window attached to `session`, preserving `template.remote` so remote windows
+/// open against the same paired host.
+pub(crate) fn open_session_window(
+    mut template: GuiOptions,
+    runtime: Handle,
+    session: pled_harness_types::SessionId,
+    cx: &mut App,
+) {
+    template.attach = pled_harness_types::Attach::Resume { session };
+    template.attach_overrides.clear();
+    template.initial_prompt = None;
+    template.pair_code = None;
+    if template.remote.is_some() {
+        template.client.spawn_daemon = false;
+        template.client.replace_outdated_daemon = false;
+    }
+    open_main_window(template, runtime, cx);
 }
 
 /// Opens a main window on `opts` (the local daemon, or the remote host it names); the app

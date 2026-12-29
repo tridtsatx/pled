@@ -12,9 +12,9 @@ use pled_harness_config::Paths;
 use pled_harness_i18n::{key, t};
 use pled_harness_types::ids::{ClientId, PermissionId};
 use pled_harness_types::{
-    AgentId, AgentInfo, AgentStatus, Attach, CallId, Event, PermissionDecision, PermissionRequest,
-    Reply, Request, SessionId, SessionSnapshot, ToastLevel, ToolStatus, TranscriptItem,
-    TranscriptKind, TurnId, TurnStop,
+    AgentId, AgentInfo, AgentStatus, Attach, CallId, Event, FileAttachment, PermissionDecision,
+    PermissionRequest, Reply, Request, SessionId, SessionSnapshot, ToastLevel, ToolStatus,
+    TranscriptItem, TranscriptKind, TurnId, TurnStop,
 };
 
 #[path = "run/driver.rs"]
@@ -23,10 +23,14 @@ mod driver;
 mod output;
 #[path = "run/requests.rs"]
 mod requests;
+#[path = "run/schema.rs"]
+mod schema;
 #[path = "run/turn.rs"]
 mod turn;
 
+#[cfg(test)]
 use driver::run_headless;
+use driver::run_headless_with_extras;
 use output::{
     finish_turn, json_event_line, print_stdout_line, print_text, snapshot_json_line,
     tool_status_key,
@@ -35,6 +39,7 @@ use requests::{
     apply_snapshot, drain_pending_permissions, fetch_recovery_snapshot, submit_prompt,
     wait_for_attached_snapshot,
 };
+pub(crate) use schema::load_output_schema;
 
 #[cfg(test)]
 #[path = "run_tests.rs"]
@@ -57,13 +62,25 @@ pub struct RunOptions {
     pub paths: Paths,
 }
 
+#[derive(Default)]
+pub struct RunExtras {
+    pub files: Vec<FileAttachment>,
+    pub timeout: Option<std::time::Duration>,
+    pub output_schema: Option<serde_json::Value>,
+}
+
+#[allow(dead_code)]
 pub fn run(opts: RunOptions) -> anyhow::Result<()> {
+    run_with_extras(opts, RunExtras::default())
+}
+
+pub fn run_with_extras(opts: RunOptions, extras: RunExtras) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|err| anyhow::anyhow!("failed to create tokio runtime: {err}"))?;
 
-    rt.block_on(run_headless(opts))
+    rt.block_on(run_headless_with_extras(opts, extras))
 }
 
 #[derive(Default)]
@@ -371,5 +388,6 @@ struct SnapshotInput<'a> {
     json: bool,
     recovery_reason: Option<&'a str>,
     prompt: &'a str,
+    files: &'a [FileAttachment],
     message_id: &'a str,
 }

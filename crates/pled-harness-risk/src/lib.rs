@@ -27,6 +27,7 @@ mod assess;
 pub mod gate;
 mod git;
 mod handover;
+mod idle;
 mod inplace;
 pub mod intercept;
 mod invocations;
@@ -42,10 +43,12 @@ mod sinks;
 pub mod tokenize;
 mod windows;
 mod wrappers;
+pub mod write_targets;
 mod writers;
 
 use std::path::Path;
 
+pub use idle::{ShellIdleKind, classify_shell_idle, classify_shell_idle_on};
 pub use inplace::{edits_files_in_place, edits_files_in_place_on};
 pub use invocations::{Argv, Invocations, invocations, invocations_on, is_computed_word};
 pub use own_secrets::{is_never_attachable, is_never_attachable_on};
@@ -53,6 +56,7 @@ pub use platform::Platform;
 pub use pled_harness_types::RiskLevel;
 pub use pure::{is_side_effect_free, is_side_effect_free_on};
 pub use readonly::{is_protected_read, is_protected_read_on};
+pub use write_targets::{write_target_paths, write_target_paths_on};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RiskFinding {

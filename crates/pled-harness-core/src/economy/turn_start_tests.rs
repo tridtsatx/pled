@@ -91,7 +91,13 @@ async fn a_resumed_session_meets_its_ceiling_on_the_first_request() {
     );
 
     let generation = agent.compaction_generation();
-    at_turn_start(&session, &agent, &route).await;
+    at_turn_start(
+        &session,
+        &agent,
+        &route,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
     let state = agent.economy.lock(agent.compaction_generation());
     assert_eq!(
         state.prospect,
@@ -173,7 +179,13 @@ async fn a_model_switch_is_sized_by_the_new_routes_density() {
     assert_eq!(density.0, 2.0, "its own route is still measured");
 
     // The turn start estimates the new route's own system prompt and tools.
-    at_turn_start(&session, &agent, &route).await;
+    at_turn_start(
+        &session,
+        &agent,
+        &route,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
     let overhead = crate::turn::system::request_overhead(&session, &agent, &route)
         .await
         .unwrap();

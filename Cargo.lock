@@ -1525,6 +1525,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clap_complete"
+version = "4.6.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a35200383f20018d41c14d1ab19c1727c697f544492143f7d93aa39f0187848"
+dependencies = [
+ "clap",
+]
+
+[[package]]
 name = "clap_derive"
 version = "4.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2189,6 +2198,12 @@ dependencies = [
  "cmov",
  "subtle",
 ]
+
+[[package]]
+name = "cty"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
 
 [[package]]
 name = "curve25519-dalek"
@@ -4937,6 +4952,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
 dependencies = [
  "cc",
+ "cty",
 ]
 
 [[package]]
@@ -6507,6 +6523,7 @@ dependencies = [
  "pgpui-platform-macos",
  "pgpui-platform-web",
  "pgpui-platform-windows",
+ "pgpui-renderer-wgpu",
 ]
 
 [[package]]
@@ -6734,6 +6751,7 @@ dependencies = [
  "anyhow",
  "etagere",
  "find-msvc-tools",
+ "image",
  "itertools 0.14.0",
  "log",
  "parking_lot",
@@ -6750,6 +6768,7 @@ dependencies = [
  "bytemuck",
  "cosmic-text",
  "etagere",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -6986,44 +7005,86 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
-name = "pled-harness"
+name = "pled-daemon"
 version = "1.2.1"
 dependencies = [
  "anyhow",
- "async-trait",
  "clap",
- "embed-resource",
  "libc",
+ "libmimalloc-sys",
  "log",
  "mimalloc",
  "pled-harness-acp",
- "pled-harness-app",
- "pled-harness-auth",
  "pled-harness-calibrate",
  "pled-harness-client",
  "pled-harness-config",
  "pled-harness-daemon",
- "pled-harness-docworker",
  "pled-harness-exec",
- "pled-harness-gui",
- "pled-harness-i18n",
  "pled-harness-import",
- "pled-harness-ipc",
- "pled-harness-mcp",
- "pled-harness-office",
  "pled-harness-outline",
  "pled-harness-plugin",
  "pled-harness-provider",
- "pled-harness-relay",
- "pled-harness-remote",
- "pled-harness-remote-client",
- "pled-harness-setup",
  "pled-harness-shell",
  "pled-harness-store",
  "pled-harness-symbols",
  "pled-harness-sys",
  "pled-harness-telemetry",
  "pled-harness-transport",
+ "pled-harness-types",
+ "pled-harness-workspace-hack",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.101.0",
+ "winreg",
+]
+
+[[package]]
+name = "pled-doc-worker"
+version = "1.2.1"
+dependencies = [
+ "base64 0.22.1",
+ "libmimalloc-sys",
+ "mimalloc",
+ "pled-harness-doc-types",
+ "pled-harness-docworker",
+ "pled-harness-office",
+ "pled-harness-pdf",
+ "pled-harness-sys",
+ "pled-harness-workspace-hack",
+ "serde_json",
+]
+
+[[package]]
+name = "pled-harness"
+version = "1.2.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "clap",
+ "clap_complete",
+ "embed-resource",
+ "libc",
+ "libmimalloc-sys",
+ "log",
+ "mimalloc",
+ "pled-harness-app",
+ "pled-harness-auth",
+ "pled-harness-client",
+ "pled-harness-config",
+ "pled-harness-doc-types",
+ "pled-harness-docworker",
+ "pled-harness-gui",
+ "pled-harness-i18n",
+ "pled-harness-ipc",
+ "pled-harness-mcp",
+ "pled-harness-office",
+ "pled-harness-relay",
+ "pled-harness-remote",
+ "pled-harness-remote-client",
+ "pled-harness-setup",
+ "pled-harness-sys",
+ "pled-harness-telemetry",
  "pled-harness-types",
  "pled-harness-update",
  "pled-harness-workspace-hack",
@@ -7152,6 +7213,7 @@ dependencies = [
  "pled-harness-ipc",
  "pled-harness-types",
  "pled-harness-workspace-hack",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -7186,6 +7248,7 @@ dependencies = [
 name = "pled-harness-core"
 version = "1.2.1"
 dependencies = [
+ "arc-swap",
  "async-trait",
  "base64 0.22.1",
  "chrono",
@@ -7199,6 +7262,7 @@ dependencies = [
  "pled-harness-config",
  "pled-harness-core",
  "pled-harness-disk",
+ "pled-harness-docworker",
  "pled-harness-exec",
  "pled-harness-image",
  "pled-harness-import",
@@ -7206,6 +7270,7 @@ dependencies = [
  "pled-harness-mcp",
  "pled-harness-memory",
  "pled-harness-net",
+ "pled-harness-outline",
  "pled-harness-plugin",
  "pled-harness-provider",
  "pled-harness-risk",
@@ -7261,9 +7326,11 @@ dependencies = [
 name = "pled-harness-daemon"
 version = "1.2.1"
 dependencies = [
+ "image",
  "libc",
  "log",
  "notify",
+ "pled-harness-client",
  "pled-harness-config",
  "pled-harness-core",
  "pled-harness-exec",
@@ -7305,14 +7372,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pled-harness-doc-types"
+version = "1.2.1"
+dependencies = [
+ "base64 0.22.1",
+ "pled-harness-workspace-hack",
+ "serde",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "pled-harness-docworker"
 version = "1.2.1"
 dependencies = [
- "ctor",
+ "base64 0.22.1",
  "libc",
  "pdf-writer",
+ "pled-harness-doc-types",
  "pled-harness-office",
- "pled-harness-pdf",
  "pled-harness-workspace-hack",
  "serde",
  "serde_json",
@@ -7349,6 +7426,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "nucleo-matcher",
  "pgpui",
  "pgpui-platform",
  "pled-harness-app",
@@ -7362,6 +7440,7 @@ dependencies = [
  "pled-harness-remote-client",
  "pled-harness-render",
  "pled-harness-setup",
+ "pled-harness-sys",
  "pled-harness-types",
  "pled-harness-vcs",
  "serde_json",
@@ -7451,12 +7530,14 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "log",
+ "pled-harness-auth",
  "pled-harness-exec",
  "pled-harness-mcp",
  "pled-harness-net",
  "pled-harness-sys",
  "pled-harness-types",
  "pled-harness-workspace-hack",
+ "rand 0.9.5",
  "reqwest",
  "serde",
  "serde_json",
@@ -7508,7 +7589,10 @@ dependencies = [
  "calamine",
  "docx-rs",
  "encoding_rs",
+ "flate2",
  "image",
+ "pdf-writer",
+ "pled-harness-doc-types",
  "pled-harness-workspace-hack",
  "plotters",
  "quick-xml 0.41.0",
@@ -7516,6 +7600,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.20",
+ "ttf-parser",
  "zip 9.9.0",
 ]
 
@@ -7557,6 +7642,7 @@ dependencies = [
  "lopdf",
  "pdf-inspector",
  "pdf-writer",
+ "pled-harness-doc-types",
  "pled-harness-image",
  "pled-harness-workspace-hack",
  "serde",
@@ -7897,7 +7983,6 @@ version = "1.2.1"
 dependencies = [
  "libc",
  "log",
- "pled-harness-exec",
  "pled-harness-net",
  "pled-harness-sys",
  "pled-harness-telemetry-wire",
@@ -7929,7 +8014,6 @@ name = "pled-harness-tools"
 version = "1.2.1"
 dependencies = [
  "async-trait",
- "ctor",
  "dom_smoothie",
  "futures",
  "globset",
@@ -7944,6 +8028,7 @@ dependencies = [
  "pdf-writer",
  "pled-harness-config",
  "pled-harness-coreutils",
+ "pled-harness-doc-types",
  "pled-harness-docworker",
  "pled-harness-exec",
  "pled-harness-image",
@@ -7952,7 +8037,6 @@ dependencies = [
  "pled-harness-net",
  "pled-harness-office",
  "pled-harness-outline",
- "pled-harness-pdf",
  "pled-harness-plugin",
  "pled-harness-render",
  "pled-harness-risk",
@@ -7982,6 +8066,7 @@ name = "pled-harness-transport"
 version = "1.2.1"
 dependencies = [
  "async-trait",
+ "chrono",
  "futures",
  "log",
  "pled-harness-exec",
@@ -8011,6 +8096,7 @@ dependencies = [
 name = "pled-harness-update"
 version = "1.2.1"
 dependencies = [
+ "flate2",
  "log",
  "pled-harness-net",
  "pled-harness-sys",
@@ -8020,9 +8106,11 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tar",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
+ "zip 9.9.0",
 ]
 
 [[package]]
@@ -8132,7 +8220,6 @@ dependencies = [
  "regex-syntax",
  "rusqlite",
  "rustix",
- "rustls",
  "semver",
  "serde",
  "serde_core",
@@ -8152,7 +8239,6 @@ dependencies = [
  "thiserror 2.0.20",
  "tinystr",
  "tokio",
- "tokio-rustls",
  "tokio-util",
  "toml_edit 0.22.27",
  "tower",

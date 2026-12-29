@@ -15,7 +15,6 @@ pled-harness-types = { workspace = true }
 pled-harness-sys = { workspace = true }
 pled-harness-telemetry-wire = { workspace = true }
 pled-harness-net = { workspace = true }
-pled-harness-exec = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 toml = { workspace = true }

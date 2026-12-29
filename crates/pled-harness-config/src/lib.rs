@@ -19,6 +19,7 @@
 // Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
 use pled_harness_workspace_hack as _;
 
+pub mod builtin_providers;
 mod check;
 mod edit;
 pub mod logging;
@@ -29,6 +30,7 @@ pub mod socket;
 pub mod theme;
 pub mod watcher;
 
+pub use builtin_providers::{BuiltinProviderMeta, builtin_id_for_base_url, builtin_provider_metas};
 pub use check::{ConfigIssue, ConfigIssueKind, ConfigReport, MAX_CONFIG_ISSUES};
 pub use edit::{
     remove_config_value, rollback_custom_provider, update_config_value, update_custom_provider,

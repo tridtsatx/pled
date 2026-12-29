@@ -174,6 +174,9 @@ pub(crate) async fn setup_test_session_with(
             }),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -419,6 +422,9 @@ async fn subagent_prompt_and_fork_history_survive_reopen() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1816,6 +1822,9 @@ async fn resume_hydrates_terminal_tasks_from_store() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -2091,6 +2100,9 @@ async fn early_interrupt_fences_admission_before_progress_and_survives_restart()
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -2251,6 +2263,9 @@ async fn cancelled_pending_message_is_filtered_but_kept_in_audit() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -2340,6 +2355,9 @@ async fn recovery_synthesizes_missing_tool_result_before_redrive() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -2427,6 +2445,9 @@ async fn recovery_redrives_a_tool_round_without_a_final_assistant() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -2525,6 +2546,9 @@ async fn crashed_admission_retries_without_terminalizing_queued_admissions() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -2632,6 +2656,9 @@ async fn detached_history_reloads_on_resume() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -2852,6 +2879,9 @@ async fn duplicate_user_message_id_survives_core_restart() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -2942,6 +2972,9 @@ async fn acp_duplicate_replays_durable_turn_boundary_after_core_restart() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -3049,6 +3082,9 @@ async fn failed_admission_recovery_preserves_original_error_after_restart() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -3151,6 +3187,9 @@ async fn legacy_failed_admission_without_terminal_error_falls_back_on_resume() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

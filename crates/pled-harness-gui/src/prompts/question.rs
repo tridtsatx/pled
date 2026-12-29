@@ -508,6 +508,7 @@ impl Render for QuestionCard {
             .flex()
             .flex_col()
             .w_full()
+            .max_h(crate::frame::size(window, cx).height - gpui::px(16.0))
             .rounded(theme.radii.md)
             .border(theme.borders.thin)
             .border_color(border_color)
@@ -518,6 +519,7 @@ impl Render for QuestionCard {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap(theme.spacing.s8)
                     .px(theme.spacing.s12)
@@ -525,13 +527,24 @@ impl Render for QuestionCard {
                     .bg(theme.cyan_soft)
                     .border_b(theme.borders.thin)
                     .border_color(theme.line)
-                    .child(question_icon(theme.cyan, px(16.0)))
                     .child(
                         div()
-                            .text_size(theme.font_sizes.fs_13)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.fg_strong)
-                            .child(t!("overlay-question-asks", agent = &question.agent_name)),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(theme.spacing.s8)
+                            .flex_shrink_0()
+                            .child(question_icon(theme.cyan, px(16.0)))
+                            .child(
+                                div()
+                                    .text_size(theme.font_sizes.fs_13)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.fg_strong)
+                                    .child(t!(
+                                        "overlay-question-asks",
+                                        agent = &question.agent_name
+                                    )),
+                            ),
                     )
                     .children(header_chip)
                     .when(multi, |this| {
@@ -540,7 +553,6 @@ impl Render for QuestionCard {
                                 .tone(ChipTone::Neutral),
                         )
                     })
-                    .child(div().flex_1())
                     .children(progress_badge),
             )
             .child(
@@ -555,8 +567,12 @@ impl Render for QuestionCard {
             )
             .child(
                 div()
+                    .id(("question-options-scroll", cx.entity_id()))
                     .flex()
                     .flex_col()
+                    .min_h_0()
+                    .flex_shrink(1.0)
+                    .overflow_y_scroll()
                     .gap(theme.spacing.s2)
                     .px(theme.spacing.s8)
                     .children(option_rows)
@@ -564,6 +580,7 @@ impl Render for QuestionCard {
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .flex_row()
                     .flex_wrap()
@@ -601,7 +618,6 @@ impl Render for QuestionCard {
                                 this.skip_step(window, cx);
                             })),
                     )
-                    .child(div().flex_1())
                     .child(
                         div()
                             .text_size(theme.font_sizes.fs_11)

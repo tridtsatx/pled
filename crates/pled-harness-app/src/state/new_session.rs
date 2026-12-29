@@ -40,6 +40,9 @@ pub fn resolve_new_session_attach(
             model: Some(explicit),
             effort: last_effort.filter(|_| same_model),
             mode,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         };
     }
     let (resolved_model, resolved_effort) = match policy {
@@ -62,6 +65,9 @@ pub fn resolve_new_session_attach(
         model: resolved_model,
         effort: resolved_effort,
         mode,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     }
 }
 

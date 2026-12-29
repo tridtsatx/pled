@@ -24,6 +24,10 @@ pub(super) fn render_stats_section(
     let ctx_str = format_context_window(row.model.context_window);
     let max_out_str = format_context_window_label(row.model.max_output);
     let price_str = format_price_detail(&row.model, row.is_local);
+    let price_str = price_str
+        .strip_suffix(" per M")
+        .unwrap_or(&price_str)
+        .to_owned();
     // A plan model's price is the API price of the same model, marked `~` by
     // `format_price_detail` (explained in the interface docs, not in the UI).
     let price_label = t!("overlay-models-stats-price");
@@ -111,7 +115,7 @@ pub(super) fn render_stats_section(
                 .flex_row()
                 .items_start()
                 .gap(theme.spacing.s12)
-                .child(div().flex_1().min_w_0().child(render_big_stat(
+                .child(div().flex_shrink_0().child(render_big_stat(
                     t!("overlay-models-stats-max-output"),
                     max_out_str,
                     theme,
@@ -184,9 +188,17 @@ pub(super) fn render_profile_section(
                 .flex_row()
                 .items_center()
                 .gap(theme.spacing.s8)
-                .child(Chip::new(profile_name.to_lowercase()).tone(chip_tone))
+                .min_w_0()
                 .child(
                     div()
+                        .flex_shrink_0()
+                        .child(Chip::new(profile_name.to_lowercase()).tone(chip_tone)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
                         .text_size(theme.font_sizes.fs_12)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.fg_strong)
@@ -199,10 +211,10 @@ pub(super) fn render_profile_section(
                             t!("overlay-models-profile-heading", name = &profile_name)
                         }),
                 )
-                .child(div().flex_1())
                 .child(
                     div()
                         .id("mpx-edit-profile-link")
+                        .flex_shrink_0()
                         .cursor_pointer()
                         .flex()
                         .flex_row()

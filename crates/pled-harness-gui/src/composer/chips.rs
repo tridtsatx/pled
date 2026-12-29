@@ -17,11 +17,17 @@ use super::types::{AttachRejection, ComposerFile, ComposerImage};
 /// Maximum simultaneous attachment chips held in the composer.
 pub const MAX_ATTACHMENTS: usize = 16;
 
-/// Maximum raw file size accepted for an image attachment (20 MiB).
-pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+/// Maximum raw file size accepted for an image attachment (16 MiB, matching daemon preparation).
+pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 
 /// Maximum queued steering chips retained while a turn runs.
 pub const MAX_QUEUED_STEERS: usize = 16;
+
+/// Line-count threshold at or above which plain clipboard pastes auto-wrap into a file chip.
+pub const PASTE_WRAP_MIN_LINES: usize = 10;
+
+/// Character-count threshold at or above which plain clipboard pastes auto-wrap into a file chip.
+pub const PASTE_WRAP_MIN_CHARS: usize = 1_500;
 
 /// Kind of removable attachment chip in the composer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +46,13 @@ pub enum AttachmentKind {
         hash: String,
         size_bytes: Option<u64>,
     },
+    /// Large clipboard text auto-wrapped into an editable virtual UTF-8 file chip.
+    PastedText {
+        name: String,
+        text: String,
+        line_count: usize,
+        byte_count: usize,
+    },
 }
 
 /// Pure metadata for one removable attachment chip.
@@ -56,7 +69,18 @@ impl AttachmentChip {
     pub fn as_image(&self) -> Option<&ComposerImage> {
         match &self.kind {
             AttachmentKind::Image(img) => Some(img),
-            AttachmentKind::File { .. } | AttachmentKind::Uploaded { .. } => None,
+            AttachmentKind::File { .. }
+            | AttachmentKind::Uploaded { .. }
+            | AttachmentKind::PastedText { .. } => None,
+        }
+    }
+
+    pub fn as_pasted_text(&self) -> Option<(&str, &str)> {
+        match &self.kind {
+            AttachmentKind::PastedText { name, text, .. } => Some((name.as_str(), text.as_str())),
+            AttachmentKind::Image(_)
+            | AttachmentKind::File { .. }
+            | AttachmentKind::Uploaded { .. } => None,
         }
     }
 }
@@ -67,17 +91,20 @@ impl AttachmentChip {
 /// `chip` included), and a folder has no such form. Images travel as images, an uploaded file
 /// is on the host already.
 pub fn remote_rejection(chip: &AttachmentChip, message_bytes: u64) -> Option<AttachRejection> {
-    let AttachmentKind::File {
-        name,
-        size_bytes,
-        is_dir,
-        ..
-    } = &chip.kind
-    else {
-        return None;
+    let (name, size_bytes, is_dir) = match &chip.kind {
+        AttachmentKind::File {
+            name,
+            size_bytes,
+            is_dir,
+            ..
+        } => (name, *size_bytes, *is_dir),
+        AttachmentKind::PastedText {
+            name, byte_count, ..
+        } => (name, Some(*byte_count as u64), false),
+        AttachmentKind::Image(_) | AttachmentKind::Uploaded { .. } => return None,
     };
     let name = name.clone();
-    if *is_dir {
+    if is_dir {
         Some(AttachRejection::Folder { name })
     } else if size_bytes.is_none() {
         Some(AttachRejection::Unreadable { name })
@@ -96,6 +123,7 @@ pub struct AttachmentList {
     chips: Vec<AttachmentChip>,
     next_id: u64,
     image_seq: usize,
+    paste_seq: usize,
 }
 
 impl AttachmentList {
@@ -119,6 +147,7 @@ impl AttachmentList {
                     ..
                 }
                 | AttachmentKind::Uploaded { size_bytes, .. } => size_bytes.unwrap_or(0),
+                AttachmentKind::PastedText { byte_count, .. } => *byte_count as u64,
                 AttachmentKind::File { is_dir: true, .. } | AttachmentKind::Image(_) => 0,
             })
             .sum()
@@ -140,7 +169,7 @@ impl AttachmentList {
     /// Returns the created chip's unique id, or `None` if capped/empty.
     pub fn push_image(&mut self, mut image: ComposerImage) -> Option<u64> {
         if self.chips.len() >= MAX_ATTACHMENTS
-            || image.bytes.is_empty()
+            || (image.bytes.is_empty() && image.uploaded.is_none())
             || image.bytes.len() > MAX_IMAGE_BYTES
         {
             return None;
@@ -157,7 +186,15 @@ impl AttachmentList {
                 fallback
             });
         let dimensions = parse_image_dimensions(&image.bytes);
-        let meta_label = format_image_meta(dimensions, &image.mime, image.bytes.len());
+        let meta_label = if image.bytes.is_empty() && image.uploaded.is_some() {
+            image
+                .mime
+                .strip_prefix("image/")
+                .unwrap_or(&image.mime)
+                .to_owned()
+        } else {
+            format_image_meta(dimensions, &image.mime, image.bytes.len())
+        };
         let id = self.alloc_id();
         self.chips.push(AttachmentChip {
             id,
@@ -228,6 +265,76 @@ impl AttachmentList {
         Some(id)
     }
 
+    /// Appends an auto-wrapped pasted-text chip (`paste-N.txt`) if below
+    /// [`MAX_ATTACHMENTS`] and [`MAX_UPLOAD_BYTES`].
+    pub fn push_pasted_text(&mut self, raw_text: String) -> Option<u64> {
+        let text = normalize_pasted_text(&raw_text);
+        if self.chips.len() >= MAX_ATTACHMENTS
+            || text.is_empty()
+            || text.len() as u64 > MAX_UPLOAD_BYTES
+        {
+            return None;
+        }
+        self.paste_seq += 1;
+        let name = format!("paste-{}.txt", self.paste_seq);
+        let line_count = count_text_lines(&text);
+        let byte_count = text.len();
+        let meta_label = format_pasted_meta(line_count, byte_count);
+        let id = self.alloc_id();
+        self.chips.push(AttachmentChip {
+            id,
+            display_name: name.clone(),
+            kind: AttachmentKind::PastedText {
+                name,
+                text,
+                line_count,
+                byte_count,
+            },
+            dimensions: None,
+            meta_label,
+        });
+        Some(id)
+    }
+
+    /// Replaces the text of a [`AttachmentKind::PastedText`] chip and refreshes its metadata.
+    pub fn update_pasted_text(&mut self, id: u64, raw_text: String) -> bool {
+        let text = normalize_pasted_text(&raw_text);
+        if text.len() as u64 > MAX_UPLOAD_BYTES {
+            return false;
+        }
+        let Some(chip) = self.chips.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
+        let AttachmentKind::PastedText {
+            text: slot,
+            line_count,
+            byte_count,
+            ..
+        } = &mut chip.kind
+        else {
+            return false;
+        };
+        *line_count = count_text_lines(&text);
+        *byte_count = text.len();
+        *slot = text;
+        chip.meta_label = format_pasted_meta(*line_count, *byte_count);
+        true
+    }
+
+    /// Removes a [`AttachmentKind::PastedText`] chip and returns its UTF-8 text.
+    pub fn take_pasted_text(&mut self, id: u64) -> Option<String> {
+        let pos = self
+            .chips
+            .iter()
+            .position(|c| c.id == id && matches!(c.kind, AttachmentKind::PastedText { .. }))?;
+        match self.chips.remove(pos).kind {
+            AttachmentKind::PastedText { text, .. } => Some(text),
+            AttachmentKind::Image(_)
+            | AttachmentKind::File { .. }
+            | AttachmentKind::Uploaded { .. } => None,
+        }
+    }
+
     /// Appends `path` as a chip: a folder or file chip, or an image chip for an image (read
     /// whole, up to [`MAX_IMAGE_BYTES`]). The new chip's id; `None` when the list is full.
     pub fn push_path(&mut self, path: &Path) -> Option<u64> {
@@ -254,6 +361,7 @@ impl AttachmentList {
                 mime: mime.to_owned(),
                 name,
                 path: Some(path.to_path_buf()),
+                uploaded: None,
             });
         }
         self.push_file(path.to_path_buf(), size_bytes, false)
@@ -298,6 +406,7 @@ impl AttachmentList {
                     size_bytes: *size_bytes,
                     is_dir: *is_dir,
                     uploaded: None,
+                    inline_bytes: None,
                 }),
                 AttachmentKind::Uploaded {
                     name,
@@ -309,6 +418,20 @@ impl AttachmentList {
                     size_bytes: *size_bytes,
                     is_dir: false,
                     uploaded: Some(hash.clone()),
+                    inline_bytes: None,
+                }),
+                AttachmentKind::PastedText {
+                    name,
+                    text,
+                    byte_count,
+                    ..
+                } => files.push(ComposerFile {
+                    path: None,
+                    name: name.clone(),
+                    size_bytes: Some(*byte_count as u64),
+                    is_dir: false,
+                    uploaded: None,
+                    inline_bytes: Some(Arc::from(text.as_bytes())),
                 }),
             }
         }
@@ -531,6 +654,39 @@ pub fn format_file_meta(size_bytes: Option<u64>, is_dir: bool) -> String {
     meta_label(
         size_bytes,
         is_dir.then_some(pled_harness_types::FileKind::Dir),
+    )
+}
+
+/// Returns `true` when pasted plain text should be wrapped into an editable file chip.
+pub fn should_wrap_paste(text: &str) -> bool {
+    text.lines().take(PASTE_WRAP_MIN_LINES).count() >= PASTE_WRAP_MIN_LINES
+        || text.chars().take(PASTE_WRAP_MIN_CHARS).count() >= PASTE_WRAP_MIN_CHARS
+}
+
+/// Normalizes CRLF and lone CR line endings to LF.
+pub fn normalize_pasted_text(text: &str) -> String {
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Counts logical lines in UTF-8 text (`0` for empty input).
+pub fn count_text_lines(text: &str) -> usize {
+    if text.is_empty() {
+        0
+    } else {
+        text.lines().count()
+    }
+}
+
+/// Formats pasted-text chip metadata (`"42 lines · 2 KB"`).
+pub fn format_pasted_meta(line_count: usize, byte_len: usize) -> String {
+    t!(
+        "composer-attach-pasted-meta",
+        lines = line_count,
+        size = format_byte_size(byte_len as u64)
     )
 }
 

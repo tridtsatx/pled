@@ -343,18 +343,23 @@ impl Core {
             Request::StopMonitor { id } => schedule::stop_monitor(&session, id),
             Request::Compact => {
                 if let Some(main) = session.main_agent() {
-                    if main.is_running() {
+                    let Ok(_turn_guard) = main.turn_lock.try_lock() else {
                         return Reply::Error {
                             message: "cannot compact while a turn is running".to_string(),
                         };
+                    };
+                    struct ClearCancel<'a>(&'a crate::agent::Agent);
+                    impl Drop for ClearCancel<'_> {
+                        fn drop(&mut self) {
+                            *self.0.cancel.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                        }
                     }
-                    let _compact_guard = session.submit_lock.lock().await;
-                    if main.is_running() {
-                        return Reply::Error {
-                            message: "cannot compact while a turn is running".to_string(),
-                        };
-                    }
-                    match crate::compaction::compact(&session, &main).await {
+                    let cancel = tokio_util::sync::CancellationToken::new();
+                    *main.cancel.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
+                    let _clear_cancel = ClearCancel(&main);
+                    match crate::compaction::compact_cancellable(&session, &main, Some(&cancel))
+                        .await
+                    {
                         Ok(_) => Reply::Ok,
                         Err(e) => Reply::Error {
                             message: e.to_string(),
@@ -374,6 +379,37 @@ impl Core {
             },
             Request::DetachTurn => match session.detach_main_turn().await {
                 Ok(agent) => Reply::TurnDetached { agent },
+                Err(e) => Reply::Error {
+                    message: e.to_string(),
+                },
+            },
+            Request::ClearSessionPermissionGrants => {
+                session.permissions.clear_session_grants();
+                Reply::Ok
+            }
+            Request::ListPermissionRules { cwd } => {
+                self.list_permission_rules(Some(&session), cwd.as_deref())
+                    .await
+            }
+            Request::MutatePermissionRule {
+                scope,
+                kind,
+                rule,
+                remove,
+                cwd,
+            } => {
+                self.mutate_permission_rule(
+                    Some(&session),
+                    scope,
+                    kind,
+                    rule,
+                    remove,
+                    cwd.as_deref(),
+                )
+                .await
+            }
+            Request::SetProfile { profile } => match self.set_profile(id, profile).await {
+                Ok(()) => Reply::Ok,
                 Err(e) => Reply::Error {
                     message: e.to_string(),
                 },
@@ -442,7 +478,17 @@ impl Core {
             | Request::VoiceFinish { .. }
             | Request::VoiceCancel { .. }
             | Request::ListModels
-            | Request::RefreshModels => {
+            | Request::RefreshModels
+            | Request::GetUsageOverview { .. }
+            | Request::GenerateMedia { .. }
+            | Request::ListMemories { .. }
+            | Request::SaveMemory { .. }
+            | Request::DeleteMemory { .. }
+            | Request::SetMemoryPinned { .. }
+            | Request::McpAuth { .. }
+            | Request::CancelMcpAuth { .. }
+            | Request::McpLogout { .. }
+            | Request::ReloadPlugins => {
                 self.handle_global(&req)
                     .await
                     .unwrap_or_else(|| Reply::Error {

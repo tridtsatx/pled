@@ -1148,3 +1148,145 @@ fn route_supported_efforts_reads_learned_ladder() {
         Some(vec![Effort::Low, Effort::High, Effort::Max])
     );
 }
+
+#[test]
+fn observe_context_window_overrides_catalog_until_provider_replaced() {
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(crate::MockProvider::new("antigravity")));
+    let route = ModelRoute::new("antigravity", "gemini-pro-orchestrator");
+    assert_eq!(reg.context_window(&route), Some(32_000));
+
+    reg.observe_context_window(&route, 0);
+    assert_eq!(reg.context_window(&route), Some(32_000));
+
+    reg.observe_context_window(&route, 1_048_576);
+    assert_eq!(reg.context_window(&route), Some(1_048_576));
+
+    let mut rows = [reg
+        .get("antigravity")
+        .unwrap()
+        .model_info("gemini-pro-orchestrator")];
+    reg.enrich_models(&mut rows);
+    assert_eq!(rows[0].context_window, Some(1_048_576));
+
+    reg.limit_context_window(&route, 262_144);
+    assert_eq!(reg.context_window(&route), Some(262_144));
+
+    reg.insert(Arc::new(crate::MockProvider::new("antigravity")));
+    assert_eq!(reg.context_window(&route), Some(32_000));
+}
+
+#[tokio::test]
+async fn resolve_media_route_picks_explicit_default_and_builtin_models() {
+    use pled_harness_types::media::MediaKind;
+    let mut cfg = Config::default();
+    cfg.providers.insert(
+        "alibaba-token-plan".to_string(),
+        crate::find_builtin("alibaba-token-plan")
+            .expect("builtin")
+            .to_config(),
+    );
+    let mut keys = BTreeMap::new();
+    keys.insert(
+        "alibaba-token-plan".to_string(),
+        Some("sk-qwen".to_string()),
+    );
+    let reg = ProviderRegistry::from_config_with_store(&cfg, &keys, None).expect("registry");
+
+    let explicit = reg
+        .resolve_media_route(
+            MediaKind::Image,
+            Some("alibaba-token-plan/wan2.7-image"),
+            None,
+        )
+        .await
+        .expect("explicit image");
+    assert_eq!(
+        explicit.route,
+        ModelRoute::new("alibaba-token-plan", "wan2.7-image")
+    );
+
+    let configured = reg
+        .resolve_media_route(
+            MediaKind::Video,
+            None,
+            Some("alibaba-token-plan/wan3.0-video"),
+        )
+        .await
+        .expect("configured video");
+    assert_eq!(
+        configured.route,
+        ModelRoute::new("alibaba-token-plan", "wan3.0-video")
+    );
+
+    let err = reg
+        .resolve_media_route(MediaKind::Image, Some("opencode/glm-5"), None)
+        .await;
+    assert!(matches!(err, Err(ProviderError::Config(_))));
+
+    let unknown = reg
+        .resolve_media_route(MediaKind::Image, Some("invalid-provider/foo"), None)
+        .await
+        .err()
+        .expect("unknown provider must fail");
+    assert!(
+        matches!(unknown, ProviderError::Config(ref msg) if msg.contains("unknown image provider 'invalid-provider'")),
+        "unexpected error: {unknown:?}"
+    );
+
+    let unconfigured = reg
+        .resolve_media_route(MediaKind::Image, Some("deepseek/deepseek-v4-pro"), None)
+        .await
+        .err()
+        .expect("unconfigured builtin provider must fail");
+    assert!(
+        matches!(unconfigured, ProviderError::Config(ref msg) if msg.contains("unknown image provider 'deepseek'")),
+        "unexpected error: {unconfigured:?}"
+    );
+
+    for bad in ["/foo", "foo/"] {
+        let bad_err = reg
+            .resolve_media_route(MediaKind::Image, Some(bad), None)
+            .await
+            .err()
+            .expect("malformed route must fail");
+        assert!(
+            matches!(bad_err, ProviderError::Config(ref msg) if msg.contains("invalid image model")),
+            "for {bad:?}, got {bad_err:?}"
+        );
+    }
+
+    let bare = reg
+        .resolve_media_route(MediaKind::Image, Some("wan2.7-image"), None)
+        .await
+        .expect("bare model falls back");
+    assert_eq!(
+        bare.route,
+        ModelRoute::new("alibaba-token-plan", "wan2.7-image")
+    );
+}
+
+#[test]
+fn resolve_default_route_handles_auth_store_builtin_provider() {
+    let mut cfg = Config::default();
+    cfg.provider.default = Some("alibaba-token-plan/qwen4-max".to_string());
+    let mut store = AuthStore::new_empty(std::path::PathBuf::from("test"));
+    store.upsert(
+        "alibaba-token-plan",
+        Account {
+            label: "api-key".to_string(),
+            kind: "api_key".to_string(),
+            access: "sk-test".to_string(),
+            refresh: None,
+            expires_at: None,
+            email: None,
+            extra: serde_json::Map::new(),
+        },
+    );
+    let reg = ProviderRegistry::from_config_with_store(&cfg, &BTreeMap::new(), Some(&store))
+        .expect("registry builds");
+    assert_eq!(
+        reg.default_route(),
+        Some(ModelRoute::new("alibaba-token-plan", "qwen4-max"))
+    );
+}

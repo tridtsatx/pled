@@ -11,7 +11,7 @@ use pled_harness_i18n::t;
 use super::shot_size::shot_size;
 use super::view::{TranscriptView, TranscriptViewEvent};
 use super::web_previews::PreviewState;
-use crate::files::cards::{CardKind, FileCard};
+use crate::files::cards::{CardKind, FileCard, kind_badge, kind_label};
 use crate::files::links::{FileKind, preview_blocked};
 use crate::icons::{eye_icon, file_text_icon, folder_icon, globe_icon};
 use crate::theme::{ActiveTheme as _, Theme};
@@ -107,6 +107,43 @@ impl TranscriptView {
     }
 }
 
+fn render_kind_badge(badge: &'static str, kind: FileKind, theme: &Theme) -> AnyElement {
+    let (bg, border, fg) = match kind {
+        FileKind::Pdf => (theme.red_soft, theme.red.opacity(0.35), theme.red),
+        FileKind::Docx => (
+            theme.accent_soft,
+            theme.accent.opacity(0.35),
+            theme.accent_text,
+        ),
+        FileKind::Pptx => (theme.yellow_soft, theme.yellow.opacity(0.35), theme.yellow),
+        FileKind::Xlsx => (theme.green_soft, theme.green.opacity(0.35), theme.green),
+        FileKind::Video | FileKind::Audio => {
+            (theme.cyan_soft, theme.cyan.opacity(0.35), theme.cyan)
+        }
+        FileKind::Text | FileKind::Image | FileKind::Html => {
+            (theme.surface_2, theme.line, theme.fg_dim)
+        }
+    };
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .min_w(px(34.0))
+        .h(px(28.0))
+        .px(theme.spacing.s4)
+        .rounded(theme.radii.xs)
+        .border(theme.borders.thin)
+        .border_color(border)
+        .bg(bg)
+        .font_family(theme.fonts.mono.clone())
+        .text_size(theme.font_sizes.fs_11)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(fg)
+        .child(badge)
+        .into_any_element()
+}
+
 fn render_card(
     ix: usize,
     card: &FileCard,
@@ -120,6 +157,27 @@ fn render_card(
         CardKind::File(FileKind::Image) => eye_icon(icon_color, px(16.0)).into_any_element(),
         CardKind::File(FileKind::Html) => globe_icon(icon_color, px(16.0)).into_any_element(),
         CardKind::File(FileKind::Text) => file_text_icon(icon_color, px(16.0)).into_any_element(),
+        CardKind::File(
+            kind @ (FileKind::Pdf
+            | FileKind::Docx
+            | FileKind::Pptx
+            | FileKind::Xlsx
+            | FileKind::Video
+            | FileKind::Audio),
+        ) => {
+            if let Some(badge) = kind_badge(kind) {
+                render_kind_badge(badge, kind, theme)
+            } else {
+                file_text_icon(icon_color, px(16.0)).into_any_element()
+            }
+        }
+    };
+    let meta = match card.kind {
+        CardKind::File(kind) => match kind_label(kind) {
+            Some(label) => format!("{} · {label}", card.meta),
+            None => card.meta.clone(),
+        },
+        CardKind::Dir => card.meta.clone(),
     };
     let link = card.link();
     let on_open = actions.open.clone();
@@ -127,13 +185,16 @@ fn render_card(
         .preview_url()
         .filter(|url| preview_blocked(url, remote).is_none());
     let on_preview = actions.preview.clone();
-    div()
+    let card_el = div()
         .id(("transcript-file-card", ix))
         .flex()
         .flex_row()
         .items_center()
         .gap(theme.spacing.s8)
+        .w_full()
         .max_w(px(420.0))
+        .min_w_0()
+        .overflow_hidden()
         .px(theme.spacing.s8)
         .py(theme.spacing.s6)
         .rounded(theme.radii.md)
@@ -141,17 +202,16 @@ fn render_card(
         .border_color(theme.line)
         .bg(theme.surface)
         .tooltip(text_tooltip(SharedString::from(card.path.clone())))
-        .child(icon)
+        .child(div().flex_shrink_0().child(icon))
         .child(
             div()
                 .flex()
                 .flex_col()
+                .flex_1()
                 .min_w_0()
                 .child(
                     div()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .truncate()
                         .text_size(theme.font_sizes.fs_13)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.fg_strong)
@@ -159,30 +219,42 @@ fn render_card(
                 )
                 .child(
                     div()
+                        .truncate()
                         .font_family(theme.fonts.mono.clone())
                         .text_size(theme.font_sizes.fs_11)
                         .text_color(theme.fg_dim)
-                        .child(card.meta.clone()),
+                        .child(meta),
                 ),
         )
         .child(
-            Button::new(("transcript-file-open", ix), t!("transcript-link-open"))
-                .small()
-                .ghost()
-                .on_click(move |_, window, cx| on_open(link.clone(), window, cx)),
+            div().flex_shrink_0().child(
+                Button::new(("transcript-file-open", ix), t!("transcript-link-open"))
+                    .small()
+                    .ghost()
+                    .on_click(move |_, window, cx| on_open(link.clone(), window, cx)),
+            ),
         )
         .when_some(preview, |this, url| {
             this.child(
-                Button::new(
-                    ("transcript-file-preview", ix),
-                    t!("transcript-link-preview"),
-                )
-                .small()
-                .ghost()
-                .on_click(move |_, window, cx| on_preview(url.clone(), window, cx)),
+                div().flex_shrink_0().child(
+                    Button::new(
+                        ("transcript-file-preview", ix),
+                        t!("transcript-link-preview"),
+                    )
+                    .small()
+                    .ghost()
+                    .on_click(move |_, window, cx| on_preview(url.clone(), window, cx)),
+                ),
             )
-        })
-        .into_any_element()
+        });
+    let drag_path = crate::files::drag::absolute_local_path(&card.path, remote);
+    crate::files::drag::attach_external_file_drag(
+        card_el,
+        drag_path,
+        matches!(card.kind, CardKind::Dir),
+        !remote,
+    )
+    .into_any_element()
 }
 
 fn render_web_chip(
@@ -207,6 +279,9 @@ fn render_web_chip(
         .flex_row()
         .items_center()
         .gap(theme.spacing.s6)
+        .max_w_full()
+        .min_w_0()
+        .overflow_hidden()
         .px(theme.spacing.s8)
         .py(theme.spacing.s4)
         .rounded(theme.radii.md)
@@ -217,24 +292,35 @@ fn render_web_chip(
                 .as_deref()
                 .map_or_else(|| url.to_owned(), |why| format!("{url}\n{why}")),
         )))
-        .child(globe_icon(theme.fg_dim, px(14.0)))
         .child(
             div()
+                .flex_shrink_0()
+                .child(globe_icon(theme.fg_dim, px(14.0))),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
                 .font_family(theme.fonts.mono.clone())
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg)
                 .child(shown),
         )
         .child(match blocked {
-            None => Button::new(
-                ("transcript-web-preview", ix),
-                t!("transcript-link-preview"),
-            )
-            .small()
-            .ghost()
-            .on_click(move |_, window, cx| on_preview(target.clone(), window, cx))
-            .into_any_element(),
+            None => div()
+                .flex_shrink_0()
+                .child(
+                    Button::new(
+                        ("transcript-web-preview", ix),
+                        t!("transcript-link-preview"),
+                    )
+                    .small()
+                    .ghost()
+                    .on_click(move |_, window, cx| on_preview(target.clone(), window, cx)),
+                )
+                .into_any_element(),
             Some(_) => div()
+                .flex_shrink_0()
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg_faint)
                 .child(t!("transcript-link-on-host"))
@@ -255,6 +341,7 @@ pub(crate) fn render_shot(
     let frame = || {
         div()
             .w(px(size.0))
+            .max_w_full()
             .h(px(size.1))
             .flex_shrink_0()
             .rounded(theme.radii.sm)

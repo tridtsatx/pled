@@ -10,14 +10,41 @@ use pled_harness_types::SessionId;
 use crate::overlays::context_menu::MenuItemSpec;
 use crate::overlays::sessions::{SessionEntry, SessionStatus};
 
+/// Summary of spoiler state across the sidebar's sessions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpoilerSummary {
+    pub any_spoilered: bool,
+    pub all_spoilered: bool,
+}
+
+impl SpoilerSummary {
+    pub fn from_entries(entries: &[SessionEntry], all_mode: bool) -> Self {
+        let any_spoilered = all_mode || entries.iter().any(|e| e.spoilered);
+        let all_spoilered = if entries.is_empty() {
+            all_mode
+        } else {
+            entries.iter().all(|e| e.spoilered)
+        };
+        Self {
+            any_spoilered,
+            all_spoilered,
+        }
+    }
+}
+
 /// What a row of a sidebar context menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SessionMenuAction {
     Rename,
     Clone,
+    OpenInNewWindow,
     Pin,
     Unpin,
     Archive,
+    Spoiler,
+    Reveal,
+    SpoilerAll,
+    RevealAll,
     Delete,
     CopyId,
     OpenFolder,
@@ -30,10 +57,15 @@ impl SessionMenuAction {
     pub fn key(self) -> &'static str {
         match self {
             Self::Rename => key!("shell-menu-rename"),
-            Self::Clone => "Clone",
+            Self::Clone => key!("shell-menu-clone"),
+            Self::OpenInNewWindow => key!("shell-menu-open-in-new-window"),
             Self::Pin => key!("shell-menu-pin"),
             Self::Unpin => key!("shell-menu-unpin"),
             Self::Archive => key!("shell-menu-archive"),
+            Self::Spoiler => key!("shell-menu-spoiler"),
+            Self::Reveal => key!("shell-menu-reveal"),
+            Self::SpoilerAll => key!("shell-menu-spoiler-all"),
+            Self::RevealAll => key!("shell-menu-reveal-all"),
             Self::Delete => key!("shell-menu-delete"),
             Self::CopyId => key!("shell-menu-copy-id"),
             Self::OpenFolder => key!("shell-menu-open-folder"),
@@ -57,11 +89,16 @@ pub enum MenuTarget {
         cwd: PathBuf,
         pinned: bool,
         busy: bool,
+        spoilered: bool,
     },
     /// Several selected sessions; `ids` are the ones Archive and Delete may act on (the open
     /// or working ones are left out, as the single menu disables them for those).
+    /// `all_ids` includes busy/current sessions for client-side actions like Spoiler/Reveal.
     Selection {
         ids: Vec<SessionId>,
+        all_ids: Vec<SessionId>,
+        any_spoilered: bool,
+        all_spoilered: bool,
     },
     Project {
         cwd: PathBuf,
@@ -77,6 +114,7 @@ impl MenuTarget {
             cwd: entry.meta.cwd.clone(),
             pinned: entry.meta.pinned,
             busy: is_busy(entry),
+            spoilered: entry.spoilered,
         }
     }
 
@@ -90,6 +128,9 @@ impl MenuTarget {
                     .filter(|entry| !is_busy(entry))
                     .map(|entry| entry.meta.id.clone())
                     .collect(),
+                all_ids: many.iter().map(|entry| entry.meta.id.clone()).collect(),
+                any_spoilered: many.iter().any(|entry| entry.spoilered),
+                all_spoilered: !many.is_empty() && many.iter().all(|entry| entry.spoilered),
             },
         }
     }
@@ -123,12 +164,24 @@ pub fn empty_session_ids(entries: &[SessionEntry]) -> Vec<SessionId> {
 pub fn delete_prompt(target: &MenuTarget) -> Option<(Vec<SessionId>, String)> {
     match target {
         MenuTarget::Session { busy: true, .. } | MenuTarget::Project { .. } => None,
-        MenuTarget::Session { id, title, .. } => Some((
-            vec![id.clone()],
-            t!("shell-menu-confirm-delete-one", title = title),
-        )),
-        MenuTarget::Selection { ids } if ids.is_empty() => None,
-        MenuTarget::Selection { ids } => Some((
+        MenuTarget::Session {
+            id,
+            title,
+            spoilered,
+            ..
+        } => {
+            let shown_title = if *spoilered {
+                t!("shell-spoiler-hidden-title")
+            } else {
+                title.clone()
+            };
+            Some((
+                vec![id.clone()],
+                t!("shell-menu-confirm-delete-one", title = shown_title),
+            ))
+        }
+        MenuTarget::Selection { ids, .. } if ids.is_empty() => None,
+        MenuTarget::Selection { ids, .. } => Some((
             ids.clone(),
             t!("shell-menu-confirm-delete-many", count = ids.len()),
         )),
@@ -140,15 +193,20 @@ pub fn delete_empty_prompt(empty: &[SessionId]) -> String {
     t!("shell-menu-confirm-delete-empty", count = empty.len())
 }
 
-/// `"Archive 3"`, `"Delete 3…"`.
+/// `"Archive 3"`, `"Spoiler 3"`, `"Reveal 3"`, `"Delete 3…"`.
 fn counted(action: SessionMenuAction, count: usize) -> SharedString {
     let text = match action {
         SessionMenuAction::Archive => t!("shell-menu-archive-count", count = count),
+        SessionMenuAction::Spoiler => t!("shell-menu-spoiler-count", count = count),
+        SessionMenuAction::Reveal => t!("shell-menu-reveal-count", count = count),
         SessionMenuAction::Delete
         | SessionMenuAction::Rename
         | SessionMenuAction::Clone
+        | SessionMenuAction::OpenInNewWindow
         | SessionMenuAction::Pin
         | SessionMenuAction::Unpin
+        | SessionMenuAction::SpoilerAll
+        | SessionMenuAction::RevealAll
         | SessionMenuAction::CopyId
         | SessionMenuAction::OpenFolder
         | SessionMenuAction::DeleteEmpty
@@ -161,19 +219,45 @@ fn counted(action: SessionMenuAction, count: usize) -> SharedString {
 /// The menu rows for `target`. Delete and Archive stay off for a session that is open or
 /// working; the bulk row shows its count and is off when there is nothing to delete. "Open
 /// folder" is left out unless `open_folder` (a remote host's folders are not on this computer).
+#[cfg(test)]
 pub fn menu_items(
     target: &MenuTarget,
     empty_count: usize,
     open_folder: bool,
 ) -> Vec<MenuItemSpec<SessionMenuAction>> {
-    let mut items = all_menu_items(target, empty_count);
+    menu_items_with_options(
+        target,
+        empty_count,
+        SpoilerSummary::default(),
+        open_folder,
+        true,
+    )
+}
+
+/// Same as [`menu_items`], additionally controlling spoiler summary actions and whether
+/// "Open in new window" is offered (standalone windows only; embedded hosts manage their own).
+pub fn menu_items_with_options(
+    target: &MenuTarget,
+    empty_count: usize,
+    spoilers: SpoilerSummary,
+    open_folder: bool,
+    open_in_new_window: bool,
+) -> Vec<MenuItemSpec<SessionMenuAction>> {
+    let mut items = all_menu_items(target, empty_count, spoilers);
     if !open_folder {
         items.retain(|item| !matches!(item.action, SessionMenuAction::OpenFolder));
+    }
+    if !open_in_new_window {
+        items.retain(|item| !matches!(item.action, SessionMenuAction::OpenInNewWindow));
     }
     items
 }
 
-fn all_menu_items(target: &MenuTarget, empty_count: usize) -> Vec<MenuItemSpec<SessionMenuAction>> {
+fn all_menu_items(
+    target: &MenuTarget,
+    empty_count: usize,
+    spoilers: SpoilerSummary,
+) -> Vec<MenuItemSpec<SessionMenuAction>> {
     let row = |action: SessionMenuAction, enabled: bool, separator_before: bool| MenuItemSpec {
         action,
         label: action.label().into(),
@@ -183,31 +267,79 @@ fn all_menu_items(target: &MenuTarget, empty_count: usize) -> Vec<MenuItemSpec<S
     };
     let bulk_empty = row(SessionMenuAction::DeleteEmpty, empty_count > 0, false);
     match target {
-        MenuTarget::Session { pinned, busy, .. } => vec![
-            row(SessionMenuAction::Rename, true, false),
-            row(SessionMenuAction::Clone, true, false),
-            row(
-                if *pinned {
-                    SessionMenuAction::Unpin
-                } else {
-                    SessionMenuAction::Pin
-                },
-                true,
-                false,
-            ),
-            row(SessionMenuAction::Archive, !*busy, false),
-            row(SessionMenuAction::CopyId, true, true),
-            row(SessionMenuAction::OpenFolder, true, false),
-            row(SessionMenuAction::Delete, !*busy, true),
-            bulk_empty,
-        ],
-        MenuTarget::Selection { ids } => {
+        MenuTarget::Session {
+            pinned,
+            busy,
+            spoilered,
+            ..
+        } => {
+            let mut items = vec![
+                row(SessionMenuAction::Rename, true, false),
+                row(SessionMenuAction::Clone, true, false),
+                row(SessionMenuAction::OpenInNewWindow, true, false),
+                row(
+                    if *pinned {
+                        SessionMenuAction::Unpin
+                    } else {
+                        SessionMenuAction::Pin
+                    },
+                    true,
+                    false,
+                ),
+                row(SessionMenuAction::Archive, !*busy, false),
+                row(
+                    if *spoilered {
+                        SessionMenuAction::Reveal
+                    } else {
+                        SessionMenuAction::Spoiler
+                    },
+                    true,
+                    true,
+                ),
+            ];
+            if !spoilers.all_spoilered {
+                items.push(row(SessionMenuAction::SpoilerAll, true, false));
+            }
+            if spoilers.any_spoilered {
+                items.push(row(SessionMenuAction::RevealAll, true, false));
+            }
+            items.extend([
+                row(SessionMenuAction::CopyId, true, true),
+                row(SessionMenuAction::OpenFolder, true, false),
+                row(SessionMenuAction::Delete, !*busy, true),
+                bulk_empty,
+            ]);
+            items
+        }
+        MenuTarget::Selection {
+            ids,
+            all_ids,
+            any_spoilered,
+            all_spoilered,
+        } => {
             let any = !ids.is_empty();
             let mut archive = row(SessionMenuAction::Archive, any, false);
             archive.label = counted(SessionMenuAction::Archive, ids.len());
+            let mut items = vec![archive];
+            if !all_ids.is_empty() {
+                let mut sep = true;
+                if !*all_spoilered {
+                    let mut spoiler = row(SessionMenuAction::Spoiler, true, sep);
+                    spoiler.label = counted(SessionMenuAction::Spoiler, all_ids.len());
+                    items.push(spoiler);
+                    sep = false;
+                }
+                if *any_spoilered {
+                    let mut reveal = row(SessionMenuAction::Reveal, true, sep);
+                    reveal.label = counted(SessionMenuAction::Reveal, all_ids.len());
+                    items.push(reveal);
+                }
+            }
             let mut delete = row(SessionMenuAction::Delete, any, true);
             delete.label = counted(SessionMenuAction::Delete, ids.len());
-            vec![archive, delete, bulk_empty]
+            items.push(delete);
+            items.push(bulk_empty);
+            items
         }
         MenuTarget::Project { pinned, .. } => vec![
             row(

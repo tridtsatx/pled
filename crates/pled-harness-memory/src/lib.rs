@@ -33,4 +33,6 @@ pub use types::*;
 #[cfg(test)]
 mod embed_tests;
 #[cfg(test)]
+mod manage_tests;
+#[cfg(test)]
 mod store_tests;

@@ -133,6 +133,8 @@ fn search_with_input_finds_dynamic_rows_and_preserves_static_ranking() {
             resources: 0,
             prompt_names: Vec::new(),
             error: None,
+            auth_required: false,
+            oauth_signed_in: false,
         }],
         ..SettingsInput::default()
     };

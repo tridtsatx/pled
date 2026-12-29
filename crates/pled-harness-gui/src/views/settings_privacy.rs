@@ -36,7 +36,7 @@ pub(super) struct PrivacyPageState {
     /// `Request::TelemetryStatus` was sent by this view (once per view).
     status_requested: bool,
     /// The "What is sent" list is open.
-    what_open: bool,
+    pub(super) what_open: bool,
     /// "Delete my data" was pressed once: the next press confirms.
     delete_armed: bool,
     /// "New id" was pressed once while the server still holds data of the old one.
@@ -68,20 +68,19 @@ fn copy_button(
     copied: Option<Copied>,
     cx: &mut Context<SettingsView>,
 ) -> Button {
-    Button::new(
-        id,
-        if copied == Some(kind) {
-            t!("settings-privacy-button-copied")
-        } else {
-            t!("settings-privacy-button-copy")
-        },
-    )
-    .small()
-    .on_click(cx.listener(move |this, _, _window, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-        this.privacy.copied = Some(kind);
-        cx.notify();
-    }))
+    let label = match (kind, copied == Some(kind)) {
+        (Copied::Id, false) => t!("settings-privacy-button-copy-id"),
+        (Copied::Id, true) => t!("settings-privacy-button-copied-id"),
+        (Copied::Page, false) => t!("settings-privacy-button-copy-page"),
+        (Copied::Page, true) => t!("settings-privacy-button-copied-page"),
+    };
+    Button::new(id, label)
+        .small()
+        .on_click(cx.listener(move |this, _, _window, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            this.privacy.copied = Some(kind);
+            cx.notify();
+        }))
 }
 
 fn account_rows(

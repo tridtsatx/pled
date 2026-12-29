@@ -29,6 +29,52 @@ use requests::{
 };
 use wire::stop_wire_writer;
 
+type FileStamp = Option<(Option<std::time::SystemTime>, u64)>;
+
+/// Cached `(mtime, len)` stamps of `config.toml`, `providers.toml`, and
+/// `keybindings.toml` so `attach::open` reloads only when any file changed on disk.
+#[derive(Clone, Default)]
+pub struct ConfigStamp(Arc<std::sync::Mutex<[FileStamp; 3]>>);
+
+impl ConfigStamp {
+    pub fn from_paths(paths: &pled_harness_config::Paths) -> Self {
+        let stamps = Self::read_all(paths);
+        Self(Arc::new(std::sync::Mutex::new(stamps)))
+    }
+
+    fn read_meta(path: &std::path::Path) -> FileStamp {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.modified().ok(), meta.len()))
+    }
+
+    fn read_all(paths: &pled_harness_config::Paths) -> [FileStamp; 3] {
+        [
+            Self::read_meta(&paths.config_file),
+            Self::read_meta(&paths.providers_file()),
+            Self::read_meta(&paths.keybindings_file()),
+        ]
+    }
+
+    /// Returns `true` (and updates the stored stamps) if any config file's
+    /// `(mtime, len)` differs from the last observed stamp.
+    pub(crate) fn check_changed(&self, paths: &pled_harness_config::Paths) -> bool {
+        let current = Self::read_all(paths);
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if *guard == current {
+            false
+        } else {
+            *guard = current;
+            true
+        }
+    }
+
+    /// Update the stored stamps after a watcher-triggered reload.
+    pub(crate) fn refresh(&self, paths: &pled_harness_config::Paths) {
+        let current = Self::read_all(paths);
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = current;
+    }
+}
+
 /// Shared control handle: shutdown request + connection counter.
 #[derive(Clone)]
 pub struct ServerControl {
@@ -44,6 +90,8 @@ pub struct ServerControl {
     pub attach_store: Store,
     /// Remote control of this daemon (`remote.enabled`); answers the `Remote*` requests.
     pub remote: RemoteApi,
+    /// Cached `config.toml` stamp to avoid reloading unchanged config on every attach.
+    pub config_stamp: ConfigStamp,
 }
 
 struct ConnectionGuard {
@@ -63,6 +111,7 @@ const MAX_IN_FLIGHT_REQUESTS: usize = 8;
 const MAX_PENDING_REQUESTS: usize = 64;
 const MAX_CONTROL_BURST: usize = 8;
 const MAX_NDJSON_LINE: usize = 8 * 1024 * 1024;
+const SHRINK_LINE_CAPACITY: usize = 64 * 1024;
 
 /// Best-effort local machine hostname for `Reply::Hello.host_name`.
 pub(crate) fn system_hostname() -> Option<String> {
@@ -288,7 +337,11 @@ async fn serve_connection_inner<R, W>(
             }
             read = read_input_line(&mut reader, &mut input) => {
                 control_streak = 0;
-                let envelope = match input::decode_request(read, &input, &wire).await {
+                let decoded = input::decode_request(read, &input, &wire).await;
+                if input.capacity() > SHRINK_LINE_CAPACITY {
+                    input = Vec::new();
+                }
+                let envelope = match decoded {
                     Ok(Some(envelope)) => envelope,
                     Ok(None) => continue,
                     Err(_) => break,
@@ -319,8 +372,11 @@ async fn serve_connection_inner<R, W>(
                 let request = match into_connection_request(envelope.envelope.req) {
                     Ok(request) => request,
                     Err(request) => {
-                        // Uploads and voice streams need no session, so a re-attach never cancels them.
-                        let session = if is_upload(&request) || is_voice(&request) {
+                        // Uploads, voice streams, and usage overview need no session, so a re-attach never cancels them.
+                        let session = if is_upload(&request)
+                            || is_voice(&request)
+                            || matches!(*request, Request::GetUsageOverview { .. })
+                        {
                             None
                         } else {
                             attached_session.clone()

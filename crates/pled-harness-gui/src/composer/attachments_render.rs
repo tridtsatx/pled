@@ -12,6 +12,7 @@ use pled_harness_i18n::t;
 use crate::files::attach_chip::{KindMark, kind_of_path, mark_of, render_mark};
 use crate::icons::x_icon;
 use crate::theme::Theme;
+use crate::widgets::tooltip::text_tooltip;
 use crate::widgets::{Button, Chip, ChipTone, IconButton, Tooltip};
 
 use super::Composer;
@@ -90,6 +91,8 @@ pub(super) fn render_attachment_row(
         let chip_id = chip.id;
         let preview = previews.get(&chip_id).cloned();
         let is_image = chip.as_image().is_some();
+        let can_open_lightbox = is_image && preview.is_some();
+        let is_pasted = chip.as_pasted_text().is_some();
 
         let thumb: AnyElement = if let Some(image_handle) = preview {
             img(image_handle)
@@ -107,50 +110,80 @@ pub(super) fn render_attachment_row(
                 AttachmentKind::Uploaded { name, .. } => {
                     kind_of_path(Path::new(name), false).map_or(KindMark::Text, mark_of)
                 }
+                AttachmentKind::PastedText { .. } => KindMark::Text,
                 AttachmentKind::Image(_) => KindMark::Image,
             };
             render_mark(mark, theme)
         };
 
-        let body = div()
-            .id(("composer-attach-open", chip_id))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(theme.spacing.s8)
-            .min_w_0()
-            .when(is_image, |this| {
-                this.cursor_pointer().on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |composer, _, window, cx| {
-                        cx.stop_propagation();
-                        composer.open_lightbox(chip_id, window, cx);
-                    }),
+        let (drag_path, drag_is_dir) = match &chip.kind {
+            AttachmentKind::File { path, is_dir, .. } => {
+                (path.is_absolute().then(|| path.clone()), *is_dir)
+            }
+            AttachmentKind::Image(img) => (
+                img.path.as_ref().filter(|p| p.is_absolute()).cloned(),
+                false,
+            ),
+            AttachmentKind::Uploaded { .. } | AttachmentKind::PastedText { .. } => (None, false),
+        };
+        let body = crate::files::drag::attach_external_file_drag(
+            div()
+                .id(("composer-attach-open", chip_id))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme.spacing.s8)
+                .flex_1()
+                .min_w_0()
+                .when(can_open_lightbox, |this| {
+                    this.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |composer, _, window, cx| {
+                            composer.open_lightbox(chip_id, window, cx);
+                        }))
+                })
+                .when(is_pasted, |this| {
+                    this.cursor_pointer()
+                        .tooltip(text_tooltip(gpui::SharedString::from(t!(
+                            "composer-attach-pasted-tooltip"
+                        ))))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |composer, _, window, cx| {
+                            composer.open_paste_editor(chip_id, window, cx);
+                        }))
+                }),
+            drag_path,
+            drag_is_dir,
+            true,
+        )
+        .child(thumb)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(theme.font_sizes.fs_12)
+                        .text_color(theme.fg_strong)
+                        .child(chip.display_name.clone()),
                 )
-            })
-            .child(thumb)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(theme.font_sizes.fs_12)
-                            .text_color(theme.fg_strong)
-                            .child(chip.display_name.clone()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(theme.font_sizes.fs_11)
-                            .text_color(theme.fg_faint)
-                            .child(chip.meta_label.clone()),
-                    ),
-            );
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(theme.font_sizes.fs_11)
+                        .text_color(theme.fg_faint)
+                        .child(chip.meta_label.clone()),
+                ),
+        );
 
         let remove_btn = IconButton::new(
             ("composer-attach-remove", chip_id),
@@ -168,6 +201,8 @@ pub(super) fn render_attachment_row(
             .gap(theme.spacing.s4)
             .p(theme.spacing.s4)
             .max_w(px(300.0))
+            .min_w_0()
+            .overflow_hidden()
             .rounded(theme.radii.sm)
             .border(theme.borders.thin)
             .border_color(theme.line_strong)

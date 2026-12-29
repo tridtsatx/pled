@@ -44,6 +44,8 @@ composer-size-gb = { $value } ГБ
 composer-attach-meta = { $size } · { $kind }
 composer-kind-text = текст
 composer-kind-image = изображение
+composer-kind-video = видео
+composer-kind-audio = аудио
 composer-kind-archive = архив
 composer-kind-binary = бинарный
 composer-kind-dir = папка
@@ -99,3 +101,7 @@ composer-menu-files-empty = Подходящих файлов нет. Продо
 composer-action-send-now = Отправить сейчас
 composer-action-send-now-tooltip = Передать на следующем шаге без ожидания конца хода; двойное Ctrl+Enter прервёт текущий ход и запустит сразу
 composer-ctrl-enter-interrupt-hint = нажмите ещё раз, чтобы прервать ход и выполнить сразу
+
+## Вложения вставленного текста
+composer-attach-pasted-meta = { $lines } строк · { $size }
+composer-attach-pasted-tooltip = Нажмите, чтобы просмотреть или изменить вставленный текст

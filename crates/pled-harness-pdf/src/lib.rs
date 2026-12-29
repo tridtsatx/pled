@@ -13,8 +13,6 @@
 // Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
 use pled_harness_workspace_hack as _;
 
-use std::path::Path;
-
 mod budget;
 pub mod error;
 pub mod extract;
@@ -36,16 +34,12 @@ pub use protocol::{
     RenderedPage, WorkerMode,
 };
 
-/// Whether `bytes` begin with a PDF header (`%PDF-`, tolerating leading ASCII whitespace
-/// or a UTF-8 BOM). Never scans inside arbitrary source code that merely quotes `"%PDF-"`.
-pub fn looks_like_pdf(bytes: &[u8]) -> bool {
-    let trimmed = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    trimmed.trim_ascii_start().starts_with(b"%PDF-")
-}
+pub use pled_harness_doc_types::pdf::{has_pdf_extension, looks_like_pdf};
 
-/// Whether `path` has a `.pdf` extension (case-insensitive).
-pub fn has_pdf_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-}
+// Compile-time guard keeping `pled-harness-doc-types` PDF caps aligned with `pled-harness-image`.
+const _: () = {
+    assert!(limits::MAX_IMAGES_PER_CALL == pled_harness_image::prepare::MAX_IMAGES);
+    assert!(limits::MAX_PREPARED_IMAGE_BYTES == pled_harness_image::prepare::MAX_PREPARED_BYTES);
+    assert!(limits::MAX_RENDER_LONG_SIDE == pled_harness_image::prepare::MAX_LONG_SIDE);
+    assert!(limits::MAX_EMBEDDED_IMAGE_PIXELS == pled_harness_image::prepare::MAX_INPUT_PIXELS);
+};

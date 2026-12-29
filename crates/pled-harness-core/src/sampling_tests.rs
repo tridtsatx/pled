@@ -159,6 +159,9 @@ async fn sampling_is_refused_under_zero_data_retention() {
             }),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

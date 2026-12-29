@@ -569,4 +569,113 @@ pub enum Request {
     VoiceCancel {
         stream_id: String,
     },
+    /// Live provider quotas, credit balances, and SQLite spend rollups (`Reply::UsageOverview`).
+    /// Needs no session.
+    GetUsageOverview {
+        #[serde(default)]
+        period: crate::usage_overview::UsagePeriod,
+        #[serde(default)]
+        refresh_quotas: bool,
+    },
+    /// Generate an image or video (`Reply::MediaGenerated`). Needs no session.
+    GenerateMedia {
+        kind: crate::media::MediaKind,
+        prompt: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        aspect_ratio: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_secs: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        count: Option<u8>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reference_images: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_path: Option<String>,
+    },
+    /// List or search `memory.db` notes (read-only; never bumps recall counts). Needs no session.
+    ListMemories {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<crate::admin::MemoryScopeWire>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<crate::admin::MemoryKindWire>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<PathBuf>,
+    },
+    /// Create or update a `memory.db` note (`Reply::MemorySaved`). Local connections only.
+    SaveMemory {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        scope: crate::admin::MemoryScopeWire,
+        kind: crate::admin::MemoryKindWire,
+        title: String,
+        text: String,
+        #[serde(default)]
+        tags: Vec<String>,
+        #[serde(default)]
+        pinned: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<PathBuf>,
+    },
+    /// Delete a `memory.db` note (`Reply::Ok`). Local connections only.
+    DeleteMemory {
+        id: String,
+        scope: crate::admin::MemoryScopeWire,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<PathBuf>,
+    },
+    /// Pin or unpin a `memory.db` note (`Reply::MemorySaved`). Local connections only.
+    SetMemoryPinned {
+        id: String,
+        scope: crate::admin::MemoryScopeWire,
+        pinned: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<PathBuf>,
+    },
+    /// List global, project, and active-session permission rules (`Reply::PermissionRules`).
+    /// Needs no session.
+    ListPermissionRules {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<PathBuf>,
+    },
+    /// Add or remove a global/project/session permission rule (`Reply::PermissionRules`).
+    /// Local connections only.
+    MutatePermissionRule {
+        scope: crate::admin::PermissionRuleScopeWire,
+        kind: crate::admin::PermissionRuleKindWire,
+        rule: String,
+        #[serde(default)]
+        remove: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<PathBuf>,
+    },
+    /// Clear all runtime `AllowSession` grants for the attached session (`Reply::Ok`).
+    ClearSessionPermissionGrants,
+    /// Override the attached session's prompt profile (`Reply::Ok`).
+    SetProfile {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<crate::economy::PromptVariant>,
+    },
+    /// Start interactive OAuth login for an HTTP MCP server (`Event::LoginProgress` with `mcp:<server>`).
+    /// Local connections only; needs no session.
+    McpAuth {
+        server: String,
+    },
+    /// Cancel an in-progress MCP OAuth flow (`Reply::Ok`). Local connections only.
+    CancelMcpAuth {
+        server: String,
+    },
+    /// Clear stored OAuth tokens for an MCP server (`Reply::Ok`). Local connections only.
+    McpLogout {
+        server: String,
+    },
+    /// Hot-reload disk plugins into the running daemon (`Reply::Plugins`). Local connections only.
+    ReloadPlugins,
 }

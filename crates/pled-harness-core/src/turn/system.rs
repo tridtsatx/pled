@@ -65,7 +65,7 @@ async fn read_frozen(session: &Session, agent: &Agent, cwd: &Path) -> Arc<Frozen
 /// agent's compaction generation, otherwise freshly read (and stored). The
 /// first call of an agent reads; a compaction or `/clear` moves the generation
 /// and the next call reads again — the one moment the prefix is paid for anyway.
-pub(super) async fn frozen_prompt(
+pub(crate) async fn frozen_prompt(
     session: &Session,
     agent: &Agent,
     cwd: &Path,

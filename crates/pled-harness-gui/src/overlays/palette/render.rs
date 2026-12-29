@@ -102,9 +102,15 @@ pub(super) fn render_palette_row(
     palette: &CommandPalette,
     ix: usize,
     ranked: &RankedPaletteItem,
+    modal_w: f32,
     theme: &Theme,
     cx: &mut Context<CommandPalette>,
 ) -> AnyElement {
+    let title_max_w = if modal_w < 560.0 {
+        (modal_w * 0.48).max(160.0)
+    } else {
+        330.0
+    };
     let Some(item) = palette.items.get(ranked.index) else {
         return div().h(px(PALETTE_ROW_HEIGHT)).into_any_element();
     };
@@ -147,8 +153,9 @@ pub(super) fn render_palette_row(
         .child(item.category.icon(theme))
         .child(
             div()
-                .max_w(px(330.0))
-                .flex_shrink_0()
+                .max_w(px(title_max_w))
+                .min_w_0()
+                .flex_shrink(1.0)
                 .text_color(theme.fg_strong)
                 .when(item.category.is_mono_title(), |this| {
                     this.font_family(theme.fonts.mono.clone())

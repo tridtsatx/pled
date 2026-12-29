@@ -38,6 +38,7 @@ mod image_cache;
 pub mod learned_efforts;
 pub mod limits;
 pub mod measured;
+pub mod media;
 pub mod mock;
 pub mod model_meta;
 pub mod openai_compat;
@@ -82,9 +83,10 @@ pub use compat::{
 };
 pub use error_body::error_body_message;
 pub use family::model_family;
+pub use media::{MediaBackend, MediaGenRequest};
 pub use mock::MockProvider;
 pub use openai_compat::{OpenAiCompat, redact};
-pub use registry::{ProviderRegistry, ReloadReport, SttRoute};
+pub use registry::{MediaRouteTarget, ProviderRegistry, ReloadReport, SttRoute};
 pub use retry::RetryBudget;
 pub use stt::{SttRequest, SttSession, SttStreamEvent, SttStreamInput};
 pub use transport::TransportProvider;
@@ -486,6 +488,14 @@ pub trait Provider: Send + Sync {
     ) -> Result<Option<Vec<pled_harness_types::RateWindowInfo>>, ProviderError> {
         Ok(None)
     }
+    /// Monetary credit/balance snapshot for pay-per-token providers
+    /// ([`limits`]); `Ok(None)` when unsupported or unavailable.
+    async fn fetch_balance(
+        &self,
+    ) -> Result<Option<pled_harness_types::usage_overview::ProviderBalanceInfo>, ProviderError>
+    {
+        Ok(None)
+    }
     /// Whether the plan behind this provider banks saved usage resets (a ChatGPT
     /// login does): a cheap check, no request.
     fn has_reset_credits(&self) -> bool {
@@ -526,6 +536,21 @@ pub trait Provider: Send + Sync {
         Err(ProviderError::Config(format!(
             "provider '{}' does not support streaming speech-to-text",
             self.id()
+        )))
+    }
+    /// Whether this provider supports image or video generation of `kind`.
+    fn supports_media(&self, _kind: pled_harness_types::media::MediaKind) -> bool {
+        false
+    }
+    /// Generate an image or video asset and save it to disk.
+    async fn generate_media(
+        &self,
+        req: crate::media::MediaGenRequest,
+    ) -> Result<pled_harness_types::media::MediaGenResult, ProviderError> {
+        Err(ProviderError::Config(format!(
+            "provider '{}' does not support {} generation",
+            self.id(),
+            req.kind.as_str()
         )))
     }
 }

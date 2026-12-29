@@ -32,3 +32,32 @@ fn the_map_is_capped_but_known_routes_still_update() {
     speeds.set("p", "m0", 3.0);
     assert_eq!(speeds.get("p", "m0"), Some(3.0));
 }
+
+#[test]
+fn reported_window_overrides_catalog_but_respects_rejection_limit() {
+    let speeds = MeasuredSpeeds::default();
+    let route = ModelRoute::new("antigravity", "gemini-pro-orchestrator-neon");
+    assert_eq!(speeds.window(&route, Some(128_000)), Some(128_000));
+
+    speeds.report_window(&route, 1_048_576);
+    assert_eq!(speeds.reported_window(&route), Some(1_048_576));
+    assert_eq!(speeds.window(&route, Some(128_000)), Some(1_048_576));
+    assert_eq!(speeds.window(&route, None), Some(1_048_576));
+
+    let mut models = vec![ModelInfo {
+        route: route.clone(),
+        context_window: Some(128_000),
+        ..ModelInfo::default()
+    }];
+    speeds.apply(&mut models);
+    assert_eq!(models[0].context_window, Some(1_048_576));
+
+    speeds.limit_window(&route, 200_000);
+    assert_eq!(speeds.window(&route, Some(128_000)), Some(200_000));
+    speeds.apply(&mut models);
+    assert_eq!(models[0].context_window, Some(200_000));
+
+    speeds.forget_windows("antigravity");
+    assert_eq!(speeds.reported_window(&route), None);
+    assert_eq!(speeds.window(&route, Some(128_000)), Some(128_000));
+}

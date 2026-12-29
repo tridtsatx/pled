@@ -69,10 +69,18 @@ fn system_prompt_and_allowed_tools_formatting() {
     assert_eq!(format_system_prompt("", "dynamic"), "dynamic");
     assert_eq!(format_system_prompt("", ""), "");
 
-    assert_eq!(format_allowed_tools(&[]), None);
+    assert_eq!(format_allowed_tools(&[], false), None);
     assert_eq!(
-        format_allowed_tools(&["read".to_string(), "mcp__p__edit".to_string()]),
+        format_allowed_tools(&["read".to_string(), "mcp__p__edit".to_string()], false),
         Some("mcp__p__read,mcp__p__edit".to_string())
+    );
+    assert_eq!(
+        format_allowed_tools(&["read".to_string()], true),
+        Some("mcp__p__read,WebSearch".to_string())
+    );
+    assert_eq!(
+        format_allowed_tools(&[], true),
+        Some("WebSearch".to_string())
     );
     assert_eq!(strip_mcp_prefix("mcp__p__echo_x"), "echo_x");
     assert_eq!(strip_mcp_prefix("plain_tool"), "plain_tool");
@@ -490,8 +498,11 @@ fn empty_mcp_command_omits_mcp_server_entry_and_allowed_tools() {
             command: PathBuf::new(),
             args: Vec::new(),
             tools: vec!["should_be_ignored".to_string()],
+            http: None,
         },
+        native_web_search: false,
         resume: None,
+        fork_from: None,
         seed: None,
     };
 
@@ -517,6 +528,128 @@ fn empty_mcp_command_omits_mcp_server_entry_and_allowed_tools() {
     assert!(args.contains(&"--strict-mcp-config".to_string()));
     assert!(!args.contains(&"--allowedTools".to_string()));
     files.cleanup();
+}
+
+#[test]
+fn native_web_search_flags_and_event_decoding() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let spec_with_mcp = SessionSpec {
+        cwd: tmp.path().to_path_buf(),
+        model: "claude-haiku-5-5".to_string(),
+        effort: None,
+        system: SystemPrompt::default(),
+        mcp: McpServerSpec {
+            command: PathBuf::from("/usr/bin/pled"),
+            args: vec!["mcp-bridge".to_string()],
+            tools: vec!["read".to_string()],
+            http: None,
+        },
+        native_web_search: true,
+        resume: None,
+        fork_from: None,
+        seed: None,
+    };
+    let files = SessionFiles::create(tmp.path(), &spec_with_mcp).expect("create files");
+    let cfg = ClaudeConfig {
+        command: PathBuf::from("claude"),
+        max_live: 2,
+        runtime_dir: tmp.path().to_path_buf(),
+        extra_env: Vec::new(),
+    };
+    let args: Vec<String> = build_command(&cfg, &spec_with_mcp, &files, None)
+        .as_std()
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let tools_pos = args.iter().position(|a| a == "--tools").expect("--tools");
+    assert_eq!(args[tools_pos + 1], "WebSearch");
+    let allowed_pos = args
+        .iter()
+        .position(|a| a == "--allowedTools")
+        .expect("--allowedTools");
+    assert_eq!(args[allowed_pos + 1], "mcp__p__read,WebSearch");
+    files.cleanup();
+
+    let mut spec_no_mcp = spec_with_mcp;
+    spec_no_mcp.mcp.command = PathBuf::new();
+    let files2 = SessionFiles::create(tmp.path(), &spec_no_mcp).expect("create files");
+    let args2: Vec<String> = build_command(&cfg, &spec_no_mcp, &files2, None)
+        .as_std()
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let allowed_pos2 = args2
+        .iter()
+        .position(|a| a == "--allowedTools")
+        .expect("--allowedTools");
+    assert_eq!(args2[allowed_pos2 + 1], "WebSearch");
+    files2.cleanup();
+
+    // Native WebSearch tool_use + user tool_result emits NativeToolResult; MCP tool does not.
+    let mut dec = EventDecoder::new(None);
+    let _ = dec
+        .decode_line(br#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tu_native","name":"WebSearch"}}}"#)
+        .expect("native start");
+    let _ = dec
+        .decode_line(br#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"tu_mcp","name":"mcp__p__read"}}}"#)
+        .expect("mcp start");
+    match dec
+        .decode_line(br#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_mcp","content":"file body"},{"type":"tool_result","tool_use_id":"tu_native","content":"search hits","is_error":false}]}}"#)
+        .expect("user line")
+    {
+        DecodedLine::Continue { events, .. } => {
+            assert_eq!(
+                events,
+                vec![TransportEvent::NativeToolResult {
+                    call_id: pled_harness_types::CallId::new("tu_native"),
+                    output: "search hits".to_string(),
+                    is_error: false,
+                }]
+            );
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+
+    // server_tool_use + web_search_tool_result (results array and error object).
+    let srv_start = dec
+        .decode_line(br#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srv_1","name":"web_search"}}}"#)
+        .expect("srv start");
+    assert!(matches!(
+        srv_start,
+        DecodedLine::Continue { events, .. }
+            if events == vec![TransportEvent::Stream(StreamEvent::ToolCallStart {
+                index: 0,
+                id: pled_harness_types::CallId::new("srv_1"),
+                name: "web_search".to_string(),
+            })]
+    ));
+    let srv_res = dec
+        .decode_line(br#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"web_search_tool_result","tool_use_id":"srv_1","content":[{"type":"web_search_result","title":"Rust","url":"https://rust-lang.org"}]}}}"#)
+        .expect("srv res");
+    assert!(matches!(
+        srv_res,
+        DecodedLine::Continue { events, .. }
+            if events == vec![TransportEvent::NativeToolResult {
+                call_id: pled_harness_types::CallId::new("srv_1"),
+                output: "- [Rust](https://rust-lang.org)".to_string(),
+                is_error: false,
+            }]
+    ));
+    let _ = dec
+        .decode_line(br#"{"type":"stream_event","event":{"type":"content_block_start","index":2,"content_block":{"type":"server_tool_use","id":"srv_err","name":"web_search"}}}"#)
+        .expect("srv err start");
+    let srv_err = dec
+        .decode_line(br#"{"type":"stream_event","event":{"type":"content_block_start","index":3,"content_block":{"type":"web_search_tool_result","tool_use_id":"srv_err","content":{"type":"web_search_tool_result_error","error_code":"too_many_requests"}}}}"#)
+        .expect("srv err");
+    assert!(matches!(
+        srv_err,
+        DecodedLine::Continue { events, .. }
+            if events == vec![TransportEvent::NativeToolResult {
+                call_id: pled_harness_types::CallId::new("srv_err"),
+                output: "web search error: too_many_requests".to_string(),
+                is_error: true,
+            }]
+    ));
 }
 
 /// Needs a POSIX fake CLI (`fake_claude.py` is a shebang script); Windows covers the same
@@ -570,8 +703,11 @@ mod hung_cli {
                 command: PathBuf::new(),
                 args: Vec::new(),
                 tools: Vec::new(),
+                http: None,
             },
+            native_web_search: false,
             resume: None,
+            fork_from: None,
             seed: None,
         };
         let key = pool.register(spec);

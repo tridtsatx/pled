@@ -2,7 +2,7 @@
 //! left accent bar, notices, warn blocks, and background completions).
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, FontWeight, MouseButton, Window, div, px};
+use gpui::{AnyElement, App, FontWeight, MouseButton, SharedString, Window, div, px};
 use pled_harness_app::state::{BackgroundKind, BackgroundOutcome, BackgroundResult};
 use pled_harness_i18n::t;
 use pled_harness_types::ToastLevel;
@@ -10,7 +10,8 @@ use pled_harness_types::ToastLevel;
 use crate::app::is_model_unavailable_error;
 
 use crate::icons::{
-    alert_triangle_icon, check_icon, git_branch_icon, hierarchy_icon, terminal_icon, x_icon,
+    alert_triangle_icon, check_icon, copy_icon, git_branch_icon, hierarchy_icon, terminal_icon,
+    x_icon,
 };
 use crate::theme::ActiveTheme as _;
 use crate::widgets::{Button, ButtonSize, ButtonVariant, Chip, ChipTone, ErrorText};
@@ -31,21 +32,24 @@ pub fn can_branch_assistant(cell_id: u64, complete: bool) -> bool {
 /// Renders a subtle inline branching action button used in transcript message footers.
 pub fn render_branch_button(
     id: (&'static str, u64),
-    label: &'static str,
+    label: impl Into<SharedString>,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
+    let label = label.into();
     div()
         .id(id)
         .flex()
         .flex_row()
+        .flex_shrink_0()
         .items_center()
         .gap(theme.spacing.s4)
         .px(theme.spacing.s4)
         .py(px(1.0))
         .rounded(theme.radii.sm)
         .cursor_pointer()
+        .whitespace_nowrap()
         .text_size(theme.font_sizes.fs_11)
         .text_color(theme.fg_faint)
         .hover(|s| s.text_color(theme.fg).bg(theme.hover))
@@ -54,6 +58,52 @@ pub fn render_branch_button(
         })
         .on_click(move |_, window, cx| on_click(window, cx))
         .child(git_branch_icon(theme.fg_faint, px(11.0)))
+        .child(label)
+        .into_any_element()
+}
+
+/// Renders a subtle inline copy button for completed assistant messages.
+pub fn render_copy_button(
+    id: (&'static str, u64),
+    copied: bool,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let fg = if copied { theme.green } else { theme.fg_faint };
+    let label = if copied {
+        t!("transcript-code-copied")
+    } else {
+        t!("transcript-code-copy")
+    };
+    let icon: AnyElement = if copied {
+        check_icon(fg, px(11.0)).into_any_element()
+    } else {
+        copy_icon(fg, px(11.0)).into_any_element()
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_row()
+        .flex_shrink_0()
+        .items_center()
+        .gap(theme.spacing.s4)
+        .px(theme.spacing.s4)
+        .py(px(1.0))
+        .rounded(theme.radii.sm)
+        .cursor_pointer()
+        .whitespace_nowrap()
+        .text_size(theme.font_sizes.fs_11)
+        .text_color(fg)
+        .hover(|s| {
+            s.text_color(if copied { theme.green } else { theme.fg })
+                .bg(theme.hover)
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .child(icon)
         .child(label)
         .into_any_element()
 }
@@ -85,6 +135,9 @@ pub fn render_user_cell(
     div()
         .id(("transcript-user", cell_id))
         .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .overflow_hidden()
         .pt(theme.spacing.s12)
         .px(theme.spacing.s16)
         .pb(theme.spacing.s8)
@@ -99,6 +152,8 @@ pub fn render_user_cell(
         .when(!text.is_empty(), |this| {
             this.child(body.unwrap_or_else(|| {
                 div()
+                    .w_full()
+                    .min_w_0()
                     .text_size(theme.font_sizes.fs_14)
                     .line_height(px(22.0))
                     .text_color(theme.fg_strong)
@@ -110,12 +165,15 @@ pub fn render_user_cell(
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .w_full()
+                .min_w_0()
                 .gap(theme.spacing.s8)
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg_faint)
-                .child(meta_label)
+                .child(div().flex_shrink_0().child(meta_label))
                 .children(branch_controls),
         )
         .into_any_element()
@@ -150,6 +208,9 @@ pub fn render_notice_cell(
     div()
         .id(("transcript-notice", cell_id))
         .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(theme.spacing.s6)
@@ -221,6 +282,9 @@ pub fn render_notice_cell(
                     .when(details_expanded, |inner| {
                         inner.child(
                             div()
+                                .w_full()
+                                .min_w_0()
+                                .overflow_hidden()
                                 .p(theme.spacing.s8)
                                 .rounded(theme.radii.sm)
                                 .bg(theme.surface_2)
@@ -258,6 +322,9 @@ pub fn render_warn_block_cell(cell_id: u64, text: &str, cx: &App) -> AnyElement 
     div()
         .id(("transcript-warn-block", cell_id))
         .w_full()
+        .min_w_0()
+        .flex_shrink_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .gap(theme.spacing.s4)
@@ -272,10 +339,13 @@ pub fn render_warn_block_cell(cell_id: u64, text: &str, cx: &App) -> AnyElement 
                 .flex()
                 .flex_row()
                 .items_center()
+                .min_w_0()
                 .gap(theme.spacing.s8)
                 .child(alert_triangle_icon(theme.yellow, px(13.0)))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .font_family(theme.fonts.ui.clone())
                         .text_size(theme.font_sizes.fs_12)
                         .font_weight(FontWeight::SEMIBOLD)
@@ -286,12 +356,16 @@ pub fn render_warn_block_cell(cell_id: u64, text: &str, cx: &App) -> AnyElement 
         .when(!rest.is_empty(), |this| {
             this.child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .pl(px(21.0))
                     .flex()
                     .flex_col()
                     .gap(theme.spacing.s2)
                     .children(rest.into_iter().map(|line| {
                         div()
+                            .w_full()
+                            .min_w_0()
                             .font_family(theme.fonts.mono.clone())
                             .text_size(theme.font_sizes.fs_11)
                             .text_color(theme.fg_dim)
@@ -337,6 +411,7 @@ pub fn render_background_result_cell(
     div()
         .id(("transcript-bg-result", cell_id))
         .w_full()
+        .flex_shrink_0()
         .h(theme.layout.row_h)
         .overflow_hidden()
         .px(theme.spacing.s8)

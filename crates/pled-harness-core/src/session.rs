@@ -384,6 +384,9 @@ impl Session {
         let mut entry = agent_ref
             .as_ref()
             .map_or_else(Default::default, |a| a.take_live_usage());
+        if entry.route.is_none() {
+            entry.route = Some(route.clone());
+        }
         let remainder = usage.saturating_sub(entry.usage);
         // A total with no request boundaries has neither a known route nor a tier.
         // Never invent a call on the agent's current model.

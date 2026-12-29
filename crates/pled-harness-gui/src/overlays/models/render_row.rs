@@ -148,6 +148,14 @@ pub(super) fn render_index_bar(
         .into_any_element()
 }
 
+/// Visual density & optional columns for one model row based on list column width.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RowDensity {
+    pub compact: bool,
+    pub show_id: bool,
+    pub show_metric: bool,
+}
+
 /// Renders one uniform-height row inside `uniform_list`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_model_row(
@@ -157,6 +165,7 @@ pub(super) fn render_model_row(
     show_provider_prefix: bool,
     sort: ModelSort,
     context_tokens: u32,
+    density: RowDensity,
     theme: &Theme,
     cx: &mut gpui::Context<ModelPicker>,
 ) -> Stateful<gpui::Div> {
@@ -178,7 +187,12 @@ pub(super) fn render_model_row(
         None => theme.fg_faint,
     };
 
-    let metric_cell = render_row_metric(row, sort, theme);
+    let metric_cell = density
+        .show_metric
+        .then(|| render_row_metric(row, sort, theme))
+        .flatten();
+    let is_fusion = is_fusion_route(&row.model.route);
+    let show_kind_chip = row.model.kind != pled_harness_types::ModelKind::Chat;
     let ctx_text = row_window_label(&row.model);
     let ctx_color = if row.fits_context {
         theme.fg
@@ -190,12 +204,17 @@ pub(super) fn render_model_row(
         && row.model.price_kind == pled_harness_types::PriceKind::PlanReference;
     // A discount window the provider runs on this model, in the reader's time.
     let promo = row_promo_badge(("mpx-row-promo", ix), &row.model, cx);
+    let row_h = if density.compact {
+        48.0
+    } else {
+        MODEL_ROW_HEIGHT
+    };
 
     div()
         .id(("mpx-row", ix))
         .cursor_pointer()
         .w_full()
-        .h(px(MODEL_ROW_HEIGHT))
+        .h(px(row_h))
         .px(theme.spacing.s12)
         .py(theme.spacing.s6)
         .rounded(theme.radii.md)
@@ -240,7 +259,8 @@ pub(super) fn render_model_row(
                         .min_w_0()
                         .child(
                             div()
-                                .flex_shrink_0()
+                                .min_w_0()
+                                .flex_shrink_1()
                                 .font_family(theme.fonts.ui.clone())
                                 .text_size(theme.font_sizes.fs_14)
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -252,25 +272,27 @@ pub(super) fn render_model_row(
                                     name_color,
                                 )),
                         )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_shrink_1()
-                                .font_family(theme.fonts.mono.clone())
-                                .font_features(FontFeatures::disable_ligatures())
-                                .text_size(theme.font_sizes.fs_11)
-                                .text_color(theme.fg_faint)
-                                .child(render_highlighted_text(
-                                    display_id,
-                                    &id_highlights,
-                                    theme.accent_text,
-                                    theme.fg_faint,
-                                )),
-                        )
-                        .when(row.is_current, |this| {
+                        .when(density.show_id, |this| {
                             this.child(
-                                Chip::new(t!("overlay-models-chip-current")).tone(ChipTone::Green),
+                                div()
+                                    .min_w_0()
+                                    .flex_shrink_1()
+                                    .font_family(theme.fonts.mono.clone())
+                                    .font_features(FontFeatures::disable_ligatures())
+                                    .text_size(theme.font_sizes.fs_11)
+                                    .text_color(theme.fg_faint)
+                                    .child(render_highlighted_text(
+                                        display_id,
+                                        &id_highlights,
+                                        theme.accent_text,
+                                        theme.fg_faint,
+                                    )),
                             )
+                        })
+                        .when(row.is_current, |this| {
+                            this.child(div().flex_shrink_0().child(
+                                Chip::new(t!("overlay-models-chip-current")).tone(ChipTone::Green),
+                            ))
                         })
                         .child(
                             div()
@@ -308,20 +330,40 @@ pub(super) fn render_model_row(
                         .min_w_0()
                         .text_size(theme.font_sizes.fs_12)
                         .text_color(theme.fg_dim)
-                        .child(
-                            div()
-                                .size(px(7.0))
-                                .rounded_full()
-                                .bg(dot_color)
-                                .flex_shrink_0(),
-                        )
-                        .child(prof.localized_name().to_lowercase())
-                        .child(Chip::new(localized_kind_label(Some(row.model.kind))))
-                        .when(row.is_transport, |this| {
-                            this.child(Chip::new(t!("overlay-models-chip-via-cli")))
+                        .when(!is_fusion, |this| {
+                            this.child(
+                                div()
+                                    .size(px(7.0))
+                                    .rounded_full()
+                                    .bg(dot_color)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(prof.localized_name().to_lowercase()),
+                            )
                         })
-                        .when(is_fusion_route(&row.model.route), |this| {
-                            this.child(Chip::new("Fusion").tone(ChipTone::Accent))
+                        .when(show_kind_chip, |this| {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(Chip::new(localized_kind_label(Some(row.model.kind)))),
+                            )
+                        })
+                        .when(row.is_transport, |this| {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(Chip::new(t!("overlay-models-chip-via-cli"))),
+                            )
+                        })
+                        .when(is_fusion, |this| {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(Chip::new("Fusion").tone(ChipTone::Accent)),
+                            )
                         })
                         .when_some(price_opt, |this, price_str| {
                             this.child(
@@ -333,6 +375,7 @@ pub(super) fn render_model_row(
                             )
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .font_family(theme.fonts.mono.clone())
                                     .text_size(theme.font_sizes.fs_11)
                                     // A plan's `~` reference price is dimmer than a real one.

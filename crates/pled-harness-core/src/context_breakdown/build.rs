@@ -151,7 +151,7 @@ fn verb(name: &str) -> &str {
         "glob" => "Find files",
         "bash" => "Run",
         "webfetch" => "Fetch",
-        "websearch" => "Web search",
+        "websearch" | "WebSearch" | "search_web" | "web_search" => "Web search",
         other => other,
     }
 }

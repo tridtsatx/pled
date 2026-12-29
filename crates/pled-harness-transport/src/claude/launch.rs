@@ -128,10 +128,10 @@ pub(crate) fn format_system_prompt(stable: &str, dynamic: &str) -> String {
     }
 }
 
-/// Format `--allowedTools` argument from unprefixed MCP tool names.
-pub(crate) fn format_allowed_tools(tools: &[String]) -> Option<String> {
+/// Format `--allowedTools` argument from unprefixed MCP tool names and optional native search.
+pub(crate) fn format_allowed_tools(tools: &[String], native_web_search: bool) -> Option<String> {
     let prefix = format!("mcp__{MCP_SERVER_NAME}__");
-    let formatted: Vec<String> = tools
+    let mut formatted: Vec<String> = tools
         .iter()
         .map(|t| t.trim())
         .filter(|t| !t.is_empty())
@@ -143,6 +143,9 @@ pub(crate) fn format_allowed_tools(tools: &[String]) -> Option<String> {
             }
         })
         .collect();
+    if native_web_search {
+        formatted.push(super::NATIVE_WEB_SEARCH_TOOL.to_string());
+    }
     if formatted.is_empty() {
         None
     } else {
@@ -180,12 +183,25 @@ pub(crate) fn build_command(
         cmd.args(["--effort", effort.as_str()]);
     }
 
-    cmd.args(["--tools", "", "--strict-mcp-config", "--mcp-config"]);
+    let builtin_tools = if spec.native_web_search {
+        super::NATIVE_WEB_SEARCH_TOOL
+    } else {
+        ""
+    };
+    cmd.args([
+        "--tools",
+        builtin_tools,
+        "--strict-mcp-config",
+        "--mcp-config",
+    ]);
     cmd.arg(&files.mcp_config_path);
 
-    if !spec.mcp.command.as_os_str().is_empty()
-        && let Some(allowed) = format_allowed_tools(&spec.mcp.tools)
-    {
+    let mcp_tools = if spec.mcp.command.as_os_str().is_empty() {
+        &[][..]
+    } else {
+        &spec.mcp.tools[..]
+    };
+    if let Some(allowed) = format_allowed_tools(mcp_tools, spec.native_web_search) {
         cmd.args(["--allowedTools", &allowed]);
     }
 

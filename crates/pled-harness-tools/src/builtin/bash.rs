@@ -202,6 +202,9 @@ impl Tool for BashTool {
                     "command is not read-only in Plan mode".to_string(),
                 ));
             }
+            ctx.host
+                .ledger_check_bash(&ctx.agent, &args.command, &ctx.cwd)
+                .await?;
 
             let first_60: String = args.command.chars().take(60).collect();
             let perm_title = format!("Bash: {first_60}");
@@ -356,7 +359,7 @@ pub(crate) async fn run_authorized(
 
     if args.background {
         let content = format!(
-            "task_id: {id}\nstatus: running\nDo not poll. Continue other work or end your turn; <task_finished> wakes you when it ends."
+            "task_id: {id}\nstatus: running\nDo not poll, sleep, or run filler commands. Continue other independent work or end your turn (no tool calls); <task_finished> wakes you when it ends."
         );
         let preview = format!("task {id} running in background");
         return Ok(ToolOutput::text(content)
@@ -461,7 +464,7 @@ async fn foreground_result(
                 format!("{:.1}s", ctx.exec_yield_after.as_secs_f32())
             };
             let content = format!(
-                "Command still running after {secs}; backgrounded as {id}. Do not poll — continue other work or end your turn; <task_finished> wakes you.\nLatest output:\n{tail_joined}"
+                "Command still running after {secs}; backgrounded as {id}. Do not poll, sleep, or run filler commands — continue other independent work or end your turn (no tool calls); <task_finished> wakes you.\nLatest output:\n{tail_joined}"
             );
             let preview = if tail_joined.trim().is_empty() {
                 format!("task {id} moved to background")

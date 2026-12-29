@@ -85,7 +85,22 @@ async fn downloads_section(dl: &Downloads) -> String {
     let mut cards = String::new();
     let mut first = String::new();
     for (suffix, what) in BUILDS {
-        let name = format!("pled-harness-{version}-{suffix}");
+        let base = format!("pled-harness-{version}-{suffix}");
+        let name = if let Some(stem) = suffix.strip_suffix(".exe") {
+            let bundle = format!("pled-harness-{version}-{stem}.zip");
+            if files.iter().any(|e| e.name == bundle) {
+                bundle
+            } else {
+                base
+            }
+        } else {
+            let bundle = format!("{base}.tar.gz");
+            if files.iter().any(|e| e.name == bundle) {
+                bundle
+            } else {
+                base
+            }
+        };
         if first.is_empty() {
             first = name.clone();
         }
@@ -105,8 +120,13 @@ async fn downloads_section(dl: &Downloads) -> String {
         Some("Relay server (self-host)"),
         what,
     );
+    let manual = if first.ends_with(".tar.gz") {
+        format!("tar -xzf {first} &amp;&amp; ./pled --version")
+    } else {
+        format!("chmod +x {first} &amp;&amp; ./{first} --version")
+    };
     format!(
-        "<section id=\"download\" class=\"dl\" aria-labelledby=\"download-h\">\n<h2 id=\"download-h\">Download</h2>\n<div class=\"grid\">\n{setup}{cards}{relay}</div>\n<h3>Install</h3>\n<pre><code>curl -fsSL https://pled.sh | sh</code></pre>\n<p class=\"dim\">It picks the build for your CPU and libc, checks the sha256, installs to ~/.local/bin (root: /usr/local/bin) and adds a launcher entry for desktop builds. On Windows: <code>irm https://pled.sh | iex</code></p>\n<p>Or by hand:</p>\n<pre><code>chmod +x {first} &amp;&amp; ./{first} --version</code></pre>\n<p class=\"dim\">Pick the first build your CPU runs. The static Linux build is headless only. Check the file against its sha256. The relay server is for <a href=\"#self\">running your own relay</a>; you do not need it to use pled.</p>\n</section>\n"
+        "<section id=\"download\" class=\"dl\" aria-labelledby=\"download-h\">\n<h2 id=\"download-h\">Download</h2>\n<div class=\"grid\">\n{setup}{cards}{relay}</div>\n<h3>Install</h3>\n<pre><code>curl -fsSL https://pled.sh | sh</code></pre>\n<p class=\"dim\">It picks the build for your CPU and libc, checks the sha256, installs to ~/.local/bin (root: /usr/local/bin) and adds a launcher entry for desktop builds. On Windows: <code>irm https://pled.sh | iex</code></p>\n<p>Or by hand:</p>\n<pre><code>{manual}</code></pre>\n<p class=\"dim\">Pick the first build your CPU runs. The static Linux build is headless only. Check the file against its sha256. The relay server is for <a href=\"#self\">running your own relay</a>; you do not need it to use pled.</p>\n</section>\n"
     )
 }
 

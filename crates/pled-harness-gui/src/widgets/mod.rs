@@ -21,6 +21,7 @@ pub mod progress_bar;
 pub mod scrollbar;
 mod scrollbar_math;
 pub mod segmented;
+pub mod spoiler;
 pub mod switch;
 pub mod text_input;
 pub mod tooltip;
@@ -45,6 +46,7 @@ pub use popover::{
 };
 pub use scrollbar::{ScrollAxes, Scrollable, Scrollbar, ThumbGeometry};
 pub use segmented::{SegmentedControl, SegmentedOption};
+pub use spoiler::{Spoiler, spoiler_cloud, spoiler_frame_driver, spoiler_seed, spoiler_width_px};
 pub use switch::Switch;
 pub use text_input::{TextInput, TextInputHost, TextInputStyle};
 pub use tooltip::Tooltip;

@@ -141,29 +141,7 @@ fn parse_page_num(raw: &str, segment: &str) -> Result<u32, PdfError> {
     Ok(page)
 }
 
-/// Format a sorted non-empty slice of 1-based pages compactly, e.g. `"1-5,8"`.
-pub fn format_page_list(pages: &[u32]) -> String {
-    let mut out = String::new();
-    let mut i = 0;
-    while i < pages.len() {
-        if !out.is_empty() {
-            out.push(',');
-        }
-        let start = pages[i];
-        let mut end = start;
-        while i + 1 < pages.len() && pages[i + 1] == end.saturating_add(1) {
-            i += 1;
-            end = pages[i];
-        }
-        if start == end {
-            out.push_str(&start.to_string());
-        } else {
-            out.push_str(&format!("{start}-{end}"));
-        }
-        i += 1;
-    }
-    out
-}
+pub use pled_harness_doc_types::pdf::format_page_list;
 
 /// Parse an embedded image placeholder id like `"p3#2"` into `(page, index)`.
 pub fn parse_image_id(id: &str) -> Result<(u32, u32), PdfError> {

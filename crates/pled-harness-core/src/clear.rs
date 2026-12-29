@@ -186,6 +186,7 @@ async fn clear_locked(session: &Arc<Session>) -> Result<(), CoreError> {
     }
     main.close_external_session().await;
     main.set_persisted_external_session(None);
+    session.ledger.clear();
     // Aliases only ever name detached turns, which are subagents.
     session
         .agent_aliases

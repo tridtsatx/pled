@@ -53,6 +53,9 @@ async fn measurements_preserve_steps_and_cheap_title_after_resume() {
             model: Some(route.clone()),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -225,13 +228,22 @@ async fn measurements_record_the_decision_even_when_no_cut_runs() {
             model: Some(route.clone()),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
     let session = core.session(&id).unwrap();
     let main = session.main_agent().unwrap();
     main.history.lock().unwrap().push(Message::user("hello"));
-    crate::economy::at_turn_start(&session, &main, &route).await;
+    crate::economy::at_turn_start(
+        &session,
+        &main,
+        &route,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
     let rows = records(&path);
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
@@ -265,7 +277,13 @@ async fn measurements_record_the_decision_even_when_no_cut_runs() {
     main.economy
         .lock(main.compaction_generation())
         .mark([CallId::new("big")]);
-    crate::economy::at_turn_start(&session, &main, &route).await;
+    crate::economy::at_turn_start(
+        &session,
+        &main,
+        &route,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
     let rows = records(&path);
     assert_eq!(rows.len(), 2);
     let row = &rows[1];

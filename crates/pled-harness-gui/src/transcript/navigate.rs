@@ -222,6 +222,18 @@ impl TranscriptView {
         self.find_step(1, cx);
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_find_query_for_test(
+        &mut self,
+        query: &str,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.find_input
+            .update(cx, |inp, cx| inp.set_text(query, window, cx));
+        self.set_find_query(query, cx);
+    }
+
     /// `Enter` / the arrows: the next (1) or previous (-1) hit, scrolled into view.
     pub fn find_step(&mut self, delta: i32, cx: &mut Context<Self>) {
         let Some(find) = &self.find else { return };

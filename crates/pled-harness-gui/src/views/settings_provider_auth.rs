@@ -55,6 +55,7 @@ impl SettingsView {
             return;
         }
         self.provider_overrides.close();
+        self.close_proxy_editor(cx);
         self.provider_auth.clear_entities(window, cx);
         self.provider_auth
             .state
@@ -82,7 +83,10 @@ impl SettingsView {
                 })
                 .on_cancel(move |window, cx| {
                     if let Some(view) = weak_cancel.upgrade() {
-                        view.update(cx, |this, cx| this.close_provider_auth_form(window, cx));
+                        view.update(cx, |this, cx| {
+                            this.close_provider_auth_form(window, cx);
+                            this.restore_focus(window, cx);
+                        });
                     }
                 })
         });
@@ -102,6 +106,7 @@ impl SettingsView {
             return;
         }
         self.provider_overrides.close();
+        self.close_proxy_editor(cx);
         self.provider_auth.clear_entities(window, cx);
 
         let existing = editing_id
@@ -188,7 +193,10 @@ impl SettingsView {
                 })
                 .on_cancel(move |window, cx| {
                     if let Some(view) = weak_cancel.upgrade() {
-                        view.update(cx, |this, cx| this.close_provider_auth_form(window, cx));
+                        view.update(cx, |this, cx| {
+                            this.close_provider_auth_form(window, cx);
+                            this.restore_focus(window, cx);
+                        });
                     }
                 });
             if !initial.is_empty() {
@@ -323,28 +331,39 @@ pub(super) fn render_inline_api_key_editor(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap(theme.spacing.s6)
-                    .child(div().flex_1().min_w_0().child(input))
+                    .child(div().flex_1().min_w(px(180.0)).child(input))
                     .child(
-                        Button::new("settings-apikey-save", save_label)
-                            .primary()
-                            .small()
-                            .disabled(submitting)
-                            .on_click(cx.listener(|this, _, _window, cx| {
-                                this.submit_api_key_input(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(
-                            "settings-apikey-cancel",
-                            t!("settings-provider-auth-button-cancel"),
-                        )
-                        .ghost()
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_provider_auth_form(window, cx);
-                        })),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(theme.spacing.s6)
+                            .child(
+                                Button::new("settings-apikey-save", save_label)
+                                    .primary()
+                                    .small()
+                                    .disabled(submitting)
+                                    .on_click(cx.listener(|this, _, _window, cx| {
+                                        this.submit_api_key_input(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(
+                                    "settings-apikey-cancel",
+                                    t!("settings-provider-auth-button-cancel"),
+                                )
+                                .ghost()
+                                .small()
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.close_provider_auth_form(window, cx);
+                                    },
+                                )),
+                            ),
                     ),
             )
             .when_some(error, |this, err| {
@@ -386,7 +405,7 @@ pub(super) fn render_custom_provider_form(
             .p(theme.spacing.s12)
             .border(theme.borders.thin)
             .border_color(theme.line_strong)
-            .rounded(theme.radii.sm)
+            .rounded(theme.radii.md)
             .bg(theme.surface)
             .flex()
             .flex_col()
@@ -481,13 +500,7 @@ pub(super) fn render_provider_row_actions(
             .flex()
             .flex_row()
             .items_center()
-            .gap(theme.spacing.s8)
-            .child(
-                div()
-                    .text_size(theme.font_sizes.fs_11)
-                    .text_color(theme.fg_faint)
-                    .child(t!("settings-provider-auth-local-no-sign-in")),
-            )
+            .gap(theme.spacing.s4)
             .child(
                 Button::new(
                     ("settings-prov-edit", ix),

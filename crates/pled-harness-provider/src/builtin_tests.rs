@@ -7,6 +7,26 @@ use super::*;
 
 #[test]
 fn ids_are_unique_and_urls_are_well_formed() {
+    let metas: Vec<(&str, Option<&str>, &[&str])> = pled_harness_config::builtin_provider_metas()
+        .iter()
+        .map(|m| (m.id, m.api_key_env, m.hosts))
+        .collect();
+    let full: Vec<(&str, Option<&str>, &[&str])> = builtin_providers()
+        .map(|b| (b.id, b.api_key_env, b.hosts))
+        .collect();
+    assert_eq!(
+        metas, full,
+        "pled-harness-config::builtin_provider_metas must stay in 1:1 parity with builtin_providers()"
+    );
+    let mut expected_ids: Vec<&str> = builtin_providers().map(|b| b.id).collect();
+    expected_ids.extend(["opencode", "devin", "claude-sub", "antigravity"]);
+    expected_ids.sort_unstable();
+    let mut config_ids: Vec<&str> = pled_harness_types::BUILTIN_PROVIDER_IDS.to_vec();
+    config_ids.sort_unstable();
+    assert_eq!(
+        config_ids, expected_ids,
+        "pled-harness-types::BUILTIN_PROVIDER_IDS must stay in 1:1 parity with builtin_providers() + synthesized/external-cli providers"
+    );
     let mut seen = HashSet::new();
     for b in builtin_providers() {
         assert!(seen.insert(b.id), "duplicate builtin id {}", b.id);

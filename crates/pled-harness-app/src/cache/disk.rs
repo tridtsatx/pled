@@ -67,6 +67,11 @@ impl DiskCache {
         &self.dir
     }
 
+    /// `true` when constructed with an empty path (disabled no-op cache).
+    pub fn is_disabled(&self) -> bool {
+        self.dir.as_os_str().is_empty()
+    }
+
     /// `<dir>/<key>.v<schema>.json`.
     fn path_for(&self, key: &str, schema: u32) -> PathBuf {
         self.dir.join(format!("{key}.v{schema}.json"))
@@ -77,6 +82,9 @@ impl DiskCache {
     /// an error the caller has to handle (§8.2: a corrupt cache must not keep
     /// the client from starting).
     pub fn read<T: DeserializeOwned>(&self, key: &str, schema: u32) -> Option<Entry<T>> {
+        if self.is_disabled() {
+            return None;
+        }
         let path = self.path_for(key, schema);
         let meta = match std::fs::metadata(&path) {
             Ok(m) => m,
@@ -112,6 +120,9 @@ impl DiskCache {
     /// swallowed — a cache write must never fail a reply path. Payloads that
     /// would exceed [`MAX_FILE_BYTES`] are refused instead of written.
     pub fn write<T: Serialize>(&self, key: &str, schema: u32, data: &T) {
+        if self.is_disabled() {
+            return;
+        }
         if let Err(e) = self.try_write(key, schema, data) {
             log::warn!(
                 "cache: failed to write {}: {e}",
@@ -129,6 +140,12 @@ impl DiskCache {
         schema: u32,
         data: &T,
     ) -> std::io::Result<()> {
+        if self.is_disabled() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "disk cache disabled (empty directory)",
+            ));
+        }
         let env = Envelope {
             written_at_ms: pled_harness_types::time::now_ms(),
             data,
@@ -159,6 +176,9 @@ impl DiskCache {
 
     /// Drop one entry. Missing files are not an error.
     pub fn invalidate(&self, key: &str, schema: u32) {
+        if self.is_disabled() {
+            return;
+        }
         let path = self.path_for(key, schema);
         match std::fs::remove_file(&path) {
             Ok(()) => log::debug!("cache: invalidated {}", path.display()),
@@ -171,6 +191,9 @@ impl DiskCache {
     /// Oversized singles are removed outright; then oldest-by-mtime files go
     /// until the total fits (§8.2). Runs once at client startup.
     pub fn enforce_caps(&self) -> CapsReport {
+        if self.is_disabled() {
+            return CapsReport::default();
+        }
         let mut report = CapsReport::default();
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(rd) => rd,

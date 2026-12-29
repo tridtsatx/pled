@@ -553,6 +553,9 @@ async fn full_flow_hello_attach_message_events_snapshot_shutdown() {
         model: None,
         effort: None,
         mode: None,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     };
     let attach_req = AttachEnvelope::new(2, attach.clone(), "flow-new");
     send_attach(&mut writer, &attach_req).await;
@@ -700,6 +703,9 @@ async fn latest_attach_retry_keeps_the_first_selected_session() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -759,6 +765,9 @@ async fn latest_attach_retry_keeps_the_first_selected_session() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1001,6 +1010,9 @@ async fn slow_request_does_not_block_next_session_requests_and_is_cancelled_on_d
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }),
         },
     )
@@ -1244,6 +1256,9 @@ async fn session_status_events_reach_client_attached_elsewhere() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }),
         },
     )
@@ -1260,6 +1275,9 @@ async fn session_status_events_reach_client_attached_elsewhere() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1343,6 +1361,9 @@ async fn attach_idempotency_survives_restart_and_rejects_conflicts() {
         model: None,
         effort: None,
         mode: None,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     };
 
     let first_core = build_test_core(&tmp, Arc::clone(&config)).await;
@@ -1396,18 +1417,27 @@ async fn attach_idempotency_survives_restart_and_rejects_conflicts() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         },
         Attach::New {
             cwd: first_cwd.clone(),
             model: Some(ModelRoute::new("mock", "other-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         },
         Attach::New {
             cwd: first_cwd.clone(),
             model: None,
             effort: None,
             mode: Some(Mode::Auto),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         },
     ]
     .into_iter()
@@ -1487,6 +1517,7 @@ async fn writer_failure_ends_the_connection_and_frees_its_slot() {
         disconnected: Arc::new(tokio::sync::Notify::new()),
         attach_store: Store::open_in_memory().unwrap(),
         remote: pled_harness_daemon::remote::RemoteApi::default(),
+        config_stamp: Default::default(),
     };
     let dir = tempfile::tempdir().unwrap();
     let endpoint = pled_harness_ipc::Endpoint::new(dir.path().join("pair.sock"));
@@ -1528,6 +1559,9 @@ async fn writer_failure_ends_the_connection_and_frees_its_slot() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }),
         },
     )
@@ -1787,6 +1821,9 @@ async fn detach_releases_the_lease_and_fences_the_old_attachment() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }),
         },
     )
@@ -1835,6 +1872,9 @@ async fn detach_releases_the_lease_and_fences_the_old_attachment() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }),
         },
     )
@@ -1890,6 +1930,7 @@ fn test_control(paths: pled_harness_config::Paths) -> ServerControl {
         disconnected: Arc::new(tokio::sync::Notify::new()),
         attach_store: Store::open_in_memory().unwrap(),
         remote: pled_harness_daemon::remote::RemoteApi::default(),
+        config_stamp: Default::default(),
     }
 }
 
@@ -1936,6 +1977,9 @@ async fn attach_new(
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }),
         },
     )

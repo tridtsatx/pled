@@ -72,6 +72,8 @@ pub fn mark_of(kind: FileKind) -> KindMark {
         FileKind::Dir => KindMark::Folder,
         FileKind::Text => KindMark::Text,
         FileKind::Image => KindMark::Image,
+        FileKind::Video => KindMark::Badge("VID"),
+        FileKind::Audio => KindMark::Badge("AUD"),
         FileKind::Archive => KindMark::Archive,
         FileKind::Pdf => KindMark::Badge("PDF"),
         FileKind::Docx => KindMark::Badge("DOCX"),
@@ -91,6 +93,8 @@ pub fn kind_label(kind: FileKind) -> String {
         FileKind::Pptx => "PPTX".to_owned(),
         FileKind::Xlsx => "XLSX".to_owned(),
         FileKind::Image => t!("composer-kind-image"),
+        FileKind::Video => t!("composer-kind-video"),
+        FileKind::Audio => t!("composer-kind-audio"),
         FileKind::Archive => t!("composer-kind-archive"),
         FileKind::Binary => t!("composer-kind-binary"),
         FileKind::Dir => t!("composer-kind-dir"),
@@ -154,6 +158,7 @@ pub fn render_caption(name: String, meta: String, theme: &Theme) -> AnyElement {
     div()
         .flex()
         .flex_col()
+        .flex_1()
         .min_w_0()
         .child(
             div()
@@ -200,6 +205,8 @@ pub fn render_file_row(
                 .gap(theme.spacing.s8)
                 .p(theme.spacing.s4)
                 .max_w(px(300.0))
+                .min_w_0()
+                .overflow_hidden()
                 .rounded(theme.radii.sm)
                 .border(theme.borders.thin)
                 .border_color(theme.line_strong)
@@ -213,10 +220,15 @@ pub fn render_file_row(
             match &on_open {
                 Some(on_open) => {
                     let on_open = on_open.clone();
+                    let drag_path = crate::files::drag::absolute_local_path(&file.path, false);
+                    let chip =
+                        crate::files::drag::attach_external_file_drag(chip, drag_path, false, true);
                     chip.cursor_pointer()
                         .tooltip(text_tooltip(SharedString::from(file.path.clone())))
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
                             cx.stop_propagation();
+                        })
+                        .on_click(move |_, window, cx| {
                             on_open(index, window, cx);
                         })
                         .into_any_element()

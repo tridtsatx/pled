@@ -173,11 +173,25 @@ impl PreparedBlock {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CodeDocumentOptions {
+    pub(crate) lang_hint: Option<SharedString>,
+    pub(crate) show_line_numbers: bool,
+    pub(crate) start_line: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DocumentMode {
+    Markdown,
+    PlainText,
+    Code(CodeDocumentOptions),
+}
+
 /// Streaming-friendly markdown document keeping the stable prefix parsed and cached.
 #[derive(Clone, Debug)]
 pub struct MarkdownDocument {
     source: SharedString,
-    plain_text: bool,
+    mode: DocumentMode,
     stable_len: usize,
     stable_blocks: Vec<PreparedBlock>,
     stable_leaf_count: usize,
@@ -207,7 +221,42 @@ impl MarkdownDocument {
     pub fn new_plain(source: impl Into<SharedString>) -> Self {
         let mut doc = Self {
             source: SharedString::default(),
-            plain_text: true,
+            mode: DocumentMode::PlainText,
+            stable_len: 0,
+            stable_blocks: Vec::new(),
+            stable_leaf_count: 0,
+            tail_blocks: Vec::new(),
+            tail_leaf_count: 0,
+            max_cached_blocks: 0,
+            max_cached_bytes: 0,
+            dirty: true,
+            stable_parse_count: 0,
+            tail_parse_count: 0,
+        };
+        let initial = source.into();
+        if initial.is_empty() {
+            doc.dirty = false;
+        } else {
+            doc.set_source(initial);
+        }
+        doc
+    }
+
+    /// Creates a single-block source code document with syntax highlighting, optional line
+    /// numbers, and full selection/copy support without markdown parsing.
+    pub fn new_code(
+        source: impl Into<SharedString>,
+        lang_hint: Option<SharedString>,
+        show_line_numbers: bool,
+        start_line: usize,
+    ) -> Self {
+        let mut doc = Self {
+            source: SharedString::default(),
+            mode: DocumentMode::Code(CodeDocumentOptions {
+                lang_hint,
+                show_line_numbers,
+                start_line: start_line.max(1),
+            }),
             stable_len: 0,
             stable_blocks: Vec::new(),
             stable_leaf_count: 0,
@@ -230,7 +279,19 @@ impl MarkdownDocument {
 
     /// Returns `true` when this document stores literal plain text rather than parsed markdown.
     pub fn is_plain_text(&self) -> bool {
-        self.plain_text
+        matches!(self.mode, DocumentMode::PlainText)
+    }
+
+    /// Returns `true` when this document stores a single raw source-code block.
+    pub fn is_code(&self) -> bool {
+        matches!(self.mode, DocumentMode::Code(_))
+    }
+
+    pub(crate) fn code_options(&self) -> Option<&CodeDocumentOptions> {
+        match &self.mode {
+            DocumentMode::Code(opts) => Some(opts),
+            DocumentMode::Markdown | DocumentMode::PlainText => None,
+        }
     }
 
     /// Parses `source` with explicit stable-prefix cache bounds.
@@ -241,7 +302,7 @@ impl MarkdownDocument {
     ) -> Self {
         let mut doc = Self {
             source: SharedString::default(),
-            plain_text: false,
+            mode: DocumentMode::Markdown,
             stable_len: 0,
             stable_blocks: Vec::new(),
             stable_leaf_count: 0,
@@ -284,37 +345,84 @@ impl MarkdownDocument {
             return true;
         }
 
-        if self.plain_text {
-            self.stable_len = 0;
-            self.stable_blocks.clear();
-            self.stable_leaf_count = 0;
-            let len = self.source.len();
-            // Plain text maps 1:1 to the source; neither rendering nor copy needs a second buffer.
-            let leaf = SelectableLeaf {
-                index: 0,
-                kind: LeafKind::Paragraph,
-                plain_text: self.source.clone(),
-                runs: Vec::new(),
-                links: Vec::new(),
-                code_ranges: Vec::new(),
-                source_range: 0..len,
-                source_mappings: vec![SourceMapping {
-                    rendered_start: 0,
-                    source_start: 0,
-                    len,
-                }],
-                inline_spans: Vec::new(),
-                aligned: true,
-            };
-            self.tail_blocks = vec![PreparedBlock {
-                ir: Block::Paragraph(Vec::new()),
-                first_leaf: 0,
-                leaves: vec![leaf],
-                source_range: 0..len,
-            }];
-            self.tail_leaf_count = 1;
-            self.tail_parse_count += 1;
-            return true;
+        match &self.mode {
+            DocumentMode::PlainText => {
+                self.stable_len = 0;
+                self.stable_blocks.clear();
+                self.stable_leaf_count = 0;
+                let len = self.source.len();
+                // Plain text maps 1:1 to the source; neither rendering nor copy needs a second buffer.
+                let leaf = SelectableLeaf {
+                    index: 0,
+                    kind: LeafKind::Paragraph,
+                    plain_text: self.source.clone(),
+                    runs: Vec::new(),
+                    links: Vec::new(),
+                    code_ranges: Vec::new(),
+                    source_range: 0..len,
+                    source_mappings: vec![SourceMapping {
+                        rendered_start: 0,
+                        source_start: 0,
+                        len,
+                    }],
+                    inline_spans: Vec::new(),
+                    aligned: true,
+                };
+                self.tail_blocks = vec![PreparedBlock {
+                    ir: Block::Paragraph(Vec::new()),
+                    first_leaf: 0,
+                    leaves: vec![leaf],
+                    source_range: 0..len,
+                }];
+                self.tail_leaf_count = 1;
+                self.tail_parse_count += 1;
+                return true;
+            }
+            DocumentMode::Code(opts) => {
+                self.stable_len = 0;
+                self.stable_blocks.clear();
+                self.stable_leaf_count = 0;
+                let len = self.source.len();
+                let language = opts.lang_hint.as_ref().map(|h| h.to_string());
+                let lang = opts
+                    .lang_hint
+                    .as_deref()
+                    .and_then(pled_harness_render::syntax::detect_lang);
+                let leaf = SelectableLeaf {
+                    index: 0,
+                    kind: LeafKind::Code {
+                        language: language.clone(),
+                        closed: true,
+                    },
+                    plain_text: self.source.clone(),
+                    runs: Vec::new(),
+                    links: Vec::new(),
+                    code_ranges: Vec::new(),
+                    source_range: 0..len,
+                    source_mappings: vec![SourceMapping {
+                        rendered_start: 0,
+                        source_start: 0,
+                        len,
+                    }],
+                    inline_spans: Vec::new(),
+                    aligned: true,
+                };
+                self.tail_blocks = vec![PreparedBlock {
+                    ir: Block::Code {
+                        language,
+                        lang,
+                        text: String::new(),
+                        closed: true,
+                    },
+                    first_leaf: 0,
+                    leaves: vec![leaf],
+                    source_range: 0..len,
+                }];
+                self.tail_leaf_count = 1;
+                self.tail_parse_count += 1;
+                return true;
+            }
+            DocumentMode::Markdown => {}
         }
 
         let source = self.source.clone();

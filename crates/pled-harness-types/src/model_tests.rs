@@ -165,3 +165,34 @@ fn model_info_defaults_for_new_fields() {
         Some(vec![Effort::Low, Effort::XHigh])
     );
 }
+
+#[test]
+fn is_stt_capable_only_allows_stt_and_audio_chat() {
+    let tts = ModelInfo {
+        kind: ModelKind::Tts,
+        supports_audio: true,
+        ..ModelInfo::default()
+    };
+    assert!(!tts.is_stt_capable());
+
+    let other = ModelInfo {
+        kind: ModelKind::Other,
+        supports_audio: true,
+        ..ModelInfo::default()
+    };
+    assert!(!other.is_stt_capable());
+
+    let stt = ModelInfo {
+        kind: ModelKind::Stt,
+        supports_audio: false,
+        ..ModelInfo::default()
+    };
+    assert!(stt.is_stt_capable());
+
+    let audio_chat = ModelInfo {
+        kind: ModelKind::Chat,
+        supports_audio: true,
+        ..ModelInfo::default()
+    };
+    assert!(audio_chat.is_stt_capable());
+}

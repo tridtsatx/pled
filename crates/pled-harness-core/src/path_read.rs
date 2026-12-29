@@ -199,6 +199,22 @@ fn read_blocking(
         TOOL_OUTPUT_PAGE_BYTES,
         MAX_TOOL_OUTPUT_PAGE_BYTES,
     );
+    if let Some(ext) = preview_doc_ext(&path) {
+        let (text, total_bytes) = read_document_preview(&path, ext, size, &shown_path)?;
+        return Ok(PathPage {
+            asked: asked.to_owned(),
+            path: shown_path,
+            kind: PathKind::File,
+            offset: 0,
+            next: None,
+            total_bytes,
+            text,
+            binary: false,
+            image_base64: None,
+            entries: Vec::new(),
+            more_entries: false,
+        });
+    }
     let (window, from, total) =
         read_window(&path, offset, size).map_err(|error| error.to_string())?;
     let (window, from) = whole_lines(&window, from, offset);
@@ -249,6 +265,96 @@ fn read_image(path: &Path) -> Result<(String, u64), String> {
         .map_err(|error| error.to_string())?;
     let preview = prepare(&raw).map_err(|error| error.to_string())?;
     Ok((BASE64_STANDARD.encode(preview.bytes), raw.len() as u64))
+}
+
+fn preview_doc_ext(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" | "docx" | "pptx" | "xlsx" => Some(ext),
+        _ => None,
+    }
+}
+
+/// Extract a bounded markdown preview for PDF/Office documents exclusively through
+/// the sandboxed `pled doc-worker` child process (never parsed in the daemon).
+fn read_document_preview(
+    path: &Path,
+    ext: String,
+    max_bytes: usize,
+    shown_path: &str,
+) -> Result<(String, u64), String> {
+    let meta = path.metadata().map_err(|error| error.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".to_string());
+    }
+    let max_chars = max_bytes.clamp(512, MAX_TOOL_OUTPUT_PAGE_BYTES as usize);
+    let (mut text, truncated) = if ext == "pdf" {
+        read_pdf_preview(path, max_chars, shown_path)?
+    } else {
+        let mut req = pled_harness_docworker::OfficeRequest::new(path.to_path_buf(), ext);
+        req.max_markdown_chars =
+            max_chars.min(pled_harness_docworker::limits::MAX_OFFICE_MARKDOWN_CHARS);
+        let res = pled_harness_docworker::run_office(
+            req,
+            pled_harness_docworker::WorkerLimits::default(),
+        )
+        .map_err(|error| format!("cannot preview document {shown_path}: {error}"))?;
+        (res.markdown, res.truncated)
+    };
+    if text.len() > max_chars {
+        let mut cut = max_chars;
+        while cut > 0 && !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push_str("\n\n[Preview truncated]");
+    } else if truncated {
+        text.push_str("\n\n[Preview truncated]");
+    }
+    Ok((text, meta.len()))
+}
+
+fn read_pdf_preview(
+    path: &Path,
+    max_chars: usize,
+    shown_path: &str,
+) -> Result<(String, bool), String> {
+    let payload = serde_json::json!({
+        "job": {
+            "kind": "pdf",
+            "path": path,
+            "mode": "markdown",
+            "render_scanned": false,
+            "limits": {
+                "max_markdown_chars": max_chars,
+            },
+        },
+        "limits": pled_harness_docworker::WorkerLimits::default(),
+    });
+    let doc_req: pled_harness_docworker::DocRequest = serde_json::from_value(payload)
+        .map_err(|error| format!("cannot build pdf preview request for {shown_path}: {error}"))?;
+    let response = pled_harness_docworker::run_worker(&doc_req)
+        .map_err(|error| format!("cannot preview document {shown_path}: {error}"))?;
+    let value = serde_json::to_value(response)
+        .map_err(|error| format!("cannot decode pdf preview for {shown_path}: {error}"))?;
+    let markdown_obj = value
+        .get("pdf")
+        .and_then(|pdf| pdf.get("markdown"))
+        .ok_or_else(|| format!("unexpected pdf preview response for {shown_path}"))?;
+    let markdown = markdown_obj
+        .get("markdown")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let truncated = markdown_obj
+        .get("truncated_chars")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+        || markdown_obj
+            .get("truncated_pages")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+    Ok((markdown, truncated))
 }
 
 /// The window a page is cut from, where it starts and the file's size.

@@ -76,8 +76,11 @@ pub fn render_context_popover(
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .gap(theme.spacing.s8)
+                    .min_w_0()
                     .child(
                         div()
+                            .flex_shrink_0()
                             .text_size(theme.font_sizes.fs_12)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.fg_strong)
@@ -85,6 +88,8 @@ pub fn render_context_popover(
                     )
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .font_family(theme.fonts.mono.clone())
                             .text_size(theme.font_sizes.fs_11)
                             .text_color(theme.fg_dim)
@@ -176,6 +181,7 @@ pub fn render_context_popover(
     })
     .preferred_side(PopoverSide::Bottom)
     .preferred_align(PopoverAlign::End)
+    .ignore_anchor_mouse_down_out(true)
     .on_close(move |window, cx| on_close(window, cx))
     .into_any_element()
 }
@@ -188,14 +194,18 @@ pub(super) fn kv_row(label: impl Into<SharedString>, value: String, cx: &App) ->
         .items_center()
         .justify_between()
         .gap(theme.spacing.s8)
+        .min_w_0()
         .child(
             div()
+                .flex_shrink_0()
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg_dim)
                 .child(label.into()),
         )
         .child(
             div()
+                .min_w_0()
+                .truncate()
                 .font_family(theme.fonts.mono.clone())
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg_strong)

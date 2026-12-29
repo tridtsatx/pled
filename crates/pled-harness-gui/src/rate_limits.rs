@@ -36,7 +36,9 @@ pub fn format_rate_window_id(id: &str) -> String {
     let normalized = id.trim().to_ascii_lowercase();
     match normalized.as_str() {
         "five_hour" | "five-hour" | "5h" => t!("shell-rate-5h"),
+        "daily" | "one_day" | "one-day" | "1d" | "24h" => t!("shell-rate-1d"),
         "seven_day" | "seven-day" | "7d" => t!("shell-rate-7d"),
+        "monthly" => t!("shell-rate-monthly"),
         _ => {
             if let Some(rest) = normalized.strip_prefix("seven_day_") {
                 t!("shell-rate-7d-named", name = rest.replace('_', " "))
@@ -121,6 +123,116 @@ pub fn tightest_window(windows: &[RateWindowInfo]) -> Option<&RateWindowInfo> {
     windows
         .iter()
         .max_by(|a, b| a.utilization.total_cmp(&b.utilization))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QuotaFamily {
+    Gemini,
+    Claude,
+    Gpt,
+}
+
+fn model_quota_family(model_id: &str) -> Option<QuotaFamily> {
+    let m = model_id.trim().to_ascii_lowercase();
+    if m.contains("gemini")
+        || m.contains("orchestrator")
+        || m.contains("imagen")
+        || m.contains("veo")
+    {
+        Some(QuotaFamily::Gemini)
+    } else if m.contains("claude")
+        || m.contains("opus")
+        || m.contains("sonnet")
+        || m.contains("haiku")
+    {
+        Some(QuotaFamily::Claude)
+    } else if m.contains("gpt")
+        || m.starts_with("o1")
+        || m.starts_with("o3")
+        || m.starts_with("o4")
+        || m.contains("codex")
+    {
+        Some(QuotaFamily::Gpt)
+    } else {
+        None
+    }
+}
+
+/// Returns `true` when `window_id` applies to `model_id`.
+///
+/// Global windows (`five_hour`, `seven_day`, `daily`, `monthly`) match every model.
+/// Family-tagged windows match only the active model's family, and Claude sub-tier tags
+/// (`opus`, `sonnet`, `haiku`) exclude other Claude sub-tiers.
+pub fn window_matches_model(window_id: &str, model_id: &str) -> bool {
+    let w = window_id.trim().to_ascii_lowercase();
+    let m = model_id.trim().to_ascii_lowercase();
+
+    let w_gemini = w.contains("gemini");
+    let w_opus = w.contains("opus");
+    let w_sonnet = w.contains("sonnet");
+    let w_haiku = w.contains("haiku");
+    let w_has_claude_sub = w_opus || w_sonnet || w_haiku;
+    let w_claude = w.contains("claude") || w_has_claude_sub;
+    let w_gpt = w.contains("gpt") || w.contains("codex");
+
+    if !w_gemini && !w_claude && !w_gpt {
+        return true;
+    }
+
+    match model_quota_family(&m) {
+        Some(QuotaFamily::Gemini) => w_gemini,
+        Some(QuotaFamily::Claude) => {
+            if !w_claude {
+                return false;
+            }
+            if !w_has_claude_sub {
+                return true;
+            }
+            (w_opus && m.contains("opus"))
+                || (w_sonnet && m.contains("sonnet"))
+                || (w_haiku && m.contains("haiku"))
+        }
+        Some(QuotaFamily::Gpt) => w_gpt,
+        None => false,
+    }
+}
+
+/// The tightest window relevant to `model_id`, falling back to [`tightest_window`] when
+/// `model_id` is `None` (or empty) or when no window matches it.
+pub fn tightest_window_for_model<'a>(
+    windows: &'a [RateWindowInfo],
+    model_id: Option<&str>,
+) -> Option<&'a RateWindowInfo> {
+    let Some(model_id) = model_id.map(str::trim).filter(|m| !m.is_empty()) else {
+        return tightest_window(windows);
+    };
+    windows
+        .iter()
+        .filter(|w| window_matches_model(&w.id, model_id))
+        .max_by(|a, b| a.utilization.total_cmp(&b.utilization))
+        .or_else(|| tightest_window(windows))
+}
+
+/// Returns a copy of `windows` ordered for popover display: windows matching `model_id` come
+/// first, followed by the remaining windows, preserving relative order within each group.
+pub fn order_windows_for_model(
+    windows: &[RateWindowInfo],
+    model_id: Option<&str>,
+) -> Vec<RateWindowInfo> {
+    let Some(model_id) = model_id.map(str::trim).filter(|m| !m.is_empty()) else {
+        return windows.to_vec();
+    };
+    let mut matching = Vec::with_capacity(windows.len());
+    let mut rest = Vec::new();
+    for window in windows {
+        if window_matches_model(&window.id, model_id) {
+            matching.push(window.clone());
+        } else {
+            rest.push(window.clone());
+        }
+    }
+    matching.extend(rest);
+    matching
 }
 
 /// `"5h 18%"`: the compact topbar meter's label.

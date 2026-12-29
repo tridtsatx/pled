@@ -202,22 +202,63 @@ impl UploadStore {
         let stored = self
             .stored_path(chunk.sha256, chunk.name)
             .ok_or(UploadError::InvalidHash)?;
-        if let Ok(meta) = fs::metadata(&stored)
-            && meta.is_file()
         {
-            if meta.len() != chunk.size {
-                return Err(UploadError::SizeMismatch);
+            let _layout = self.shared.layout.read().unwrap_or_else(|e| e.into_inner());
+            if let Ok(meta) = fs::metadata(&stored)
+                && meta.is_file()
+            {
+                if meta.len() != chunk.size {
+                    return Err(UploadError::SizeMismatch);
+                }
+                touch(&stored);
+                if let Some(id) = chunk.upload {
+                    // Another upload of the same file finished first: this one is not needed.
+                    self.abandon_owned(scope, id);
+                }
+                return Ok(UploadProgress {
+                    received: chunk.size,
+                    done: true,
+                    upload: None,
+                });
             }
-            touch(&stored);
-            if let Some(id) = chunk.upload {
-                // Another upload of the same file finished first: this one is not needed.
-                self.abandon_owned(scope, id);
+            if let Some(donor) = find_existing_blob(&self.root.join(chunk.sha256)) {
+                let donor_meta = fs::metadata(&donor)?;
+                if donor_meta.len() != chunk.size {
+                    return Err(UploadError::SizeMismatch);
+                }
+                if let Some(parent) = stored.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                match fs::hard_link(&donor, &stored) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && stored.is_file() => {
+                    }
+                    Err(_) => {
+                        let tmp = self.partial_dir().join(format!(
+                            "dedup-{}-{}.tmp",
+                            std::process::id(),
+                            pled_harness_types::SessionId::generate().as_str()
+                        ));
+                        fs::create_dir_all(self.partial_dir())?;
+                        fs::copy(&donor, &tmp)?;
+                        if let Err(err) = place(&tmp, &stored) {
+                            let _ = fs::remove_file(&tmp);
+                            return Err(err.into());
+                        }
+                    }
+                }
+                touch(&stored);
+                if let Some(id) = chunk.upload {
+                    self.abandon_owned(scope, id);
+                }
+                drop(_layout);
+                let _ = self.evict();
+                return Ok(UploadProgress {
+                    received: chunk.size,
+                    done: true,
+                    upload: None,
+                });
             }
-            return Ok(UploadProgress {
-                received: chunk.size,
-                done: true,
-                upload: None,
-            });
         }
 
         let (id, state) = match chunk.upload {
@@ -319,6 +360,19 @@ enum Appended {
     More,
     /// It was the last piece; the hash of everything received.
     Last(String),
+}
+
+fn find_existing_blob(hash_dir: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(hash_dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(meta) = entry.metadata()
+            && meta.is_file()
+        {
+            return Some(path);
+        }
+    }
+    None
 }
 
 /// Appends `chunk` to the upload under its own lock, hashing as it goes.

@@ -1,72 +1,63 @@
 //! Antigravity loop transport (`agy acp`, ACP client).
 //!
-//! Sessions with the same stable prompt share a lazy `agy acp` subprocess.
-//! `--agent` selects a file at startup, so different prompts need separate
-//! processes. Each stops when its last session closes (no idle timers).
-//! If the process dies unexpectedly, the next call respawns it and resumes each
-//! open session via `session/load`.
-//!
-//! ## Custom agent & prompts
-//! - Stable prompt (`spec.system.stable`) is written as the body of
-//!   `<private workspace>/.agents/agents/pled.md` with frontmatter disabling
-//!   built-in tools (`tools: []`, `excludeDefaultComponents: true`,
-//!   `inheritCustomizations: false`, `mcpServers: [{ name: p }]`). `agy` is
-//!   started with `--process-per-session --include-default-customizations=false
-//!   --add-dir <private workspace> --agent pled`.
-//! - Dynamic prompt (`spec.system.dynamic`) is passed per session via
-//!   `session/new` (and `session/load`) `_meta.antigravity.systemPrompt.append`.
-//! - Seed (`spec.seed` when not resuming) is prepended to the first user prompt
-//!   inside `<context>…</context>`.
+//! Supports single-process Streamable HTTP MCP (`agy >= 1.5.26`) and automatic
+//! fallback to `--process-per-session` with an LRU `SessionPool` (`max_live`),
+//! isolated `--cli_dir_name`, `session/resume`, native `session/fork`,
+//! non-blocking `TurnInbox`, live `ContextWindow`, and mid-turn steering.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use pled_harness_types::{AntigravityMcpTransport, AntigravityProcessMode};
 use serde_json::json;
 use tokio::sync::{Mutex, RwLock};
 
 use crate::{
-    ANTIGRAVITY_ID, LoopTransport, SessionSpec, TransportError, TransportModel, TransportSession,
-    TransportStatus,
+    ANTIGRAVITY_ID, EvictObserver, LoopTransport, SessionSpec, TransportError, TransportModel,
+    TransportSession, TransportStatus,
 };
 
 mod agent_file;
+mod args;
+mod events;
+mod inbox;
 mod models;
+mod pool;
 mod protocol;
 mod rpc;
 mod rpc_io;
+mod rpc_types;
 mod session;
+mod slot;
 mod status;
+mod stream;
+mod usage;
 
-use agent_file::{AGENT_NAME, write_agent_file};
-use models::fold_models;
-use protocol::{
-    build_initialize_params, build_load_session_params, build_new_session_params,
-    parse_config_option_flags, parse_new_session_response,
+use agent_file::spawn_orphan_cleanup;
+use args::AgyVersion;
+use models::{fetch_cli_models, fold_models};
+use pool::{PoolMode, SessionPool};
+use protocol::{build_fork_session_params, build_new_session_params, parse_session_open_response};
+use session::{
+    AntigravitySession, SessionGuard, SessionState, apply_session_model, ensure_catalog_if_needed,
+    resume_or_load_session,
 };
-use rpc::RpcProcess;
-use session::{AntigravitySession, SessionGuard, SessionState, apply_session_model};
+use slot::ProcessSlot;
 use status::probe_status;
 
-pub(crate) const LOGIN_HINT: &str = "agy acp --login";
+pub(crate) const LOGIN_HINT: &str = "agy login";
+/// Built-in Antigravity tool kept enabled when [`SessionSpec::native_web_search`] is `true`.
+pub const NATIVE_WEB_SEARCH_TOOL: &str = "search_web";
 pub(crate) const CONTROL_RPC_TIMEOUT: Duration = Duration::from_secs(60);
 const CLOSE_RPC_TIMEOUT: Duration = Duration::from_secs(2);
 const AUTO_COMPACT_ENV_KEY: &str = "AGY_CLI_AUTO_COMPACT_OVERRIDE";
-// Evidence (verified from `agy changelog` v1.5.15 and `agy` binary CLI strings):
-// - `agy --help` / `agy acp --help` document no disable flag for auto-compaction.
-// - `agy changelog` (1.5.15) specifies `AGY_CLI_AUTO_COMPACT_OVERRIDE` accepts
-//   "a token count (`700000`), a `K` or `M` shorthand (`800K`, `0.5M`), or a
-//   percentage (`80%`) up to the model's context window", and CLI help text
-//   reads `To override, set AGY_CLI_AUTO_COMPACT_OVERRIDE (e.g. 800000, 800K, 80%)`
-//   with no `"off"`/`"0"`/`"disable"` sentinel.
-// - `"100%"` is therefore the maximum model-independent threshold (full context
-//   window), preventing agy's lower default threshold from compacting before
-//   Pled Harness triggers its own compaction.
 const AUTO_COMPACT_ENV_VALUE: &str = "100%";
 
 /// Configuration for [`AntigravityTransport`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct AntigravityConfig {
     /// Executable to invoke (default `"agy"`).
     pub command: PathBuf,
@@ -76,6 +67,35 @@ pub struct AntigravityConfig {
     pub data_dir: PathBuf,
     /// Additional environment variables passed to the subprocess.
     pub extra_env: Vec<(String, String)>,
+    /// Maximum warm workers (per-session) or process slots (single-process). Default `2`.
+    pub max_live: usize,
+    /// Process mode (`auto`, `single`, `per-session`).
+    pub process_mode: AntigravityProcessMode,
+    /// MCP transport preference (`auto`, `http`, `stdio`).
+    pub mcp_transport: AntigravityMcpTransport,
+    /// Subdirectory under `~/.gemini/antigravity-cli/` isolating `settings.json` and logs.
+    pub cli_dir_name: String,
+    /// Timeout in seconds for MCP tool calls (default `3600`).
+    pub mcp_tool_timeout_secs: u32,
+    /// Observer notified when an idle session is evicted under `max_live`.
+    pub evict_observer: Option<EvictObserver>,
+}
+
+impl std::fmt::Debug for AntigravityConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AntigravityConfig")
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("data_dir", &self.data_dir)
+            .field("extra_env", &self.extra_env)
+            .field("max_live", &self.max_live)
+            .field("process_mode", &self.process_mode)
+            .field("mcp_transport", &self.mcp_transport)
+            .field("cli_dir_name", &self.cli_dir_name)
+            .field("mcp_tool_timeout_secs", &self.mcp_tool_timeout_secs)
+            .field("evict_observer", &self.evict_observer.is_some())
+            .finish()
+    }
 }
 
 impl AntigravityConfig {
@@ -86,11 +106,17 @@ impl AntigravityConfig {
             args: vec!["acp".to_string()],
             data_dir: data_dir.into(),
             extra_env: Vec::new(),
+            max_live: 2,
+            process_mode: AntigravityProcessMode::Auto,
+            mcp_transport: AntigravityMcpTransport::Auto,
+            cli_dir_name: pled_harness_types::DEFAULT_ANTIGRAVITY_CLI_DIR_NAME.to_string(),
+            mcp_tool_timeout_secs: pled_harness_types::DEFAULT_ANTIGRAVITY_MCP_TOOL_TIMEOUT_SECS,
+            evict_observer: None,
         }
     }
 }
 
-/// Loop transport backed by one shared `agy acp` per active stable prompt.
+/// Loop transport backed by `agy acp`.
 #[derive(Debug)]
 pub struct AntigravityTransport {
     inner: Arc<TransportInner>,
@@ -98,43 +124,45 @@ pub struct AntigravityTransport {
 
 impl AntigravityTransport {
     pub fn new(config: AntigravityConfig) -> Self {
+        let pool = Arc::new(SessionPool::new(config.evict_observer.clone()));
         Self {
             inner: Arc::new(TransportInner {
                 config,
                 slots: StdMutex::new(Vec::new()),
                 cached_models: RwLock::new(None),
+                detected_version: StdMutex::new(None),
+                pool,
+                cleanup_started: AtomicBool::new(false),
             }),
         }
     }
 }
 
-struct ProcessSlot {
-    stable: String,
-    process: Mutex<Option<Arc<RpcProcess>>>,
-}
-
 #[derive(Debug)]
-struct TransportInner {
-    config: AntigravityConfig,
-    // Only opens, probes and live sessions own a slot, never the registry.
+pub(super) struct TransportInner {
+    pub(super) config: AntigravityConfig,
     slots: StdMutex<Vec<Weak<ProcessSlot>>>,
     cached_models: RwLock<Option<Vec<TransportModel>>>,
+    detected_version: StdMutex<Option<AgyVersion>>,
+    pub(super) pool: Arc<SessionPool>,
+    cleanup_started: AtomicBool,
 }
 
 impl TransportInner {
-    fn slot(&self, stable: Option<String>) -> Arc<ProcessSlot> {
+    pub(super) fn slot(&self, key: Option<(String, bool)>) -> Arc<ProcessSlot> {
         let mut slots = lock_unpoison(&self.slots);
         slots.retain(|slot| slot.strong_count() != 0);
-        // A catalog probe can use any agent; it never sends a user prompt.
-        if let Some(slot) = slots
-            .iter()
-            .filter_map(Weak::upgrade)
-            .find(|slot| stable.as_ref().is_none_or(|want| *want == slot.stable))
-        {
+        if let Some(slot) = slots.iter().filter_map(Weak::upgrade).find(|slot| {
+            key.as_ref().is_none_or(|(stable, nws)| {
+                slot.stable == *stable && slot.native_web_search == *nws
+            })
+        }) {
             return slot;
         }
+        let (stable, native_web_search) = key.unwrap_or_default();
         let slot = Arc::new(ProcessSlot {
-            stable: stable.unwrap_or_default(),
+            stable,
+            native_web_search,
             process: Mutex::new(None),
         });
         slots.push(Arc::downgrade(&slot));
@@ -150,89 +178,39 @@ impl TransportInner {
             *self.cached_models.write().await = Some(models);
         }
     }
-}
 
-fn build_spawn_args(base_args: &[String], workspace: &Path) -> Vec<String> {
-    let mut args = base_args.to_vec();
-    // Single-process `agy acp` shares one MCP server name table across sessions:
-    // concurrent sessions with distinct `mcp-bridge --socket` paths get renamed
-    // to `p_<8hex>` or cross-routed to the first session's socket.
-    if !args
-        .iter()
-        .any(|a| a == "--process-per-session" || a.starts_with("--process-per-session="))
-    {
-        args.push("--process-per-session".to_string());
-    }
-    // Go's `flag` package requires `=false` for false booleans; omit built-in
-    // agy skills/plugins (swarm, automation, etc.) from Pled's managed agent.
-    if !args.iter().any(|a| {
-        a == "--include-default-customizations"
-            || a.starts_with("--include-default-customizations=")
-    }) {
-        args.push("--include-default-customizations=false".to_string());
-    }
-    args.push("--add-dir".to_string());
-    args.push(crate::launcher::cli_path(workspace));
-    args.push("--agent".to_string());
-    args.push(AGENT_NAME.to_string());
-    args
-}
-
-impl ProcessSlot {
-    async fn ensure_process(
-        &self,
-        config: &AntigravityConfig,
-    ) -> Result<Arc<RpcProcess>, TransportError> {
-        let mut process = self.process.lock().await;
-        if let Some(existing) = process.as_ref()
-            && existing.is_alive()
-        {
-            return Ok(Arc::clone(existing));
-        }
-
-        let workspace = write_agent_file(&config.data_dir, &self.stable)?;
-        let args = build_spawn_args(&config.args, workspace.path());
-        let proc = RpcProcess::spawn(
-            &config.command,
-            &args,
-            workspace,
-            &[(AUTO_COMPACT_ENV_KEY, AUTO_COMPACT_ENV_VALUE)],
-            &config.extra_env,
-        )?;
-
-        if let Err(err) = proc
-            .request(
-                "initialize",
-                build_initialize_params(),
-                Some(CONTROL_RPC_TIMEOUT),
-            )
-            .await
-        {
-            proc.shutdown().await;
-            return Err(err.into_transport_error(LOGIN_HINT));
-        }
-
-        *process = Some(Arc::clone(&proc));
-        Ok(proc)
+    pub(super) fn detected_version(&self) -> Option<AgyVersion> {
+        *lock_unpoison(&self.detected_version)
     }
 
-    async fn release(self: Arc<Self>) {
-        // Exactly one concurrent closer wins. A new open either already holds
-        // this slot or can no longer upgrade its weak reference.
-        if let Some(mut slot) = Arc::into_inner(self)
-            && let Some(proc) = slot.process.get_mut().take()
-        {
-            proc.shutdown().await;
+    pub(super) fn set_detected_version(&self, ver: Option<AgyVersion>) {
+        if ver.is_some() {
+            *lock_unpoison(&self.detected_version) = ver;
         }
     }
-}
 
-impl Drop for ProcessSlot {
-    fn drop(&mut self) {
-        // Cancellation or drop outside a runtime, possibly with a turn stream alive.
-        if let Some(proc) = self.process.get_mut() {
-            proc.kill_now_sync();
+    pub(super) fn maybe_cleanup_orphans(&self) {
+        if !self.cleanup_started.swap(true, Ordering::AcqRel) {
+            spawn_orphan_cleanup(self.config.data_dir.clone());
         }
+    }
+
+    fn choose_process_and_mcp(&self, spec: &SessionSpec) -> (bool, bool) {
+        let has_http = spec.mcp.http.is_some();
+        let want_http = match self.config.mcp_transport {
+            AntigravityMcpTransport::Auto => has_http,
+            AntigravityMcpTransport::Http => has_http,
+            AntigravityMcpTransport::Stdio => false,
+        };
+        let ver_supports_single = self
+            .detected_version()
+            .is_some_and(AgyVersion::supports_single_process_http_mcp);
+        let use_per_session = match self.config.process_mode {
+            AntigravityProcessMode::Auto => !(ver_supports_single && want_http),
+            AntigravityProcessMode::Single => false,
+            AntigravityProcessMode::PerSession => true,
+        };
+        (use_per_session, want_http)
     }
 }
 
@@ -243,16 +221,24 @@ impl LoopTransport for AntigravityTransport {
     }
 
     async fn status(&self) -> TransportStatus {
-        probe_status(&self.inner.config).await
+        let (st, ver) = probe_status(&self.inner.config).await;
+        self.inner.set_detected_version(ver);
+        st
+    }
+
+    async fn fetch_rate_limits(&self) -> Result<Option<Vec<crate::RateWindow>>, TransportError> {
+        usage::fetch_usage(&self.inner.config).await
     }
 
     async fn models(&self) -> Result<Vec<TransportModel>, TransportError> {
-        if let Some(cached) = self.inner.cached_models().await {
-            return Ok(cached);
+        // Never short-circuit on cached_models: CatalogCache owns TTL & RefreshModels.
+        if let Ok(Some(cli_models)) = fetch_cli_models(&self.inner.config).await {
+            self.inner.set_cached_models(cli_models.clone()).await;
+            return Ok(cli_models);
         }
 
         let slot = self.inner.slot(None);
-        let proc = slot.ensure_process(&self.inner.config).await?;
+        let proc = slot.ensure_process(&self.inner, true, false).await?;
         let mut guard = SessionGuard::new(slot, Arc::clone(&proc));
         let resp = match proc
             .request(
@@ -272,7 +258,7 @@ impl LoopTransport for AntigravityTransport {
             }
         };
 
-        let parsed = match parse_new_session_response(&resp) {
+        let parsed = match parse_session_open_response(&resp, None) {
             Ok(parsed) => parsed,
             Err(err) => {
                 guard.cleanup_now().await;
@@ -283,85 +269,135 @@ impl LoopTransport for AntigravityTransport {
 
         let folded = fold_models(&parsed.available_models, parsed.current_model_id.as_deref());
         self.inner.set_cached_models(folded.clone()).await;
-
-        // Close the probe session and shut down `agy acp` if no real session is open.
         guard.cleanup_now().await;
-
         Ok(folded)
     }
 
-    async fn open(
-        &self,
-        mut spec: SessionSpec,
-    ) -> Result<Box<dyn TransportSession>, TransportError> {
+    fn native_web_search_tool(&self) -> Option<&'static str> {
+        Some(NATIVE_WEB_SEARCH_TOOL)
+    }
+
+    async fn open(&self, spec: SessionSpec) -> Result<Box<dyn TransportSession>, TransportError> {
+        if spec.resume.is_some() && spec.fork_from.is_some() {
+            return Err(TransportError::Protocol(
+                "SessionSpec.resume and SessionSpec.fork_from are mutually exclusive".to_string(),
+            ));
+        }
+
+        let (use_per_session, want_http) = self.inner.choose_process_and_mcp(&spec);
+        let pool_mode = if use_per_session {
+            PoolMode::PerSession
+        } else {
+            PoolMode::SingleProcess
+        };
+        let local_id = self.inner.pool.alloc_id();
+        let victims = self
+            .inner
+            .pool
+            .before_open(local_id, pool_mode, self.inner.config.max_live);
+        self.inner.pool.run_evictions(victims).await;
+
         let slot = self
             .inner
-            .slot(Some(std::mem::take(&mut spec.system.stable)));
-        let proc = slot.ensure_process(&self.inner.config).await?;
+            .slot(Some((spec.system.stable.clone(), spec.native_web_search)));
+        let proc = slot
+            .ensure_process(&self.inner, use_per_session, want_http)
+            .await?;
+        let effective_http = want_http && proc.capabilities().mcp_http;
+        let effective_pool_mode = if use_per_session || !effective_http {
+            PoolMode::PerSession
+        } else {
+            PoolMode::SingleProcess
+        };
         let mut guard = SessionGuard::new(slot, Arc::clone(&proc));
 
-        let (session_id, current_model_id, has_model_cfg, has_thought_cfg) =
-            if let Some(resume_id) = spec.resume.as_deref() {
-                let params = build_load_session_params(resume_id, &spec);
-                let resp = match proc
-                    .request("session/load", params, Some(CONTROL_RPC_TIMEOUT))
-                    .await
-                {
-                    Ok(resp) => resp,
-                    Err(err) => {
-                        guard.cleanup_now().await;
-                        return Err(err.into_transport_error(LOGIN_HINT));
-                    }
-                };
-                guard.session_id = Some(resume_id.to_string());
-                let (has_model, has_thought) = parse_config_option_flags(&resp);
-                (resume_id.to_string(), None, has_model, has_thought)
-            } else {
-                let params = build_new_session_params(&spec);
-                let resp = match proc
-                    .request("session/new", params, Some(CONTROL_RPC_TIMEOUT))
-                    .await
-                {
-                    Ok(resp) => resp,
-                    Err(err) => {
-                        guard.cleanup_now().await;
-                        return Err(err.into_transport_error(LOGIN_HINT));
-                    }
-                };
-                let parsed = match parse_new_session_response(&resp) {
-                    Ok(parsed) => parsed,
-                    Err(err) => {
-                        guard.cleanup_now().await;
-                        return Err(err);
-                    }
-                };
-                guard.session_id = Some(parsed.session_id.clone());
-                if !parsed.available_models.is_empty() {
-                    let folded =
-                        fold_models(&parsed.available_models, parsed.current_model_id.as_deref());
-                    self.inner.set_cached_models(folded).await;
+        let parsed = if let Some(parent_id) = spec.fork_from.as_deref() {
+            if !proc.capabilities().fork_session {
+                guard.cleanup_now().await;
+                return Err(TransportError::Unsupported("session/fork"));
+            }
+            let params = build_fork_session_params(parent_id, &spec, effective_http);
+            let resp = match proc
+                .request("session/fork", params, Some(CONTROL_RPC_TIMEOUT))
+                .await
+            {
+                Ok(resp) => resp,
+                Err(err) => {
+                    guard.cleanup_now().await;
+                    return Err(err.into_transport_error(LOGIN_HINT));
                 }
-                (
-                    parsed.session_id,
-                    parsed.current_model_id,
-                    parsed.has_model_config_option,
-                    parsed.has_thought_level_config_option,
-                )
             };
+            let parsed = match parse_session_open_response(&resp, None) {
+                Ok(p) => p,
+                Err(err) => {
+                    guard.cleanup_now().await;
+                    return Err(err);
+                }
+            };
+            if parsed.session_id == parent_id {
+                guard.cleanup_now().await;
+                return Err(TransportError::Protocol(
+                    "session/fork returned parent sessionId".to_string(),
+                ));
+            }
+            guard.session_id = Some(parsed.session_id.clone());
+            parsed
+        } else if let Some(resume_id) = spec.resume.as_deref() {
+            match resume_or_load_session(&proc, resume_id, &spec, effective_http).await {
+                Ok(p) => {
+                    guard.session_id = Some(resume_id.to_string());
+                    p
+                }
+                Err(err) => {
+                    guard.cleanup_now().await;
+                    return Err(err);
+                }
+            }
+        } else {
+            let params = build_new_session_params(&spec, effective_http);
+            let resp = match proc
+                .request("session/new", params, Some(CONTROL_RPC_TIMEOUT))
+                .await
+            {
+                Ok(resp) => resp,
+                Err(err) => {
+                    guard.cleanup_now().await;
+                    return Err(err.into_transport_error(LOGIN_HINT));
+                }
+            };
+            match parse_session_open_response(&resp, None) {
+                Ok(p) => {
+                    guard.session_id = Some(p.session_id.clone());
+                    p
+                }
+                Err(err) => {
+                    guard.cleanup_now().await;
+                    return Err(err);
+                }
+            }
+        };
 
-        proc.set_session_allowed_tools(&session_id, spec.mcp.tools.clone());
+        if !parsed.available_models.is_empty() {
+            let folded = fold_models(&parsed.available_models, parsed.current_model_id.as_deref());
+            self.inner.set_cached_models(folded).await;
+        }
+        proc.set_session_allowed_tools(
+            &parsed.session_id,
+            spec.mcp.tools.clone(),
+            spec.native_web_search,
+        );
 
         if !spec.model.is_empty() {
-            let catalog = self.inner.cached_models().await;
+            let catalog = ensure_catalog_if_needed(&self.inner, spec.effort.is_some()).await;
             if let Err(err) = apply_session_model(
                 &proc,
-                &session_id,
+                &parsed.session_id,
                 &spec.model,
                 spec.effort,
-                current_model_id.as_deref(),
+                parsed.current_model_id.as_deref(),
                 catalog.as_deref(),
-                has_model_cfg,
-                has_thought_cfg,
+                parsed.has_model_config_option,
+                parsed.has_thought_level_config_option,
             )
             .await
             {
@@ -370,7 +406,7 @@ impl LoopTransport for AntigravityTransport {
             }
         }
 
-        let pending_seed = if spec.resume.is_none() {
+        let pending_seed = if spec.resume.is_none() && spec.fork_from.is_none() {
             spec.seed.clone().filter(|s| !s.is_empty())
         } else {
             None
@@ -378,13 +414,17 @@ impl LoopTransport for AntigravityTransport {
 
         let session = AntigravitySession::new(
             Arc::clone(&self.inner),
-            session_id,
+            local_id,
+            effective_pool_mode,
+            parsed.session_id,
             SessionState {
                 spec,
                 guard,
                 pending_seed,
-                has_model_config_option: has_model_cfg,
-                has_thought_level_config_option: has_thought_cfg,
+                has_model_config_option: parsed.has_model_config_option,
+                has_thought_level_config_option: parsed.has_thought_level_config_option,
+                use_http_mcp: want_http,
+                closed: false,
             },
         );
         Ok(Box::new(session))

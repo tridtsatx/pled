@@ -89,6 +89,48 @@ pub(crate) fn update(
     Ok(())
 }
 
+/// Explicitly set `pinned` (0 or 1) on a live entry, allowing unpinning.
+pub(crate) fn set_pinned(
+    conn: &Connection,
+    id: &str,
+    pinned: bool,
+    now: i64,
+) -> Result<bool, MemoryError> {
+    let n = conn.execute(
+        "UPDATE memory_entries SET pinned = ?2, updated_ms = ?3 \
+         WHERE id = ?1 AND deleted_ms IS NULL AND superseded_by IS NULL",
+        params![id, i64::from(pinned), now],
+    )?;
+    Ok(n > 0)
+}
+
+/// Overwrite all editable fields of a live entry, setting `pinned` explicitly
+/// instead of `MAX(pinned, ...)`.
+pub(crate) fn update_entry(
+    conn: &Connection,
+    id: &str,
+    n: &NewEntry,
+    now: i64,
+) -> Result<bool, MemoryError> {
+    let changed = conn.execute(
+        "UPDATE memory_entries SET kind = ?2, title = ?3, title_norm = ?4, text = ?5, \
+         tags = ?6, pinned = ?7, updated_ms = ?8, source = COALESCE(?9, source) \
+         WHERE id = ?1 AND deleted_ms IS NULL AND superseded_by IS NULL",
+        params![
+            id,
+            n.kind.as_str(),
+            n.title,
+            normalize_title(&n.title),
+            n.text,
+            n.tags.join(","),
+            i64::from(n.pinned),
+            now,
+            n.source,
+        ],
+    )?;
+    Ok(changed > 0)
+}
+
 /// Hide `old` behind `new`. Returns whether a live entry was superseded.
 pub(crate) fn supersede(
     conn: &Connection,

@@ -63,8 +63,43 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         }
         "transports.claude.command" => Some(config.transports.claude.command.clone()),
         "transports.claude.max_live" => Some(config.transports.claude.max_live.to_string()),
+        "transports.claude.native_web_search" => {
+            Some(config.transports.claude.native_web_search.to_string())
+        }
         "transports.antigravity.command" => Some(config.transports.antigravity.command.clone()),
         "transports.antigravity.args" => Some(config.transports.antigravity.args.join(" ")),
+        "transports.antigravity.native_web_search" => {
+            Some(config.transports.antigravity.native_web_search.to_string())
+        }
+        "transports.antigravity.max_live" => {
+            Some(config.transports.antigravity.max_live.to_string())
+        }
+        "transports.antigravity.process_mode" => Some(
+            config
+                .transports
+                .antigravity
+                .process_mode
+                .as_str()
+                .to_string(),
+        ),
+        "transports.antigravity.mcp_transport" => Some(
+            config
+                .transports
+                .antigravity
+                .mcp_transport
+                .as_str()
+                .to_string(),
+        ),
+        "transports.antigravity.cli_dir_name" => {
+            Some(config.transports.antigravity.cli_dir_name.clone())
+        }
+        "transports.antigravity.mcp_tool_timeout_secs" => Some(
+            config
+                .transports
+                .antigravity
+                .mcp_tool_timeout_secs
+                .to_string(),
+        ),
         "ui.language" => Some(config.ui.language.clone()),
         "ui.auto_copy" => Some(config.ui.auto_copy.to_string()),
         "ui.tool_memory_percent" => Some(config.ui.tool_memory_percent.to_string()),
@@ -81,6 +116,17 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "ui.show_thinking" => Some(config.ui.show_thinking.to_string()),
         "ui.beginner_mode" => Some(config.ui.beginner_mode.to_string()),
         "ui.notify_after_secs" => Some(config.ui.notify_after_secs.to_string()),
+        "ui.desktop_notifications" => Some(config.ui.desktop_notifications.to_string()),
+        "ui.live_window_title" => Some(config.ui.live_window_title.to_string()),
+        "media.image_model" => Some(config.media.image_model.clone().unwrap_or_default()),
+        "media.video_model" => Some(config.media.video_model.clone().unwrap_or_default()),
+        "media.output_dir" => Some(config.media.output_dir.clone().unwrap_or_default()),
+        "media.default_image_size" => {
+            Some(config.media.default_image_size.clone().unwrap_or_default())
+        }
+        "media.default_video_duration_secs" => {
+            Some(config.media.default_video_duration_secs.to_string())
+        }
         "ui.easter_eggs" => Some(config.ui.easter_eggs.to_string()),
         "ui.folder_picker" => Some(config.ui.folder_picker.as_str().to_string()),
         "ui.new_session_dir" => Some(config.ui.new_session_dir.as_str().to_string()),
@@ -200,6 +246,7 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "web.default_num_results" => Some(config.web.default_num_results.to_string()),
         "web.request_timeout_secs" => Some(config.web.request_timeout_secs.to_string()),
         "memory.enabled" => Some(config.memory.enabled.to_string()),
+        "memory.default_scope" => Some(config.memory.default_scope.as_str().to_string()),
         "memory.embeddings" => Some(config.memory.embeddings.to_string()),
         "update.check" => Some(config.update.check.to_string()),
         "update.auto" => Some(config.update.auto.to_string()),

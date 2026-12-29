@@ -138,6 +138,10 @@ impl IdleWatch {
         Self(core.self_weak.get().cloned())
     }
 
+    pub(crate) fn core(&self) -> Option<Arc<Core>> {
+        self.0.as_ref().and_then(std::sync::Weak::upgrade)
+    }
+
     pub(crate) fn notify(&self, session: &Session) {
         let Some(core) = self.0.as_ref().and_then(std::sync::Weak::upgrade) else {
             return;
@@ -296,6 +300,7 @@ impl Core {
         drop(session);
         crate::style_guard::forget_session(id);
         drop(lifecycle_guard);
+        self.note_evicted(1);
         log::info!("evicted idle session {id}");
         true
     }

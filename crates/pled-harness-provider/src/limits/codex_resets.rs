@@ -43,7 +43,7 @@ pub struct ResetAuth {
 
 impl ResetAuth {
     /// The headers every route takes, the token only ever travelling in them.
-    fn headers(&self) -> Vec<(&'static str, String)> {
+    pub(super) fn headers(&self) -> Vec<(&'static str, String)> {
         let mut headers = vec![("authorization", format!("Bearer {}", self.access_token))];
         if let Some(account) = self.account_id.as_deref().filter(|a| !a.is_empty()) {
             headers.push(("chatgpt-account-id", account.to_string()));

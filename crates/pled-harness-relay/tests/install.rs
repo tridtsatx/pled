@@ -1070,3 +1070,85 @@ async fn termux_android_aarch64_installs_into_prefix_bin_and_verifies_sha256() {
     assert!(log(&out).contains("sha256 mismatch"), "{}", log(&out));
     assert!(!prefix2.path().join("bin/pled").exists());
 }
+
+#[tokio::test]
+async fn installs_updates_and_uninstalls_three_binary_tarball_bundle() {
+    if !tools_present() || !on_path("tar") {
+        return;
+    }
+    let (dl, target, home) = dirs();
+    let make_bundle = |version: &str| {
+        let stage = tempfile::tempdir().unwrap();
+        fs::write(
+            stage.path().join("pled"),
+            format!("{HARNESS}echo 'pled {version}'\n"),
+        )
+        .unwrap();
+        fs::write(
+            stage.path().join("pled-daemon"),
+            format!("#!/bin/sh\necho 'pled-daemon {version}'\n"),
+        )
+        .unwrap();
+        fs::write(
+            stage.path().join("pled-doc-worker"),
+            format!("#!/bin/sh\necho 'pled-doc-worker {version}'\n"),
+        )
+        .unwrap();
+        let out_name = format!("pled-harness-{version}-x86_64-linux-v3.tar.gz");
+        let out_path = dl.path().join(&out_name);
+        let status = Command::new("tar")
+            .args([
+                "-czf",
+                out_path.to_str().unwrap(),
+                "-C",
+                stage.path().to_str().unwrap(),
+                "pled",
+                "pled-daemon",
+                "pled-doc-worker",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::write(
+            dl.path().join(format!("{out_name}.sha256")),
+            format!("{}  {out_name}\n", sha256_hex(&out_path)),
+        )
+        .unwrap();
+    };
+
+    make_bundle("1.3.0");
+    let out = Run::new(dl.path(), target.path(), home.path()).go().await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert_eq!(version_of(&target.path().join("pled")), "pled 1.3.0");
+    assert_eq!(
+        version_of(&target.path().join("pled-daemon")),
+        "pled-daemon 1.3.0"
+    );
+    assert_eq!(
+        version_of(&target.path().join("pled-doc-worker")),
+        "pled-doc-worker 1.3.0"
+    );
+
+    make_bundle("1.4.0");
+    let mut upd = Run::new(dl.path(), target.path(), home.path());
+    upd.args = "update";
+    let out = upd.go().await;
+    assert!(out.status.success(), "{}", log(&out));
+    assert_eq!(version_of(&target.path().join("pled")), "pled 1.4.0");
+    assert_eq!(
+        version_of(&target.path().join("pled-daemon")),
+        "pled-daemon 1.4.0"
+    );
+    assert_eq!(
+        version_of(&target.path().join("pled-doc-worker")),
+        "pled-doc-worker 1.4.0"
+    );
+
+    let mut uninst = Run::new(dl.path(), target.path(), home.path());
+    uninst.args = "uninstall";
+    let out = uninst.go().await;
+    assert!(out.status.success(), "{}", log(&out));
+    for name in ["pled", "pled-daemon", "pled-doc-worker", "pled-harness"] {
+        assert!(!target.path().join(name).exists(), "{name} still exists");
+    }
+}

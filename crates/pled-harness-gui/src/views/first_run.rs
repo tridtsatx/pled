@@ -540,6 +540,8 @@ fn render_beginner_mode_step(
     );
     div()
         .py(theme.spacing.s12)
+        // Align with step rows that reserve a 15px icon + s12 (12px) gap on the left.
+        .pl(px(15.0) + theme.spacing.s12)
         .border_t(theme.borders.thin)
         .border_color(theme.line)
         .flex()

@@ -125,3 +125,97 @@ fn an_unavailable_tail_does_not_spin_on_loading() {
         }
     );
 }
+
+struct NestedBgOutputHarness {
+    list_state: gpui::ListState,
+    bg_scroll: ScrollHandle,
+    task: BackgroundTaskMeta,
+}
+
+impl gpui::Render for NestedBgOutputHarness {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        let task = self.task.clone();
+        let bg_scroll = self.bg_scroll.clone();
+        let _ = cx;
+        div().size_full().child(
+            gpui::list(self.list_state.clone(), move |ix, _window, cx| {
+                if ix == 0 {
+                    render_background_body(
+                        &ElementId::from("test-bg"),
+                        &task,
+                        None,
+                        bg_scroll.clone(),
+                        cx,
+                    )
+                } else {
+                    div().w_full().h(px(160.0)).into_any_element()
+                }
+            })
+            .size_full(),
+        )
+    }
+}
+
+#[gpui::test]
+fn scrolling_background_output_does_not_scroll_outer_list(cx: &mut gpui::TestAppContext) {
+    use crate::theme::{Theme, ThemeMode};
+    use gpui::{ListAlignment, ListState, ScrollDelta, ScrollEvent, point};
+
+    cx.update(|cx| Theme::init(ThemeMode::Dark, cx));
+
+    let long_output = (0..60)
+        .map(|i| format!("line {i}: output from background task"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut task = BackgroundTaskMeta::new("tsk_scroll01");
+    task.outcome = ended(TaskStatus::Completed, Some(0));
+    task.tail = tail(&long_output, true);
+
+    let list_state = ListState::new(6, ListAlignment::Top, px(200.0));
+    let bg_scroll = ScrollHandle::new();
+
+    let window = cx.add_window({
+        let list_state = list_state.clone();
+        let bg_scroll = bg_scroll.clone();
+        move |_, _| NestedBgOutputHarness {
+            list_state,
+            bg_scroll,
+            task,
+        }
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+
+    let inner_bounds = bg_scroll.bounds();
+    assert!(
+        bg_scroll.max_offset().y > px(0.0),
+        "background output must overflow vertically (got {:?})",
+        bg_scroll.max_offset().y
+    );
+
+    let pos = point(inner_bounds.center().x, inner_bounds.center().y);
+    let mut cx_win = gpui::VisualTestContext::from_window(window.into(), cx);
+    cx_win.simulate_event(ScrollEvent {
+        position: pos,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-60.0))),
+        ..ScrollEvent::default()
+    });
+    cx_win.run_until_parked();
+
+    assert!(
+        bg_scroll.offset().y < px(0.0),
+        "inner background output should scroll down (got {:?})",
+        bg_scroll.offset().y
+    );
+    let top = list_state.logical_scroll_top();
+    assert_eq!(top.item_ix, 0, "outer list item_ix must stay at 0");
+    assert_eq!(
+        top.offset_in_item,
+        px(0.0),
+        "outer list offset_in_item must stay at 0"
+    );
+}

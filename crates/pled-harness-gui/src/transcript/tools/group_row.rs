@@ -229,27 +229,34 @@ impl RenderOnce for GroupRow {
                     });
 
             div()
-                .flex()
-                .flex_col()
-                .gap(theme.spacing.s2)
+                .w_full()
+                .min_w_0()
                 .mt(theme.spacing.s2)
                 .mb(theme.spacing.s8)
-                .ml(theme.spacing.s12)
-                .pl(theme.spacing.s4)
-                .border_l(theme.borders.thin)
-                .border_color(theme.line)
-                .children(nested_rows)
-                .when(omitted > 0, |this| {
-                    this.child(
-                        div()
-                            .pl(theme.spacing.s20)
-                            .py(theme.spacing.s4)
-                            .font_family(theme.fonts.mono.clone())
-                            .text_size(theme.font_sizes.fs_11)
-                            .text_color(theme.fg_faint)
-                            .child(t!("transcript-group-omitted", count = omitted)),
-                    )
-                })
+                .pl(theme.spacing.s12)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .min_w_0()
+                        .gap(theme.spacing.s2)
+                        .pl(theme.spacing.s4)
+                        .border_l(theme.borders.thin)
+                        .border_color(theme.line)
+                        .children(nested_rows)
+                        .when(omitted > 0, |this| {
+                            this.child(
+                                div()
+                                    .pl(theme.spacing.s20)
+                                    .py(theme.spacing.s4)
+                                    .font_family(theme.fonts.mono.clone())
+                                    .text_size(theme.font_sizes.fs_11)
+                                    .text_color(theme.fg_faint)
+                                    .child(t!("transcript-group-omitted", count = omitted)),
+                            )
+                        }),
+                )
         });
 
         div()
@@ -257,6 +264,7 @@ impl RenderOnce for GroupRow {
             .flex()
             .flex_col()
             .w_full()
+            .min_w_0()
             .child(header)
             .children(body)
     }

@@ -259,6 +259,9 @@ async fn test_login_emits_progress_events_in_order_and_persists_on_success() {
             model: Some(pled_harness_types::ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .expect("open session");
@@ -356,6 +359,9 @@ async fn test_login_failure_emits_failed_stage() {
             model: Some(pled_harness_types::ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .expect("open session");
@@ -490,6 +496,9 @@ async fn test_auth_change_pushes_the_catalog_to_attached_sessions() {
             model: Some(pled_harness_types::ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .expect("open session");
@@ -547,6 +556,9 @@ async fn test_the_announced_catalog_is_fetched_again_not_served_from_cache() {
             model: Some(pled_harness_types::ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .expect("open session");
@@ -1267,4 +1279,37 @@ async fn test_login_on_external_cli_returns_hint_without_oauth_flow() {
             other => panic!("expected Reply::Error with login hint for {id}, got {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn corrupt_auth_json_returns_error_and_is_never_overwritten() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let paths = Paths::under(temp_dir.path());
+    std::fs::create_dir_all(paths.auth_file().parent().unwrap()).unwrap();
+    std::fs::write(paths.auth_file(), "{{{").unwrap();
+    let core = build_test_core(paths.clone()).await;
+
+    let list_reply = core.handle_list_auth().await;
+    assert!(
+        matches!(list_reply, Reply::Error { ref message } if message.contains("corrupt")),
+        "expected corrupt error on list_auth, got {list_reply:?}"
+    );
+    let set_reply = core
+        .handle_set_api_key(
+            "openai-api".to_string(),
+            "sk-test-123456".to_string(),
+            false,
+            BTreeMap::new(),
+        )
+        .await;
+    assert!(
+        matches!(set_reply, Reply::Error { ref message } if message.contains("corrupt")),
+        "expected corrupt error on set_api_key, got {set_reply:?}"
+    );
+    let logout_reply = core.handle_logout("openai-api".to_string(), None).await;
+    assert!(
+        matches!(logout_reply, Reply::Error { ref message } if message.contains("corrupt")),
+        "expected corrupt error on logout, got {logout_reply:?}"
+    );
+    assert_eq!(std::fs::read_to_string(paths.auth_file()).unwrap(), "{{{");
 }

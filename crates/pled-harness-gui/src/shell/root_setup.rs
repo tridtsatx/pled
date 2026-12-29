@@ -133,9 +133,7 @@ impl Shell {
     ) {
         self.setup_dialog = None;
         self.setup_dialog_sub = None;
-        if self.active_view == super::layout::ActiveView::Chat && self.first_run.is_none() {
-            self.focus_composer(window, cx);
-        }
+        self.focus_active_surface(window, cx);
         cx.notify();
     }
 

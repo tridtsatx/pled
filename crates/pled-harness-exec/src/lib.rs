@@ -50,7 +50,9 @@ mod transfer;
 mod tree;
 
 pub use buffer::HeadTailBuffer;
-pub use manager::{ExecError, ForegroundGuard, OutputWindow, TaskEvent, TaskManager, WaitResult};
+pub use manager::{
+    ExecError, ForegroundGuard, OutputWindow, TaskEvent, TaskManager, WaitResult, resolve_pled_exe,
+};
 pub use memcap::{LimitKind, MemoryCeiling, MemoryPolicy};
 pub use memlimit::{
     DeniedBy, LimitBackend, MemoryLimiter, RaiseGate, RaiseOutcome, RaiseRequest, RaiseTarget,

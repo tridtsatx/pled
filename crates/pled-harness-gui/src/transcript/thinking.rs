@@ -78,6 +78,12 @@ impl ThinkingExpansion {
         self.auto_open
     }
 
+    /// Whether `id` is the single thought currently streaming (the only one that
+    /// animates and hides the trailing working row).
+    pub fn is_streaming(&self, id: u64) -> bool {
+        self.auto_open == Some(id)
+    }
+
     pub fn is_open(&self, id: u64) -> bool {
         self.open.contains(&id)
     }
@@ -100,16 +106,29 @@ impl ThinkingExpansion {
     }
 }
 
+/// The newest row belonging to the turn stream itself, skipping trailing
+/// working indicators and out-of-band overlays (notices, warnings, finished
+/// background jobs) that can land mid-thought without ending the thought.
+fn newest_stream_entry(entries: &[TimelineEntry]) -> Option<&TimelineEntry> {
+    entries.iter().rev().find(|entry| {
+        !matches!(
+            entry.kind,
+            TimelineEntryKind::Working { .. }
+                | TimelineEntryKind::BackgroundResult { .. }
+                | TimelineEntryKind::Notice { .. }
+                | TimelineEntryKind::WarnBlock { .. }
+        )
+    })
+}
+
 /// The thought streaming in a live turn: like Zed, only an unfinished reasoning
-/// block that is still the newest row (the trailing working row aside) counts.
+/// block that is still the newest turn-stream row (skipping working and
+/// out-of-band overlay rows) counts.
 pub fn streaming_thought(entries: &[TimelineEntry], turn_active: bool) -> Option<u64> {
     if !turn_active {
         return None;
     }
-    let last = entries
-        .iter()
-        .rev()
-        .find(|entry| !matches!(entry.kind, TimelineEntryKind::Working { .. }))?;
+    let last = newest_stream_entry(entries)?;
     match last.kind {
         TimelineEntryKind::Thinking {
             cell_id, complete, ..
@@ -132,16 +151,14 @@ pub fn streaming_thought(entries: &[TimelineEntry], turn_active: bool) -> Option
 }
 
 /// The answer still streaming in a live turn: the unfinished assistant text that is the
-/// newest row (the trailing working row aside). Once a tool call or a thought follows
-/// it, the text is done even though the model's response is not, so it loses its caret.
+/// newest turn-stream row (skipping working and out-of-band overlay rows). Once a tool
+/// call or a thought follows it, the text is done even though the model's response is
+/// not, so it loses its caret.
 pub fn streaming_answer(entries: &[TimelineEntry], turn_active: bool) -> Option<u64> {
     if !turn_active {
         return None;
     }
-    let last = entries
-        .iter()
-        .rev()
-        .find(|entry| !matches!(entry.kind, TimelineEntryKind::Working { .. }))?;
+    let last = newest_stream_entry(entries)?;
     match last.kind {
         TimelineEntryKind::Assistant {
             cell_id, complete, ..
@@ -195,7 +212,8 @@ impl TranscriptView {
 pub struct ThinkingCell<'a> {
     pub cell_id: u64,
     pub text: &'a str,
-    /// Streaming in a live turn (`!complete && turn_active`): the only state that animates.
+    /// Whether this block is the single thought currently streaming
+    /// ([`ThinkingExpansion::is_streaming`]): the only state that animates.
     pub live: bool,
     /// When the thought started (from the cell's wall-clock timestamp), for the live timer.
     pub started: Option<Instant>,
@@ -229,6 +247,8 @@ pub fn render_thinking_cell(
         (false, _, None) => t!("transcript-thinking-thought"),
     };
     let label = div()
+        .min_w_0()
+        .truncate()
         .font_family(theme.fonts.ui.clone())
         .text_size(theme.font_sizes.fs_12)
         .text_color(theme.fg_dim)
@@ -239,6 +259,9 @@ pub fn render_thinking_cell(
         .flex()
         .flex_row()
         .items_center()
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
         .gap(theme.spacing.s6)
         .h(px(24.0))
         .px(theme.spacing.s6)
@@ -271,7 +294,9 @@ pub fn render_thinking_cell(
     let body = cell.open.then(|| {
         let text = div()
             .id(("transcript-thinking-body", id))
-            .ml(px(14.0))
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .pl(theme.spacing.s12)
             .py(theme.spacing.s4)
             .border_l(theme.borders.thick)
@@ -283,10 +308,12 @@ pub fn render_thinking_cell(
             // Providers end a thought with "\n\n"; GPUI keeps newlines, so untrimmed they draw
             // as a blank band under the block.
             .child(cell.text.trim().to_owned());
-        match cell.preview_scroll {
+        let inner = match cell.preview_scroll {
             // Zed's preview: capped height pinned to the newest text, faded at the top.
             Some(scroll) => div()
                 .relative()
+                .w_full()
+                .min_w_0()
                 .child(
                     text.max_h(px(PREVIEW_MAX_H))
                         .overflow_hidden()
@@ -299,12 +326,19 @@ pub fn render_thinking_cell(
                 )))
                 .into_any_element(),
             None => text.into_any_element(),
-        }
+        };
+        div()
+            .w_full()
+            .min_w_0()
+            .pl(px(14.0))
+            .child(inner)
+            .into_any_element()
     });
 
     div()
         .id(("transcript-thinking", id))
         .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(theme.spacing.s4)

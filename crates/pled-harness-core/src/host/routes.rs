@@ -234,4 +234,131 @@ impl SessionHost {
             .await
             .map_err(|e| ToolError::Failed(e.to_string()))
     }
+
+    pub(super) async fn generate_media_inner(
+        &self,
+        req: pled_harness_tools::host::ToolMediaRequest,
+    ) -> Result<pled_harness_types::media::MediaGenResult, String> {
+        if let Some(core) = self.session.idle_watch.core()
+            && !core.network.online()
+        {
+            return Err("network is isolated".to_string());
+        }
+        let media_cfg = self.session.config.media.clone();
+        let configured = match req.kind {
+            pled_harness_types::media::MediaKind::Image => media_cfg.image_model.as_deref(),
+            pled_harness_types::media::MediaKind::Video => media_cfg.video_model.as_deref(),
+        };
+        let target = self
+            .session
+            .providers
+            .resolve_media_route(req.kind, req.model.as_deref(), configured)
+            .await
+            .map_err(|e| e.to_string())?;
+        let cwd = self.session.meta().cwd;
+        let output_dir = media_cfg
+            .output_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|raw| {
+                let p = std::path::Path::new(raw);
+                if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    cwd.join(p)
+                }
+            })
+            .unwrap_or_else(|| cwd.join(".pled").join("media"));
+        let output_path = req.output_path.map(|raw| {
+            let p = std::path::Path::new(&raw);
+            if p.is_absolute() {
+                raw
+            } else {
+                cwd.join(p).to_string_lossy().into_owned()
+            }
+        });
+        let size = req.size.or_else(|| {
+            (req.kind == pled_harness_types::media::MediaKind::Image)
+                .then(|| media_cfg.default_image_size.clone())
+                .flatten()
+        });
+        let duration_secs = req.duration_secs.or_else(|| {
+            (req.kind == pled_harness_types::media::MediaKind::Video)
+                .then_some(media_cfg.default_video_duration_secs)
+        });
+        let count = req
+            .count
+            .map(|c| u8::try_from(c.min(u32::from(u8::MAX))).unwrap_or(u8::MAX));
+        let media_req = pled_harness_provider::media::MediaGenRequest {
+            kind: req.kind,
+            model: target.route.model,
+            prompt: req.prompt,
+            size,
+            aspect_ratio: req.aspect_ratio,
+            duration_secs,
+            count,
+            reference_images: req.reference_images,
+            output_path,
+            output_dir,
+        };
+        target
+            .provider
+            .generate_media(media_req)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn ledger_acquire_borrow_inner(
+        &self,
+        agent: &AgentId,
+        path: &std::path::Path,
+        mode: pled_harness_tools::host::BorrowMode,
+        glob: Option<&str>,
+        symbol: Option<&str>,
+        current: Option<&str>,
+        proposed: Option<&str>,
+    ) -> Result<pled_harness_tools::WriteLock, ToolError> {
+        let name = self
+            .session
+            .agent(agent)
+            .map(|a| a.info().name)
+            .unwrap_or_else(|| agent.to_string());
+        let shown = crate::ledger::shown_path(path, &self.session.meta().cwd);
+        self.session
+            .ledger
+            .borrow_guard(
+                agent, &name, path, &shown, mode, glob, symbol, current, proposed,
+            )
+            .await
+            .map(pled_harness_tools::WriteLock::holding)
+            .map_err(ToolError::Failed)
+    }
+
+    pub(super) async fn ledger_check_bash_inner(
+        &self,
+        agent: &AgentId,
+        command: &str,
+        cwd: &std::path::Path,
+    ) -> Result<(), ToolError> {
+        self.session
+            .ledger
+            .check_bash_command(agent, command, cwd)
+            .await
+            .map_err(ToolError::Failed)
+    }
+
+    pub(super) async fn ledger_delta_read_inner(
+        &self,
+        agent: &AgentId,
+        path: &std::path::Path,
+        text: &str,
+        anchors: bool,
+    ) -> Option<pled_harness_tools::host::DeltaRead> {
+        self.session
+            .ledger
+            .delta_read(agent, path, text, anchors)
+            .await
+    }
 }

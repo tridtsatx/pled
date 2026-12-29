@@ -118,6 +118,28 @@ impl Session {
         // An inherited effort may not exist on the subagent's model.
         let effort = self.clamp_effort_for(&model, effort).await;
 
+        let parent_is_agy = parent_info.model.provider == pled_harness_transport::ANTIGRAVITY_ID;
+        let child_is_agy = model.provider == pled_harness_transport::ANTIGRAVITY_ID;
+        // Antigravity `agy 1.5.24` supports both idle and mid-turn `session/fork`
+        // (cancelling any pending tool step in the child). Keep `fork::snapshot` in
+        // `history` below so `ensure_external_session` can fall back to text seeding
+        // if `session/fork` fails when the child opens its external session.
+        let pending_fork = if spec.fork && parent_is_agy && child_is_agy {
+            parent
+                .persisted_external_session()
+                .filter(|ext| ext.transport == pled_harness_transport::ANTIGRAVITY_ID)
+                .and_then(|ext| {
+                    ext.resume_id().map(|parent_ext_id| {
+                        pled_harness_store::ExternalSessionRef::pending_fork(
+                            pled_harness_transport::ANTIGRAVITY_ID,
+                            parent_ext_id,
+                        )
+                    })
+                })
+        } else {
+            None
+        };
+
         let mut history = if spec.fork {
             fork::snapshot(&parent)
         } else {
@@ -176,6 +198,19 @@ impl Session {
             self.config.session.history_page,
             Some(spec.prompt),
         ));
+        if let Some(fork_ref) = pending_fork {
+            agent.set_persisted_external_session(Some(fork_ref.clone()));
+            if let Err(err) = self
+                .store
+                .set_agent_external_session(&self.id, &id, Some(&fork_ref))
+                .await
+            {
+                log::warn!(
+                    "failed to persist pending antigravity fork for agent {id} in session {}: {err}",
+                    self.id
+                );
+            }
+        }
 
         let mut agents = self.agents.write().unwrap_or_else(|p| p.into_inner());
         if self.closed.load(Ordering::SeqCst) || parent.stop_requested() {
@@ -372,6 +407,7 @@ impl Session {
         }
         self.cancel_questions_for(&expected_id);
         self.cancel_permissions_for(&expected_id);
+        self.ledger.release_agent(&expected_id);
         agent.close_external_session().await;
         self.mark_admissions_terminal(
             self.take_recovery_admissions(&expected_id),

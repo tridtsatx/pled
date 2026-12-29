@@ -6,7 +6,6 @@ use pled_harness_office::{OutputFormat, build_dsl};
 
 use crate::error::DocError;
 use crate::limits::WorkerLimits;
-use crate::office_job::clip;
 use crate::protocol::OfficeRequest;
 use crate::run_office;
 use crate::test_fixtures::{ods_repeat_bomb, xlsx_with_unique_count};
@@ -111,19 +110,4 @@ fn a_hostile_extension_is_refused_before_a_worker_starts() {
     let path = write(dir.path(), "a.docx", b"x");
     let err = read(path, "../../etc/passwd").expect_err("bad ext");
     assert!(matches!(err, DocError::Office(_)), "{err:?}");
-}
-
-#[test]
-fn markdown_is_cut_at_the_char_cap_on_a_line_break() {
-    let text = "alpha\nbeta\ngamma\n".to_string();
-    let cut = clip(text.clone(), 9);
-    assert!(cut.truncated);
-    assert_eq!(cut.markdown, "alpha");
-    let whole = clip(text.clone(), 100);
-    assert!(!whole.truncated);
-    assert_eq!(whole.markdown, text);
-    // One enormous line has no break to fall back to: it is cut mid-line, never dropped.
-    let line = clip("я".repeat(50), 10);
-    assert!(line.truncated);
-    assert_eq!(line.markdown.chars().count(), 10);
 }

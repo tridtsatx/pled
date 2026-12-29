@@ -76,7 +76,10 @@ impl FirstRunView {
                 })
                 .on_cancel(move |window, cx| {
                     if let Some(view) = weak_cancel.upgrade() {
-                        view.update(cx, |this, cx| this.close_provider_auth_form(window, cx));
+                        view.update(cx, |this, cx| {
+                            this.close_provider_auth_form(window, cx);
+                            window.focus(&this.focus_handle(cx), cx);
+                        });
                     }
                 })
         });
@@ -148,7 +151,10 @@ impl FirstRunView {
                 })
                 .on_cancel(move |window, cx| {
                     if let Some(view) = weak_cancel.upgrade() {
-                        view.update(cx, |this, cx| this.close_provider_auth_form(window, cx));
+                        view.update(cx, |this, cx| {
+                            this.close_provider_auth_form(window, cx);
+                            window.focus(&this.focus_handle(cx), cx);
+                        });
                     }
                 })
         })
@@ -319,6 +325,8 @@ pub(super) fn render_first_run_auth_form(
 
             Some(
                 div()
+                    .w_full()
+                    .max_w(px(460.0))
                     .mt(theme.spacing.s4)
                     .p(theme.spacing.s12)
                     .bg(theme.surface)
@@ -337,13 +345,23 @@ pub(super) fn render_first_run_auth_form(
                     )
                     .child(
                         div()
+                            .w_full()
                             .flex()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .gap(theme.spacing.s6)
-                            .child(div().flex_1().min_w_0().child(input))
-                            .child(save_btn)
-                            .child(cancel_btn),
+                            .child(div().flex_1().min_w(px(180.0)).child(input))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap(theme.spacing.s6)
+                                    .child(save_btn)
+                                    .child(cancel_btn),
+                            ),
                     )
                     .when_some(error, |this, err| {
                         this.child(
@@ -407,6 +425,8 @@ pub(super) fn render_first_run_auth_form(
 
             Some(
                 div()
+                    .w_full()
+                    .max_w(px(460.0))
                     .mt(theme.spacing.s4)
                     .p(theme.spacing.s12)
                     .bg(theme.surface)
@@ -467,6 +487,7 @@ pub(super) fn render_first_run_auth_form(
 
 fn field_row(label: String, input: Entity<InlineInput>, theme: &Theme) -> AnyElement {
     div()
+        .w_full()
         .flex()
         .flex_col()
         .gap(px(3.0))
@@ -476,6 +497,6 @@ fn field_row(label: String, input: Entity<InlineInput>, theme: &Theme) -> AnyEle
                 .text_color(theme.fg_dim)
                 .child(label),
         )
-        .child(input)
+        .child(div().w_full().min_w_0().child(input))
         .into_any_element()
 }

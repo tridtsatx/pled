@@ -17,9 +17,6 @@ pub mod test_support;
 pub mod threads;
 pub mod walk;
 
-#[cfg(test)]
-mod test_doc_worker;
-
 pub use builtin::helpers::canonicalize_best_effort;
 pub use builtin::helpers::{
     command_shell, command_shell_flag, shell_command, strip_verbatim_prefix,

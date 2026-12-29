@@ -8,22 +8,27 @@ use pled_harness_types::{AuthState, ProviderAuthInfo, brand};
 
 use crate::icons::{chevron_icon, provider_icon};
 use crate::theme::Theme;
-use crate::widgets::{Button, ErrorText};
+use crate::widgets::{Button, Chip, ChipTone, ErrorText};
 
 use super::external_cli_auth::render_settings_external_cli_card;
 use super::provider_auth_logic::{classify_sign_in_mode, is_custom_config_provider};
 use super::provider_groups::{
     VendorGroup, group_by_vendor, group_open, is_connected, row_rank, vendor_key,
 };
-use super::provider_proxy::{render_provider_proxy, render_provider_proxy_button};
+use super::provider_proxy::{
+    provider_proxy_chip_label, render_provider_proxy, render_provider_proxy_button,
+};
 use super::settings::SettingsView;
-use super::settings_dynamic::{DynamicRowTarget, SettingsFocusTarget, decorate_focus_target};
+use super::settings_dynamic::{
+    DynamicRowTarget, SettingsFocusTarget, decorate_focus_target, decorate_focus_target_flush,
+};
 use super::settings_logic::{ProviderRowAction, classify_provider_row};
 use super::settings_provider_auth::{
     render_custom_provider_form, render_inline_api_key_editor, render_provider_row_actions,
 };
-use super::settings_provider_overrides::render_provider_overrides;
-use super::settings_sections::section_heading;
+use super::settings_provider_overrides::{
+    render_provider_overrides_button, render_provider_overrides_editor,
+};
 use super::settings_share_setup::render_share_setup_dialog;
 
 #[cfg(test)]
@@ -160,6 +165,7 @@ fn provider_rows(
 
 fn render_provider_card(
     row: ProviderRowData,
+    framed: bool,
     view: &SettingsView,
     theme: &Theme,
     cx: &mut Context<SettingsView>,
@@ -174,10 +180,15 @@ fn render_provider_card(
             ix,
             info,
             view.copied_cli_provider.as_deref(),
+            framed,
             theme,
             cx,
         );
-        return decorate_focus_target(card, focus_target, view, theme, cx);
+        return if framed {
+            decorate_focus_target(card, focus_target, view, theme, cx)
+        } else {
+            decorate_focus_target_flush(card, focus_target, view, theme, cx)
+        };
     }
     let dot_color = match row.state {
         AuthState::Configured => theme.green,
@@ -192,6 +203,35 @@ fn render_provider_card(
         None
     };
 
+    let has_provider_cfg = view.config.providers.get(&row.id).is_some_and(|c| {
+        c.default_model.is_some()
+            || !c.models.is_empty()
+            || c.zdr.is_some()
+            || !c.headers.is_empty()
+            || c.context_window.is_some()
+    });
+    let show_overrides = row.action != ProviderRowAction::ExternalCli
+        && row.id != "custom"
+        && (row.action != ProviderRowAction::SignedOut || has_provider_cfg);
+    let overrides_button = show_overrides
+        .then(|| render_provider_overrides_button(view, ix, &row.id, cx))
+        .flatten();
+    let overrides_editor = show_overrides
+        .then(|| {
+            render_provider_overrides_editor(
+                view,
+                ix,
+                &row.id,
+                row.auth_kind == "api_key",
+                theme,
+                cx,
+            )
+        })
+        .flatten();
+    let proxy_chip = provider_proxy_chip_label(view, &row.id);
+    let local_chip = (row.action == ProviderRowAction::LocalNoSignIn)
+        .then(|| t!("settings-provider-auth-local-no-sign-in"));
+    let proxy_button = render_provider_proxy_button(view, ix, &row.id, cx);
     let action_el = render_provider_row_actions(
         ix,
         row.action,
@@ -205,7 +245,6 @@ fn render_provider_card(
         theme,
         cx,
     );
-    let proxy_button = render_provider_proxy_button(view, ix, &row.id, cx);
 
     let status_el: Option<AnyElement> = if let Some(reason) = row.attention_reason {
         Some(
@@ -223,6 +262,8 @@ fn render_provider_card(
     } else {
         Some(
             div()
+                .min_w_0()
+                .flex_shrink_1()
                 .text_size(theme.font_sizes.fs_12)
                 .text_color(theme.fg_dim)
                 .truncate()
@@ -230,6 +271,7 @@ fn render_provider_card(
                 .into_any_element(),
         )
     };
+    let has_subtitle = status_el.is_some() || proxy_chip.is_some() || local_chip.is_some();
 
     let brand = brand::icon_key(
         &row.id,
@@ -239,66 +281,112 @@ fn render_provider_card(
             .map(|p| p.base_url.as_str()),
     );
     let card = div()
+        .w_full()
         .flex()
         .flex_col()
-        .gap(theme.spacing.s6)
-        .min_h(px(44.0))
-        .px(theme.spacing.s12)
-        .py(theme.spacing.s6)
-        .border(theme.borders.thin)
-        .border_color(theme.line)
-        .rounded(theme.radii.sm)
-        .bg(theme.surface)
+        .justify_center()
+        .gap(theme.spacing.s8)
+        .min_h(px(52.0))
+        .py(theme.spacing.s8)
+        .when(framed, |card| {
+            card.px(theme.spacing.s12)
+                .border(theme.borders.thin)
+                .border_color(theme.line)
+                .rounded(theme.radii.md)
+                .bg(theme.surface)
+        })
+        .when(!framed, |card| {
+            card.pl(px(34.0))
+                .pr(theme.spacing.s12)
+                .border_t(theme.borders.thin)
+                .border_color(theme.line)
+                .bg(theme.bg_side)
+        })
         .child(
             div()
+                .min_h(px(36.0))
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap(theme.spacing.s12)
                 .child(
                     div()
-                        .size(px(7.0))
-                        .rounded_full()
-                        .bg(dot_color)
-                        .flex_shrink_0(),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .flex_1()
+                        .min_w(px(200.0))
+                        .child(
+                            div()
+                                .size(px(7.0))
+                                .rounded_full()
+                                .bg(dot_color)
+                                .flex_shrink_0(),
+                        )
+                        .when(framed, |r| {
+                            r.child(provider_icon(brand, theme.fg_dim, px(15.0)))
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(theme.font_sizes.fs_13)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.fg_strong)
+                                        .truncate()
+                                        .child(row.name),
+                                )
+                                .when(has_subtitle, |col| {
+                                    col.child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(theme.spacing.s6)
+                                            .min_w_0()
+                                            .children(status_el)
+                                            .when_some(local_chip, |sub, label| {
+                                                sub.child(Chip::new(label).tone(ChipTone::Neutral))
+                                            })
+                                            .when_some(proxy_chip, |sub, label| {
+                                                sub.child(Chip::new(label).tone(ChipTone::Neutral))
+                                            }),
+                                    )
+                                }),
+                        ),
                 )
-                .child(provider_icon(brand, theme.fg_dim, px(15.0)))
                 .child(
                     div()
                         .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(theme.font_sizes.fs_13)
-                                .text_color(theme.fg_strong)
-                                .truncate()
-                                .child(row.name),
-                        )
-                        .children(status_el),
-                )
-                .children(proxy_button)
-                .child(action_el),
+                        .flex_row()
+                        .flex_wrap()
+                        .justify_end()
+                        .items_center()
+                        .gap(theme.spacing.s4)
+                        .children(overrides_button)
+                        .children(proxy_button)
+                        .child(action_el),
+                ),
         )
         .children(inline_editor)
         .children(render_provider_proxy(view, ix, &row.id, theme, cx))
-        .when(
-            row.action != ProviderRowAction::ExternalCli && row.id != "custom",
-            |card| {
-                card.child(render_provider_overrides(
-                    view,
-                    ix,
-                    &row.id,
-                    row.auth_kind == "api_key",
-                    theme,
-                    cx,
-                ))
-            },
-        )
+        .children(overrides_editor)
         .into_any_element();
 
-    decorate_focus_target(card, focus_target, view, theme, cx)
+    if framed {
+        decorate_focus_target(card, focus_target, view, theme, cx)
+    } else {
+        decorate_focus_target_flush(card, focus_target, view, theme, cx)
+    }
 }
 
 /// Something inside the group needs it open: an open editor, or a search jump landing on a card.
@@ -337,20 +425,30 @@ fn render_vendor_group(
         theme.fg_dim
     };
     let key = group.key.clone();
+    let key_kbd = group.key.clone();
     let focus_ring = theme.focus_ring_shadow();
     let header = div()
         .id(("settings-prov-group", group.items[0].ix))
         .focusable()
         .cursor_pointer()
+        .min_h(px(44.0))
         .flex()
         .flex_row()
         .items_center()
         .gap(theme.spacing.s8)
-        .px(theme.spacing.s8)
-        .py(theme.spacing.s6)
-        .rounded(theme.radii.sm)
-        .hover(|s| s.bg(theme.surface))
+        .px(theme.spacing.s12)
+        .py(theme.spacing.s8)
+        .hover(|s| s.bg(theme.hover))
         .focus_visible(|s| s.shadow(vec![focus_ring]))
+        .on_key_down(
+            cx.listener(move |this, ev: &gpui::KeyDownEvent, _window, cx| {
+                let k = ev.keystroke.key.as_str();
+                if (k == "enter" || k == "space") && !ev.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    this.toggle_provider_group(&key_kbd, cx);
+                }
+            }),
+        )
         .on_click(cx.listener(move |this, _, _window, cx| {
             this.toggle_provider_group(&key, cx);
         }))
@@ -378,27 +476,22 @@ fn render_vendor_group(
         group
             .items
             .into_iter()
-            .map(|row| render_provider_card(row, view, theme, cx))
+            .map(|row| render_provider_card(row, false, view, theme, cx))
             .collect()
     } else {
         Vec::new()
     };
     div()
         .w_full()
+        .border(theme.borders.thin)
+        .border_color(theme.line)
+        .rounded(theme.radii.md)
+        .bg(theme.surface)
+        .overflow_hidden()
         .flex()
         .flex_col()
-        .gap(theme.spacing.s4)
         .child(header)
-        .when(!cards.is_empty(), |this| {
-            this.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.spacing.s4)
-                    .pl(theme.spacing.s16)
-                    .children(cards),
-            )
-        })
+        .children(cards)
         .into_any_element()
 }
 
@@ -418,7 +511,7 @@ pub(super) fn render_providers_section(
             // A vendor with a single entry needs no header.
             if group.items.len() == 1 {
                 let row = group.items.remove(0);
-                render_provider_card(row, view, theme, cx)
+                render_provider_card(row, true, view, theme, cx)
             } else {
                 render_vendor_group(group, view, theme, cx)
             }
@@ -429,11 +522,7 @@ pub(super) fn render_providers_section(
         .flex()
         .flex_col()
         .items_start()
-        .gap(theme.spacing.s6)
-        .child(section_heading(
-            &t!("settings-sections-providers-heading"),
-            theme,
-        ))
+        .gap(theme.spacing.s8)
         .when(items.is_empty(), |this| {
             this.child(
                 div()
@@ -447,7 +536,7 @@ pub(super) fn render_providers_section(
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap(theme.spacing.s4)
+                .gap(theme.spacing.s8)
                 .children(items),
         )
         .child(
@@ -455,6 +544,7 @@ pub(super) fn render_providers_section(
                 .pt(theme.spacing.s4)
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .gap(theme.spacing.s6)
                 .child(
                     Button::new(

@@ -199,6 +199,18 @@ impl Tool for MultiEditTool {
             }
         }
         let current = text.render();
+        let _borrow = ctx
+            .host
+            .ledger_acquire_borrow(
+                &ctx.agent,
+                &full_path,
+                crate::host::BorrowMode::Exclusive,
+                None,
+                None,
+                Some(original.as_str()),
+                Some(current.as_str()),
+            )
+            .await?;
         let pass = ctx
             .host
             .ledger_check(
@@ -330,8 +342,29 @@ async fn call_hashline(files: Vec<FileOps>, ctx: &ToolCtx) -> Result<ToolOutput,
         }
     }
     let mut notes: Vec<String> = Vec::new();
+    let mut _borrows = Vec::with_capacity(planned.len());
     if problems.is_empty() {
         for p in &planned {
+            match ctx
+                .host
+                .ledger_acquire_borrow(
+                    &ctx.agent,
+                    &p.full_path,
+                    crate::host::BorrowMode::Exclusive,
+                    None,
+                    None,
+                    Some(p.original.as_str()),
+                    Some(p.applied.content.as_str()),
+                )
+                .await
+            {
+                Ok(guard) => _borrows.push(guard),
+                Err(ToolError::Failed(why)) => {
+                    problems.push(format!("{}: {why}", p.rel));
+                    continue;
+                }
+                Err(other) => return Err(other),
+            }
             let checked = ctx
                 .host
                 .ledger_check(

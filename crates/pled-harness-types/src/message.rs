@@ -58,6 +58,13 @@ pub enum ImageSource {
     Path(std::path::PathBuf),
     /// Raw bytes for providers that want inline data.
     Bytes { mime: String, data: Vec<u8> },
+    /// Image uploaded via `Request::UploadChunk` (hash + mime + display name).
+    /// Prepared into `ImageSource::Stored` by the daemon at admission.
+    Upload {
+        hash: String,
+        mime: String,
+        name: String,
+    },
     /// Only metadata: the bytes are stored once, content-addressed by `hash`,
     /// in the image store (`pled-harness-image`) and loaded lazily by whoever needs
     /// pixels.
@@ -118,7 +125,7 @@ impl ImageSource {
                 height: *height,
                 name: source_path.clone(),
             }),
-            ImageSource::Path(_) | ImageSource::Bytes { .. } => None,
+            ImageSource::Path(_) | ImageSource::Bytes { .. } | ImageSource::Upload { .. } => None,
         }
     }
 
@@ -129,7 +136,9 @@ impl ImageSource {
             ImageSource::Stored { width, height, .. } => {
                 crate::estimate_image_tokens(*width, *height) as usize * 4
             }
-            ImageSource::Path(_) | ImageSource::Bytes { .. } => IMAGE_ESTIMATE_CHARS,
+            ImageSource::Path(_) | ImageSource::Bytes { .. } | ImageSource::Upload { .. } => {
+                IMAGE_ESTIMATE_CHARS
+            }
         }
     }
 
@@ -141,6 +150,13 @@ impl ImageSource {
             ImageSource::Path(path) => format!("[image file: {}]", path.display()),
             ImageSource::Bytes { mime, data } => {
                 format!("[image: {mime}, {} bytes]", data.len())
+            }
+            ImageSource::Upload { mime, name, .. } => {
+                if name.trim().is_empty() {
+                    format!("[image: {mime}]")
+                } else {
+                    format!("[image: {name}]")
+                }
             }
             ImageSource::Stored {
                 mime, source_path, ..

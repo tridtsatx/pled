@@ -23,6 +23,8 @@ pub enum Action {
     },
     /// Ask the daemon for the panel's content (agent transcript or task output).
     LoadPanel,
+    /// Ask for an older history page of the subagent shown in the panel.
+    LoadAgentHistory,
     /// Ask for an older history page for the dialog.
     LoadHistory,
     /// Fetch the next page of agent cards for the rail.

@@ -34,6 +34,9 @@
 //! applies again); nothing is persisted and nothing runs while idle. Caps: see
 //! [`state::MAX_PATHS`], [`ranges::MAX_INTERVALS`] and [`locks::LOCK_MAP_CAP`].
 
+mod borrow_scope;
+mod borrows;
+mod delta;
 mod diff_memo;
 mod entry;
 mod locks;
@@ -48,25 +51,50 @@ mod types;
 use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use pled_harness_tools::WriteIntent;
+use pled_harness_tools::host::BorrowMode;
 use pled_harness_tools::read_delivery::{ReadSource, ReadVersion};
 use pled_harness_types::AgentId;
 
+pub use borrow_scope::BorrowScope;
+pub use borrows::{BorrowGuard, MAX_BORROWS, MAX_BORROWS_PER_AGENT};
+pub use delta::{
+    DELTA_CONTEXT_LINES, DELTA_MAX_CHANGED_LINES, DELTA_MIN_FILE_LINES, DELTA_WORTH_PERCENT,
+};
 pub use locks::{LOCK_MAP_CAP, PathGuard};
 pub use ranges::{LineRanges, MAX_INTERVALS};
 pub use refresh::REFRESH_MAX_PATHS;
 pub use snapshot::{Snapshot, Stat};
 pub use state::{Drift, LedgerState, MAX_PATHS, Verdict, Writer};
 
+/// Counters drained per turn by measurements (`FileLedger::take_metrics`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LedgerMetricsDelta {
+    pub disjoint_passes: u64,
+    pub conflict_retries: u64,
+    pub delta_tokens_saved: u64,
+}
+
+impl LedgerMetricsDelta {
+    pub fn is_empty(self) -> bool {
+        self.disjoint_passes == 0 && self.conflict_retries == 0 && self.delta_tokens_saved == 0
+    }
+}
+
 /// The session's file ledger. Owner: `Session::ledger`.
 pub struct FileLedger {
     state: Mutex<LedgerState>,
     /// The state's diff memo, kept here so diffs can be primed without its lock.
     memo: Arc<diff_memo::DiffMemo>,
+    borrows: Arc<Mutex<borrows::BorrowTable>>,
     locks: locks::PathLocks,
     refresh: refresh::RefreshGate,
+    disjoint_passes: AtomicU64,
+    conflict_retries: AtomicU64,
+    delta_tokens_saved: AtomicU64,
 }
 
 impl Default for FileLedger {
@@ -89,9 +117,32 @@ impl FileLedger {
         Self {
             memo: state.memo(),
             state: Mutex::new(state),
+            borrows: Arc::new(Mutex::new(borrows::BorrowTable::default())),
             locks: locks::PathLocks::default(),
             refresh: refresh::RefreshGate::default(),
+            disjoint_passes: AtomicU64::new(0),
+            conflict_retries: AtomicU64::new(0),
+            delta_tokens_saved: AtomicU64::new(0),
         }
+    }
+
+    /// Atomically drain accumulated metrics deltas since the last call.
+    pub fn take_metrics(&self) -> LedgerMetricsDelta {
+        LedgerMetricsDelta {
+            disjoint_passes: self.disjoint_passes.swap(0, Ordering::Relaxed),
+            conflict_retries: self.conflict_retries.swap(0, Ordering::Relaxed),
+            delta_tokens_saved: self.delta_tokens_saved.swap(0, Ordering::Relaxed),
+        }
+    }
+
+    /// Clear tracked versions, active borrows, and accumulated metrics counters.
+    pub fn clear(&self) {
+        self.state().clear();
+        self.borrows
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clear();
+        let _ = self.take_metrics();
     }
 
     /// Compute (and memoize) the diff `old` -> `new` that a locked section is about to
@@ -241,6 +292,12 @@ impl FileLedger {
             (Some(c), Some(p)) => Some(snapshot::touched(c, p)),
             _ => None,
         };
+        let borrow_scope = match &touched {
+            Some(ranges) => BorrowScope::Lines(ranges.clone()),
+            None => BorrowScope::Whole,
+        };
+        let saw_disjoint_borrow =
+            self.check_active_borrows(agent, &key, shown, BorrowMode::Exclusive, &borrow_scope)?;
         if let Some((snap, stat)) = &now {
             // A ranged read of a large file left the whole-file hash for now.
             let partial = if snap.whole_only {
@@ -269,14 +326,23 @@ impl FileLedger {
             WriteIntent::Write | WriteIntent::Edit | WriteIntent::Hashline => false,
         };
         match verdict {
-            Verdict::Clean => Ok(None),
-            Verdict::Disjoint(drift) => Ok(Some(render::disjoint_note(shown, &drift, agent))),
+            Verdict::Clean => {
+                if saw_disjoint_borrow {
+                    self.disjoint_passes.fetch_add(1, Ordering::Relaxed);
+                }
+                Ok(None)
+            }
+            Verdict::Disjoint(drift) => {
+                self.disjoint_passes.fetch_add(1, Ordering::Relaxed);
+                Ok(Some(render::disjoint_note(shown, &drift, agent)))
+            }
             Verdict::NotRead if replace => Ok(Some(render::replace_unread_note(shown))),
             Verdict::NotRead => Err(render::not_read(shown)),
             Verdict::Conflict(drift) if replace => {
                 Ok(Some(render::replace_drift_note(shown, &drift, agent)))
             }
             Verdict::Conflict(drift) => {
+                self.conflict_retries.fetch_add(1, Ordering::Relaxed);
                 let text = current.unwrap_or_default();
                 let (message, shown_lines) = render::conflict(shown, &drift, agent, text, intent);
                 if !shown_lines.is_empty() {
@@ -431,6 +497,9 @@ impl FileLedger {
     }
 }
 
+#[cfg(test)]
+#[path = "ledger/borrows_tests.rs"]
+mod borrows_tests;
 #[cfg(test)]
 #[path = "ledger/large_tests.rs"]
 mod large_tests;

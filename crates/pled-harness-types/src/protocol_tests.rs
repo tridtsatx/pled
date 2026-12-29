@@ -466,6 +466,9 @@ fn attach_new_keeps_legacy_wire_shape() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         }),
     };
     let json = serde_json::to_value(&env).unwrap();
@@ -500,6 +503,9 @@ fn attach_idempotency_wrapper_is_wire_compatible() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         },
         "logical-attach-1",
     );
@@ -555,6 +561,9 @@ fn requests_a_client_can_send_validate() {
             model: Some(ModelRoute::new("mock", "model")),
             effort: Some(Effort::High),
             mode: Some(Mode::Build),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         }),
         Request::Attach(Attach::Resume {
             session: SessionId::new("pled-12345678-abcd"),
@@ -1004,6 +1013,9 @@ fn an_attach_key_is_capped_like_every_other_client_string() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         },
         "k".repeat(IDEMPOTENCY_KEY_MAX_CHARS + 1),
     );

@@ -68,7 +68,7 @@ pub(super) fn render_theme_picker(
     theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let active = view.config.gui.theme_name();
+    let active = theme.id.as_ref();
     let rows: Vec<AnyElement> = view
         .themes
         .iter()
@@ -88,23 +88,43 @@ pub(super) fn render_theme_picker(
         ))
         .child(
             div()
-                .id("settings-theme-list")
-                .flex()
-                .flex_col()
-                .max_h(px(LIST_MAX_HEIGHT))
-                .overflow_y_scroll()
-                .p(theme.components.popover.padding)
+                .id("settings-theme-list-frame")
+                .relative()
+                .w_full()
                 .rounded(theme.components.input.radius)
                 .border(theme.components.input.border_width)
                 .border_color(theme.line)
                 .bg(theme.components.input.bg)
+                .overflow_hidden()
                 .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
                     if !*hovered {
                         this.theme_dwell = None;
                         this.emit_action(SettingsAction::Theme(ThemeAction::Preview(None)), cx);
                     }
                 }))
-                .children(rows),
+                .child(
+                    div()
+                        .id("settings-theme-list")
+                        .w_full()
+                        .max_h(px(LIST_MAX_HEIGHT))
+                        .overflow_y_scroll()
+                        .track_scroll(&view.theme_scroll)
+                        .on_scroll(crate::widgets::scrollbar::contain_scroll(
+                            view.theme_scroll.clone(),
+                        ))
+                        .child(
+                            div()
+                                .w_full()
+                                .p(theme.components.popover.padding)
+                                .flex()
+                                .flex_col()
+                                .children(rows),
+                        ),
+                )
+                .child(crate::widgets::Scrollbar::vertical(
+                    "settings-theme-scrollbar",
+                    view.theme_scroll.clone(),
+                )),
         )
         .child(
             div()
@@ -180,6 +200,7 @@ fn render_theme_item(
         .items_center()
         .gap(theme.spacing.s8)
         .h(menu.height)
+        .flex_shrink_0()
         .px(menu.pad_x)
         .rounded(menu.radius)
         .text_size(theme.font_sizes.fs_13)
@@ -197,7 +218,7 @@ fn render_theme_item(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_ellipsis()
+                .truncate()
                 .font_weight(if is_active {
                     FontWeight::SEMIBOLD
                 } else {
@@ -211,7 +232,8 @@ fn render_theme_item(
             .child(
                 div()
                     .max_w(px(320.0))
-                    .text_ellipsis()
+                    .min_w_0()
+                    .truncate()
                     .text_size(theme.font_sizes.fs_11)
                     .text_color(theme.red)
                     .child(SharedString::from(error.clone())),

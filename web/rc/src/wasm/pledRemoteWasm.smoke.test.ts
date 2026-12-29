@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { PROTOCOL_VERSION } from "../protocol/types";
 import {
   PAIR_CODE_PREFIX,
   parsePairingCodeForBrowser,
@@ -28,7 +29,7 @@ describe("pled_harness_remote_wasm smoke test", () => {
     const bytes = readFileSync(wasmPath);
     const wasm = await initPledRemoteWasmFromBytes(bytes);
 
-    expect(wasm.protocolVersion()).toBe(36);
+    expect(wasm.protocolVersion()).toBe(PROTOCOL_VERSION);
 
     const hostKp = wasm.generateDeviceKeypair();
     const deviceKp = wasm.generateDeviceKeypair();

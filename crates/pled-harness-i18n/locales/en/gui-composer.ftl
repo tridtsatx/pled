@@ -34,6 +34,8 @@ composer-size-gb = { $value } GB
 composer-attach-meta = { $size } · { $kind }
 composer-kind-text = text
 composer-kind-image = image
+composer-kind-video = video
+composer-kind-audio = audio
 composer-kind-archive = archive
 composer-kind-binary = binary
 composer-kind-dir = folder
@@ -89,3 +91,7 @@ composer-menu-files-empty = No file matches. Keep typing a path, or Esc.
 composer-action-send-now = Send now
 composer-action-send-now-tooltip = Deliver at the next step without waiting for the whole turn; press Ctrl+Enter twice to interrupt and run now
 composer-ctrl-enter-interrupt-hint = press again to interrupt and run now
+
+## Pasted text attachments
+composer-attach-pasted-meta = { $lines } lines · { $size }
+composer-attach-pasted-tooltip = Click to view or edit pasted text

@@ -11,10 +11,13 @@ use pled_harness_types::{SessionId, ToastLevel};
 use crate::app::gui_prefs::with_project_pin;
 
 use super::layout::ActiveView;
-use super::overlays::build_session_entries;
+use super::overlays::{
+    apply_empty_session_spoilers, apply_session_spoilers, build_empty_session_input,
+    build_session_entries,
+};
 use super::root::Shell;
 use super::session_menu::{SessionMenu, SessionMenuEvent};
-use super::session_menu_logic::{MenuTarget, delete_prompt, empty_session_ids};
+use super::session_menu_logic::{MenuTarget, SpoilerSummary, delete_prompt, empty_session_ids};
 use super::session_nav::sidebar_order;
 use super::sidebar_rows::RowClick;
 
@@ -46,7 +49,9 @@ impl Shell {
         }
         self.sidebar_selection.clear();
         self.drawer = None;
-        self.active_view = ActiveView::Chat;
+        if self.active_view != ActiveView::Chat {
+            self.close_full_view(window, cx);
+        }
         self.app
             .update(cx, |app, cx| app.switch_session(click.id, cx));
         cx.notify();
@@ -62,7 +67,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.sidebar_click_at = position;
-        let entries = build_session_entries(self.app.read(cx));
+        let mut entries = build_session_entries(self.app.read(cx));
+        apply_session_spoilers(&mut entries, &self.session_spoilers);
+        let spoilers = SpoilerSummary::from_entries(&entries, self.session_spoilers.all);
         let order = sidebar_order(&entries, &self.pinned_projects);
         let selected = self.sidebar_selection.ids(&order);
         let target = if selected.len() > 1 && selected.contains(&id) {
@@ -79,7 +86,7 @@ impl Shell {
             MenuTarget::session(entry)
         };
         let empty = empty_session_ids(&entries);
-        self.show_menu(target, empty, position, window, cx);
+        self.show_menu(target, empty, spoilers, position, window, cx);
     }
 
     /// Right-click on a project header.
@@ -94,6 +101,7 @@ impl Shell {
         self.show_menu(
             MenuTarget::Project { cwd, pinned },
             Vec::new(),
+            SpoilerSummary::default(),
             position,
             window,
             cx,
@@ -102,7 +110,8 @@ impl Shell {
 
     /// The Delete key with sessions selected: the delete confirmation, once, for all of them.
     pub(super) fn delete_selected_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let entries = build_session_entries(self.app.read(cx));
+        let mut entries = build_session_entries(self.app.read(cx));
+        apply_session_spoilers(&mut entries, &self.session_spoilers);
         let order = sidebar_order(&entries, &self.pinned_projects);
         let selected = self.sidebar_selection.ids(&order);
         let picked: Vec<_> = entries
@@ -121,7 +130,14 @@ impl Shell {
             return;
         };
         let position = self.sidebar_click_at;
-        let menu = self.show_menu(target, Vec::new(), position, window, cx);
+        let menu = self.show_menu(
+            target,
+            Vec::new(),
+            SpoilerSummary::default(),
+            position,
+            window,
+            cx,
+        );
         menu.update(cx, |menu, cx| menu.ask_delete(ids, question, cx));
     }
 
@@ -129,21 +145,38 @@ impl Shell {
         &mut self,
         target: MenuTarget,
         empty: Vec<SessionId>,
+        spoilers: SpoilerSummary,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Entity<SessionMenu> {
         let open_folder = self.app.read(cx).remote().is_none();
-        let menu = cx.new(|cx| SessionMenu::new(target, empty, open_folder, position, window, cx));
+        let allow_new_window = cfg!(feature = "standalone")
+            && matches!(self.hosting, crate::embed::Hosting::Standalone);
+        let menu = cx.new(|cx| {
+            SessionMenu::new(target, empty, spoilers, open_folder, position, window, cx)
+                .allow_new_window(allow_new_window)
+        });
         let sub = cx.subscribe_in(
             &menu,
             window,
-            |this, _, ev: &SessionMenuEvent, _window, cx| this.on_session_menu_event(ev, cx),
+            |this, _, ev: &SessionMenuEvent, window, cx| this.on_session_menu_event(ev, window, cx),
         );
         self.session_menu = Some(menu.clone());
         self.session_menu_sub = Some(sub);
         cx.notify();
         menu
+    }
+
+    fn sync_after_spoiler_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.app
+            .read(cx)
+            .persist_session_spoilers(self.session_spoilers.clone());
+        self.sync_window_title(window, cx);
+        let mut input = build_empty_session_input(self.app.read(cx));
+        apply_empty_session_spoilers(&mut input, &self.session_spoilers);
+        self.empty_view
+            .update(cx, |view, cx| view.set_input(input, cx));
     }
 
     /// Pins or unpins a project folder and remembers it.
@@ -164,7 +197,12 @@ impl Shell {
         self.app.read(cx).persist_pinned_projects(next);
     }
 
-    fn on_session_menu_event(&mut self, event: &SessionMenuEvent, cx: &mut Context<Self>) {
+    fn on_session_menu_event(
+        &mut self,
+        event: &SessionMenuEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             SessionMenuEvent::Closed => {
                 self.session_menu = None;
@@ -180,6 +218,17 @@ impl Shell {
                     app.clone_session(id.clone(), None, false, None, None, cx)
                 });
             }
+            SessionMenuEvent::OpenInNewWindow(id) => {
+                #[cfg(feature = "standalone")]
+                if matches!(self.hosting, crate::embed::Hosting::Standalone) {
+                    let (opts, runtime) = {
+                        let app = self.app.read(cx);
+                        (app.session_window_options(), app.rt_handle())
+                    };
+                    crate::standalone::open_session_window(opts, runtime, id.clone(), cx);
+                }
+                let _ = id;
+            }
             SessionMenuEvent::Pin { id, pinned } => {
                 self.app
                     .update(cx, |app, cx| app.pin_session(id.clone(), *pinned, cx));
@@ -190,8 +239,28 @@ impl Shell {
                 self.app
                     .update(cx, |app, cx| app.archive_sessions(ids.clone(), cx));
             }
+            SessionMenuEvent::Spoiler { ids, spoilered } => {
+                if self.session_spoilers.set_many(ids, *spoilered) {
+                    self.sync_after_spoiler_change(window, cx);
+                }
+            }
+            SessionMenuEvent::SpoilerAll(spoilered) => {
+                if self.session_spoilers.set_all(*spoilered) {
+                    self.sync_after_spoiler_change(window, cx);
+                }
+            }
             SessionMenuEvent::Delete(ids) => {
                 self.sidebar_selection.clear();
+                if self.session_spoilers.prune(ids) {
+                    self.app
+                        .read(cx)
+                        .persist_session_spoilers(self.session_spoilers.clone());
+                }
+                self.composer.update(cx, |composer, _| {
+                    for id in ids {
+                        composer.remove_session_draft(id);
+                    }
+                });
                 self.app
                     .update(cx, |app, cx| app.delete_sessions(ids.clone(), cx));
             }

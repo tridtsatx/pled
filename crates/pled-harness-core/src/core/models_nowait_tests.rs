@@ -101,6 +101,9 @@ async fn slow_catalog_is_pushed_as_models_updated_when_it_lands() {
             model: Some(ModelRoute::new("fast", "quick")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .expect("open session");

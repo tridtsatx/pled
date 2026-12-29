@@ -107,6 +107,11 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
                 config.transports.claude.max_live = (*n).max(1) as usize;
             }
         }
+        "transports.claude.native_web_search" => {
+            if let toml::Value::Boolean(b) = value {
+                config.transports.claude.native_web_search = *b;
+            }
+        }
         "transports.antigravity.command" => {
             if let toml::Value::String(s) = value {
                 config.transports.antigravity.command = s.clone();
@@ -127,6 +132,40 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
             }
             _ => {}
         },
+        "transports.antigravity.native_web_search" => {
+            if let toml::Value::Boolean(b) = value {
+                config.transports.antigravity.native_web_search = *b;
+            }
+        }
+        "transports.antigravity.max_live" => {
+            if let toml::Value::Integer(n) = value {
+                config.transports.antigravity.max_live = (*n).clamp(1, 32) as usize;
+            }
+        }
+        "transports.antigravity.process_mode" => {
+            if let toml::Value::String(s) = value
+                && let Some(parsed) = pled_harness_types::AntigravityProcessMode::parse(s)
+            {
+                config.transports.antigravity.process_mode = parsed;
+            }
+        }
+        "transports.antigravity.mcp_transport" => {
+            if let toml::Value::String(s) = value
+                && let Some(parsed) = pled_harness_types::AntigravityMcpTransport::parse(s)
+            {
+                config.transports.antigravity.mcp_transport = parsed;
+            }
+        }
+        "transports.antigravity.cli_dir_name" => {
+            if let toml::Value::String(s) = value {
+                config.transports.antigravity.cli_dir_name = s.trim().to_string();
+            }
+        }
+        "transports.antigravity.mcp_tool_timeout_secs" => {
+            if let toml::Value::Integer(n) = value {
+                config.transports.antigravity.mcp_tool_timeout_secs = (*n).clamp(30, 86400) as u32;
+            }
+        }
         "ui.auto_copy" => {
             if let toml::Value::Boolean(b) = value {
                 config.ui.auto_copy = *b;
@@ -182,6 +221,46 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
         "ui.notify_after_secs" => {
             if let toml::Value::Integer(n) = value {
                 config.ui.notify_after_secs = (*n).max(0) as u64;
+            }
+        }
+        "ui.desktop_notifications" => {
+            if let toml::Value::Boolean(b) = value {
+                config.ui.desktop_notifications = *b;
+            }
+        }
+        "ui.live_window_title" => {
+            if let toml::Value::Boolean(b) = value {
+                config.ui.live_window_title = *b;
+            }
+        }
+        "media.image_model" => {
+            if let toml::Value::String(s) = value {
+                let trimmed = s.trim();
+                config.media.image_model = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            }
+        }
+        "media.video_model" => {
+            if let toml::Value::String(s) = value {
+                let trimmed = s.trim();
+                config.media.video_model = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            }
+        }
+        "media.output_dir" => {
+            if let toml::Value::String(s) = value {
+                let trimmed = s.trim();
+                config.media.output_dir = (!trimmed.is_empty()).then(|| trimmed.to_string());
+            }
+        }
+        "media.default_image_size" => {
+            if let toml::Value::String(s) = value {
+                let trimmed = s.trim();
+                config.media.default_image_size =
+                    (!trimmed.is_empty()).then(|| trimmed.to_string());
+            }
+        }
+        "media.default_video_duration_secs" => {
+            if let toml::Value::Integer(n) = value {
+                config.media.default_video_duration_secs = (*n).clamp(1, 60) as u32;
             }
         }
         "plugins.marketplace" => {
@@ -357,6 +436,13 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
         "memory.enabled" => {
             if let toml::Value::Boolean(b) = value {
                 config.memory.enabled = *b;
+            }
+        }
+        "memory.default_scope" => {
+            if let toml::Value::String(s) = value
+                && let Some(scope) = pled_harness_types::MemoryDefaultScope::parse(s)
+            {
+                config.memory.default_scope = scope;
             }
         }
         "memory.embeddings" => {

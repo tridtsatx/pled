@@ -70,7 +70,7 @@ function SettingRow({
             {modified && <span> · default: {defaultLabel}</span>}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {children}
           {modified && <ResetButton onClick={onReset} label={label} />}
         </div>

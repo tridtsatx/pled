@@ -49,6 +49,25 @@ fn missing_file_reads_as_none() {
 }
 
 #[test]
+fn default_disabled_cache_never_reads_or_writes_cwd() {
+    let cache = DiskCache::default();
+    assert!(cache.is_disabled());
+    assert!(
+        cache
+            .try_write("auth_disabled_probe", 1, &vec!["x"])
+            .is_err()
+    );
+    cache.write("auth_disabled_probe", 1, &vec!["x"]);
+    assert!(
+        cache
+            .read::<Vec<String>>("auth_disabled_probe", 1)
+            .is_none()
+    );
+    cache.invalidate("auth_disabled_probe", 1);
+    assert!(!std::path::Path::new("auth_disabled_probe.v1.json").exists());
+}
+
+#[test]
 fn corrupt_file_reads_as_none_and_never_panics() {
     let (_tmp, cache) = tmp_cache();
     std::fs::create_dir_all(cache.dir()).unwrap();

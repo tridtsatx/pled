@@ -2,14 +2,19 @@
 //! (with live transcript + Stop/Steer). Task and FileDiff details live in [`super::rail_task_diff`].
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Entity, FontWeight, Pixels, ScrollHandle, SharedString, div, px};
+use gpui::{
+    AnyElement, App, Entity, FocusHandle, FontWeight, Pixels, ScrollHandle, SharedString, div, px,
+};
 use pled_harness_app::state::{CellKind, FilesState, PanelState, RailState};
 use pled_harness_i18n::t;
 use pled_harness_types::time::now_ms;
 use pled_harness_types::{AgentId, ModelInfo, TaskId, TranscriptItem};
 
-use crate::app::{FileViewer, GuiRenderedDiff, GuiTranscriptRender, OutputViewer, PageNav};
+use crate::app::{
+    FileViewMode, FileViewer, GuiRenderedDiff, GuiTranscriptRender, OutputViewer, PageNav,
+};
 use crate::files::links::file_name;
+use crate::markdown::MarkdownView;
 use crate::transcript::web_previews::PreviewState;
 
 use crate::format::{
@@ -21,11 +26,15 @@ use crate::prompts::InlineInput;
 use crate::theme::ActiveTheme as _;
 use crate::transcript::cells::single_line_label;
 use crate::transcript::tools::{GroupRow, ToolRow, format_duration_ms};
+use crate::widgets::code_block::{
+    FindHighlight, MAX_FIND_MATCHES, active_match_probe, find_match_ranges, merge_find_highlights,
+};
 use crate::widgets::{Button, ButtonSize, ButtonVariant, IconButton, path_label};
 
 use super::layout::RailDetail;
 use super::rail::rail_scroll_view;
 use super::rail_file::render_file_detail;
+use super::rail_find::{RailFindView, render_rail_find_bar};
 use super::rail_output::render_output_detail;
 use super::rail_task_diff::{render_file_diff_detail, render_task_detail};
 use super::{UiArg2Callback, UiArgCallback, UiCallback};
@@ -48,10 +57,16 @@ pub struct RailDetailActions {
     pub on_set_task_filter: UiArgCallback<TaskLogFilter>,
     pub on_output_nav: UiArgCallback<PageNav>,
     pub on_file_nav: UiArgCallback<PageNav>,
+    pub on_file_reload: UiCallback,
+    pub on_file_view_mode: UiArgCallback<FileViewMode>,
+    pub on_file_copy_content: UiCallback,
+    pub on_file_copy_path: UiCallback,
     /// Takes a screenshot of a page (an HTML file's `file://` URL).
     pub on_preview: UiArgCallback<String>,
     /// Follows a link (an entry of a listed folder).
     pub on_open_link: UiArgCallback<String>,
+    /// Requests older transcript history for the viewed subagent (`load_older_agent_history`).
+    pub on_load_older_agent: Option<UiArgCallback<AgentId>>,
 }
 
 /// Snapshot rendered inside the rail detail column.
@@ -67,13 +82,20 @@ pub struct RailDetailModel<'a> {
     pub output: Option<&'a OutputViewer>,
     /// The open file viewer, drawn by [`RailDetail::File`].
     pub file: Option<&'a FileViewer>,
+    /// Interactive selectable view for the open text file, when loaded.
+    pub file_view: Option<Entity<MarkdownView>>,
+    pub file_content_copied: bool,
+    pub file_path_copied: bool,
     /// The host a remote window drives (its files are there).
     pub remote_host: Option<&'a str>,
     /// The screenshot of the viewed HTML file, when one was asked for.
     pub file_preview: Option<PreviewState>,
     pub steer_input: Entity<InlineInput>,
+    pub focus_handle: FocusHandle,
     pub scroll_handle: ScrollHandle,
     pub width: Pixels,
+    /// Optional right-rail find bar state/callbacks (`Ctrl+F` while rail is focused).
+    pub find: Option<RailFindView<'a>>,
 }
 
 /// Renders the rail detail column (rail width, docked or split alongside the overview).
@@ -106,6 +128,11 @@ pub fn render_rail_detail(
     };
     let on_back = actions.on_back.clone();
 
+    let find_bar = model
+        .find
+        .as_ref()
+        .filter(|view| view.state.is_open())
+        .map(|view| render_rail_find_bar(view, cx));
     let body = match model.detail {
         RailDetail::Agent(id) => render_agent_detail(id, &model, &actions, cx),
         RailDetail::Task(id) => render_task_detail(id, &model, &actions, cx),
@@ -116,6 +143,7 @@ pub fn render_rail_detail(
 
     div()
         .id("shell-rail-detail")
+        .track_focus(&model.focus_handle)
         .w(model.width)
         .h_full()
         .flex_shrink_0()
@@ -162,6 +190,7 @@ pub fn render_rail_detail(
                     .font_weight(FontWeight::SEMIBOLD),
                 ),
         )
+        .children(find_bar)
         .child(body)
         .into_any_element()
 }
@@ -179,9 +208,10 @@ fn render_agent_detail(
     let rows_live = info.is_some_and(|a| agent_works(a, model.turn_active));
     let now = now_ms();
 
-    let items: Vec<TranscriptItem> = model
-        .panel
-        .owned_agent_transcript(agent_id)
+    let agent_tr = model.panel.owned_agent_transcript(agent_id);
+    let has_more_history = agent_tr.is_some_and(|tr| tr.has_more_history);
+    let loading_history = agent_tr.is_some_and(|tr| tr.loading_history);
+    let items: Vec<TranscriptItem> = agent_tr
         .map(|tr| {
             tr.cells
                 .iter()
@@ -203,7 +233,11 @@ fn render_agent_detail(
     let on_stop = actions.on_stop_agent.clone();
     let steer_id = agent_id.clone();
     let on_steer = actions.on_steer_agent.clone();
+    let on_load_older = actions.on_load_older_agent.clone();
+    let load_older_id = agent_id.clone();
     let steer_input = model.steer_input.clone();
+    let find_hl = model.find.as_ref().and_then(|f| f.state.to_highlight());
+    let mut match_cursor = 0usize;
 
     div()
         .flex_1()
@@ -261,6 +295,30 @@ fn render_agent_detail(
                             )),
                     )
                 })
+                .when(has_more_history, |this| {
+                    let cb = on_load_older.clone();
+                    let target_agent = load_older_id.clone();
+                    this.child(
+                        div().flex().flex_row().justify_center().child(
+                            Button::new(
+                                "rail-agent-load-older-btn",
+                                if loading_history {
+                                    t!("shell-rail-agent-loading-older")
+                                } else {
+                                    t!("shell-rail-agent-load-older")
+                                },
+                            )
+                            .variant(ButtonVariant::Secondary)
+                            .size(ButtonSize::Sm)
+                            .disabled(loading_history || cb.is_none())
+                            .on_click(move |_, window, cx| {
+                                if let Some(handler) = &cb {
+                                    handler(target_agent.clone(), window, cx);
+                                }
+                            }),
+                        ),
+                    )
+                })
                 .when(omitted > 0, |this| {
                     this.child(
                         div()
@@ -278,12 +336,17 @@ fn render_agent_detail(
                             .child(t!("shell-rail-no-transcript-items")),
                     )
                 })
-                .children(
-                    peek_entries
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, entry)| render_peek_entry(i, entry, rows_live, cx)),
-                ),
+                .children(peek_entries.into_iter().enumerate().map(|(i, entry)| {
+                    render_peek_entry(
+                        agent_id,
+                        i,
+                        entry,
+                        rows_live,
+                        find_hl.as_ref(),
+                        &mut match_cursor,
+                        cx,
+                    )
+                })),
         ))
         .when(live, |this| {
             let steer_entity = steer_input.clone();
@@ -331,26 +394,75 @@ fn render_agent_detail(
         .into_any_element()
 }
 
-fn render_peek_entry(index: usize, entry: PeekEntry, live: bool, cx: &App) -> AnyElement {
+fn render_peek_entry(
+    agent_id: &AgentId,
+    index: usize,
+    entry: PeekEntry,
+    live: bool,
+    find: Option<&FindHighlight>,
+    match_cursor: &mut usize,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     match entry {
-        PeekEntry::Tool(row) => ToolRow::new(("rail-detail-tool", index), *row)
-            .live(live)
-            .into_any_element(),
-        PeekEntry::ToolGroup(group) => GroupRow::new(("rail-detail-group", index), group)
-            .live(live)
-            .into_any_element(),
-        PeekEntry::Message { text, .. } => div()
-            .p(theme.spacing.s8)
-            .rounded(theme.radii.sm)
-            .border(theme.borders.thin)
-            .border_color(theme.line)
-            .bg(theme.surface)
-            .text_size(theme.font_sizes.fs_12)
-            .text_color(theme.fg)
-            .child(text)
-            .into_any_element(),
+        PeekEntry::Tool(row) => {
+            let id = format!("rail-detail-tool-{agent_id}-{}-{index}", row.id);
+            ToolRow::new(gpui::ElementId::Name(id.into()), *row)
+                .live(live)
+                .into_any_element()
+        }
+        PeekEntry::ToolGroup(group) => {
+            let id = format!("rail-detail-group-{agent_id}-{}-{index}", group.id);
+            GroupRow::new(gpui::ElementId::Name(id.into()), group)
+                .live(live)
+                .into_any_element()
+        }
+        PeekEntry::Message { text, .. } => {
+            let (content, probe): (AnyElement, Option<AnyElement>) = if let Some(hl) = find {
+                let (matches, _) = find_match_ranges(&text, hl.query.as_ref(), MAX_FIND_MATCHES);
+                if matches.is_empty() {
+                    (div().child(text).into_any_element(), None)
+                } else {
+                    let active_local = hl.active_ordinal.and_then(|ord| {
+                        (ord >= *match_cursor && ord < *match_cursor + matches.len())
+                            .then(|| ord - *match_cursor)
+                    });
+                    let probe = active_local
+                        .and_then(|_| hl.active_bounds.clone())
+                        .map(active_match_probe);
+                    *match_cursor += matches.len();
+                    let highlights =
+                        merge_find_highlights(Vec::new(), &matches, active_local, theme);
+                    (
+                        gpui::StyledText::new(text)
+                            .with_highlights(highlights)
+                            .into_any_element(),
+                        probe,
+                    )
+                }
+            } else {
+                (div().child(text).into_any_element(), None)
+            };
+            div()
+                .relative()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .p(theme.spacing.s8)
+                .rounded(theme.radii.sm)
+                .border(theme.borders.thin)
+                .border_color(theme.line)
+                .bg(theme.surface)
+                .text_size(theme.font_sizes.fs_12)
+                .text_color(theme.fg)
+                .child(content)
+                .children(probe)
+                .into_any_element()
+        }
         PeekEntry::Permission { title, detail, .. } => div()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .p(theme.spacing.s8)
             .rounded(theme.radii.sm)
             .border(theme.borders.thin)
@@ -389,12 +501,17 @@ pub(super) fn detail_kv(label: impl Into<SharedString>, value: String, cx: &App)
         .gap(theme.spacing.s8)
         .child(
             div()
+                .flex_shrink_0()
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg_dim)
                 .child(label.into()),
         )
         .child(
             div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_right()
                 .font_family(theme.fonts.mono.clone())
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg_strong)

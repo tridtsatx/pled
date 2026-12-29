@@ -86,6 +86,7 @@ fn target(log: &Arc<Log>) -> LoopTarget {
             command: PathBuf::from("pled"),
             args: Vec::new(),
             tools: Vec::new(),
+            http: None,
         },
         PathBuf::from("."),
     )

@@ -38,6 +38,9 @@ async fn setup(mode: Mode) -> (tempfile::TempDir, Arc<Core>, Arc<MockProvider>, 
             model: Some(ModelRoute::new("mock", "gpt-6.2-sol")),
             effort: None,
             mode: Some(mode),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

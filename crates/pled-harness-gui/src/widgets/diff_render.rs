@@ -12,7 +12,10 @@ use pled_harness_i18n::t;
 use crate::icons::chevron_icon;
 use crate::theme::ActiveTheme as _;
 
-use super::code_block::line_syntax_highlights;
+use super::code_block::{
+    FindHighlight, MAX_FIND_MATCHES, active_match_probe, find_match_ranges, line_syntax_highlights,
+    merge_find_highlights,
+};
 use super::diff::DiffViewState;
 use super::diff_model::{DiffBlock, DiffDocument, DiffRow, DiffRowKind, pair_rows_for_split};
 use super::scrollbar::Scrollbar;
@@ -86,19 +89,20 @@ fn render_gutter_row(
         .into_any_element()
 }
 
-fn render_code_line(row: &DiffRow, cx: &App) -> AnyElement {
+fn build_code_line_content(
+    row: &DiffRow,
+    find: Option<&FindHighlight>,
+    match_cursor: &mut usize,
+    cx: &App,
+) -> (AnyElement, Option<AnyElement>) {
     let theme = cx.theme();
-    let row_h = cx.theme().components.diff.row_height;
-    let bg = row_background(row.kind, cx);
-
+    let mut probe: Option<AnyElement> = None;
     let text_el: AnyElement = if row.text.is_empty() {
         div().child(" ").into_any_element()
     } else {
         let syntax = line_syntax_highlights(row.text.len(), &row.tokens, theme);
-        if row.word_marks.is_empty() {
-            StyledText::new(row.text.clone())
-                .with_highlights(syntax)
-                .into_any_element()
+        let base = if row.word_marks.is_empty() {
+            syntax
         } else {
             let word_bg = match row.kind {
                 DiffRowKind::Add => theme.diff_add_word,
@@ -114,14 +118,48 @@ fn render_code_line(row: &DiffRow, cx: &App) -> AnyElement {
                     },
                 )
             });
-            let merged: Vec<_> = combine_highlights(syntax, word_hl).collect();
-            StyledText::new(row.text.clone())
-                .with_highlights(merged)
-                .into_any_element()
-        }
+            combine_highlights(syntax, word_hl).collect()
+        };
+        let highlights = if let Some(hl) = find {
+            let (matches, _) = find_match_ranges(&row.text, hl.query.as_ref(), MAX_FIND_MATCHES);
+            if matches.is_empty() {
+                base
+            } else {
+                let active_local = hl.active_ordinal.and_then(|ord| {
+                    (ord >= *match_cursor && ord < *match_cursor + matches.len())
+                        .then(|| ord - *match_cursor)
+                });
+                if active_local.is_some()
+                    && let Some(slot) = hl.active_bounds.clone()
+                {
+                    probe = Some(active_match_probe(slot));
+                }
+                *match_cursor += matches.len();
+                merge_find_highlights(base, &matches, active_local, theme)
+            }
+        } else {
+            base
+        };
+        StyledText::new(row.text.clone())
+            .with_highlights(highlights)
+            .into_any_element()
     };
+    (text_el, probe)
+}
+
+fn render_code_line(
+    row: &DiffRow,
+    find: Option<&FindHighlight>,
+    match_cursor: &mut usize,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let row_h = cx.theme().components.diff.row_height;
+    let bg = row_background(row.kind, cx);
+    let (text_el, probe) = build_code_line_content(row, find, match_cursor, cx);
 
     div()
+        .relative()
         .flex()
         .flex_row()
         .items_center()
@@ -131,6 +169,86 @@ fn render_code_line(row: &DiffRow, cx: &App) -> AnyElement {
         .bg(bg)
         .text_color(theme.fg)
         .child(text_el)
+        .children(probe)
+        .into_any_element()
+}
+
+fn render_wrapped_unified_row(
+    row: &DiffRow,
+    ln_col_w: Pixels,
+    find: Option<&FindHighlight>,
+    match_cursor: &mut usize,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let row_h = theme.components.diff.row_height;
+    let bg = row_background(row.kind, cx);
+    let (text_el, probe) = build_code_line_content(row, find, match_cursor, cx);
+
+    let gutter = div()
+        .flex()
+        .flex_row()
+        .items_start()
+        .flex_shrink_0()
+        .min_h(row_h)
+        .bg(theme.surface)
+        .border_r(theme.borders.thin)
+        .border_color(theme.line)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .size_full()
+                .bg(bg)
+                .font_family(theme.fonts.mono.clone())
+                .text_size(theme.font_sizes.fs_11)
+                .text_color(theme.fg_faint)
+                .children([row.old_line, row.new_line].into_iter().map(|ln| {
+                    div()
+                        .w(ln_col_w)
+                        .h(row_h)
+                        .pr(theme.spacing.s6)
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .child(format_line_no(ln))
+                }))
+                .child(
+                    div()
+                        .w(px(16.0))
+                        .h(row_h)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(row_gutter_fg(row.kind, cx))
+                        .child(row_sign(row.kind)),
+                ),
+        );
+
+    let code = div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .min_h(row_h)
+        .px(theme.spacing.s8)
+        .font_family(theme.fonts.mono.clone())
+        .font_features(FontFeatures::disable_ligatures())
+        .text_size(theme.components.diff.font_size)
+        .line_height(row_h)
+        .text_color(theme.fg)
+        .child(text_el)
+        .children(probe);
+
+    div()
+        .flex()
+        .flex_row()
+        .items_stretch()
+        .w_full()
+        .min_w_0()
+        .bg(bg)
+        .child(gutter)
+        .child(code)
         .into_any_element()
 }
 
@@ -195,6 +313,7 @@ fn render_gutter_and_code_pane(
         .flex()
         .flex_col()
         .flex_shrink_0()
+        .pb(px(8.0))
         .bg(theme.surface)
         .border_r(theme.borders.thin)
         .border_color(theme.line)
@@ -202,17 +321,21 @@ fn render_gutter_and_code_pane(
 
     let code_scroller = div()
         .id((id.clone(), format!("{pane_tag}-x-scroll")))
+        .flex()
+        .flex_row()
         .flex_1()
         .min_w_0()
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
         .track_scroll(&x_scroll)
+        .on_scroll(super::scrollbar::contain_scroll_x(x_scroll.clone()))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_shrink_0()
                 .min_w_full()
+                .pb(px(8.0))
                 .font_family(theme.fonts.mono.clone())
                 .font_features(FontFeatures::disable_ligatures())
                 .text_size(theme.components.diff.font_size)
@@ -323,7 +446,8 @@ fn flush_split_slices<'a>(pending: &mut Vec<&'a [DiffRow]>, out: &mut Vec<SplitE
     }
 }
 
-/// Renders unified diff gutter + horizontally scrollable code pane.
+/// Renders unified diff gutter + horizontally scrollable (or narrow-wrapped) code pane.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_unified_view(
     id: &ElementId,
     doc: &DiffDocument,
@@ -331,9 +455,46 @@ pub(crate) fn render_unified_view(
     x_scroll: ScrollHandle,
     state: Entity<DiffViewState>,
     ln_col_w: Pixels,
+    find: Option<&FindHighlight>,
+    narrow_wrap: bool,
     cx: &App,
 ) -> AnyElement {
     let entries = collect_unified_entries(doc, expanded_ids);
+    let mut match_cursor = 0usize;
+
+    if narrow_wrap {
+        let theme = cx.theme();
+        let rows: Vec<AnyElement> = entries
+            .iter()
+            .enumerate()
+            .map(|(ix, entry)| match entry {
+                VisibleEntry::Line(row) => {
+                    render_wrapped_unified_row(row, ln_col_w, find, &mut match_cursor, cx)
+                }
+                VisibleEntry::Expander {
+                    id: collapse_id,
+                    count,
+                } => render_expander_strip(
+                    (id.clone(), format!("u-exp-n-{ix}")).into(),
+                    *collapse_id,
+                    *count,
+                    true,
+                    state.clone(),
+                    cx,
+                ),
+            })
+            .collect();
+        return div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .pb(px(4.0))
+            .bg(theme.bg_side)
+            .children(rows)
+            .into_any_element();
+    }
+
     let mut gutter_rows = Vec::with_capacity(entries.len());
     let mut code_rows = Vec::with_capacity(entries.len());
 
@@ -347,7 +508,7 @@ pub(crate) fn render_unified_view(
                     px(16.0),
                     cx,
                 ));
-                code_rows.push(render_code_line(row, cx));
+                code_rows.push(render_code_line(row, find, &mut match_cursor, cx));
             }
             VisibleEntry::Expander {
                 id: collapse_id,
@@ -388,6 +549,8 @@ fn render_split_side(
     side: SplitSide<'_>,
     state: Entity<DiffViewState>,
     ln_col_w: Pixels,
+    find: Option<&FindHighlight>,
+    match_cursor: &mut usize,
     cx: &App,
 ) -> AnyElement {
     let SplitSide {
@@ -410,7 +573,7 @@ fn render_split_side(
                 if let Some(row) = maybe_row {
                     let ln = if is_left { row.old_line } else { row.new_line };
                     gutter_rows.push(render_gutter_row(row.kind, &[ln], ln_col_w, px(14.0), cx));
-                    code_rows.push(render_code_line(row, cx));
+                    code_rows.push(render_code_line(row, find, match_cursor, cx));
                 } else {
                     gutter_rows.push(
                         div()
@@ -465,6 +628,7 @@ pub(crate) struct SplitViewScroll {
 }
 
 /// Renders left/right split columns with independent horizontal scrolling.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_split_view(
     id: &ElementId,
     doc: &DiffDocument,
@@ -472,9 +636,11 @@ pub(crate) fn render_split_view(
     x_scroll: SplitViewScroll,
     state: Entity<DiffViewState>,
     ln_col_w: Pixels,
+    find: Option<&FindHighlight>,
     cx: &App,
 ) -> AnyElement {
     let entries = collect_split_entries(doc, expanded_ids);
+    let mut match_cursor = 0usize;
     let left_col = render_split_side(
         id,
         SplitSide {
@@ -485,6 +651,8 @@ pub(crate) fn render_split_view(
         },
         state.clone(),
         ln_col_w,
+        find,
+        &mut match_cursor,
         cx,
     );
     let right_col = render_split_side(
@@ -497,6 +665,8 @@ pub(crate) fn render_split_view(
         },
         state,
         ln_col_w,
+        find,
+        &mut match_cursor,
         cx,
     );
 

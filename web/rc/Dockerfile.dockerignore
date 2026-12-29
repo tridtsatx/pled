@@ -1,0 +1,4 @@
+*
+!web/rc
+web/rc/node_modules
+web/rc/dist

@@ -106,6 +106,8 @@ pub struct ClaudeTransportConfig {
     /// Maximum live Claude Code subprocesses kept warm at once; opening another
     /// evicts the oldest idle subprocess.
     pub max_live: usize,
+    /// Keep Claude Code's built-in `WebSearch` tool enabled instead of Pled's `websearch`.
+    pub native_web_search: bool,
 }
 
 impl Default for ClaudeTransportConfig {
@@ -113,9 +115,83 @@ impl Default for ClaudeTransportConfig {
         Self {
             command: "claude".to_string(),
             max_live: 2,
+            native_web_search: true,
         }
     }
 }
+
+/// Process management mode for `agy acp`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AntigravityProcessMode {
+    /// Single-process on `agy >= 1.5.26` with HTTP MCP; else `--process-per-session` with LRU `max_live`.
+    #[default]
+    Auto,
+    /// Force single-process (omit `--process-per-session`).
+    Single,
+    /// Force `--process-per-session`.
+    PerSession,
+}
+
+impl AntigravityProcessMode {
+    pub const OPTIONS: &'static [&'static str] = &["auto", "single", "per-session"];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Single => "single",
+            Self::PerSession => "per-session",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "auto" => Some(Self::Auto),
+            "single" => Some(Self::Single),
+            "per-session" => Some(Self::PerSession),
+            _ => None,
+        }
+    }
+}
+
+/// Transport used for Pled's client MCP server `p` inside `agy acp`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AntigravityMcpTransport {
+    /// Prefer Streamable HTTP MCP when `mcpCapabilities.http == true`, else fallback to stdio `pled mcp-bridge`.
+    #[default]
+    Auto,
+    /// Always use Streamable HTTP MCP.
+    Http,
+    /// Always use stdio `pled mcp-bridge`.
+    Stdio,
+}
+
+impl AntigravityMcpTransport {
+    pub const OPTIONS: &'static [&'static str] = &["auto", "http", "stdio"];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Http => "http",
+            Self::Stdio => "stdio",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "auto" => Some(Self::Auto),
+            "http" => Some(Self::Http),
+            "stdio" => Some(Self::Stdio),
+            _ => None,
+        }
+    }
+}
+
+/// Default isolated CLI subdirectory inside `~/.gemini/antigravity-cli/`.
+pub const DEFAULT_ANTIGRAVITY_CLI_DIR_NAME: &str = "pled";
+/// Default MCP tool timeout (seconds) for Antigravity (1 hour, parity with Claude).
+pub const DEFAULT_ANTIGRAVITY_MCP_TOOL_TIMEOUT_SECS: u32 = 3600;
 
 /// `[transports.antigravity]`: Antigravity ACP CLI loop transport (`antigravity`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -125,6 +201,19 @@ pub struct AntigravityTransportConfig {
     pub command: String,
     /// Subcommand/flags passed to the executable (default `["acp"]`).
     pub args: Vec<String>,
+    /// Keep Antigravity's built-in `search_web` tool enabled instead of Pled's `websearch`.
+    pub native_web_search: bool,
+    /// Maximum warm workers (per-session) or process slots (single-process). Default `2`.
+    pub max_live: usize,
+    /// Process mode (`auto`, `single`, `per-session`).
+    pub process_mode: AntigravityProcessMode,
+    /// MCP server transport (`auto`, `http`, `stdio`).
+    pub mcp_transport: AntigravityMcpTransport,
+    /// Subdirectory under `~/.gemini/antigravity-cli/` isolating `settings.json` and logs.
+    /// Empty disables isolation.
+    pub cli_dir_name: String,
+    /// Timeout for MCP tool calls in seconds (default `3600`).
+    pub mcp_tool_timeout_secs: u32,
 }
 
 impl Default for AntigravityTransportConfig {
@@ -132,6 +221,12 @@ impl Default for AntigravityTransportConfig {
         Self {
             command: "agy".to_string(),
             args: vec!["acp".to_string()],
+            native_web_search: true,
+            max_live: 2,
+            process_mode: AntigravityProcessMode::Auto,
+            mcp_transport: AntigravityMcpTransport::Auto,
+            cli_dir_name: DEFAULT_ANTIGRAVITY_CLI_DIR_NAME.to_string(),
+            mcp_tool_timeout_secs: DEFAULT_ANTIGRAVITY_MCP_TOOL_TIMEOUT_SECS,
         }
     }
 }

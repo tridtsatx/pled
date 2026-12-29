@@ -140,6 +140,8 @@ pub struct Agent {
     steps: std::sync::atomic::AtomicU32,
     /// The last turn ended at `agents.max_turns`; taken by the report it ends with.
     step_capped: std::sync::atomic::AtomicBool,
+    /// The last turn stopped after repeated no-op or identical calls; taken by its report.
+    spin_stopped: std::sync::atomic::AtomicBool,
     /// `[context.idle]`: the last request's cached prefix and the one armed
     /// keep-warm / compaction deadline (main agent only, see `idle_cache`).
     pub(crate) idle: crate::idle_cache::IdleCache,
@@ -212,6 +214,7 @@ impl Agent {
             plan_reminders: Mutex::new(crate::plan_reminder::Budget::default()),
             steps: std::sync::atomic::AtomicU32::new(0),
             step_capped: std::sync::atomic::AtomicBool::new(false),
+            spin_stopped: std::sync::atomic::AtomicBool::new(false),
             idle: crate::idle_cache::IdleCache::default(),
             economy: crate::economy::AgentEconomy::default(),
             cache_obs: crate::cache_profile::Tracker::default(),
@@ -280,6 +283,7 @@ impl Agent {
             plan_reminders: Mutex::new(crate::plan_reminder::Budget::default()),
             steps: std::sync::atomic::AtomicU32::new(0),
             step_capped: std::sync::atomic::AtomicBool::new(false),
+            spin_stopped: std::sync::atomic::AtomicBool::new(false),
             idle: crate::idle_cache::IdleCache::default(),
             economy: crate::economy::AgentEconomy::default(),
             cache_obs: crate::cache_profile::Tracker::default(),

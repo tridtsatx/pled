@@ -18,7 +18,8 @@ use pled_harness_types::time::now_ms;
 use pled_harness_types::{AgentId, ToastLevel};
 
 use crate::app::gui_prefs::{
-    load_ladybug_shown, load_pinned_projects, load_rail_detail_width, load_rail_width,
+    SessionSpoilers, load_ladybug_shown, load_pinned_projects, load_rail_detail_width,
+    load_rail_width, load_session_spoilers,
 };
 use crate::app::{AppModel, AppUpdate, VoiceTranscriptUpdate};
 use crate::composer::{Composer, ComposerCommand, ComposerEvent};
@@ -27,7 +28,7 @@ use crate::prompts::InlineInput;
 use crate::transcript::{TranscriptView, TranscriptViewEvent};
 use crate::views::{
     ContextView, EmptySessionEvent, EmptySessionView, FREE_PROVIDER_ID, FirstRunEvent,
-    FirstRunView, count_first_run_chat_models, pick_first_run_chat_model,
+    FirstRunView, UsageView, count_first_run_chat_models, pick_first_run_chat_model,
 };
 
 use super::eviction_dialog::EvictionDialog;
@@ -37,10 +38,12 @@ use super::layout::{
     RailCollapsed, RailDetail,
 };
 use super::overlays::{
-    ActiveOverlay, build_agent_peek_data, build_context_snapshot, build_empty_session_input,
-    build_first_run_input_with_free, build_session_entries,
+    ActiveOverlay, apply_empty_session_spoilers, apply_session_spoilers, build_agent_peek_data,
+    build_context_snapshot, build_empty_session_input, build_first_run_input_with_free,
+    build_session_entries,
 };
 use super::rail_detail::TaskLogFilter;
+use super::rail_find::RailFindState;
 use super::session_logic::FocusReturnStack;
 use super::settings_pane::SettingsPane;
 
@@ -53,6 +56,8 @@ pub struct Shell {
     pub(super) first_run: Option<Entity<FirstRunView>>,
     pub(super) first_run_free_selected: bool,
     pub(super) context_view: Option<Entity<ContextView>>,
+    pub(super) usage_view: Option<Entity<UsageView>>,
+    pub(super) usage_req_gen: u64,
     /// The open right-click menu of a sidebar session row.
     pub(super) session_menu: Option<Entity<super::session_menu::SessionMenu>>,
     pub(super) session_menu_sub: Option<Subscription>,
@@ -62,6 +67,8 @@ pub struct Shell {
     pub(super) sidebar_click_at: gpui::Point<Pixels>,
     /// Project folders pinned to the top of the sidebar, in pin order (`gui_prefs.json`).
     pub(super) pinned_projects: Vec<std::path::PathBuf>,
+    /// Chat-title spoiler preferences (`gui_prefs.json`).
+    pub(super) session_spoilers: SessionSpoilers,
     /// When the ladybug last walked (`gui_prefs.json`), so it stays rare across restarts.
     pub(super) ladybug_shown_ms: Option<u64>,
     /// The open `Ctrl+G` go-to-message list.
@@ -100,6 +107,11 @@ pub struct Shell {
     pub(super) rail_detail_w_pref: f32,
     pub(super) drawer: Option<ActiveDrawer>,
     pub(super) rail_detail: Option<RailDetail>,
+    pub(super) rail_detail_focus: FocusHandle,
+    pub(super) rail_find: RailFindState,
+    pub(super) rail_find_input: Entity<InlineInput>,
+    pub(super) rail_file_view: Option<super::root_rail_file::RailFileViewState>,
+    pub(super) rail_file_copied: Option<super::root_rail_file::RailFileCopied>,
     /// Rail cards the user collapsed; outlives the overview, which a detail replaces.
     pub(super) rail_collapsed: RailCollapsed,
     pub(super) task_filter: TaskLogFilter,
@@ -107,7 +119,12 @@ pub struct Shell {
     pub(super) double_esc: DoubleEscDetector,
     pub(super) voice_key_down_at: Option<Instant>,
     pub(super) voice_ui_task: Option<Task<()>>,
+    pub(super) toast_hovered: bool,
+    pub(super) toast_timer_deadline: Option<Instant>,
+    pub(super) toast_timer_task: Option<Task<()>>,
     pub(super) focus_handle: FocusHandle,
+    pub(super) base_window_title: String,
+    pub(super) last_applied_window_title: String,
     /// The Context popover is asking to confirm spending a saved usage reset.
     pub(super) reset_confirm_armed: bool,
     pub(super) meter_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -115,6 +132,8 @@ pub struct Shell {
     pub(super) sidebar_scroll: ScrollHandle,
     pub(super) rail_scroll: ScrollHandle,
     pub(super) rail_detail_scroll: ScrollHandle,
+    last_memory_trim: Option<Instant>,
+    memory_trim_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _pump_task: Option<Task<()>>,
 }
@@ -134,6 +153,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
+        let rail_detail_focus = cx.focus_handle();
         let uploads_dir = app.read(cx).core.paths.uploads_dir();
         let transcript = cx.new(|cx| {
             let mut view = TranscriptView::new(cx);
@@ -141,14 +161,54 @@ impl Shell {
             view
         });
         let local_files = app.read(cx).remote().is_none();
+        let initial_draft_session = app
+            .read(cx)
+            .core
+            .session
+            .meta
+            .as_ref()
+            .map(|m| m.id.clone());
+        let weak_paste = cx.weak_entity();
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(window, cx);
             composer.set_local_files(local_files);
+            composer.switch_draft_session(initial_draft_session, cx);
+            composer.set_on_open_paste_editor(move |chip_id, name, text, window, cx| {
+                if let Some(shell) = weak_paste.upgrade() {
+                    shell.update(cx, |this, cx| {
+                        this.open_paste_editor(chip_id, name, text, window, cx);
+                    });
+                }
+            });
             composer
         });
 
-        let empty_input = build_empty_session_input(app.read(cx));
+        let session_spoilers = load_session_spoilers(&app.read(cx).core.paths);
+        let mut empty_input = build_empty_session_input(app.read(cx));
+        apply_empty_session_spoilers(&mut empty_input, &session_spoilers);
         let empty_view = cx.new(|cx| EmptySessionView::new(empty_input, window, cx));
+
+        let weak_rf_change = cx.weak_entity();
+        let weak_rf_submit = weak_rf_change.clone();
+        let weak_rf_cancel = weak_rf_change.clone();
+        let rail_find_input = cx.new(|cx| {
+            InlineInput::localized(pled_harness_i18n::key!("shell-rail-find-placeholder"), cx)
+                .on_change(move |text, _window, cx| {
+                    if let Some(shell) = weak_rf_change.upgrade() {
+                        shell.update(cx, |this, cx| this.on_rail_find_query_changed(text, cx));
+                    }
+                })
+                .on_submit(move |_text, window, cx| {
+                    if let Some(shell) = weak_rf_submit.upgrade() {
+                        shell.update(cx, |this, cx| this.step_rail_find(1, window, cx));
+                    }
+                })
+                .on_cancel(move |window, cx| {
+                    if let Some(shell) = weak_rf_cancel.upgrade() {
+                        shell.update(cx, |this, cx| this.close_rail_find(window, cx));
+                    }
+                })
+        });
 
         let weak_steer = cx.weak_entity();
         let steer_input = cx.new(|cx| {
@@ -199,8 +259,12 @@ impl Shell {
             },
         ));
         subscriptions.push(
-            cx.observe_keystrokes(|this, _ev: &KeystrokeEvent, _window, _cx| {
-                this.double_shift.on_other_key();
+            cx.observe_keystrokes(|this, ev: &KeystrokeEvent, _window, _cx| {
+                // Releasing a clean Shift tap synthesizes a `"shift"` keystroke right after
+                // `on_modifiers_changed` arms `last_tap_at`; ignore it so the second tap can match.
+                if ev.keystroke.key != "shift" {
+                    this.double_shift.on_other_key();
+                }
             }),
         );
         subscriptions.push(cx.observe_window_bounds(window, |this, window, cx| {
@@ -210,8 +274,83 @@ impl Shell {
             }
             cx.notify();
         }));
-        subscriptions.push(cx.on_release_in(window, |this, _, cx| {
+        let window_id = window.window_handle().window_id();
+        let weak_notify = cx.weak_entity();
+        crate::notifications::register_window_handler(
+            window_id,
+            move |session_id, cx| {
+                let Some(shell) = weak_notify.upgrade() else {
+                    return false;
+                };
+                shell.update(cx, |this, cx| {
+                    this.drawer = None;
+                    if this.active_view != ActiveView::Chat {
+                        this.active_view = ActiveView::Chat;
+                        this.context_view = None;
+                        this.usage_view = None;
+                        this.settings_pane = None;
+                        this.view_sub = None;
+                    }
+                    this.app
+                        .update(cx, |app, cx| app.switch_session(session_id, cx));
+                    cx.notify();
+                });
+                true
+            },
+            cx,
+        );
+        subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                crate::notifications::dismiss_for_window(window.window_handle().window_id(), cx);
+            } else {
+                this.schedule_memory_trim(Duration::from_secs(1), cx);
+            }
+            if !this.session_spoilers.is_empty() {
+                this.empty_view.update(cx, |_, cx| cx.notify());
+                if let Some(ActiveOverlay::Sessions(switcher)) = &this.overlay {
+                    switcher.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            }
+        }));
+        subscriptions.push(cx.on_release_in(window, |this, window, cx| {
+            let wid = window.window_handle().window_id();
+            crate::notifications::dismiss_for_window(wid, cx);
+            crate::notifications::unregister_window_handler(wid, cx);
             this.app.update(cx, |app, _| app.shutdown());
+        }));
+        subscriptions.push(cx.on_focus_lost(window, |this, window, cx| {
+            let target = window.focus_lost_restore_target(cx);
+            let inside_shell = matches!(this.hosting, Hosting::Standalone)
+                || target.is_some_and(|target| {
+                    target == this.focus_handle
+                        || target == this.rail_detail_focus
+                        || target == this.composer.read(cx).focus_handle(cx)
+                        || this
+                            .first_run
+                            .as_ref()
+                            .is_some_and(|v| target == v.focus_handle(cx))
+                        || this
+                            .context_view
+                            .as_ref()
+                            .is_some_and(|v| target == v.focus_handle(cx))
+                        || this
+                            .usage_view
+                            .as_ref()
+                            .is_some_and(|v| target == v.focus_handle(cx))
+                        || this
+                            .settings_pane
+                            .as_ref()
+                            .is_some_and(|v| target == v.focus_handle(cx))
+                        || this
+                            .overlay
+                            .as_ref()
+                            .and_then(|o| this.overlay_focus_handle(o, cx))
+                            .is_some_and(|h| target == h)
+                });
+            if inside_shell {
+                this.focus_active_surface(window, cx);
+            }
         }));
 
         let pump_task = match AppModel::start_bridge(app.clone(), cx) {
@@ -238,6 +377,10 @@ impl Shell {
         // A panel in a host starts with the rail off: it is usually narrow, and the rail is a
         // toggle away.
         let rail_pref = matches!(hosting, Hosting::Standalone);
+        let base_window_title = match app.read(cx).remote() {
+            Some(host) => crate::window_title::remote_title(host.name()),
+            None => crate::window_title::launch_title(),
+        };
         let mut shell = Self {
             app,
             transcript,
@@ -246,11 +389,14 @@ impl Shell {
             first_run: None,
             first_run_free_selected: false,
             context_view: None,
+            usage_view: None,
+            usage_req_gen: 0,
             session_menu: None,
             session_menu_sub: None,
             sidebar_selection: Default::default(),
             sidebar_click_at: point(px(120.0), px(120.0)),
             pinned_projects,
+            session_spoilers,
             ladybug_shown_ms,
             message_jump: None,
             message_jump_sub: None,
@@ -281,13 +427,23 @@ impl Shell {
             rail_detail_w_pref,
             drawer: None,
             rail_detail: None,
+            rail_detail_focus,
+            rail_find: RailFindState::new(),
+            rail_find_input,
+            rail_file_view: None,
+            rail_file_copied: None,
             rail_collapsed: RailCollapsed::default(),
             task_filter: TaskLogFilter::All,
             double_shift: DoubleShiftDetector::default(),
             double_esc: DoubleEscDetector::default(),
             voice_key_down_at: None,
             voice_ui_task: None,
+            toast_hovered: false,
+            toast_timer_deadline: None,
+            toast_timer_task: None,
             focus_handle,
+            last_applied_window_title: base_window_title.clone(),
+            base_window_title,
             reset_confirm_armed: false,
             meter_bounds: Rc::new(Cell::new(Bounds::new(
                 point(px(900.0), px(8.0)),
@@ -297,12 +453,15 @@ impl Shell {
             sidebar_scroll: ScrollHandle::new(),
             rail_scroll: ScrollHandle::new(),
             rail_detail_scroll: ScrollHandle::new(),
+            last_memory_trim: None,
+            memory_trim_task: None,
             _subscriptions: subscriptions,
             _pump_task: pump_task,
         };
         shell.sync_composer_chrome(cx);
         shell.sync_composer_files(cx);
         shell.sync_composer_changed_files(cx);
+        shell.sync_toast_timer(cx);
         // An embedded panel never takes focus on its own: the host decides when it gets it.
         if matches!(shell.hosting, Hosting::Standalone) {
             shell.focus_composer(window, cx);
@@ -313,7 +472,43 @@ impl Shell {
                 .composer
                 .update(cx, |composer, cx| composer.show_ladybug(cx));
         }
+        // Trim peak pages once initial shader compilation settles.
+        shell.schedule_memory_trim(Duration::from_secs(3), cx);
         shell
+    }
+
+    /// Schedule a single debounced allocator purge on both the GPUI main thread
+    /// and the Tokio bridge thread (no periodic timers).
+    pub(super) fn schedule_memory_trim(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        const MEMORY_TRIM_COOLDOWN: Duration = Duration::from_secs(5);
+        if self.memory_trim_task.is_some() {
+            return;
+        }
+        if delay.is_zero()
+            && self
+                .last_memory_trim
+                .is_some_and(|at| at.elapsed() < MEMORY_TRIM_COOLDOWN)
+        {
+            return;
+        }
+        let wait = match self.last_memory_trim {
+            Some(at) => delay.max(MEMORY_TRIM_COOLDOWN.saturating_sub(at.elapsed())),
+            None => delay,
+        };
+        self.memory_trim_task = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(wait).await;
+            let rt_handle = weak
+                .update(cx, |this, cx| {
+                    this.memory_trim_task = None;
+                    this.last_memory_trim = Some(Instant::now());
+                    this.app.read(cx).rt_handle()
+                })
+                .ok();
+            if let Some(rt_handle) = rt_handle {
+                pled_harness_sys::memory::release_freed_memory();
+                rt_handle.spawn_blocking(pled_harness_sys::memory::release_freed_memory);
+            }
+        }));
     }
 
     /// Whether the shell may move focus on its own. The standalone window owns focus; an embedded
@@ -331,6 +526,78 @@ impl Shell {
         });
     }
 
+    fn overlay_focus_handle(&self, overlay: &ActiveOverlay, cx: &App) -> Option<FocusHandle> {
+        match overlay {
+            ActiveOverlay::Palette(entity) => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::FolderPicker(entity) => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::ModelPicker(entity) => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::Sessions(entity) => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::Shortcuts(entity) => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::Selection(entity) => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::VoiceMenu(entity) => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::PasteEditor(entity) => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::PromptHistory(entity) => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::AgentPeek { entity, .. } => Some(entity.read(cx).focus_handle(cx)),
+            ActiveOverlay::EffortPopover { .. } | ActiveOverlay::ContextPopover { .. } => None,
+        }
+    }
+
+    /// Restores focus to the highest active surface inside the shell so unmounted buttons or
+    /// sub-forms never leave focus dangling above `Shell` (e.g. on `HarnessPanel`).
+    pub(super) fn focus_active_surface(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(overlay) = &self.overlay {
+            let handle = self
+                .overlay_focus_handle(overlay, cx)
+                .unwrap_or_else(|| self.focus_handle.clone());
+            window.focus(&handle, cx);
+            return;
+        }
+        if self.report_dialog.is_some()
+            || self.setup_dialog.is_some()
+            || self.eviction_dialog.is_some()
+            || self.cli_dialog.is_some()
+            || self.session_menu.is_some()
+            || self.message_jump.is_some()
+        {
+            window.focus(&self.focus_handle, cx);
+            return;
+        }
+        if let Some(first_run) = &self.first_run {
+            window.focus(&first_run.focus_handle(cx), cx);
+            return;
+        }
+        match self.active_view {
+            ActiveView::Chat => {
+                if self.rail_detail.is_some() {
+                    window.focus(&self.rail_detail_focus, cx);
+                } else {
+                    self.focus_composer(window, cx);
+                }
+            }
+            ActiveView::Context => {
+                if let Some(view) = &self.context_view {
+                    window.focus(&view.focus_handle(cx), cx);
+                } else {
+                    window.focus(&self.focus_handle, cx);
+                }
+            }
+            ActiveView::Settings => {
+                if let Some(pane) = &self.settings_pane {
+                    window.focus(&pane.focus_handle(cx), cx);
+                } else {
+                    window.focus(&self.focus_handle, cx);
+                }
+            }
+            ActiveView::Usage => {
+                if let Some(view) = &self.usage_view {
+                    window.focus(&view.focus_handle(cx), cx);
+                } else {
+                    window.focus(&self.focus_handle, cx);
+                }
+            }
+        }
+    }
+
     pub(super) fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.may_move_focus(window, cx) {
             return;
@@ -345,6 +612,13 @@ impl Shell {
                     && s.overlay.is_none()
                     && s.drawer.is_none()
                     && s.first_run.is_none()
+                    && s.rail_detail.is_none()
+                    && s.report_dialog.is_none()
+                    && s.setup_dialog.is_none()
+                    && s.eviction_dialog.is_none()
+                    && s.cli_dialog.is_none()
+                    && s.session_menu.is_none()
+                    && s.message_jump.is_none()
             });
             if should_focus && !handle.is_focused(window) && window.focused(cx).is_none() {
                 window.focus(&handle, cx);
@@ -379,9 +653,29 @@ impl Shell {
             self.browse_folder(window, cx);
         }
         if update.session_reset {
+            self.schedule_memory_trim(Duration::from_millis(500), cx);
             self.rail_detail = None;
+            self.rail_find.close();
+            self.rail_find_input
+                .update(cx, |inp, cx| inp.clear(window, cx));
+            self.clear_rail_file_view();
+            self.rail_scroll.set_offset(point(px(0.0), px(0.0)));
+            self.rail_detail_scroll.set_offset(point(px(0.0), px(0.0)));
             self.peek_anchors.borrow_mut().clear();
-            if matches!(self.overlay, Some(ActiveOverlay::AgentPeek { .. })) {
+            self.reset_confirm_armed = false;
+            self.message_jump = None;
+            self.message_jump_sub = None;
+            self.steer_input.update(cx, |inp, cx| inp.clear(window, cx));
+            if matches!(
+                self.overlay,
+                Some(
+                    ActiveOverlay::AgentPeek { .. }
+                        | ActiveOverlay::Selection(_)
+                        | ActiveOverlay::VoiceMenu(_)
+                        | ActiveOverlay::ContextPopover { .. }
+                        | ActiveOverlay::EffortPopover { .. }
+                )
+            ) {
                 self.close_overlay(window, cx);
             }
         }
@@ -396,6 +690,9 @@ impl Shell {
 
         if update.chrome || update.session_reset {
             self.sync_composer_chrome(cx);
+            if !self.app.read(cx).is_beginner_mode() {
+                self.refresh_rate_limits_if_stale(cx);
+            }
         }
         if update.voice {
             self.sync_voice_ui(cx);
@@ -422,11 +719,37 @@ impl Shell {
         if update.turn_completed {
             self.on_turn_completed(cx);
         }
+        let next_draft_session = self
+            .app
+            .read(cx)
+            .core
+            .session
+            .meta
+            .as_ref()
+            .map(|m| m.id.clone());
+        if let Some(id) = &next_draft_session
+            && window.is_window_active()
+        {
+            crate::notifications::dismiss_session(id, cx);
+        }
+        self.composer.update(cx, |composer, cx| {
+            composer.switch_draft_session(next_draft_session, cx);
+        });
         for text in &update.prompt_insertions {
             self.composer
                 .update(cx, |composer, cx| composer.insert_text(text, cx));
         }
-        if !update.prompt_insertions.is_empty() {
+        for draft in &update.restored_drafts {
+            self.composer.update(cx, |composer, cx| {
+                composer.restore_draft_payload(
+                    &draft.text,
+                    draft.images.clone(),
+                    draft.files.clone(),
+                    cx,
+                );
+            });
+        }
+        if !update.prompt_insertions.is_empty() || !update.restored_drafts.is_empty() {
             self.focus_composer(window, cx);
         }
         if update.file_index || update.session_reset {
@@ -435,9 +758,22 @@ impl Shell {
         if update.rail || update.session_reset {
             self.sync_composer_changed_files(cx);
         }
+        if update.rail || update.panel || update.session_reset {
+            self.sync_rail_file_view(window, cx);
+            if self.rail_find.is_open() {
+                self.recompute_rail_find(cx);
+            }
+        }
+        if !update.pending_alerts.is_empty() {
+            self.forward_pending_alerts(&update.pending_alerts, window, cx);
+        }
+        if update.chrome || update.sessions || update.session_reset || update.settings {
+            self.sync_window_title(window, cx);
+        }
 
         if update.chrome || update.sessions || update.session_reset {
-            let input = build_empty_session_input(self.app.read(cx));
+            let mut input = build_empty_session_input(self.app.read(cx));
+            apply_empty_session_spoilers(&mut input, &self.session_spoilers);
             self.empty_view
                 .update(cx, |view, cx| view.set_input(input, cx));
         }
@@ -462,6 +798,10 @@ impl Shell {
             self.open_eviction_dialog(notice, window, cx);
         }
         self.maybe_offer_cli(window, cx);
+
+        if update.toasts {
+            self.sync_toast_timer(cx);
+        }
 
         if update.chrome
             || update.rail
@@ -537,8 +877,34 @@ impl Shell {
         let model_label = app.core.fusion_chip().unwrap_or_else(|| {
             crate::format::format_composer_model_label(app.core.model(), &app.core.models)
         });
-        let effort_label =
-            crate::format::format_composer_effort_label(app.core.effort()).to_owned();
+        let effort_label = if app.core.has_effort_control() {
+            let clamped = app
+                .core
+                .supported_efforts()
+                .and_then(|levels| (!levels.is_empty()).then_some(levels))
+                .map(|levels| {
+                    let desired = app.core.effort();
+                    if levels.contains(&desired) {
+                        desired
+                    } else {
+                        let start = pled_harness_types::Effort::ALL
+                            .iter()
+                            .position(|&e| e == desired)
+                            .unwrap_or(0);
+                        pled_harness_types::Effort::ALL[..start]
+                            .iter()
+                            .rev()
+                            .copied()
+                            .find(|e| levels.contains(e))
+                            .or_else(|| levels.first().copied())
+                            .unwrap_or(desired)
+                    }
+                })
+                .unwrap_or_else(|| app.core.effort());
+            crate::format::format_composer_effort_label(clamped).to_owned()
+        } else {
+            String::new()
+        };
         let mode_label = app.core.mode().as_str().to_owned();
         let commands = ComposerCommand::from_app_commands();
         let queued_steers: Vec<SharedString> = app
@@ -563,9 +929,11 @@ impl Shell {
             &app.core.config.providers,
         );
         let beginner = app.is_beginner_mode();
+        let voice_live_enabled = app.core.config.voice.live_mode;
         self.composer.update(cx, |composer, cx| {
             composer.set_busy(busy, cx);
             composer.set_beginner_mode(beginner, cx);
+            composer.set_voice_live_enabled(voice_live_enabled, cx);
             composer.set_model_label(model_label, cx);
             composer.set_model_badge(model_icon, model_promo, cx);
             composer.set_model_fusion_tip(fusion_tip, cx);
@@ -846,7 +1214,8 @@ impl Shell {
             }
             Some(ActiveOverlay::Sessions(switcher)) => {
                 if update.sessions {
-                    let entries = build_session_entries(app);
+                    let mut entries = build_session_entries(app);
+                    apply_session_spoilers(&mut entries, &self.session_spoilers);
                     switcher.update(cx, |s, cx| s.set_sessions(entries, cx));
                 }
             }
@@ -872,6 +1241,9 @@ impl Shell {
                 | ActiveOverlay::FolderPicker(_)
                 | ActiveOverlay::Shortcuts(_)
                 | ActiveOverlay::Selection(_)
+                | ActiveOverlay::VoiceMenu(_)
+                | ActiveOverlay::PasteEditor(_)
+                | ActiveOverlay::PromptHistory(_)
                 | ActiveOverlay::EffortPopover { .. }
                 | ActiveOverlay::ContextPopover { .. },
             )

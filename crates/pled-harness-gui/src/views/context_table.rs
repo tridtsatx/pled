@@ -98,7 +98,7 @@ pub(super) fn render_callout(
         .flex()
         .flex_col()
         .flex_1()
-        .min_w_0()
+        .min_w(px(200.0))
         .gap(theme.spacing.s4)
         .children(body_children);
 
@@ -106,7 +106,8 @@ pub(super) fn render_callout(
         Some(
             div()
                 .flex()
-                .flex_col()
+                .flex_row()
+                .flex_wrap()
                 .flex_shrink_0()
                 .gap(theme.spacing.s6)
                 .child(
@@ -152,6 +153,7 @@ pub(super) fn render_callout(
     div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_start()
         .gap(theme.spacing.s12)
         .px(theme.spacing.s16)
@@ -163,6 +165,7 @@ pub(super) fn render_callout(
         .child(
             div()
                 .pt(theme.spacing.s2)
+                .flex_shrink_0()
                 .child(scissors_icon(icon_color, px(16.0))),
         )
         .child(body)
@@ -172,6 +175,7 @@ pub(super) fn render_callout(
 
 pub(super) fn render_chunk_table(
     view: &ContextView,
+    narrow: bool,
     theme: &Theme,
     cx: &mut Context<ContextView>,
 ) -> AnyElement {
@@ -203,6 +207,7 @@ pub(super) fn render_chunk_table(
         &view.snapshot.breakpoints,
         view.sort_order,
         max_tokens,
+        narrow,
         theme,
         cx,
     );
@@ -215,8 +220,10 @@ pub(super) fn render_chunk_table(
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap(theme.spacing.s8)
                 .child(
                     div()
                         .text_size(theme.font_sizes.fs_12)
@@ -253,6 +260,7 @@ fn build_chunk_rows_with_breakpoints(
     breakpoints: &[ContextBreakpoint],
     sort_order: ChunkSortOrder,
     max_tokens: u64,
+    narrow: bool,
     theme: &Theme,
     cx: &mut Context<ContextView>,
 ) -> Vec<AnyElement> {
@@ -280,6 +288,7 @@ fn build_chunk_rows_with_breakpoints(
                 max_tokens,
                 not_cached_yet,
                 ix > 0,
+                narrow,
                 theme,
                 cx,
             ));
@@ -301,6 +310,7 @@ fn build_chunk_rows_with_breakpoints(
                 max_tokens,
                 !chunk.cached,
                 ix > 0,
+                narrow,
                 theme,
                 cx,
             ));
@@ -345,12 +355,14 @@ fn render_breakpoint_row(bp: &ContextBreakpoint, is_latest: bool, theme: &Theme)
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_chunk_row(
     ix: usize,
     chunk: &ContextChunk,
     max_tokens: u64,
     not_cached_yet: bool,
     top_border: bool,
+    narrow: bool,
     theme: &Theme,
     cx: &mut Context<ContextView>,
 ) -> AnyElement {
@@ -460,7 +472,7 @@ fn render_chunk_row(
         )
         .child(
             div()
-                .w(px(56.0))
+                .w(px(if narrow { 48.0 } else { 56.0 }))
                 .flex_shrink_0()
                 .text_right()
                 .font_family(theme.fonts.mono.clone())
@@ -468,41 +480,45 @@ fn render_chunk_row(
                 .text_color(theme.fg)
                 .child(format_tokens_short(chunk.tokens)),
         )
-        .child(
-            div()
-                .w(px(80.0))
-                .h(px(4.0))
-                .flex_shrink_0()
-                .rounded(theme.radii.xs)
-                .bg(theme.line)
-                .overflow_hidden()
-                .child(div().h_full().w(relative(mini_bar_frac)).bg(theme.fg_dim)),
-        )
-        .child(
-            div()
-                .w(px(112.0))
-                .flex_shrink_0()
-                .flex()
-                .justify_end()
-                .when(chunk.has_prune_mark(), |this| {
-                    this.child(
-                        Button::new(
-                            ("ctx-chunk-keep", ix),
-                            if kept_by_user {
-                                t!("settings-context-button-allow-pruning")
-                            } else {
-                                t!("settings-context-button-keep")
-                            },
+        .when(!narrow, |row| {
+            row.child(
+                div()
+                    .w(px(80.0))
+                    .h(px(4.0))
+                    .flex_shrink_0()
+                    .rounded(theme.radii.xs)
+                    .bg(theme.line)
+                    .overflow_hidden()
+                    .child(div().h_full().w(relative(mini_bar_frac)).bg(theme.fg_dim)),
+            )
+        })
+        .when(!narrow || chunk.has_prune_mark(), |row| {
+            row.child(
+                div()
+                    .when(!narrow, |d| d.w(px(112.0)))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .when(chunk.has_prune_mark(), |this| {
+                        this.child(
+                            Button::new(
+                                ("ctx-chunk-keep", ix),
+                                if kept_by_user {
+                                    t!("settings-context-button-allow-pruning")
+                                } else {
+                                    t!("settings-context-button-keep")
+                                },
+                            )
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(
+                                move |this, _, _window, cx| {
+                                    this.toggle_keep(chunk_id.clone(), !kept_by_user, cx);
+                                },
+                            )),
                         )
-                        .ghost()
-                        .small()
-                        .on_click(cx.listener(
-                            move |this, _, _window, cx| {
-                                this.toggle_keep(chunk_id.clone(), !kept_by_user, cx);
-                            },
-                        )),
-                    )
-                }),
-        )
+                    }),
+            )
+        })
         .into_any_element()
 }

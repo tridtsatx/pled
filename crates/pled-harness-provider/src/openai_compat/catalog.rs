@@ -48,7 +48,7 @@ const AUDIO_KEYWORDS: &[&str] = &[
     "gpt-4o-mini-transcribe",
     "gpt-transcribe",
     "qwen3-asr",
-    "qwen-audio",
+    "-asr",
     "whisper",
     "voxtral",
     "sensevoice",
@@ -60,6 +60,9 @@ const AUDIO_KEYWORDS: &[&str] = &[
 
 pub fn model_supports_audio(model: &str) -> bool {
     let lower = model.to_ascii_lowercase();
+    if lower.contains("tts") || (lower.contains("realtime") && !lower.contains("scribe_")) {
+        return false;
+    }
     AUDIO_KEYWORDS.iter().any(|&k| lower.contains(k))
 }
 
@@ -174,6 +177,28 @@ impl OpenAiCompat {
             .collect()
     }
 
+    fn builtin_media_entries(&self) -> Vec<ModelInfo> {
+        let Some(builtin) = crate::builtin::find_builtin(&self.id) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(builtin.image_models.len() + builtin.video_models.len());
+        for (kind, list) in [
+            (ModelKind::Image, builtin.image_models),
+            (ModelKind::Video, builtin.video_models),
+        ] {
+            for m in list {
+                out.push(ModelInfo {
+                    route: ModelRoute::new(self.id.clone(), m.id),
+                    display_name: m.name.to_string(),
+                    context_window: m.context_window,
+                    kind,
+                    ..ModelInfo::default()
+                });
+            }
+        }
+        out
+    }
+
     /// A model entry that names `vision` explicitly; the catalogue must not override it.
     fn vision_pinned(&self, model: &str) -> bool {
         self.cfg
@@ -199,6 +224,11 @@ impl OpenAiCompat {
         for stt in self.builtin_stt_entries() {
             if seen.insert(stt.route.model.clone()) {
                 configured.push(stt);
+            }
+        }
+        for media in self.builtin_media_entries() {
+            if seen.insert(media.route.model.clone()) {
+                configured.push(media);
             }
         }
         configured
@@ -321,6 +351,14 @@ impl OpenAiCompat {
         for stt in self.builtin_stt_entries() {
             if !all_models.iter().any(|m| m.route.model == stt.route.model) {
                 all_models.push(stt);
+            }
+        }
+        for media in self.builtin_media_entries() {
+            if !all_models
+                .iter()
+                .any(|m| m.route.model == media.route.model)
+            {
+                all_models.push(media);
             }
         }
 

@@ -422,15 +422,16 @@ impl Render for CommandPalette {
         } else {
             let base_scroll = self.scroll_handle.0.borrow().base_handle.clone();
             let entity_id = cx.entity_id();
+            let modal_w_px = f32::from(modal_w);
             let list = uniform_list(
                 ("command-palette-list", entity_id),
                 count,
-                cx.processor(|this, range: Range<usize>, _window, cx| {
+                cx.processor(move |this, range: Range<usize>, _window, cx| {
                     let theme = cx.theme().clone();
                     range
                         .map(|ix| {
                             let ranked = this.ranked[ix].clone();
-                            render::render_palette_row(this, ix, &ranked, &theme, cx)
+                            render::render_palette_row(this, ix, &ranked, modal_w_px, &theme, cx)
                         })
                         .collect()
                 }),

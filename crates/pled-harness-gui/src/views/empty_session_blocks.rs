@@ -2,12 +2,12 @@
 //! and shortcut pills.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, div, px};
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, px};
 use pled_harness_i18n::t;
 
 use crate::icons::{file_text_icon, folder_open_icon};
 use crate::theme::Theme;
-use crate::widgets::{Button, KbdGroup};
+use crate::widgets::{Button, KbdGroup, Spoiler, spoiler_seed, spoiler_width_px};
 
 use super::empty_session::{EmptySessionEvent, EmptySessionView};
 
@@ -115,15 +115,34 @@ pub(super) fn render_recent_block(
                 .on_click(cx.listener(move |_this, _, _window, cx| {
                     cx.emit(EmptySessionEvent::OpenSession(id.clone()));
                 }))
-                .child(
-                    div()
+                .child({
+                    let title_el = div()
                         .flex_1()
                         .min_w_0()
                         .text_size(theme.font_sizes.fs_13)
                         .text_color(theme.fg)
                         .truncate()
-                        .child(sess.title.clone()),
-                )
+                        .child(sess.title.clone());
+                    if sess.spoilered {
+                        let seed = spoiler_seed(sess.id.as_str());
+                        let width = spoiler_width_px(sess.title.chars().count(), seed);
+                        Spoiler::new(
+                            SharedString::from(format!(
+                                "empty-recent-spoiler-{}",
+                                sess.id.as_str()
+                            )),
+                            seed,
+                            width,
+                            px(14.0),
+                            theme.fg,
+                            title_el,
+                        )
+                        .fill_width(true)
+                        .into_any_element()
+                    } else {
+                        title_el.into_any_element()
+                    }
+                })
                 .child(
                     div()
                         .flex_shrink_0()

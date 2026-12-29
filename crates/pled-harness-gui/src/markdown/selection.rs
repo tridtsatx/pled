@@ -153,6 +153,16 @@ impl Selection {
         self.mode = SelectionMode::Paragraph(para);
     }
 
+    /// Begins a triple-click selection: a single line inside code blocks, or the whole
+    /// leaf/paragraph for prose blocks.
+    pub fn start_line_or_paragraph(&mut self, pos: DocPosition, doc: &MarkdownDocument) {
+        let unit = line_or_paragraph_doc_range(doc, pos);
+        self.anchor = unit.start;
+        self.head = unit.end;
+        self.dragging = true;
+        self.mode = SelectionMode::Paragraph(unit);
+    }
+
     /// Selects the entire document from the start of block 0 to the end of the last block.
     pub fn select_all(&mut self, doc: &MarkdownDocument) {
         let count = doc.leaf_count();
@@ -191,11 +201,11 @@ impl Selection {
                 }
             }
             SelectionMode::Paragraph(orig) => {
-                let target = paragraph_doc_range(doc, pos.block);
-                if pos.block < orig.start.block {
+                let target = line_or_paragraph_doc_range(doc, pos);
+                if pos < orig.start {
                     self.anchor = orig.end;
                     self.head = target.start;
-                } else if pos.block > orig.end.block {
+                } else if pos >= orig.end {
                     self.anchor = orig.start;
                     self.head = target.end;
                 } else {
@@ -274,6 +284,36 @@ fn paragraph_doc_range(doc: &MarkdownDocument, block_ix: usize) -> DocRange {
     let block = block_ix.min(count - 1);
     let len = doc.leaf(block).map_or(0, SelectableLeaf::text_len);
     DocRange::new(DocPosition::new(block, 0), DocPosition::new(block, len))
+}
+
+fn line_or_paragraph_doc_range(doc: &MarkdownDocument, pos: DocPosition) -> DocRange {
+    let count = doc.leaf_count();
+    if count == 0 {
+        return DocRange::default();
+    }
+    let block = pos.block.min(count - 1);
+    let Some(leaf) = doc.leaf(block) else {
+        return DocRange::default();
+    };
+    if matches!(leaf.kind, LeafKind::Code { .. }) {
+        let text = leaf.plain_text.as_ref();
+        let offset = text.floor_char_boundary(pos.offset.min(text.len()));
+        let spans = super::layout::code_line_spans(text);
+        let range = spans
+            .iter()
+            .enumerate()
+            .find(|(ix, _)| {
+                let next_start = spans.get(ix + 1).map_or(text.len() + 1, |next| next.start);
+                offset < next_start
+            })
+            .map_or(0..text.len(), |(_, span)| span.clone());
+        DocRange::new(
+            DocPosition::new(block, range.start),
+            DocPosition::new(block, range.end),
+        )
+    } else {
+        paragraph_doc_range(doc, block)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

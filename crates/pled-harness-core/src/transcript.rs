@@ -22,10 +22,12 @@ pub struct EventSink {
     publish: Arc<Mutex<()>>,
 }
 
+pub(crate) const EVENT_SINK_CAPACITY: usize = 256;
+
 impl EventSink {
-    /// Capacity 1024: a lagging client re-syncs with `GetSnapshot`.
+    /// Capacity [`EVENT_SINK_CAPACITY`]: a lagging client re-syncs with `GetSnapshot`.
     pub fn new() -> Self {
-        let (tx, _) = broadcast::channel(1024);
+        let (tx, _) = broadcast::channel(EVENT_SINK_CAPACITY);
         Self {
             seq: Arc::new(AtomicU64::new(0)),
             tx,
@@ -66,9 +68,9 @@ impl Default for EventSink {
 mod paging;
 pub(crate) use paging::STORE_END;
 
-const TAIL_BYTES_CAP: usize = 4 * 1024 * 1024;
+const TAIL_BYTES_CAP: usize = 2 * 1024 * 1024;
 const TOOL_ITEMS_CAP: usize = 200;
-const TOOL_ITEMS_BYTES_CAP: usize = 4 * 1024 * 1024;
+const TOOL_ITEMS_BYTES_CAP: usize = 1024 * 1024;
 
 fn sum_bytes(values: impl IntoIterator<Item = usize>) -> usize {
     values.into_iter().fold(0usize, usize::saturating_add)
@@ -360,6 +362,47 @@ impl TranscriptState {
         self.evict_tail();
         self.update_live_items(&item, tail_accepted);
         self.update_tool_item(&item, tail_accepted);
+    }
+
+    /// Append a live text or reasoning delta to its unfinished item in the tail,
+    /// keeping `tail_bytes` accurate so mid-stream snapshots (attach, session switch,
+    /// or broadcast-lag resync) carry everything already emitted.
+    pub fn append_delta(&mut self, item_seq: u64, delta: &str, reasoning: bool) {
+        if delta.is_empty() {
+            return;
+        }
+        let Some(index) = self
+            .tail
+            .iter()
+            .rposition(|existing| existing.seq == item_seq)
+        else {
+            return;
+        };
+        let old_bytes = transcript_item_bytes(&self.tail[index]);
+        let target = match (&mut self.tail[index].kind, reasoning) {
+            (
+                TranscriptKind::Assistant {
+                    text,
+                    complete: false,
+                },
+                false,
+            )
+            | (
+                TranscriptKind::Reasoning {
+                    text,
+                    complete: false,
+                },
+                true,
+            ) => text,
+            _ => return,
+        };
+        target.push_str(delta);
+        let new_bytes = transcript_item_bytes(&self.tail[index]);
+        self.tail_bytes = self
+            .tail_bytes
+            .saturating_sub(old_bytes)
+            .saturating_add(new_bytes);
+        self.evict_tail();
     }
 
     fn evict_tail(&mut self) {

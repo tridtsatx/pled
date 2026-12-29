@@ -15,6 +15,7 @@ gpui = { workspace = true }
 gpui_platform = { workspace = true, optional = true }
 image = { workspace = true }
 log = { workspace = true }
+nucleo-matcher = { workspace = true }
 pled-harness-app = { workspace = true }
 pled-harness-auth = { workspace = true }
 pled-harness-client = { workspace = true }
@@ -25,6 +26,7 @@ pled-harness-net = { workspace = true }
 pled-harness-remote-client = { workspace = true }
 pled-harness-render = { workspace = true }
 pled-harness-setup = { workspace = true }
+pled-harness-sys = { workspace = true }
 pled-harness-types = { workspace = true }
 pled-harness-vcs = { workspace = true }
 serde_json = { workspace = true }
@@ -73,6 +75,7 @@ windows = { version = "0.62", features = [
 [dev-dependencies]
 anyhow = { workspace = true }
 gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
 pled-harness-remote = { workspace = true }
 # A real runtime for the panel tests and the example (the daemon bridge runs on it).
 tokio = { workspace = true, features = ["rt-multi-thread"] }

@@ -226,6 +226,9 @@ async fn a_paired_device_lists_sessions_and_streams_events_and_the_relay_sees_on
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         }),
     )
     .await;
@@ -266,6 +269,9 @@ async fn a_paired_device_lists_sessions_and_streams_events_and_the_relay_sees_on
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         },
         "remote-root-denied",
     );
@@ -283,6 +289,9 @@ async fn a_paired_device_lists_sessions_and_streams_events_and_the_relay_sees_on
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         },
         "remote-new",
     );

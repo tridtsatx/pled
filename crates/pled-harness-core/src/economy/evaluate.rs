@@ -26,6 +26,10 @@ use crate::agent::{Agent, History};
 use crate::compaction::{self, Compacted};
 use crate::session::Session;
 
+/// Requests to wait before retrying an optional (`Verdict::Compact`) compaction whose
+/// summary failed. Forced ceiling compactions ignore this cooldown.
+const OPTIONAL_COMPACT_FAILURE_COOLDOWN_REQUESTS: u32 = 5;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Moment {
     /// A model step settled; its request just wrote the cache.
@@ -170,12 +174,24 @@ fn plan(
     let ceiling = super::ceiling(session, route);
     let window = crate::compaction::context_window(session, route);
     let generation = agent.compaction_generation();
-    let (phase, remaining, turn_requests, basis, marks, milestone_seqs, sent) = {
+    let (
+        phase,
+        remaining,
+        requests,
+        turn_requests,
+        compact_cooldown_until,
+        basis,
+        marks,
+        milestone_seqs,
+        sent,
+    ) = {
         let s = agent.economy.lock(generation);
         (
             s.phase,
             s.remaining_hint(),
+            s.requests,
             s.turn_requests,
+            s.compact_cooldown_until,
             s.basis(route),
             s.marks.iter().cloned().collect::<Vec<_>>(),
             s.milestones.iter().copied().collect::<Vec<_>>(),
@@ -260,7 +276,10 @@ fn plan(
     };
     let mut compacted = context;
     let mut summary = None;
-    if snap.rows.len() > session.config.context.keep_recent_messages || context >= hard_cap {
+    let optional_compact_cooled = context < hard_cap && requests < compact_cooldown_until;
+    if !optional_compact_cooled
+        && (snap.rows.len() > session.config.context.keep_recent_messages || context >= hard_cap)
+    {
         let preview = compaction::preview(
             session,
             route,
@@ -421,11 +440,22 @@ pub(crate) fn pending_cut(
 
 /// After every model step (the history is closed: every `tool_use` answered). Replaces
 /// the fixed `compaction_threshold` check; the hard ceilings are enforced here too.
-pub(crate) async fn after_step(session: &Arc<Session>, agent: &Arc<Agent>, route: &ModelRoute) {
+pub(crate) async fn after_step(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    route: &ModelRoute,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    if cancel.is_cancelled() {
+        return;
+    }
     if super::is_freehand(session, agent) {
-        return super::directed::after_step(session, agent).await;
+        return super::directed::after_step(session, agent, cancel).await;
     }
     let stats = stats::load(session).await;
+    if cancel.is_cancelled() {
+        return;
+    }
     let plan = plan(session, agent, route, Moment::Step, &stats, false);
     // A boundary is a moment: the next steps are mid-work again.
     {
@@ -439,10 +469,16 @@ pub(crate) async fn after_step(session: &Arc<Session>, agent: &Arc<Agent>, route
     };
     let cached = match plan.decision.verdict {
         Verdict::Compact | Verdict::Forced(_) => {
+            if cancel.is_cancelled() {
+                return;
+            }
             crate::compaction::cached_prefix(session, agent, route).await
         }
         Verdict::Keep | Verdict::Cut => None,
     };
+    if cancel.is_cancelled() {
+        return;
+    }
     execute(
         session,
         agent,
@@ -451,6 +487,7 @@ pub(crate) async fn after_step(session: &Arc<Session>, agent: &Arc<Agent>, route
         cached
             .as_ref()
             .map(crate::compaction::CachedPrefix::as_cached),
+        cancel,
     )
     .await;
 }
@@ -467,7 +504,15 @@ fn cache_is_cold(gap: Option<u64>, ttl: Option<u64>) -> bool {
 /// and a compaction reads at the input price. A warm start decides cuts too: the new
 /// turn moves the horizon and the rules' kept turns (results of an older user turn
 /// become cuttable), and cutting before the turn's first request rewrites the least.
-pub(crate) async fn at_turn_start(session: &Arc<Session>, agent: &Arc<Agent>, route: &ModelRoute) {
+pub(crate) async fn at_turn_start(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    route: &ModelRoute,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    if cancel.is_cancelled() {
+        return;
+    }
     let ttl = super::cache_ttl_secs(session, route);
     let cold = {
         let mut state = agent.economy.lock(agent.compaction_generation());
@@ -495,11 +540,20 @@ pub(crate) async fn at_turn_start(session: &Arc<Session>, agent: &Arc<Agent>, ro
         .as_ref()
         .is_some_and(|last| last.route == *route);
     if unmeasured {
+        if cancel.is_cancelled() {
+            return;
+        }
         let overhead = crate::turn::system::request_overhead(session, agent, route).await;
         agent.economy.lock(agent.compaction_generation()).prospect =
             overhead.map(|tokens| (route.clone(), tokens));
     }
+    if cancel.is_cancelled() {
+        return;
+    }
     let stats = stats::load(session).await;
+    if cancel.is_cancelled() {
+        return;
+    }
     let Some(plan) = plan(
         session,
         agent,
@@ -521,10 +575,16 @@ pub(crate) async fn at_turn_start(session: &Arc<Session>, agent: &Arc<Agent>, ro
             return;
         }
         Verdict::Forced(_) if !cold => {
+            if cancel.is_cancelled() {
+                return;
+            }
             crate::compaction::cached_prefix(session, agent, route).await
         }
         Verdict::Keep | Verdict::Cut | Verdict::Compact | Verdict::Forced(_) => None,
     };
+    if cancel.is_cancelled() {
+        return;
+    }
     execute(
         session,
         agent,
@@ -533,6 +593,7 @@ pub(crate) async fn at_turn_start(session: &Arc<Session>, agent: &Arc<Agent>, ro
         cached
             .as_ref()
             .map(crate::compaction::CachedPrefix::as_cached),
+        cancel,
     )
     .await;
 }
@@ -547,12 +608,16 @@ pub(crate) async fn while_delegating(
     agent: &Arc<Agent>,
     route: &ModelRoute,
     prefix: &CompletionRequest,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Option<Compacted> {
-    if super::is_freehand(session, agent) {
+    if cancel.is_cancelled() || super::is_freehand(session, agent) {
         return None;
     }
     let ttl = super::cache_ttl_secs(session, route)?;
     let stats = stats::load(session).await;
+    if cancel.is_cancelled() {
+        return None;
+    }
     let now_ms = pled_harness_types::now_ms();
     let live: Vec<_> = session
         .agents
@@ -596,7 +661,10 @@ pub(crate) async fn while_delegating(
         false,
     )?;
     let cached = crate::compaction::Cached { prefix, route };
-    execute(session, agent, route, plan, Some(cached)).await
+    if cancel.is_cancelled() {
+        return None;
+    }
+    execute(session, agent, route, plan, Some(cached), cancel).await
 }
 
 /// Apply `plan`. A cost-based compaction runs the summary whatever the size; a hard
@@ -607,6 +675,7 @@ async fn execute(
     route: &ModelRoute,
     plan: Plan,
     cached: Option<crate::compaction::Cached<'_>>,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Option<Compacted> {
     let mut reading = crate::measurements::Decision::new(agent, route, &plan);
     let result = match plan.decision.verdict {
@@ -635,14 +704,47 @@ async fn execute(
                 cached,
                 plan.threshold,
                 plan.summary.as_ref()?,
+                Some(cancel),
             )
             .await
         }
         Verdict::Forced(_) => {
-            compaction::compact_decided(session, agent, plan.context, cached, false, plan.threshold)
-                .await
+            compaction::compact_decided(
+                session,
+                agent,
+                plan.context,
+                cached,
+                false,
+                plan.threshold,
+                Some(cancel),
+            )
+            .await
         }
     };
+    if matches!(
+        &result,
+        Err(crate::CoreError::Provider(
+            pled_harness_provider::ProviderError::Cancelled
+        ))
+    ) {
+        reading.executed = "cancelled";
+        reading.record(session, agent).await;
+        log::debug!(
+            "compaction cancelled: session={} agent={}",
+            session.id,
+            agent.id()
+        );
+        return None;
+    }
+    if matches!(plan.decision.verdict, Verdict::Compact)
+        && (matches!(&result, Ok(compacted) if !compacted.changed && compacted.summary_requests > 0)
+            || result.is_err())
+    {
+        let mut state = agent.economy.lock(agent.compaction_generation());
+        state.compact_cooldown_until = state
+            .requests
+            .saturating_add(OPTIONAL_COMPACT_FAILURE_COOLDOWN_REQUESTS);
+    }
     if matches!(plan.decision.verdict, Verdict::Forced(_))
         && matches!(&result, Ok(compacted) if !compacted.changed)
     {

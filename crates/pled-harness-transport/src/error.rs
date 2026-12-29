@@ -36,6 +36,9 @@ pub enum TransportError {
     /// The CLI reported a model/turn error (rate limit, auth expired, …).
     #[error("{0}")]
     Remote(String),
+    /// The external CLI no longer knows the persisted session id (e.g. ACP `-32002`).
+    #[error("external session not found: {0}")]
+    SessionNotFound(String),
     /// The operation is not supported by this CLI (caller falls back).
     #[error("not supported: {0}")]
     Unsupported(&'static str),

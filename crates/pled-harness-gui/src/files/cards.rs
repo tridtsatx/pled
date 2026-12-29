@@ -56,8 +56,52 @@ impl FileCard {
     pub fn preview_url(&self) -> Option<String> {
         match self.kind {
             CardKind::File(FileKind::Html) => Some(file_url(&self.path)),
-            CardKind::File(FileKind::Text | FileKind::Image) | CardKind::Dir => None,
+            CardKind::File(
+                FileKind::Text
+                | FileKind::Pdf
+                | FileKind::Docx
+                | FileKind::Pptx
+                | FileKind::Xlsx
+                | FileKind::Image
+                | FileKind::Video
+                | FileKind::Audio,
+            )
+            | CardKind::Dir => None,
         }
+    }
+
+    /// Short uppercase format badge for document and media cards (`PDF`, `DOCX`, `VID`, ...).
+    pub fn badge_label(&self) -> Option<&'static str> {
+        match self.kind {
+            CardKind::Dir => None,
+            CardKind::File(kind) => kind_badge(kind),
+        }
+    }
+}
+
+/// Short uppercase badge text for a [`FileKind`], if it uses a distinct format square.
+pub fn kind_badge(kind: FileKind) -> Option<&'static str> {
+    match kind {
+        FileKind::Pdf => Some("PDF"),
+        FileKind::Docx => Some("DOCX"),
+        FileKind::Pptx => Some("PPTX"),
+        FileKind::Xlsx => Some("XLSX"),
+        FileKind::Video => Some("VID"),
+        FileKind::Audio => Some("AUD"),
+        FileKind::Text | FileKind::Image | FileKind::Html => None,
+    }
+}
+
+/// Localized short label for a [`FileKind`] badge or preview chip.
+pub fn kind_label(kind: FileKind) -> Option<String> {
+    match kind {
+        FileKind::Pdf => Some("PDF".to_owned()),
+        FileKind::Docx => Some("DOCX".to_owned()),
+        FileKind::Pptx => Some("PPTX".to_owned()),
+        FileKind::Xlsx => Some("XLSX".to_owned()),
+        FileKind::Video => Some(t!("composer-kind-video")),
+        FileKind::Audio => Some(t!("composer-kind-audio")),
+        FileKind::Text | FileKind::Image | FileKind::Html => None,
     }
 }
 

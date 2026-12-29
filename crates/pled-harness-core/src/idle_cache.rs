@@ -23,8 +23,8 @@
 //! Timers: `off` (the default), a model with no known TTL, or a subagent arm
 //! nothing. Otherwise exactly one sleeping task per main agent, cancelled by the
 //! next turn start (`disarm` in `start_claimed_turn`), by dropping the agent, or by
-//! finishing; while it sleeps it holds only weak references. An idle compaction
-//! that has started runs to its end (Esc does not stop it yet).
+//! finishing; while it sleeps it holds only weak references. Esc stops an in-flight
+//! idle compaction or delegation decision before commit.
 //!
 //! Delegation wait (`[context.economy] delegation`, spec §4): when the turn ends with
 //! live subagents the same task first lets the economy decide at once, under the turn
@@ -385,25 +385,45 @@ async fn compact(
     let Ok(turn_guard) = agent.turn_lock.try_lock() else {
         return;
     };
+    let cancel = token.child_token();
+    *agent.cancel.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
     // A turn may have run (and disarmed this task) between the fire and the lock,
     // or a message may have queued: the snapshot this deadline was for is gone.
-    if !token.is_cancelled() && quiet(session, agent, seed) {
+    if !cancel.is_cancelled() && quiet(session, agent, seed) {
         // In the provider's tokens, like the floor the user set and the prices the
         // summary route is chosen by.
         let tokens = crate::economy::context_now(agent, &seed.route, &seed.request);
         // Its summary calls are accounted where every compaction accounts them. The
         // freehand profile compacts only on overflow or when the model asks.
-        if tokens >= floor
-            && !crate::economy::is_freehand(session, agent)
-            && let Err(error) =
-                crate::compaction::compact_idle(session, agent, tokens, &seed.request, &seed.route)
-                    .await
-        {
-            log::warn!(
-                "idle compaction failed: session={} agent={}: {error}",
-                session.id,
-                agent.id()
-            );
+        if tokens >= floor && !crate::economy::is_freehand(session, agent) {
+            match crate::compaction::compact_idle(
+                session,
+                agent,
+                tokens,
+                &seed.request,
+                &seed.route,
+                Some(&cancel),
+            )
+            .await
+            {
+                Ok(_) => {}
+                Err(crate::CoreError::Provider(
+                    pled_harness_provider::ProviderError::Cancelled,
+                )) => {
+                    log::debug!(
+                        "idle compaction cancelled: session={} agent={}",
+                        session.id,
+                        agent.id()
+                    );
+                }
+                Err(error) => {
+                    log::warn!(
+                        "idle compaction failed: session={} agent={}: {error}",
+                        session.id,
+                        agent.id()
+                    );
+                }
+            }
         }
     }
     crate::turn::lifecycle::unwind_unclaimed_turn(session.clone(), agent.clone(), turn_guard).await;
@@ -423,9 +443,17 @@ async fn economize(
         _ = token.cancelled() => return,
         guard = agent.turn_lock.lock() => guard,
     };
-    if !token.is_cancelled() && quiet(session, agent, seed) {
-        crate::economy::evaluate::while_delegating(session, agent, &seed.route, &seed.request)
-            .await;
+    let cancel = token.child_token();
+    *agent.cancel.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
+    if !cancel.is_cancelled() && quiet(session, agent, seed) {
+        crate::economy::evaluate::while_delegating(
+            session,
+            agent,
+            &seed.route,
+            &seed.request,
+            &cancel,
+        )
+        .await;
     }
     crate::turn::lifecycle::unwind_unclaimed_turn(session.clone(), agent.clone(), turn_guard).await;
 }

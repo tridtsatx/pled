@@ -29,6 +29,8 @@ pub struct ComposerImage {
     pub mime: String,
     pub name: Option<String>,
     pub path: Option<PathBuf>,
+    /// Upload store hash when this image is already uploaded to the daemon (a recalled queued message).
+    pub uploaded: Option<String>,
 }
 
 impl ComposerImage {
@@ -39,6 +41,7 @@ impl ComposerImage {
             mime: image.format.mime_type().to_owned(),
             name,
             path: None,
+            uploaded: None,
         }
     }
 
@@ -65,6 +68,9 @@ pub struct ComposerFile {
     pub is_dir: bool,
     /// The hash it was uploaded to the remote host under, when that already happened.
     pub uploaded: Option<String>,
+    /// Inline UTF-8 bytes for an auto-wrapped large paste (`AttachmentKind::PastedText`).
+    /// Uploaded via `Client::upload_bytes` for both local and remote daemons.
+    pub inline_bytes: Option<Arc<[u8]>>,
 }
 
 /// Events emitted by [`super::Composer`] via `gpui::EventEmitter`.
@@ -111,6 +117,10 @@ pub enum ComposerEvent {
     },
     /// Mic button or palette action toggled voice recording.
     VoiceToggle,
+    /// Right-click on the mic button opened its device & settings menu.
+    VoiceMenu {
+        anchor: gpui::Bounds<gpui::Pixels>,
+    },
     /// User clicked Done while recording.
     VoiceFinish,
     /// User clicked Cancel while recording.

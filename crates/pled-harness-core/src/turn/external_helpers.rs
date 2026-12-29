@@ -1,10 +1,11 @@
 //! Seed rendering, wire-tool prompt notes, steer draining, and external-id
 //! persistence helpers for [`super::external`].
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pled_harness_store::ExternalSessionRef;
-use pled_harness_transport::{ImageInput, UserInput};
+use pled_harness_transport::{ImageInput, TransportSession, UserInput};
 use pled_harness_types::{
     ContentBlock, Message, Role, ToolDefinition, TurnId, estimate_tokens, truncate_head_tail,
 };
@@ -12,8 +13,19 @@ use pled_harness_types::{
 use crate::CoreError;
 use crate::admission_stop::AdmissionStop;
 use crate::agent::Agent;
+use crate::inject::Injection;
 use crate::session::Session;
 use crate::transport_mcp::load_image_b64;
+
+/// Maximum mid-turn steering injections sent per active CLI turn before
+/// falling back to post-turn [`drain_external_steer`].
+pub(crate) const MAX_STEERS_PER_TURN: usize = 32;
+
+pub(crate) enum MidTurnSteerOutcome {
+    Delivered,
+    NothingToSend,
+    FallbackToPostTurn,
+}
 
 /// Bounds on the token budget used to seed a fresh external CLI session from
 /// Pled Harness's own history (after compaction or model/provider switch).
@@ -40,11 +52,24 @@ fn fnv1a_hash(bytes: &[u8]) -> u64 {
     fnv1a_update(0xcbf2_9ce4_8422_2325, bytes)
 }
 
-/// Deterministic fingerprint of `(system_static, sorted tool names)`.
+/// Whether native built-in web search is enabled in config for `transport_id`.
+pub(crate) fn native_web_search_configured(
+    cfg: &pled_harness_types::TransportsConfig,
+    transport_id: &str,
+) -> bool {
+    match transport_id {
+        pled_harness_transport::CLAUDE_ID => cfg.claude.native_web_search,
+        pled_harness_transport::ANTIGRAVITY_ID => cfg.antigravity.native_web_search,
+        _ => false,
+    }
+}
+
+/// Deterministic fingerprint of `(system_static, sorted tool names, native_web_search)`.
 /// Any change invalidates a reused external CLI session (must close + reseed).
 pub(crate) fn stable_prompt_and_tools_hash(
     system_static: &str,
     tools_def: &[ToolDefinition],
+    native_web_search: bool,
 ) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     hash = fnv1a_update(hash, &(system_static.len() as u64).to_le_bytes());
@@ -56,6 +81,7 @@ pub(crate) fn stable_prompt_and_tools_hash(
         hash = fnv1a_update(hash, &(name.len() as u64).to_le_bytes());
         hash = fnv1a_update(hash, name.as_bytes());
     }
+    hash = fnv1a_update(hash, &[u8::from(native_web_search)]);
     hash
 }
 
@@ -167,13 +193,21 @@ pub(crate) fn seed_token_cap(context_window: u32) -> u32 {
 }
 
 /// Append a concise note explaining the wire prefix when a loop transport
-/// exposes Pled Harness tools under prefixed MCP names (`mcp__p__*` or `mcp_p_*`).
+/// exposes Pled Harness tools under prefixed MCP names (`mcp__p__*` or `mcp_p_*`),
+/// plus the unprefixed native web search tool when enabled.
 pub(crate) fn append_wire_tool_note(
     dynamic: &mut String,
     provider: &dyn pled_harness_provider::Provider,
+    native_web_search_tool: Option<&str>,
 ) {
     let sample = provider.wire_tool_name("read");
     if sample == "read" {
+        if let Some(native_name) = native_web_search_tool {
+            dynamic.push_str(&format!(
+                "\n\n## Native Web Search\n\
+                 For web searches, use the native `{native_name}` tool.\n"
+            ));
+        }
         return;
     }
     let prefix = sample.strip_suffix("read").unwrap_or("");
@@ -182,6 +216,11 @@ pub(crate) fn append_wire_tool_note(
          All pled tools listed above are exposed via the pled MCP server with the `{prefix}` \
          prefix (for example, `{sample}` for `read`). Always invoke tools using those exact wire names.\n"
     ));
+    if let Some(native_name) = native_web_search_tool {
+        dynamic.push_str(&format!(
+            "For web searches, use the native `{native_name}` tool (without the `{prefix}` prefix).\n"
+        ));
+    }
 }
 
 pub(crate) type HistoryRow = (u64, Arc<Message>);
@@ -300,6 +339,7 @@ pub(crate) async fn persist_external_id_if_changed(
     let next = ExternalSessionRef {
         transport: transport_id.to_string(),
         external_id,
+        pending_fork: None,
     };
     if agent.persisted_external_session().as_ref() == Some(&next) {
         return;
@@ -318,6 +358,214 @@ pub(crate) async fn persist_external_id_if_changed(
     }
 }
 
+struct PartitionedInjections {
+    cancelled: Vec<String>,
+    steer_admissions: Vec<String>,
+    has_unadmitted_steer: bool,
+    renderable: Vec<Injection>,
+    rollback: Vec<Injection>,
+}
+
+fn partition_injections(
+    items: Vec<Injection>,
+    agent: &Agent,
+    current_admission: Option<&str>,
+    consumed_admissions: &[String],
+) -> PartitionedInjections {
+    let mut out = PartitionedInjections {
+        cancelled: Vec::new(),
+        steer_admissions: Vec::new(),
+        has_unadmitted_steer: false,
+        renderable: Vec::new(),
+        rollback: Vec::new(),
+    };
+    for item in items {
+        match &item {
+            Injection::UserSteer { admission } => match admission.as_deref() {
+                None => {
+                    out.has_unadmitted_steer = true;
+                    out.rollback.push(item);
+                }
+                Some(id) => {
+                    if current_admission == Some(id)
+                        || consumed_admissions.iter().any(|seen| seen == id)
+                    {
+                        continue;
+                    }
+                    if agent.admission_is_cancelled(id) {
+                        out.cancelled.push(id.to_string());
+                    } else {
+                        out.steer_admissions.push(id.to_string());
+                        out.rollback.push(item);
+                    }
+                }
+            },
+            _ => {
+                out.renderable.push(item.clone());
+                out.rollback.push(item);
+            }
+        }
+    }
+    out
+}
+
+async fn load_admission_row(
+    session: &Session,
+    agent: &Agent,
+    steer_id: &str,
+) -> Result<Option<(u64, Arc<Message>)>, CoreError> {
+    let Some(record) = session
+        .store
+        .get_message_admission(&session.id, steer_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let Some(seq) = record.message_seq else {
+        return Ok(None);
+    };
+    {
+        let hist = agent.history.lock().unwrap_or_else(|p| p.into_inner());
+        if let Ok(idx) = hist.message_seqs.binary_search(&seq)
+            && let Some(msg) = hist.messages.get(idx)
+        {
+            return Ok(Some((seq, Arc::clone(msg))));
+        }
+    }
+    let page = session
+        .store
+        .load_messages_after(&session.id, &agent.id(), seq.checked_sub(1), 1)
+        .await?;
+    Ok(page
+        .rows
+        .into_iter()
+        .find(|r| r.seq == seq)
+        .map(|r| (r.seq, Arc::new(r.message))))
+}
+
+fn restore_history_row_if_missing(agent: &Agent, seq: u64, msg: Arc<Message>) {
+    let mut hist = agent.history.lock().unwrap_or_else(|p| p.into_inner());
+    if hist.message_seqs.binary_search(&seq).is_err() {
+        hist.restore_row(seq, msg);
+    }
+}
+
+/// Attempt to deliver queued injections into an active external turn via
+/// `TransportSession::steer`. Mutates admissions, history, and `sent_users` only
+/// after `steer()` returns `Ok(())`; on any error restores `rollback` verbatim.
+pub(crate) async fn try_deliver_mid_turn_steer(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    ext_session: &dyn TransportSession,
+    transport_id: &str,
+    current_admission: Option<&str>,
+    turn_id: &TurnId,
+    consumed_admissions: &mut Vec<String>,
+) -> MidTurnSteerOutcome {
+    let drained = agent.injections.drain();
+    if drained.is_empty() {
+        return MidTurnSteerOutcome::NothingToSend;
+    }
+    let part = partition_injections(drained, agent, current_admission, consumed_admissions);
+    if !part.cancelled.is_empty() {
+        session
+            .mark_admissions_terminal(part.cancelled, AdmissionStop::Interrupted)
+            .await;
+    }
+    if part.rollback.is_empty() {
+        return MidTurnSteerOutcome::NothingToSend;
+    }
+
+    let mut seen_seqs = BTreeSet::new();
+    let mut user_rows: Vec<(u64, Arc<Message>)> = Vec::new();
+    for steer_id in &part.steer_admissions {
+        match load_admission_row(session, agent, steer_id).await {
+            Ok(Some((seq, msg))) if seen_seqs.insert(seq) => user_rows.push((seq, msg)),
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => {
+                agent.injections.restore(part.rollback);
+                return MidTurnSteerOutcome::FallbackToPostTurn;
+            }
+        }
+    }
+    if part.has_unadmitted_steer {
+        let ext = agent.external.lock().await;
+        let rows = agent
+            .history
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .rows();
+        for (seq, msg) in rows {
+            let unsent = ext.as_ref().is_none_or(|st| !st.sent_users.contains(seq));
+            if msg.role == Role::User && unsent && seen_seqs.insert(seq) {
+                user_rows.push((seq, msg));
+            }
+        }
+        drop(ext);
+        if user_rows.is_empty() && part.renderable.is_empty() {
+            agent.injections.restore(part.rollback);
+            return MidTurnSteerOutcome::FallbackToPostTurn;
+        }
+    }
+
+    let injection_msg = (!part.renderable.is_empty())
+        .then(|| crate::inject::render_for(&session.config.context, &part.renderable));
+    let mut combined_rows = user_rows.clone();
+    if let Some(msg) = &injection_msg {
+        combined_rows.push((0, Arc::new(msg.clone())));
+    }
+    let input = messages_to_user_input(&combined_rows);
+    if input.text.is_empty() && input.images.is_empty() {
+        if !part.steer_admissions.is_empty() || part.has_unadmitted_steer {
+            agent.injections.restore(part.rollback);
+            return MidTurnSteerOutcome::FallbackToPostTurn;
+        }
+        return MidTurnSteerOutcome::NothingToSend;
+    }
+
+    if let Err(err) = ext_session.steer(input).await {
+        log::warn!(
+            "mid-turn steer failed on {transport_id}: {err}; restoring {} injection(s) for post-turn delivery",
+            part.rollback.len()
+        );
+        agent.injections.restore(part.rollback);
+        return MidTurnSteerOutcome::FallbackToPostTurn;
+    }
+
+    for steer_id in part.steer_admissions {
+        if let Err(err) = session
+            .store
+            .mark_message_admission_running(&session.id, &steer_id, turn_id.as_str())
+            .await
+        {
+            log::warn!("failed to mark steered admission {steer_id} running: {err}");
+        }
+        consumed_admissions.push(steer_id);
+    }
+    agent.commit_pending_user_messages();
+    for (seq, msg) in user_rows {
+        restore_history_row_if_missing(agent, seq, msg);
+    }
+    if let Some(msg) = injection_msg {
+        match super::persist_history_message(session, agent, msg).await {
+            Ok(inj_seq) => {
+                seen_seqs.insert(inj_seq);
+                crate::rpc::mark_delivered(session, &part.renderable);
+            }
+            Err(err) => {
+                crate::rpc::resolve_undeliverable(session, &part.renderable);
+                log::warn!("failed to persist steered injection message: {err}");
+            }
+        }
+    }
+    if let Some(ext) = agent.external.lock().await.as_mut() {
+        for seq in seen_seqs {
+            ext.sent_users.mark(seq);
+        }
+    }
+    MidTurnSteerOutcome::Delivered
+}
+
 /// Drain any steer or notice injections queued while an external turn ran so
 /// they can be sent as a follow-up user message within the same Pled Harness turn.
 pub(crate) async fn drain_external_steer(
@@ -327,91 +575,40 @@ pub(crate) async fn drain_external_steer(
     turn_id: &TurnId,
     consumed_admissions: &mut Vec<String>,
 ) -> Result<bool, CoreError> {
-    let mut renderable = agent.injections.drain();
-    if renderable.is_empty() {
+    let drained = agent.injections.drain();
+    if drained.is_empty() {
         return Ok(false);
     }
-
-    let mut cancelled_admissions = Vec::new();
-    let mut steer_admissions = Vec::new();
-    let mut has_unadmitted_steer = false;
-    renderable.retain_mut(|item| {
-        let crate::inject::Injection::UserSteer { admission } = item else {
-            return true;
-        };
-        let Some(id) = admission.take() else {
-            has_unadmitted_steer = true;
-            return false;
-        };
-        if current_admission == Some(id.as_str())
-            || consumed_admissions.iter().any(|seen| seen == &id)
-        {
-            return false;
-        }
-        if agent.admission_is_cancelled(&id) {
-            cancelled_admissions.push(id);
-        } else {
-            steer_admissions.push(id);
-        }
-        false
-    });
-
-    if !cancelled_admissions.is_empty() {
+    let part = partition_injections(drained, agent, current_admission, consumed_admissions);
+    if !part.cancelled.is_empty() {
         session
-            .mark_admissions_terminal(cancelled_admissions, AdmissionStop::Interrupted)
+            .mark_admissions_terminal(part.cancelled, AdmissionStop::Interrupted)
             .await;
     }
 
-    let mut has_follow_up = has_unadmitted_steer;
-
-    for steer_id in steer_admissions {
+    let mut has_follow_up = part.has_unadmitted_steer;
+    for steer_id in part.steer_admissions {
         let _ = session
             .store
             .mark_message_admission_running(&session.id, &steer_id, turn_id.as_str())
             .await?;
         agent.commit_pending_user_messages();
         // If `hide_other_admission_messages` hid this row earlier, restore it from the store.
-        if let Some(record) = session
-            .store
-            .get_message_admission(&session.id, &steer_id)
-            .await?
-            && let Some(seq) = record.message_seq
-        {
-            let already_present = agent
-                .history
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .message_seqs
-                .binary_search(&seq)
-                .is_ok();
-            if !already_present {
-                let page = session
-                    .store
-                    .load_messages_after(&session.id, &agent.id(), seq.checked_sub(1), 1)
-                    .await?;
-                if let Some(row) = page.rows.into_iter().find(|r| r.seq == seq) {
-                    agent
-                        .history
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .restore_row(row.seq, Arc::new(row.message));
-                }
-            }
+        if let Some((seq, msg)) = load_admission_row(session, agent, &steer_id).await? {
+            restore_history_row_if_missing(agent, seq, msg);
         }
         consumed_admissions.push(steer_id);
         has_follow_up = true;
     }
-
-    if !renderable.is_empty() {
-        let injection_msg = crate::inject::render_for(&session.config.context, &renderable);
+    if !part.renderable.is_empty() {
+        let injection_msg = crate::inject::render_for(&session.config.context, &part.renderable);
         if let Err(error) = super::persist_history_message(session, agent, injection_msg).await {
-            crate::rpc::resolve_undeliverable(session, &renderable);
+            crate::rpc::resolve_undeliverable(session, &part.renderable);
             return Err(error);
         }
-        crate::rpc::mark_delivered(session, &renderable);
+        crate::rpc::mark_delivered(session, &part.renderable);
         has_follow_up = true;
     }
-
     Ok(has_follow_up)
 }
 

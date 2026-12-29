@@ -12,12 +12,13 @@ use super::action_state::{
     merge_recalled_text, up_arrow_action,
 };
 use super::chips::{
-    AttachmentChip, AttachmentKind, AttachmentList, MAX_ATTACHMENTS, remote_rejection,
+    AttachmentChip, AttachmentKind, AttachmentList, MAX_ATTACHMENTS, normalize_pasted_text,
+    remote_rejection, should_wrap_paste,
 };
 use super::logic::{
-    CommandAccept, MAX_POPUP_ITEMS, TriggerKind, apply_mention_completion, can_submit,
-    command_accept_behavior, filter_commands, highlight_file_candidates, mention_popup_limit,
-    rank_file_candidates, step_popup_selection,
+    CommandAccept, InputMode, MAX_POPUP_ITEMS, TriggerKind, apply_mention_completion, can_submit,
+    command_accept_behavior, filter_commands, highlight_file_candidates, input_mode,
+    mention_popup_limit, rank_file_candidates, step_popup_selection,
 };
 use super::menus::{ActiveMenuSnapshot, build_mention_snapshot, build_slash_snapshot};
 use super::types::{AttachRejection, ComposerEvent, ComposerImage};
@@ -235,8 +236,48 @@ impl Composer {
         self.set_text(merged, cx);
     }
 
-    /// Puts a queued image back as a chip. The GUI only queues `Path` and `Bytes`
-    /// sources (`convert_composer_images`); a daemon-side `Stored` one has no bytes here.
+    /// Puts a failed or rejected composer payload (text + images + files) back into the draft,
+    /// rebuilding image previews and merging cleanly if the user already started typing.
+    pub fn restore_draft_payload(
+        &mut self,
+        text: &str,
+        images: Vec<ComposerImage>,
+        files: Vec<super::types::ComposerFile>,
+        cx: &mut Context<Self>,
+    ) {
+        for image in images {
+            let Some(id) = self.attachments.push_image(image) else {
+                continue;
+            };
+            let preview = self
+                .attachments
+                .get(id)
+                .and_then(AttachmentChip::as_image)
+                .and_then(ComposerImage::to_gpui_image);
+            if let Some(handle) = preview {
+                self.image_previews.insert(id, handle);
+            }
+        }
+        for file in files {
+            if let Some(bytes) = file.inline_bytes {
+                if let Ok(s) = std::str::from_utf8(&bytes) {
+                    let _ = self.attachments.push_pasted_text(s.to_owned());
+                }
+            } else if let Some(hash) = file.uploaded {
+                let _ = self
+                    .attachments
+                    .push_uploaded(file.name, hash, file.size_bytes);
+            } else if let Some(path) = file.path {
+                let _ = self
+                    .attachments
+                    .push_file(path, file.size_bytes, file.is_dir);
+            }
+        }
+        let merged = merge_recalled_text(text, self.input.text());
+        self.set_text(merged, cx);
+    }
+
+    /// Puts a queued image back as a chip. A daemon-side `Stored` one has no bytes here.
     fn restore_queued_image(&mut self, image: pled_harness_types::ImageSource) {
         match image {
             pled_harness_types::ImageSource::Path(path) => {
@@ -248,6 +289,7 @@ impl Composer {
                     mime,
                     name: None,
                     path: None,
+                    uploaded: None,
                 }) else {
                     return;
                 };
@@ -259,6 +301,15 @@ impl Composer {
                 if let Some(handle) = preview {
                     self.image_previews.insert(id, handle);
                 }
+            }
+            pled_harness_types::ImageSource::Upload { hash, mime, name } => {
+                let _ = self.attachments.push_image(ComposerImage {
+                    bytes: Arc::from([]),
+                    mime,
+                    name: (!name.trim().is_empty()).then_some(name),
+                    path: None,
+                    uploaded: Some(hash),
+                });
             }
             pled_harness_types::ImageSource::Stored { .. } => {}
         }
@@ -463,13 +514,8 @@ impl Composer {
             // drawers, toasts, and double-Esc stop follow one unified priority stack.
             return;
         }
-        // Ctrl+Shift+V pastes plain text only: no image or file attachments.
-        if primary_mod
-            && !mods.alt
-            && !mods.shift
-            && key == "v"
-            && self.try_paste_clipboard_attachments(cx)
-        {
+        // Ctrl+Shift+V pastes plain text only: no image/file attachments or large-paste wrapping.
+        if primary_mod && !mods.alt && !mods.shift && key == "v" && self.try_paste_clipboard(cx) {
             cx.stop_propagation();
             cx.notify();
             return;
@@ -479,10 +525,13 @@ impl Composer {
             && self.input.is_empty()
             && !self.attachments.is_empty()
         {
-            if let Some(removed) = self.attachments.pop_last()
-                && let Some(preview) = self.image_previews.remove(&removed.id)
-            {
-                preview.remove_asset(cx);
+            if let Some(removed) = self.attachments.pop_last() {
+                if let Some(preview) = self.image_previews.remove(&removed.id) {
+                    preview.remove_asset(cx);
+                }
+                if self.editing_paste_chip_id == Some(removed.id) {
+                    self.editing_paste_chip_id = None;
+                }
             }
             cx.stop_propagation();
             cx.notify();
@@ -524,11 +573,12 @@ impl Composer {
         }
     }
 
-    fn try_paste_clipboard_attachments(&mut self, cx: &mut Context<Self>) -> bool {
+    fn try_paste_clipboard(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(item) = cx.read_from_clipboard() else {
             return false;
         };
         let mut attached = false;
+        let in_shell = input_mode(self.input.text()) == InputMode::Shell;
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::Image(gpui_img) => {
@@ -547,10 +597,96 @@ impl Composer {
                         }
                     }
                 }
-                ClipboardEntry::String(_) => {}
+                ClipboardEntry::String(clip_str) => {
+                    if in_shell || !should_wrap_paste(&clip_str.text) {
+                        continue;
+                    }
+                    let normalized = normalize_pasted_text(&clip_str.text);
+                    if normalized.len() as u64 > pled_harness_types::MAX_UPLOAD_BYTES {
+                        cx.emit(ComposerEvent::AttachRejected(AttachRejection::TooLarge {
+                            name: "paste.txt".to_owned(),
+                        }));
+                        attached = true;
+                        continue;
+                    }
+                    if let Some(id) = self.attachments.push_pasted_text(normalized) {
+                        let rejection = self.attachments.get(id).and_then(|chip| {
+                            remote_rejection(chip, self.attachments.upload_bytes())
+                        });
+                        if let Some(rejection) = rejection {
+                            self.attachments.remove_by_id(id);
+                            cx.emit(ComposerEvent::AttachRejected(rejection));
+                        }
+                        attached = true;
+                    }
+                }
             }
         }
         attached
+    }
+
+    /// Opens the paste editor callback (if installed by the host) for a pasted-text chip.
+    pub fn open_paste_editor(&mut self, chip_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((name, text)) = self
+            .attachments
+            .get(chip_id)
+            .and_then(AttachmentChip::as_pasted_text)
+        else {
+            return;
+        };
+        let (name, text) = (name.to_owned(), text.to_owned());
+        self.editing_paste_chip_id = Some(chip_id);
+        let handler = self.on_open_paste_editor.clone();
+        if let Some(cb) = handler {
+            cb(chip_id, name, text, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Saves edited UTF-8 text back into a pasted-text chip.
+    pub fn update_pasted_text(
+        &mut self,
+        chip_id: u64,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let updated = self.attachments.update_pasted_text(chip_id, text);
+        if updated {
+            if self.editing_paste_chip_id == Some(chip_id) {
+                self.editing_paste_chip_id = None;
+            }
+            cx.notify();
+        }
+        updated
+    }
+
+    /// Removes a pasted-text chip and inserts its contents inline at the composer caret.
+    pub fn unwrap_pasted_text(&mut self, chip_id: u64, cx: &mut Context<Self>) -> bool {
+        let Some(text) = self.attachments.take_pasted_text(chip_id) else {
+            return false;
+        };
+        if self.editing_paste_chip_id == Some(chip_id) {
+            self.editing_paste_chip_id = None;
+        }
+        self.input.insert_text(&text, None);
+        self.clear_esc_armed();
+        self.sync_active_menu(true);
+        cx.notify();
+        true
+    }
+
+    /// Removes any attachment chip by id (returns `true` if a chip was removed).
+    pub fn remove_attachment_by_id(&mut self, chip_id: u64, cx: &mut Context<Self>) -> bool {
+        let existed = self.attachments.get(chip_id).is_some();
+        self.remove_attachment(chip_id, cx);
+        existed
+    }
+
+    /// Clears `editing_paste_chip_id` when the host closes the paste editor without saving.
+    pub fn close_paste_editor(&mut self, cx: &mut Context<Self>) {
+        if self.editing_paste_chip_id.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Adds `path` as a chip above the draft (an image as an image).
@@ -604,7 +740,8 @@ impl Composer {
                 } => return Some(AttachRejection::Unreadable { name: name.clone() }),
                 AttachmentKind::File { .. }
                 | AttachmentKind::Image(_)
-                | AttachmentKind::Uploaded { .. } => {}
+                | AttachmentKind::Uploaded { .. }
+                | AttachmentKind::PastedText { .. } => {}
             }
             if local_files {
                 None

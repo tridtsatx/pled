@@ -55,7 +55,13 @@ async fn marked_results_become_stubs_when_the_step_ends_without_pricing() {
     let generation = agent.compaction_generation();
     agent.economy.lock(generation).mark([CallId::new("a")]);
 
-    super::super::evaluate::after_step(&session, &agent, &agent.info().model).await;
+    super::super::evaluate::after_step(
+        &session,
+        &agent,
+        &agent.info().model,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
 
     assert!(result_is_stubbed(&agent, "a"), "the marked result is cut");
     assert!(!result_is_stubbed(&agent, "b"), "the unmarked one stays");
@@ -81,13 +87,25 @@ async fn a_compaction_the_model_asked_for_runs_when_the_step_ends() {
     let generation = agent.compaction_generation();
 
     // Not asked for: a long history alone compacts nothing.
-    super::super::evaluate::after_step(&session, &agent, &agent.info().model).await;
+    super::super::evaluate::after_step(
+        &session,
+        &agent,
+        &agent.info().model,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
     assert_eq!(agent.compaction_generation(), generation);
     assert!(mock.requests().is_empty());
 
     agent.economy.lock(generation).phase = Phase::Requested;
     mock.push(MockResponse::Text(SUMMARY.into()));
-    super::super::evaluate::after_step(&session, &agent, &agent.info().model).await;
+    super::super::evaluate::after_step(
+        &session,
+        &agent,
+        &agent.info().model,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
     assert_eq!(agent.compaction_generation(), generation + 1);
 }
 
@@ -108,7 +126,13 @@ async fn a_compaction_the_model_asked_for_skips_a_span_too_small_to_shrink() {
     let generation = agent.compaction_generation();
 
     agent.economy.lock(generation).phase = Phase::Requested;
-    super::super::evaluate::after_step(&session, &agent, &agent.info().model).await;
+    super::super::evaluate::after_step(
+        &session,
+        &agent,
+        &agent.info().model,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
     assert_eq!(
         agent.compaction_generation(),
         generation,
@@ -146,7 +170,13 @@ async fn a_prompt_that_leaves_no_room_for_the_reply_folds_when_the_step_ends() {
     let generation = agent.compaction_generation();
 
     mock.push(MockResponse::Text(SUMMARY.into()));
-    super::super::evaluate::after_step(&session, &agent, &route).await;
+    super::super::evaluate::after_step(
+        &session,
+        &agent,
+        &route,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
     assert_eq!(agent.compaction_generation(), generation + 1);
 }
 

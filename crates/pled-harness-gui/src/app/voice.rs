@@ -149,6 +149,9 @@ impl AppModel {
         let model = non_empty(&self.core.config.voice.model);
         let language = non_empty(&self.core.config.voice.language);
         let device = non_empty(&self.core.config.voice.device);
+        let noise_suppression = self.core.config.voice.noise_suppression;
+        let live_mode = self.core.config.voice.live_mode;
+        let silence_timeout_ms = self.core.config.voice.silence_timeout_ms;
         let bg_tx = self.bg_tx.clone();
 
         self.rt_handle.spawn(async move {
@@ -197,13 +200,37 @@ impl AppModel {
             let fwd_bg_tx = bg_tx.clone();
             let fwd_stream_id = stream_id.clone();
             let forward_task = tokio::spawn(async move {
-                while let Some(chunk) = chunk_rx.recv().await {
+                let mut suppressor =
+                    noise_suppression.then(crate::voice::dsp::NoiseSuppressor::new);
+                let mut vad = live_mode
+                    .then(|| crate::voice::vad::VoiceActivityDetector::new(silence_timeout_ms));
+                let mut last_progress = 0.0f32;
+                while let Some(mut chunk) = chunk_rx.recv().await {
+                    if let Some(ns) = &mut suppressor {
+                        ns.process_pcm16_in_place(&mut chunk.pcm16);
+                        chunk.level = crate::voice::audio::pcm16_rms_level(&chunk.pcm16);
+                    }
                     let byte_len = chunk.pcm16.len();
                     let _ = fwd_bg_tx.send(GuiBg::Frontend(GuiBgResponse::VoiceLevel {
                         stream_id: fwd_stream_id.clone(),
                         level: chunk.level,
                         bytes: byte_len,
                     }));
+                    if let Some(detector) = &mut vad {
+                        let out = detector.push_pcm16(&chunk.pcm16);
+                        let end = out.state == crate::voice::vad::VadState::EndOfUtterance;
+                        if end
+                            || (out.silence_progress - last_progress).abs() >= 0.05
+                            || (out.silence_progress == 0.0 && last_progress > 0.0)
+                        {
+                            last_progress = out.silence_progress;
+                            let _ = fwd_bg_tx.send(GuiBg::Frontend(GuiBgResponse::VoiceVad {
+                                stream_id: fwd_stream_id.clone(),
+                                silence_progress: out.silence_progress,
+                                end_of_utterance: end,
+                            }));
+                        }
+                    }
                     let pcm_base64 = base64::engine::general_purpose::STANDARD.encode(&chunk.pcm16);
                     match fwd_client
                         .request(Request::VoiceChunk {
@@ -240,6 +267,15 @@ impl AppModel {
 
     /// Stops recording, flushes trailing audio chunks, and requests final transcription.
     pub fn finish_voice(&mut self, cx: &mut Context<Self>) {
+        self.finish_voice_with(None, false, cx);
+    }
+
+    fn finish_voice_with(
+        &mut self,
+        auto_send_override: Option<bool>,
+        resume_live: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.voice.is_connecting() {
             self.cancel_voice(cx);
             return;
@@ -290,6 +326,8 @@ impl AppModel {
         self.voice = VoiceState::Transcribing {
             stream_id: stream_id.clone(),
             model,
+            auto_send_override,
+            resume_live,
         };
         emit_voice(cx, true, None);
 
@@ -383,6 +421,8 @@ impl AppModel {
                     last_levels: VecDeque::with_capacity(VOICE_METER_BARS),
                     partial: String::new(),
                     total_bytes: 0,
+                    live_mode: self.core.config.voice.live_mode,
+                    silence_progress: 0.0,
                     trigger,
                     capture: Some(payload.capture),
                     forward_task: Some(payload.forward_task),
@@ -429,6 +469,31 @@ impl AppModel {
         update.voice = true;
     }
 
+    pub(crate) fn fold_voice_vad(
+        &mut self,
+        stream_id: String,
+        silence_progress: f32,
+        end_of_utterance: bool,
+        update: &mut AppUpdate,
+        cx: &mut Context<Self>,
+    ) {
+        let should_finish = match &mut self.voice {
+            VoiceState::Recording {
+                stream_id: active_id,
+                silence_progress: prog,
+                ..
+            } if active_id == &stream_id => {
+                *prog = silence_progress;
+                update.voice = true;
+                end_of_utterance
+            }
+            _ => false,
+        };
+        if should_finish {
+            self.finish_voice_with(Some(true), self.core.config.voice.live_mode, cx);
+        }
+    }
+
     pub(crate) fn fold_voice_chunk_failed(
         &mut self,
         stream_id: String,
@@ -451,24 +516,37 @@ impl AppModel {
         result: Result<Reply, ClientError>,
         now: Instant,
         update: &mut AppUpdate,
+        cx: &mut Context<Self>,
     ) {
         if self.voice.stream_id() != Some(stream_id.as_str()) {
             return;
         }
+        let (auto_send_override, resume_live) = match &self.voice {
+            VoiceState::Transcribing {
+                auto_send_override,
+                resume_live,
+                ..
+            } => (*auto_send_override, *resume_live),
+            _ => (None, false),
+        };
         self.voice = VoiceState::Idle;
         update.voice = true;
+        let auto_send = auto_send_override.unwrap_or(self.core.config.voice.auto_send);
+        let mut restart_live = false;
         match result {
             Ok(Reply::VoiceFinished { text, .. }) => {
                 if text.trim().is_empty() {
-                    self.core
-                        .push_toast(ToastLevel::Info, t!("shell-voice-empty"), None, now);
-                    update.toasts = true;
+                    if !resume_live {
+                        self.core
+                            .push_toast(ToastLevel::Info, t!("shell-voice-empty"), None, now);
+                        update.toasts = true;
+                    }
                     update.voice_transcript = Some(VoiceTranscriptUpdate::Cancel);
+                    restart_live = resume_live && self.core.config.voice.live_mode;
                 } else {
-                    update.voice_transcript = Some(VoiceTranscriptUpdate::Final {
-                        text,
-                        auto_send: self.core.config.voice.auto_send,
-                    });
+                    update.voice_transcript =
+                        Some(VoiceTranscriptUpdate::Final { text, auto_send });
+                    restart_live = resume_live && self.core.config.voice.live_mode;
                 }
             }
             other => {
@@ -479,6 +557,19 @@ impl AppModel {
                     update,
                 );
             }
+        }
+        if restart_live {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.voice.is_idle() && app.core.config.voice.live_mode {
+                        app.start_voice(VoiceTrigger::Button, cx);
+                    }
+                });
+            })
+            .detach();
         }
     }
 

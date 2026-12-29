@@ -15,7 +15,7 @@ mod apply_tests;
 /// A single discovered item to be imported.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlanItem {
-    Mcp(DiscoveredMcp),
+    Mcp(Box<DiscoveredMcp>),
     Skill(DiscoveredSkill),
 }
 
@@ -28,7 +28,7 @@ pub struct PlanEntry {
 impl PlanEntry {
     pub fn mcp(discovered: DiscoveredMcp) -> Self {
         Self {
-            item: PlanItem::Mcp(discovered),
+            item: PlanItem::Mcp(Box::new(discovered)),
         }
     }
 

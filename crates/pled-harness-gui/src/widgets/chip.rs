@@ -23,7 +23,7 @@ pub enum ChipTone {
 fn chip_colors(tone: ChipTone, cx: &App) -> (Hsla, Hsla, Hsla) {
     let theme = cx.theme();
     match tone {
-        ChipTone::Neutral => (theme.surface, theme.line, theme.fg_dim),
+        ChipTone::Neutral => (theme.surface_2, theme.line, theme.fg_dim),
         ChipTone::Strong => (theme.surface_2, theme.line_strong, theme.fg),
         ChipTone::Accent => (theme.accent_soft, theme.accent_line, theme.accent_text),
         ChipTone::Green => (theme.green_soft, theme.green.opacity(0.32), theme.green),

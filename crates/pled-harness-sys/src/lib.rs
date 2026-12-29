@@ -11,6 +11,7 @@ use pled_harness_workspace_hack as _;
 
 pub mod console;
 pub mod launcher;
+pub mod memory;
 pub mod private;
 #[cfg(windows)]
 mod session_end;

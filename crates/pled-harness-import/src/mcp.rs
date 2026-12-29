@@ -78,6 +78,7 @@ fn build_server_config(name: &str, raw: RawServer) -> Result<McpServerConfig, St
             timeout_secs: 60,
             mode: None,
             description: None,
+            oauth: None,
         })
     } else if let Some(cmd) = raw.command {
         Ok(McpServerConfig {
@@ -91,6 +92,7 @@ fn build_server_config(name: &str, raw: RawServer) -> Result<McpServerConfig, St
             timeout_secs: 60,
             mode: None,
             description: None,
+            oauth: None,
         })
     } else {
         Err(format!("server '{name}' has neither 'command' nor 'url'"))

@@ -3,37 +3,43 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Pixels, Render, Window, deferred, div, px};
+use gpui::{AnyElement, App, Context, Pixels, Render, Window, deferred, div, point, px};
 use pled_harness_config::registry::SettingsTab;
 
 use crate::files::links::{FileKind, file_kind, file_url};
 use crate::theme::ActiveTheme as _;
 use crate::transcript::web_previews::PreviewState;
+use crate::widgets::spoiler_frame_driver;
 
 use super::context_popover::SubscriptionPanel;
 use super::effort_popover::render_effort_popover;
 use super::keymap::SHELL_KEY_CONTEXT;
 use super::layout::{ActiveView, DockLayout, RailDetail};
-use super::overlays::{ActiveOverlay, build_session_entries, render_drawer_layer};
+use super::overlays::{
+    ActiveOverlay, apply_session_spoilers, build_session_entries, render_drawer_layer,
+};
 use super::rail::{RailActions, RailModel, render_rail_overview};
 use super::rail_detail::{RailDetailActions, RailDetailModel, render_rail_detail};
+use super::rail_find::{RailFindView, scroll_rail_find_on_next_frame};
 use super::root::Shell;
-use super::sidebar::{SidebarActions, SidebarModel, render_sidebar};
+use super::sidebar::{SidebarActions, SidebarModel, render_sidebar_with_usage};
 use super::topbar::{TopBarActions, TopBarModel, render_context_popover, render_topbar};
 
 impl Shell {
     fn render_sidebar_element(&self, is_drawer: bool, cx: &mut Context<Self>) -> AnyElement {
         let app = self.app.read(cx);
-        let entries = build_session_entries(app);
+        let mut entries = build_session_entries(app);
+        apply_session_spoilers(&mut entries, &self.session_spoilers);
         let weak = cx.weak_entity();
         let w_new = weak.clone();
         let w_find = weak.clone();
         let w_settings = weak.clone();
+        let w_usage = weak.clone();
         let w_close = weak.clone();
         let w_menu = weak.clone();
         let w_project = weak.clone();
 
-        render_sidebar(
+        render_sidebar_with_usage(
             SidebarModel {
                 entries: &entries,
                 pinned_projects: &self.pinned_projects,
@@ -82,16 +88,22 @@ impl Shell {
                     }
                 }),
                 on_close_drawer: is_drawer.then(|| {
-                    Rc::new(move |_: &mut Window, cx: &mut App| {
+                    Rc::new(move |window: &mut Window, cx: &mut App| {
                         if let Some(shell) = w_close.upgrade() {
                             shell.update(cx, |this, cx| {
                                 this.drawer = None;
+                                this.focus_active_surface(window, cx);
                                 cx.notify();
                             });
                         }
                     }) as Rc<dyn Fn(&mut Window, &mut App)>
                 }),
             },
+            Some(Rc::new(move |window, cx| {
+                if let Some(shell) = w_usage.upgrade() {
+                    shell.update(cx, |this, cx| this.open_usage_view(window, cx));
+                }
+            })),
             cx,
         )
     }
@@ -134,9 +146,9 @@ impl Shell {
                         });
                     }
                 }),
-                on_open_detail: Rc::new(move |detail, _, cx| {
+                on_open_detail: Rc::new(move |detail, window, cx| {
                     if let Some(shell) = weak_det.upgrade() {
-                        shell.update(cx, |this, cx| this.open_rail_detail(detail, cx));
+                        shell.update(cx, |this, cx| this.open_rail_detail(detail, window, cx));
                     }
                 }),
                 on_peek_agent: Rc::new(move |agent, window, cx| {
@@ -186,6 +198,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let file_preview = self.rail_file_preview(cx);
+        let file_view = self.rail_file_view.as_ref().map(|st| st.view.clone());
+        let (file_content_copied, file_path_copied) = self.rail_file_copy_flags(cx);
         let app = self.app.read(cx);
         let w_back = cx.weak_entity();
         let w_stop = cx.weak_entity();
@@ -195,8 +209,15 @@ impl Shell {
         let w_filter = cx.weak_entity();
         let w_nav = cx.weak_entity();
         let w_file_nav = cx.weak_entity();
+        let w_file_reload = cx.weak_entity();
+        let w_file_mode = cx.weak_entity();
+        let w_file_copy_content = cx.weak_entity();
+        let w_file_copy_path = cx.weak_entity();
         let w_preview = cx.weak_entity();
         let w_link = cx.weak_entity();
+        let w_load_older = cx.weak_entity();
+        let w_rf_step = cx.weak_entity();
+        let w_rf_close = cx.weak_entity();
 
         render_rail_detail(
             RailDetailModel {
@@ -209,16 +230,34 @@ impl Shell {
                 task_filter: self.task_filter,
                 output: app.output_viewer.as_ref(),
                 file: app.file_viewer.as_ref(),
+                file_view,
+                file_content_copied,
+                file_path_copied,
                 remote_host: app.remote().map(|host| host.name()),
                 file_preview,
                 steer_input: self.steer_input.clone(),
+                focus_handle: self.rail_detail_focus.clone(),
                 scroll_handle: self.rail_detail_scroll.clone(),
                 width,
+                find: Some(RailFindView {
+                    state: &self.rail_find,
+                    input: self.rail_find_input.clone(),
+                    on_step: Rc::new(move |delta, window, cx| {
+                        if let Some(shell) = w_rf_step.upgrade() {
+                            shell.update(cx, |this, cx| this.step_rail_find(delta, window, cx));
+                        }
+                    }),
+                    on_close: Rc::new(move |window, cx| {
+                        if let Some(shell) = w_rf_close.upgrade() {
+                            shell.update(cx, |this, cx| this.close_rail_find(window, cx));
+                        }
+                    }),
+                }),
             },
             RailDetailActions {
-                on_back: Rc::new(move |_, cx| {
+                on_back: Rc::new(move |window, cx| {
                     if let Some(shell) = w_back.upgrade() {
-                        shell.update(cx, |this, cx| this.close_rail_detail(cx));
+                        shell.update(cx, |this, cx| this.close_rail_detail(window, cx));
                     }
                 }),
                 on_stop_agent: Rc::new(move |agent, _, cx| {
@@ -253,14 +292,18 @@ impl Shell {
                 on_set_task_filter: Rc::new(move |filter, _, cx| {
                     if let Some(shell) = w_filter.upgrade() {
                         shell.update(cx, |this, cx| {
-                            this.task_filter = filter;
-                            cx.notify();
+                            if this.task_filter != filter {
+                                this.task_filter = filter;
+                                this.rail_detail_scroll.set_offset(point(px(0.0), px(0.0)));
+                                cx.notify();
+                            }
                         });
                     }
                 }),
                 on_output_nav: Rc::new(move |nav, _, cx| {
                     if let Some(shell) = w_nav.upgrade() {
                         shell.update(cx, |this, cx| {
+                            this.rail_detail_scroll.set_offset(point(px(0.0), px(0.0)));
                             this.app.update(cx, |app, cx| app.output_viewer_go(nav, cx));
                         });
                     }
@@ -270,6 +313,31 @@ impl Shell {
                         shell.update(cx, |this, cx| {
                             this.app.update(cx, |app, cx| app.file_viewer_go(nav, cx));
                         });
+                    }
+                }),
+                on_file_reload: Rc::new(move |_, cx| {
+                    if let Some(shell) = w_file_reload.upgrade() {
+                        shell.update(cx, |this, cx| {
+                            this.app.update(cx, |app, cx| app.file_viewer_reload(cx));
+                        });
+                    }
+                }),
+                on_file_view_mode: Rc::new(move |mode, _, cx| {
+                    if let Some(shell) = w_file_mode.upgrade() {
+                        shell.update(cx, |this, cx| {
+                            this.app
+                                .update(cx, |app, cx| app.file_viewer_set_mode(mode, cx));
+                        });
+                    }
+                }),
+                on_file_copy_content: Rc::new(move |_, cx| {
+                    if let Some(shell) = w_file_copy_content.upgrade() {
+                        shell.update(cx, |this, cx| this.copy_rail_file_content(cx));
+                    }
+                }),
+                on_file_copy_path: Rc::new(move |_, cx| {
+                    if let Some(shell) = w_file_copy_path.upgrade() {
+                        shell.update(cx, |this, cx| this.copy_rail_file_path(cx));
                     }
                 }),
                 on_preview: Rc::new(move |url, _, cx| {
@@ -285,6 +353,14 @@ impl Shell {
                         shell.update(cx, |this, cx| this.open_link(&link, window, cx));
                     }
                 }),
+                on_load_older_agent: Some(Rc::new(move |agent_id, _, cx| {
+                    if let Some(shell) = w_load_older.upgrade() {
+                        shell.update(cx, |this, cx| {
+                            this.app
+                                .update(cx, |app, cx| app.load_older_agent_history(agent_id, cx));
+                        });
+                    }
+                })),
             },
             cx,
         )
@@ -318,6 +394,18 @@ impl Shell {
             }
             ActiveView::Context => {
                 if let Some(view) = &self.context_view {
+                    return div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .size_full()
+                        .overflow_hidden()
+                        .child(view.clone())
+                        .into_any_element();
+                }
+            }
+            ActiveView::Usage => {
+                if let Some(view) = &self.usage_view {
                     return div()
                         .flex_1()
                         .min_w_0()
@@ -380,6 +468,9 @@ impl Shell {
             ActiveOverlay::Sessions(entity) => Some(entity.clone().into_any_element()),
             ActiveOverlay::Shortcuts(entity) => Some(entity.clone().into_any_element()),
             ActiveOverlay::Selection(entity) => Some(entity.clone().into_any_element()),
+            ActiveOverlay::VoiceMenu(entity) => Some(entity.clone().into_any_element()),
+            ActiveOverlay::PasteEditor(entity) => Some(entity.clone().into_any_element()),
+            ActiveOverlay::PromptHistory(entity) => Some(entity.clone().into_any_element()),
             ActiveOverlay::AgentPeek { entity, .. } => Some(entity.clone().into_any_element()),
             ActiveOverlay::EffortPopover { anchor } => {
                 let app = self.app.read(cx);
@@ -414,6 +505,9 @@ impl Shell {
                 let app = self.app.read(cx);
                 let usage = &super::usage_meters::meter_usage(app);
                 let rate_limits = current_provider_rate_limits(app);
+                let active_model_id = app.core.model().map(|route| route.model.as_str());
+                let ordered_rate_limits =
+                    crate::rate_limits::order_windows_for_model(rate_limits, active_model_id);
                 let model_label = app
                     .core
                     .model()
@@ -426,7 +520,7 @@ impl Shell {
                     usage,
                     model_label.as_deref(),
                     SubscriptionPanel {
-                        rate_windows: rate_limits,
+                        rate_windows: &ordered_rate_limits,
                         reset,
                     },
                     Rc::new(move |window, cx| {
@@ -481,6 +575,12 @@ impl Render for Shell {
             );
             let beginner = app.is_beginner_mode();
             model.beginner_mode = beginner;
+            model.title_spoilered = app
+                .core
+                .session
+                .meta
+                .as_ref()
+                .is_some_and(|m| self.session_spoilers.is_spoilered(&m.id));
             model.show_rail_toggle = !beginner && show_rail && self.rail_available(&layout, cx);
             model.tps = super::usage_meters::topbar_tps(app, std::time::Instant::now());
             model.rate_limits = current_provider_rate_limits(app);
@@ -533,6 +633,13 @@ impl Render for Shell {
             .then(|| self.render_sidebar_element(false, cx));
         let rail_docked =
             (show_rail && layout.rail_docked).then(|| self.render_rail_element(&layout, cx));
+        if self.rail_find.is_open() && self.rail_find.pending_scroll() {
+            scroll_rail_find_on_next_frame(
+                &mut self.rail_find,
+                self.rail_detail_scroll.clone(),
+                window,
+            );
+        }
         let center = self.render_center_pane(cx);
 
         let w_dismiss = cx.weak_entity();
@@ -555,6 +662,7 @@ impl Render for Shell {
         };
 
         let overlay_el = self.render_active_overlay(cx);
+        self.ensure_toast_timer(cx);
         let toasts_el = self.render_toasts_element(cx);
         let eviction_el = self.eviction_dialog.clone().map(|d| d.into_any_element());
         let cli_el = self.cli_dialog.clone().map(|d| d.into_any_element());
@@ -566,6 +674,26 @@ impl Render for Shell {
             let theme = cx.theme();
             (theme.bg, theme.fg, theme.fonts.ui.clone())
         };
+
+        let (topbar_spoilered, sidebar_has_spoiler) = {
+            let app = self.app.read(cx);
+            let topbar_spoilered = app
+                .core
+                .session
+                .meta
+                .as_ref()
+                .is_some_and(|m| self.session_spoilers.is_spoilered(&m.id));
+            let sidebar_has_spoiler = (layout.sidebar_docked || layout.sidebar_drawer)
+                && (topbar_spoilered
+                    || app
+                        .core
+                        .sessions
+                        .iter()
+                        .any(|m| self.session_spoilers.is_spoilered(&m.id)));
+            (topbar_spoilered, sidebar_has_spoiler)
+        };
+        let animate_spoilers =
+            window.is_window_active() && (topbar_spoilered || sidebar_has_spoiler);
 
         Self::with_conversation_actions(div().id("pled-shell-root"), cx)
             .key_context(SHELL_KEY_CONTEXT)
@@ -589,6 +717,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::on_open_folder))
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_open_context))
+            .on_action(cx.listener(Self::on_open_usage))
             .on_action(cx.listener(Self::on_open_shortcuts))
             .on_action(cx.listener(Self::on_toggle_sidebar))
             .on_action(cx.listener(Self::on_toggle_rail))
@@ -635,6 +764,9 @@ impl Render for Shell {
             .children(cli_el)
             .children(setup_el)
             .children(report_el)
+            .when(animate_spoilers, |this| {
+                this.child(spoiler_frame_driver("shell-spoiler-driver"))
+            })
     }
 }
 

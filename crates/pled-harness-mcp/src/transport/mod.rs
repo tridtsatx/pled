@@ -15,9 +15,9 @@ use super::protocol::JsonRpcResponse;
 use super::{McpError, SamplingHandler};
 
 pub enum Transport {
-    /// Boxed: the Windows child handle, job and pipes make it several times the HTTP variant.
+    /// Boxed: keeps the enum compact (both transports hold process/config state).
     Stdio(Box<StdioTransport>),
-    Http(HttpTransport),
+    Http(Box<HttpTransport>),
 }
 
 impl Transport {

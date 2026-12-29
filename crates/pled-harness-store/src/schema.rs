@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, params};
 
 use crate::StoreError;
 
-pub const SCHEMA_VERSION: i32 = 24;
+pub const SCHEMA_VERSION: i32 = 25;
 
 const MESSAGE_TEXT_CHUNK: usize = 64;
 
@@ -750,6 +750,16 @@ pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
         add_column_if_missing(&tx, "sessions", "parent_session_id", "TEXT")?;
         add_column_if_missing(&tx, "sessions", "branched_from_seq", "INTEGER")?;
         tx.execute_batch("PRAGMA user_version = 24;")?;
+        tx.commit()?;
+    }
+    if current_version < 25 {
+        // Indexes supporting cross-session `/usage` spend and token rollups by period and route.
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_usage_created_at ON usage(created_at);
+             CREATE INDEX IF NOT EXISTS idx_usage_route_created ON usage(route, created_at);
+             PRAGMA user_version = 25;",
+        )?;
         tx.commit()?;
     }
     Ok(())

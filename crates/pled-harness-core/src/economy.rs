@@ -45,6 +45,8 @@ use cost::{Prices, Tariff};
 pub(crate) use evaluate::{after_step, at_turn_start};
 pub(crate) use hints::{hint, on_plan_change};
 pub(crate) use state::AgentEconomy;
+#[cfg(test)]
+pub(crate) use state::Phase;
 
 /// Dimensionless proxy weights for Devin subscription models without a public API price
 /// (such as `devin/swe-2-1`): 10:1 uncached/cached input ratio and 5:1 output/input ratio,

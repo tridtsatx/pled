@@ -169,3 +169,35 @@ fn secret_detector_keeps_ordinary_lines() {
         assert!(!looks_secret(text), "{text}");
     }
 }
+
+#[test]
+fn load_entries_returns_newest_first_project_first_and_deduped() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.jsonl");
+    append(&path, Path::new("/a"), 1, &texts(&["a1", "shared"])).unwrap();
+    append(&path, Path::new("/b"), 2, &texts(&["b1", "shared"])).unwrap();
+    append(&path, Path::new("/b"), 3, &texts(&["b2", "b1"])).unwrap();
+    append(&path, Path::new("/a"), 4, &texts(&["a2"])).unwrap();
+
+    let got = load_entries(&path, Path::new("/b"), 10);
+    assert_eq!(
+        got.iter()
+            .map(|e| (e.cwd.as_str(), e.text.as_str(), e.ts))
+            .collect::<Vec<_>>(),
+        vec![
+            ("/b", "b1", 3),
+            ("/b", "b2", 3),
+            ("/b", "shared", 2),
+            ("/a", "a2", 4),
+            ("/a", "a1", 1),
+        ]
+    );
+
+    let capped = load_entries(&path, Path::new("/b"), 4);
+    assert_eq!(
+        capped.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+        vec!["b1", "b2", "shared", "a2"]
+    );
+    assert!(load_entries(&path, Path::new("/b"), 0).is_empty());
+    assert!(load_entries(&dir.path().join("missing.jsonl"), Path::new("/b"), 10).is_empty());
+}

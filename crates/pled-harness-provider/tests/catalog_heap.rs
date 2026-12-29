@@ -79,5 +79,5 @@ fn startup_catalog_heap() {
         zen_peak < 1024 * 1024,
         "unrelated providers retained: {zen_peak}"
     );
-    assert!(ref_peak < 10 * 1024 * 1024, "reference peak: {ref_peak}");
+    assert!(ref_peak < 8 * 1024 * 1024, "reference peak: {ref_peak}");
 }

@@ -103,24 +103,44 @@ fn xlsx_build_and_read_roundtrip() {
     assert!(zip_part(&bytes, "[Content_Types].xml").contains("/xl/worksheets/sheet1.xml"));
     assert!(zip_part(&bytes, "xl/_rels/workbook.xml.rels").contains("worksheets/sheet1.xml"));
     assert!(zip_part(&bytes, "xl/workbook.xml").contains("fullCalcOnLoad=\"1\""));
-    assert!(zip_part(&bytes, "xl/worksheets/sheet1.xml").contains("<f>SUM(B2:B3)</f>"));
+    assert!(zip_part(&bytes, "xl/worksheets/sheet1.xml").contains("<f>SUM(B2:B3)</f><v>500</v>"));
 
     let md = read_to_markdown(&bytes, "xlsx").expect("read xlsx");
     assert!(md.contains("## Costs"), "{md}");
     assert!(md.contains("| Service | USD |"), "{md}");
     assert!(md.contains("| Compute | 420.5 |"), "{md}");
     assert!(md.contains("| Storage | 79.5 |"), "{md}");
-    // Saved without a cached result: the formula is what the model can see.
-    assert!(md.contains("| Total | =SUM(B2:B3) |"), "{md}");
+    // Saved with cached formula evaluation result.
+    assert!(md.contains("| Total | 500 |"), "{md}");
 }
 
 #[test]
-fn stage1_rejections_root_mismatch_warnings_and_limits() {
-    // PDF extension rejected clearly.
-    assert!(matches!(
-        OutputFormat::from_extension("pdf"),
-        Err(OfficeError::UnsupportedFormat(_))
-    ));
+fn pdf_extension_builds_all_three_roots_and_rejects_mismatches_and_limits() {
+    assert_eq!(
+        OutputFormat::from_extension("pdf").unwrap(),
+        OutputFormat::Pdf
+    );
+
+    let (pdf_doc, _) = build_dsl(
+        "<document><heading level=\"1\">Report / Отчёт</heading><paragraph>Body</paragraph></document>",
+        OutputFormat::Pdf,
+    )
+    .expect("build document pdf");
+    assert!(pdf_doc.starts_with(b"%PDF-"));
+
+    let (pdf_deck, _) = build_dsl(
+        "<presentation><slide layout=\"title\"><title>Slide / Слайд</title></slide></presentation>",
+        OutputFormat::Pdf,
+    )
+    .expect("build deck pdf");
+    assert!(pdf_deck.starts_with(b"%PDF-"));
+
+    let (pdf_wb, _) = build_dsl(
+        "<workbook><worksheet name=\"S\"><row><cell>A</cell></row><row><cell type=\"formula\">=2+3</cell></row></worksheet></workbook>",
+        OutputFormat::Pdf,
+    )
+    .expect("build workbook pdf");
+    assert!(pdf_wb.starts_with(b"%PDF-"));
 
     // Root/format mismatch rejected clearly.
     assert!(matches!(

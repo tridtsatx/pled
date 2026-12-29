@@ -1,24 +1,24 @@
 ---
 name: office-documents
-description: Build .docx, .pptx, and .xlsx files from Pled's compact XML DSL via `pled doc build` and `pled doc check` without Python/Node scripts.
+description: Build .docx, .pptx, .xlsx, and .pdf files from Pled's XML DSL via `pled doc build`/`check`.
 ---
 
 # Office Documents (XML DSL)
 
-Write `<document>`, `<presentation>`, or `<workbook>` XML, check it, then build via `bash` (`$PLED_EXE` is this Pled; `pled` may not be on `PATH`):
+Write `<document>`, `<presentation>`, or `<workbook>` XML, check, and build (`$PLED_EXE` is this Pled):
 
 ```bash
 "$PLED_EXE" doc check in.xml
-"$PLED_EXE" doc build in.xml -o out.docx   # .docx | .pptx | .xlsx (chosen by extension)
+"$PLED_EXE" doc build in.xml -o out.docx   # .docx | .pptx | .xlsx | .pdf
 ```
 
-- `check`: exit `0` if valid (warnings to stderr), `1` on error. The root must match the extension (see the headings below).
-- Unknown tags/bad values error; unknown attrs warn (error in `<workbook>`). Content the output would drop (e.g. a document-only tag on a slide) fails `check` and `build` too.
-- No PDF; `<diagram>`, `<formula>`, `<chart type="...">` error on build (use `<chart kind="bar|line|pie|doughnut|area">`). Formulas emit `<f>` without cached values (Excel recalculates on open).
+- `check`: exit `0` ok (warnings→stderr), `1` err. Root matches `.docx`/`.pptx`/`.xlsx`; `.pdf` accepts all three (Latin+Cyrillic).
+- Bad tags/values err; unknown attrs warn (err in `<workbook>`). Dropped content fails.
+- `<diagram>`, `<formula>`, `<chart type="...">` err (use `<chart kind="...">`). `.xlsx` formulas cache `<v>` alongside `<f>`.
 
 ## `<document>` (.docx)
 
-Root: `style="gost|free"`; with `gost`: `font="Times New Roman|PT Astra Serif|Arial|PT Sans"`, `size="10..16"`.
+Root: `style="gost|free"`; GOST: `font="Times New Roman|PT Astra Serif|Arial|PT Sans"`, `size="10..16"`.
 Furniture: `<header align="left|center|right">`, `<footer>` (`{{page}}`, `{{pages}}`), `<toc title="..." levels="1|2|3"/>`, `<figures title="..."/>`, `<pagebreak/>`.
 Blocks: `<heading level="1|2|3">`, `<paragraph align="...">`, `<list type="bullet|number">` + `<item>` (6 levels), `<table><row><cell>`, `<quote author="...">`, `<stat value="..." label="..."/>`, `<image src="data:image/png;base64,..." fit="cover|contain" alt="..." credit="..."/>`, `<chart kind="..." title="..."><labels>...</labels><series name="...">...</series></chart>`.
 Inline: `<b>`, `<i>`, `<u>`, `<code>`, `<span font="..." size="4..144" color="#rrggbb|name">`, `<footnote>...</footnote>`.
@@ -57,7 +57,7 @@ Parts: `<eyebrow>`, `<title>`, `<subtitle>`, `<notes>`, `<column>` (2 in `two-co
 
 Root: `title="..."`, `date-system="1900|1904"`.
 `<worksheet name="..." widths="24,18" freeze-rows="1" freeze-columns="0">` -> `<row height="24">` -> `<cell type="string|number|boolean|date|formula" bold="true" italic="true" color="#rrggbb" background="#rrggbb" format="#,##0.00" colspan="2" rowspan="1">value</cell>`.
-Plain text only; `=` strings stay literal; only `type="formula"` emits `<f>` (English Excel functions, A1 refs; external/DDE/network rejected).
+Plain text; `=` strings stay literal; only `type="formula"` emits `<f>` (English functions, A1 refs; external/DDE/network rejected).
 
 ```xml
 <workbook title="Budget" date-system="1900">

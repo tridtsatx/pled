@@ -28,6 +28,9 @@ fn detects_by_info_string() {
     assert_eq!(detect_lang("bash"), Some(Lang::Bash));
     assert_eq!(detect_lang("sh"), Some(Lang::Bash));
     assert_eq!(detect_lang("markdown"), Some(Lang::Markdown));
+    assert_eq!(detect_lang("http"), Some(Lang::Http));
+    assert_eq!(detect_lang("rest"), Some(Lang::Http));
+    assert_eq!(detect_lang("api.http"), Some(Lang::Http));
     // Info strings carry flags after the language.
     assert_eq!(detect_lang("rust,no_run"), Some(Lang::Rust));
     assert_eq!(detect_lang("python {linenos}"), Some(Lang::Python));

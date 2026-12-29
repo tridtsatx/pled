@@ -614,11 +614,17 @@ pub(crate) fn start_claimed_turn(
             // A turn `agents.max_turns` cut short completes like any other;
             // the parent is told it did not end on its own terms.
             let max_turns = session.config.agents.max_turns;
+            let spin_stopped = agent.take_spin_stopped();
             let answer = if agent.take_step_capped() && matches!(stop, TurnStop::Completed) {
                 format!(
                     "(stopped after reaching the limit of {max_turns} turns \
                      (`agents.max_turns`); its work may be unfinished — send it a message to \
                      let it go on)\n\n{answer}"
+                )
+            } else if spin_stopped && matches!(stop, TurnStop::Completed) {
+                format!(
+                    "(stopped after repeating no-op or identical tool calls without progress; \
+                     its work may be unfinished — send it a message if it should continue)\n\n{answer}"
                 )
             } else {
                 answer
@@ -775,6 +781,14 @@ const RETIRED_TAIL_BYTES: usize = 64 * 1024;
 /// reloads its history with that prompt, runs it with those tools and lifts the tail
 /// cap again).
 pub(crate) fn retire_agent(agent: &Agent) {
+    *agent
+        .frozen_prompt
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = None;
+    *agent
+        .history_before_turn
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = None;
     agent
         .transcript
         .lock()

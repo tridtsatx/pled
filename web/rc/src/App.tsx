@@ -1,12 +1,17 @@
 import { useState } from "react";
 import {
+  Check,
   Gear,
   GitBranch,
+  Info,
   List,
   Moon,
   Plus,
   SidebarSimple,
   Sun,
+  Warning,
+  WarningCircle,
+  X,
 } from "@phosphor-icons/react";
 import { ActivityDrawer } from "./components/ActivityDrawer";
 import { AppSettingsModal } from "./components/AppSettingsModal";
@@ -296,35 +301,68 @@ export function App() {
       />
 
       {app.toasts.length > 0 && (
-        <div className="pointer-events-none fixed inset-x-0 top-14 z-50 flex flex-col items-center gap-1.5 px-4">
+        <div
+          role="region"
+          aria-label="Notifications"
+          className="pointer-events-none fixed inset-x-4 top-12 z-50 flex flex-col items-center gap-2 sm:left-auto sm:right-4 sm:items-end"
+        >
           {app.toasts.map((t) => {
-            const dotCls =
+            const isUrgent = t.level === "error" || t.level === "warn";
+            const badgeCls =
               t.level === "error"
-                ? "bg-danger"
+                ? "bg-danger-soft text-danger"
                 : t.level === "warn"
-                  ? "bg-warn"
+                  ? "bg-warn-soft text-warn"
                   : t.level === "success"
-                    ? "bg-ok"
-                    : "bg-accent-text";
-            const cls =
+                    ? "bg-ok-soft text-ok"
+                    : "bg-cyan-soft text-cyan";
+            const borderCls =
               t.level === "error"
-                ? "border-danger/50 bg-raised text-danger"
+                ? "border-danger/45"
                 : t.level === "warn"
-                  ? "border-warn/45 bg-raised text-warn"
-                  : "border-line2 bg-raised text-strong";
+                  ? "border-warn/45"
+                  : t.level === "success"
+                    ? "border-ok/35"
+                    : "border-line2";
+            const Icon =
+              t.level === "error"
+                ? WarningCircle
+                : t.level === "warn"
+                  ? Warning
+                  : t.level === "success"
+                    ? Check
+                    : Info;
             return (
-              <button
+              <div
                 key={t.id}
-                type="button"
-                onClick={() => app.dismissToast(t.id)}
-                className={`pointer-events-auto flex max-w-[min(360px,100%)] items-center gap-2 rounded-md border px-3 py-1.5 text-left text-[12px] shadow-[var(--shadow-pop)] ${cls}`}
+                role={isUrgent ? "alert" : "status"}
+                aria-live={isUrgent ? "assertive" : "polite"}
+                onMouseEnter={() => app.pauseToast(t.id)}
+                onMouseLeave={() => app.resumeToast(t.id)}
+                className={`toast-enter pointer-events-auto flex w-auto min-w-[220px] max-w-[min(360px,100%)] items-start gap-2.5 rounded-md border bg-raised px-3 py-2 text-[12px] shadow-[var(--shadow-pop)] ${borderCls}`}
               >
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotCls}`} />
-                <span className="truncate font-medium">{t.title}</span>
-                {t.detail && (
-                  <span className="truncate text-[11px] text-dim">{t.detail}</span>
-                )}
-              </button>
+                <span
+                  className={`mt-0.5 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-sm ${badgeCls}`}
+                >
+                  <Icon size={13} weight="bold" />
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5 self-center">
+                  <span className="truncate font-medium text-strong">{t.title}</span>
+                  {t.detail && (
+                    <span className="break-words text-[11px] leading-snug text-dim">
+                      {t.detail}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => app.dismissToast(t.id)}
+                  aria-label="Dismiss notification"
+                  className="tap mt-0.5 flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
+                >
+                  <X size={13} />
+                </button>
+              </div>
             );
           })}
         </div>

@@ -340,3 +340,17 @@ app-cmd-instructions-usage = Использование: /instructions [enable <
 app-cmd-instructions-bad-name = «{ $name }» — не имя файла; укажите только имя, например CLAUDE.md, или foreign.
 app-cmd-instructions-saved = Сохранено. Новые сессии будут читать: { $targets }.
 app-cmd-instructions-failed = Не удалось сохранить настройку: { $error }
+
+## Команды и клонирование/ветвление сессий
+app-cmd-usage-help = обзор использования, квот и расходов
+app-cmd-copy-help = скопировать последний ответ ассистента или блок кода
+app-cmd-copy-none = Пока нечего копировать.
+app-cmd-copy-no-code = Блок кода для копирования не найден.
+app-cmd-copy-usage = Использование: /copy [code]
+app-cmd-clone-help = клонировать текущую сессию (история, сжатие и план)
+app-cmd-branch-help = ответвить текущую сессию от последнего сообщения
+app-cmd-fork-help = ответвить текущую сессию от последнего сообщения (псевдоним /branch)
+app-cmd-clone-no-session = Нет активной сессии для клонирования.
+app-cmd-branch-no-session = Нет активной сессии для ветвления.
+app-session-cloned = склонировано в «{ $title }»
+app-session-branched = ответвлено в «{ $title }»

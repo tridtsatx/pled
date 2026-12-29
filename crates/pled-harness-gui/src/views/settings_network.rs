@@ -116,17 +116,23 @@ impl SettingsView {
                         view.update(cx, |this, cx| this.submit_custom_dns_form(cx));
                     }
                 })
-                .on_cancel(move |_window, cx| {
+                .on_cancel(move |window, cx| {
                     if let Some(view) = weak_cancel.upgrade() {
-                        view.update(cx, |this, cx| this.close_custom_dns_form(cx));
+                        view.update(cx, |this, cx| {
+                            this.close_custom_dns_form(cx);
+                            this.restore_focus(window, cx);
+                        });
                     }
                 })
         })
     }
 
-    fn close_custom_dns_form(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_custom_dns_form(&mut self, cx: &mut Context<Self>) -> bool {
         if self.network.form.take().is_some() {
             cx.notify();
+            true
+        } else {
+            false
         }
     }
 
@@ -213,9 +219,10 @@ pub(super) fn render_network_status(
         .map(|c| {
             let dimmed = candidate_dimmed(c);
             list_row(theme)
+                .flex_wrap()
                 .child(
                     div()
-                        .w(px(180.0))
+                        .w(px(120.0))
                         .flex_shrink_0()
                         .truncate()
                         .text_color(if dimmed { theme.fg_dim } else { theme.fg })
@@ -223,13 +230,17 @@ pub(super) fn render_network_status(
                 )
                 .child(
                     div()
-                        .w(px(72.0))
+                        .w(px(48.0))
                         .flex_shrink_0()
                         .text_size(theme.font_sizes.fs_12)
                         .text_color(theme.fg_dim)
                         .child(c.protocol.label()),
                 )
-                .child(dim_mono(candidate_detail(c), theme).flex_1().min_w_0())
+                .child(
+                    dim_mono(candidate_detail(c), theme)
+                        .flex_1()
+                        .min_w(px(140.0)),
+                )
                 .into_any_element()
         })
         .collect();
@@ -328,15 +339,16 @@ pub(super) fn render_network_lists(
         let id = t.id;
         let weak = cx.weak_entity();
         list_row(theme)
+            .flex_wrap()
             .child(
                 div()
-                    .w(px(180.0))
+                    .w(px(140.0))
                     .flex_shrink_0()
                     .truncate()
                     .text_color(theme.fg)
                     .child(t.name),
             )
-            .child(dim_mono(t.dot.to_owned(), theme).flex_1().min_w_0())
+            .child(dim_mono(t.dot.to_owned(), theme).flex_1().min_w(px(120.0)))
             .child(
                 Switch::new(("settings-dns-trusted", ix), enabled).on_change(
                     move |next, _window, cx| {
@@ -353,15 +365,16 @@ pub(super) fn render_network_lists(
             && parse_dns_url(&server.url).is_ok_and(|e| !e.protocol.is_encrypted());
         let detail = custom_detail(server, plain_skipped);
         list_row(theme)
+            .flex_wrap()
             .child(
                 div()
-                    .w(px(180.0))
+                    .w(px(140.0))
                     .flex_shrink_0()
                     .truncate()
                     .text_color(theme.fg)
                     .child(server.name.clone()),
             )
-            .child(dim_mono(detail, theme).flex_1().min_w_0())
+            .child(dim_mono(detail, theme).flex_1().min_w(px(120.0)))
             .child(
                 Button::new(
                     ("settings-dns-custom-remove", ix),
@@ -494,8 +507,9 @@ fn render_custom_form(
                     )
                     .ghost()
                     .small()
-                    .on_click(cx.listener(|this, _, _window, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.close_custom_dns_form(cx);
+                        this.restore_focus(window, cx);
                     })),
                 ),
         )

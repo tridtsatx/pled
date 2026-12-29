@@ -1,4 +1,4 @@
-//! Model catalog folding and model+effort resolution for Antigravity.
+//! Model catalog discovery (`agy models`), folding, and safe model+effort resolution.
 //!
 //! Antigravity exposes effort variants as separate ACP model ids
 //! (`gemini-4-neon-high`, `claude-opus-5-5-low`, …) while orchestrator models
@@ -7,13 +7,23 @@
 //! base model and maps Pled Harness `(model, effort)` pairs back to raw agy ids.
 
 use std::collections::HashMap;
+use std::process::Stdio;
+use std::time::Duration;
 
 use pled_harness_types::Effort;
 use serde::Deserialize;
+use tokio::io::AsyncReadExt;
 
-use crate::TransportModel;
+use crate::antigravity::AntigravityConfig;
+use crate::antigravity::args::cli_prefix_args;
+use crate::env::{AGY_STRIP_ENV, AGY_STRIP_PREFIXES};
+use crate::process::spawn_tree;
+use crate::{TransportError, TransportModel, launcher};
 
-/// One entry in `session/new` `result.models.availableModels`.
+const CLI_MODELS_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_MODELS_BYTES: u64 = 256 * 1024;
+
+/// One entry in `session/new` `result.models.availableModels` or `agy models` stdout.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AcpAvailableModel {
@@ -22,12 +32,103 @@ pub(crate) struct AcpAvailableModel {
     pub name: String,
 }
 
+/// Parses `agy models` stdout (`<id>  <display name>` per line).
+pub(crate) fn parse_cli_models_output(stdout: &str) -> Vec<AcpAvailableModel> {
+    let mut out = Vec::new();
+    for raw in stdout.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (id, name) = match trimmed.find(char::is_whitespace) {
+            Some(pos) => (&trimmed[..pos], trimmed[pos..].trim()),
+            None => (trimmed, ""),
+        };
+        if id.is_empty()
+            || id.starts_with('-')
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+        {
+            continue;
+        }
+        out.push(AcpAvailableModel {
+            model_id: id.to_string(),
+            name: name.to_string(),
+        });
+    }
+    out
+}
+
+/// Runs `<command> <prefix...> models` and folds the discovered list.
+/// Returns `Ok(None)` when the command fails, times out, or yields no models so
+/// callers can fall back to the ACP `session/new` probe.
+pub(crate) async fn fetch_cli_models(
+    config: &AntigravityConfig,
+) -> Result<Option<Vec<TransportModel>>, TransportError> {
+    let mut args = cli_prefix_args(&config.args).to_vec();
+    args.push("models".to_string());
+
+    let mut cmd = launcher::command_with_prefixes(
+        &config.command,
+        AGY_STRIP_ENV,
+        AGY_STRIP_PREFIXES,
+        &[("NO_COLOR", "1")],
+        &config.extra_env,
+    );
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+
+    let (mut child, tree) = match spawn_tree(&mut cmd) {
+        Ok(spawned) => spawned,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err(TransportError::NotInstalled(format!(
+                "{} not found; install Antigravity CLI (`agy`)",
+                config.command.display()
+            )));
+        }
+        Err(_) => return Ok(None),
+    };
+
+    let stdout_pipe = child.stdout.take();
+    let wait_res = tokio::time::timeout(CLI_MODELS_TIMEOUT, async {
+        let mut buf = Vec::new();
+        if let Some(stdout) = stdout_pipe {
+            let _ = stdout.take(MAX_MODELS_BYTES).read_to_end(&mut buf).await;
+        }
+        let status = child.wait().await?;
+        Ok::<_, std::io::Error>((status, buf))
+    })
+    .await;
+
+    let (status, stdout_bytes) = match wait_res {
+        Ok(Ok(out)) => out,
+        Ok(Err(_)) => return Ok(None),
+        Err(_) => {
+            tree.kill();
+            let _ = child.start_kill();
+            return Ok(None);
+        }
+    };
+    if !status.success() {
+        return Ok(None);
+    }
+    let text = String::from_utf8_lossy(&stdout_bytes);
+    let raw = parse_cli_models_output(&text);
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(fold_models(&raw, None)))
+}
+
 /// Split a trailing `-<effort>` suffix (`low`, `medium`, `high`, `xhigh`, `max`).
 ///
 /// Models without a recognized trailing effort token (e.g.
 /// `gemini-pro-orchestrator-neon`) return `None`.
 pub(crate) fn split_effort_suffix(id: &str) -> Option<(&str, Effort)> {
-    // Check `-xhigh` before `-high` (though exact dash boundaries keep them disjoint).
     const SUFFIXES: [(&str, Effort); 5] = [
         ("-xhigh", Effort::XHigh),
         ("-medium", Effort::Medium),
@@ -78,14 +179,6 @@ pub(crate) fn strip_effort_label(name: &str, effort: Effort) -> String {
 }
 
 /// Fold agy's raw `availableModels` list into Pled Harness [`TransportModel`] entries.
-///
-/// - Variants sharing a base id (`<base>-<effort>`) collapse into one entry
-///   with `efforts` sorted lowest-first.
-/// - Non-effort models (such as orchestrators) pass through unchanged with
-///   empty `efforts` and `default_effort: None`.
-/// - `default_effort` prefers `current_model_id`'s effort when it belongs to
-///   that base model, otherwise clamps [`Effort::Medium`] into the model's
-///   supported efforts.
 pub(crate) fn fold_models(
     raw: &[AcpAvailableModel],
     current_model_id: Option<&str>,
@@ -163,6 +256,10 @@ struct FoldEntry {
 
 /// Resolve a Pled Harness `(model, effort)` selection into the raw agy `modelId`
 /// sent to `session/set_model`.
+///
+/// When `catalog` is unavailable (cold cache) or omits `model`, never appends
+/// `-{effort}` blindly: non-effort models such as `gemini-pro-orchestrator` stay
+/// intact, and callers fall back to `thought_level` config option when available.
 pub(crate) fn resolve_model_id(
     model: &str,
     effort: Option<Effort>,
@@ -197,18 +294,8 @@ pub(crate) fn resolve_model_id(
         }
     }
 
-    // Fallback when no catalog is available or the model is not listed in it.
-    if let Some((base, _existing)) = split_effort_suffix(model) {
-        return match effort {
-            Some(e) => format!("{base}-{}", e.as_str()),
-            None => model.to_string(),
-        };
-    }
-
-    match effort {
-        Some(e) => format!("{model}-{}", e.as_str()),
-        None => model.to_string(),
-    }
+    // Cold cache or unknown model: never synthesize an unverified `-{effort}` suffix.
+    model.to_string()
 }
 
 #[cfg(test)]

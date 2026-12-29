@@ -9,7 +9,73 @@ import threading
 import time
 
 if "--version" in sys.argv[1:]:
-    sys.stdout.write("1.5.24\n")
+    sys.stdout.write(os.environ.get("FAKE_AGY_VERSION", "1.5.24") + "\n")
+    sys.stdout.flush()
+    sys.exit(0)
+
+if "login" in sys.argv[1:] and "--status" in sys.argv[1:]:
+    rc = int(os.environ.get("FAKE_AGY_LOGIN_STATUS_RC", "0"))
+    sys.exit(rc)
+
+if "models" in sys.argv[1:]:
+    if os.environ.get("FAKE_AGY_ENABLE_CLI_MODELS") == "1":
+        sys.stdout.write(
+            "gemini-4-neon-high            Gemini 4 Neon (High)\n"
+            "gemini-4-neon-low             Gemini 4 Neon (Low)\n"
+            "gemini-helium-medium          Gemini Helium (Medium)\n"
+            "gemini-pro-orchestrator-neon  Orchestrator (Neon)\n"
+        )
+        sys.stdout.flush()
+        sys.exit(0)
+    sys.exit(1)
+
+if "usage" in sys.argv[1:] and "--json" in sys.argv[1:]:
+    payload = {
+        "conversation_id": "",
+        "status": "SUCCESS",
+        "command": {
+            "name": "usage",
+            "data": {
+                "groups": [
+                    {
+                        "name": "Gemini Models",
+                        "buckets": [
+                            {
+                                "id": "gemini-weekly",
+                                "window": "weekly",
+                                "remaining_fraction": 0.22,
+                                "reset_time": "2026-12-27T19:38:44Z",
+                            },
+                            {
+                                "id": "gemini-5h",
+                                "window": "5h",
+                                "remaining_fraction": 0.69,
+                                "reset_time": "2026-12-27T21:37:39Z",
+                            },
+                        ],
+                    },
+                    {
+                        "name": "Claude and GPT models",
+                        "buckets": [
+                            {
+                                "id": "3p-weekly",
+                                "window": "weekly",
+                                "remaining_fraction": 0.08,
+                                "reset_time": "2026-12-28T03:43:09Z",
+                            },
+                            {
+                                "id": "3p-5h",
+                                "window": "5h",
+                                "remaining_fraction": 1.0,
+                                "reset_time": "1970-01-01T00:00:00Z",
+                            },
+                        ],
+                    },
+                ]
+            },
+        },
+    }
+    sys.stdout.write(json.dumps(payload) + "\n")
     sys.stdout.flush()
     sys.exit(0)
 
@@ -108,6 +174,10 @@ log_event(
         "argv": sys.argv[1:],
         "cwd": os.getcwd(),
         "auto_compact": os.environ.get("AGY_CLI_AUTO_COMPACT_OVERRIDE"),
+        "no_proxy": os.environ.get("NO_PROXY"),
+        "no_proxy_lower": os.environ.get("no_proxy"),
+        "adc_auth": os.environ.get("AGY_ADC_AUTH"),
+        "llm_gateway_url": os.environ.get("AGY_LLM_GATEWAY_URL"),
         "agent_file": read_agent_file_from_argv(sys.argv[1:]),
     }
 )
@@ -435,6 +505,89 @@ def run_prompt(req_id, params):
         )
         return
 
+    if "steer_hold" in text:
+        with state_lock:
+            ev = second_prompt_events.setdefault(f"steer:{sid}", threading.Event())
+            ev.clear()
+        send_json(
+            {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "part1 "},
+                    },
+                },
+            }
+        )
+        ev.wait(timeout=5.0)
+        # Mimic agy 1.5.24: original prompt completes as soon as steer takes over.
+        send_json(
+            {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "stopReason": "end_turn",
+                    "usage": {"inputTokens": 100, "outputTokens": 10, "totalTokens": 110},
+                },
+            }
+        )
+        return
+
+    if "STEER_INJECT:" in text:
+        with state_lock:
+            ev = second_prompt_events.get(f"steer:{sid}")
+        if ev is not None:
+            ev.set()
+        time.sleep(0.05)
+        send_json(
+            {
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": sid,
+                    "update": {
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "steered-ok"},
+                    },
+                },
+            }
+        )
+        send_json(
+            {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "stopReason": "end_turn",
+                    "usage": {"inputTokens": 50, "outputTokens": 5, "totalTokens": 55},
+                },
+            }
+        )
+        return
+
+    if "flood_updates" in text:
+        for i in range(2100):
+            send_json(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": sid,
+                        "update": {"sessionUpdate": "usage_update", "used": i + 1},
+                    },
+                }
+            )
+        send_json(
+            {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"stopReason": "end_turn"},
+            }
+        )
+        return
+
     # Default simple prompt turn.
     send_json(
         {
@@ -487,6 +640,11 @@ def handle_message(msg):
     params = msg.get("params") or {}
 
     if method == "initialize":
+        mcp_http = os.environ.get("FAKE_AGY_MCP_HTTP", "0") == "1"
+        fork_cap = {} if os.environ.get("FAKE_AGY_SUPPORT_FORK", "0") == "1" else None
+        sess_caps = {"resume": {}, "close": {}, "load": {}}
+        if fork_cap is not None:
+            sess_caps["fork"] = fork_cap
         send_json(
             {
                 "jsonrpc": "2.0",
@@ -496,10 +654,14 @@ def handle_message(msg):
                     "agentCapabilities": {
                         "loadSession": True,
                         "promptCapabilities": {"image": True, "audio": False, "embeddedContext": True},
-                        "sessionCapabilities": {"resume": {}, "close": {}, "load": {}},
+                        "sessionCapabilities": sess_caps,
+                        "mcpCapabilities": {"http": mcp_http},
                         "_meta": {"antigravity": {"systemPrompt": {"append": True}}},
                     },
-                    "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.24"},
+                    "agentInfo": {
+                        "name": "Antigravity ACP Server",
+                        "version": os.environ.get("FAKE_AGY_VERSION", "1.5.24"),
+                    },
                     "authMethods": [
                         {"id": "oauth-personal", "name": "Log in with Google"},
                     ],
@@ -534,6 +696,67 @@ def handle_message(msg):
                 },
             }
         )
+    elif method == "session/resume":
+        if os.environ.get("FAKE_AGY_RESUME_NOT_FOUND") == "1":
+            send_json(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32002, "message": "session not found"},
+                }
+            )
+        elif os.environ.get("FAKE_AGY_SUPPORT_RESUME", "0") == "1":
+            sid = params.get("sessionId", "")
+            send_json(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "sessionId": sid,
+                        "models": {
+                            "availableModels": AVAILABLE_MODELS,
+                            "currentModelId": os.environ.get(
+                                "FAKE_AGY_CURRENT_MODEL", "gemini-4-neon-low"
+                            ),
+                        },
+                        "configOptions": CONFIG_OPTIONS,
+                    },
+                }
+            )
+        else:
+            send_json(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32601, "message": "method not found"},
+                }
+            )
+    elif method == "session/fork":
+        if os.environ.get("FAKE_AGY_SUPPORT_FORK", "0") == "1":
+            session_counter += 1
+            child_sid = f"fork-{PID}-{session_counter}"
+            send_json(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "sessionId": child_sid,
+                        "models": {
+                            "availableModels": AVAILABLE_MODELS,
+                            "currentModelId": "gemini-4-neon-high",
+                        },
+                        "configOptions": CONFIG_OPTIONS,
+                    },
+                }
+            )
+        else:
+            send_json(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32601, "message": "method not found"},
+                }
+            )
     elif method == "session/load":
         sid = params.get("sessionId", "")
         # Replay a historical chunk before replying; client must ignore it.

@@ -9,9 +9,11 @@ pub(crate) mod evict;
 pub(crate) mod global;
 mod leases;
 pub(crate) mod mcp_cli;
+pub(crate) mod memory_handlers;
 mod messages;
 pub mod network;
 pub(crate) mod open;
+pub(crate) mod permission_handlers;
 pub(crate) mod process_stats;
 pub(crate) mod reports;
 pub(crate) mod reset_credits;
@@ -64,6 +66,81 @@ pub struct CoreDeps {
     pub skills: Arc<pled_harness_skills::SkillRegistry>,
 }
 
+/// Maximum tombstoned task IDs kept in memory (FIFO-evicted).
+pub(crate) const MAX_TASK_TOMBSTONES: usize = 4096;
+/// Maximum idempotent session identity bindings kept in memory (FIFO-evicted).
+pub(crate) const MAX_IDEMPOTENT_SESSIONS: usize = 2048;
+
+pub(crate) struct BoundedTombstones {
+    set: HashSet<TaskId>,
+    order: std::collections::VecDeque<TaskId>,
+}
+
+impl BoundedTombstones {
+    fn new() -> Self {
+        Self {
+            set: HashSet::new(),
+            order: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn contains(&self, task: &TaskId) -> bool {
+        self.set.contains(task)
+    }
+
+    fn extend(&mut self, tasks: impl IntoIterator<Item = TaskId>) {
+        for task in tasks {
+            if self.set.insert(task.clone()) {
+                self.order.push_back(task);
+                while self.order.len() > MAX_TASK_TOMBSTONES {
+                    if let Some(evicted) = self.order.pop_front() {
+                        self.set.remove(&evicted);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub(crate) struct BoundedIdempotentSessions {
+    map: BTreeMap<SessionId, SessionId>,
+    order: std::collections::VecDeque<SessionId>,
+}
+
+impl BoundedIdempotentSessions {
+    fn new() -> Self {
+        Self {
+            map: BTreeMap::new(),
+            order: std::collections::VecDeque::new(),
+        }
+    }
+
+    pub(crate) fn get(&self, identity: &SessionId) -> Option<&SessionId> {
+        self.map.get(identity)
+    }
+
+    pub(crate) fn bind(&mut self, identity: &SessionId, session: SessionId) -> SessionId {
+        if let Some(existing) = self.map.get(identity) {
+            return existing.clone();
+        }
+        self.map.insert(identity.clone(), session.clone());
+        self.order.push_back(identity.clone());
+        while self.order.len() > MAX_IDEMPOTENT_SESSIONS {
+            if let Some(evicted) = self.order.pop_front() {
+                self.map.remove(&evicted);
+            }
+        }
+        session
+    }
+
+    pub(crate) fn forget(&mut self, id: &SessionId) {
+        self.map
+            .retain(|identity, session| identity != id && session != id);
+        self.order
+            .retain(|identity| self.map.contains_key(identity));
+    }
+}
+
 pub struct Core {
     /// Chosen at daemon startup, never replaced by a config reload.
     pub network: network::NetworkMode,
@@ -77,16 +154,22 @@ pub struct Core {
     /// In-flight OAuth login tasks keyed by canonical provider ID (single-flight per provider).
     /// Cap: at most one entry per catalog OAuth provider; removed on completion or cancel.
     pub(crate) active_logins: tokio::sync::Mutex<BTreeMap<String, auth_handlers::ActiveLogin>>,
+    /// In-flight MCP OAuth login tasks keyed by server name (single-flight per server).
+    pub(crate) active_mcp_auths: tokio::sync::Mutex<BTreeMap<String, auth_handlers::ActiveLogin>>,
+    /// Live plugin host; swapped atomically on `Request::ReloadPlugins`.
+    pub(crate) plugins: arc_swap::ArcSwap<pled_harness_plugin::PluginHost>,
+    /// Lazily bound loopback HTTP MCP hub (zero idle sockets until first request).
+    http_mcp_hub: tokio::sync::OnceCell<Arc<pled_harness_mcp::server::HttpMcpHub>>,
     pub(crate) sessions: RwLock<BTreeMap<SessionId, Arc<Session>>>,
     session_locks: RwLock<BTreeMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
     leases: SessionLeases,
     pub(crate) closing: AtomicBool,
-    pub(crate) idempotent_sessions: RwLock<BTreeMap<SessionId, SessionId>>,
+    pub(crate) idempotent_sessions: RwLock<BoundedIdempotentSessions>,
     pub(crate) user_message_ids: tokio::sync::RwLock<BTreeMap<SessionId, SessionUserMessageIds>>,
     pub(crate) self_weak: std::sync::OnceLock<std::sync::Weak<Core>>,
     /// Routes `TaskEvent`s to the owning session (injections + UI events).
     pub(crate) task_router: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    pub(crate) task_tombstones: std::sync::Mutex<HashSet<TaskId>>,
+    pub(crate) task_tombstones: std::sync::Mutex<BoundedTombstones>,
     pub(crate) cached_mcp_tools: std::sync::Mutex<Option<Vec<Arc<dyn Tool>>>>,
     /// Events that belong to the daemon rather than to a session (login progress,
     /// credential changes). A client sees them without attaching to a session.
@@ -98,6 +181,7 @@ pub struct Core {
     /// question asked or answered): the daemon re-plans its idle housekeeping
     /// instead of polling. One stored permit at most, nothing to cap.
     pub(crate) activity: tokio::sync::Notify,
+    pub(crate) evictions: AtomicU64,
     /// How long session opens take, and how many history pages were served.
     /// Atomics updated on the path that does the work — nothing polls them.
     resume_hist: pled_harness_types::LatencyHist,
@@ -142,6 +226,7 @@ impl Core {
         // The last CLI probe, so the first `ListAuth` after a restart is not empty.
         let config_for_statuses = Arc::clone(&deps.config);
         let status_cache_path = deps.paths.transport_status_cache_file();
+        let plugins = arc_swap::ArcSwap::from(deps.plugins.clone());
         let core = Arc::new(Core {
             network,
             deps,
@@ -150,19 +235,23 @@ impl Core {
             auth_driver,
             next_login_id: AtomicU64::new(1),
             active_logins: tokio::sync::Mutex::new(BTreeMap::new()),
+            active_mcp_auths: tokio::sync::Mutex::new(BTreeMap::new()),
+            plugins,
+            http_mcp_hub: tokio::sync::OnceCell::new(),
             sessions: RwLock::new(BTreeMap::new()),
             session_locks: RwLock::new(BTreeMap::new()),
             leases: SessionLeases::default(),
             closing: AtomicBool::new(false),
-            idempotent_sessions: RwLock::new(BTreeMap::new()),
+            idempotent_sessions: RwLock::new(BoundedIdempotentSessions::new()),
             user_message_ids: tokio::sync::RwLock::new(user_message_ids),
             self_weak: std::sync::OnceLock::new(),
             task_router: std::sync::Mutex::new(None),
-            task_tombstones: std::sync::Mutex::new(HashSet::new()),
+            task_tombstones: std::sync::Mutex::new(BoundedTombstones::new()),
             cached_mcp_tools: std::sync::Mutex::new(None),
             global_events: crate::transcript::EventSink::new(),
             idle_since: std::sync::Mutex::new(BTreeMap::new()),
             activity: tokio::sync::Notify::new(),
+            evictions: AtomicU64::new(0),
             resume_hist: pled_harness_types::LatencyHist::new(),
             history_pages: AtomicU64::new(0),
             memory_leases: RwLock::new(BTreeMap::new()),
@@ -298,6 +387,54 @@ impl Core {
             .read()
             .map(|c| c.clone())
             .unwrap_or_else(|c| c.into_inner().clone())
+    }
+
+    /// Snapshot of the live (hot-reloadable) plugin host.
+    pub fn plugins(&self) -> Arc<pled_harness_plugin::PluginHost> {
+        self.plugins.load_full()
+    }
+
+    /// Lazily bind and return the daemon's loopback Streamable HTTP MCP hub.
+    /// Zero sockets or tasks are allocated until the first caller invokes this.
+    pub async fn http_mcp_hub(
+        &self,
+    ) -> Result<Arc<pled_harness_mcp::server::HttpMcpHub>, CoreError> {
+        if self.closing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Invalid("core is shutting down".to_string()));
+        }
+        let hub = self
+            .http_mcp_hub
+            .get_or_try_init(|| async {
+                pled_harness_mcp::server::HttpMcpHub::bind()
+                    .await
+                    .map_err(|e| CoreError::Invalid(format!("http mcp hub: {e}")))
+            })
+            .await?;
+        Ok(Arc::clone(hub))
+    }
+
+    /// Generate an image or video resolved relative to `cwd`.
+    pub async fn generate_media_for_cwd(
+        &self,
+        cwd: std::path::PathBuf,
+        req: pled_harness_tools::host::ToolMediaRequest,
+    ) -> Result<pled_harness_types::media::MediaGenResult, CoreError> {
+        crate::media::generate(
+            self,
+            &cwd,
+            crate::media::MediaParams {
+                kind: req.kind,
+                prompt: req.prompt,
+                model: req.model,
+                size: req.size,
+                aspect_ratio: req.aspect_ratio,
+                duration_secs: req.duration_secs,
+                count: req.count.map(|c| c.min(u8::MAX as u32) as u8),
+                reference_images: req.reference_images,
+                output_path: req.output_path,
+            },
+        )
+        .await
     }
 
     /// Re-read config (api keys, providers, defaults) for NEW sessions. Existing

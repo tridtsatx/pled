@@ -295,8 +295,17 @@ pub async fn exchange_code_at_url(
     code: &str,
     verifier: &str,
 ) -> Result<Account> {
-    let body = encode_exchange_request(code, verifier);
     let client = crate::flows::auth_client_for_provider("devin")?;
+    exchange_code_with_client(&client, exchange_url, code, verifier).await
+}
+
+async fn exchange_code_with_client(
+    client: &reqwest::Client,
+    exchange_url: &str,
+    code: &str,
+    verifier: &str,
+) -> Result<Account> {
+    let body = encode_exchange_request(code, verifier);
     let mut resp = client
         .post(exchange_url)
         .header("content-type", "application/proto")
@@ -394,6 +403,15 @@ pub async fn exchange_devin_code_at_url(
     verifier: &str,
 ) -> Result<Account> {
     let client = crate::flows::auth_client_for_provider("devin")?;
+    exchange_devin_code_with_client(&client, token_url, code, verifier).await
+}
+
+async fn exchange_devin_code_with_client(
+    client: &reqwest::Client,
+    token_url: &str,
+    code: &str,
+    verifier: &str,
+) -> Result<Account> {
     let mut resp = client
         .post(token_url)
         .json(&serde_json::json!({ "code": code, "code_verifier": verifier }))

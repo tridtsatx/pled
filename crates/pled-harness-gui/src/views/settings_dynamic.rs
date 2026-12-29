@@ -13,15 +13,14 @@ use pled_harness_types::AuthState;
 
 use crate::icons::arrow_right_icon;
 use crate::theme::{Theme, mix};
-use crate::widgets::{Button, Chip, ChipTone};
 
 use super::settings::SettingsView;
 use super::settings_logic::{
-    RuleDecisionKind, SettingsAction, SettingsInput, collect_permission_rules,
+    McpAuthBadge, RuleDecisionKind, SettingsInput, classify_mcp_auth_state,
+    collect_permission_rules_snapshot,
 };
 use super::settings_row::highlighted_text;
 use super::settings_search::RankedSettingHit;
-use super::settings_sections::section_heading;
 
 /// Identity of a dynamic (non-catalog) row rendered inside Settings.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -37,6 +36,7 @@ pub enum DynamicRowTarget {
     },
     Shortcut(String),
     Daemon,
+    ShareSetup,
 }
 
 /// Target row that Settings can jump to, highlight, and scroll into view.
@@ -231,18 +231,29 @@ pub fn dynamic_rows_from_input(input: &SettingsInput) -> Vec<DynamicRow> {
         let status = rt
             .map(|r| r.status.to_string())
             .unwrap_or_else(|| t!("settings-dynamic-mcp-configured"));
+        let auth_suffix =
+            match classify_mcp_auth_state(rt, input.mcp_auth_in_progress.contains(&name)) {
+                McpAuthBadge::AuthRequired => format!(" · {}", t!("settings-mcp-auth-required")),
+                McpAuthBadge::Authorizing => format!(" · {}", t!("settings-mcp-auth-in-progress")),
+                McpAuthBadge::SignedIn => format!(" · {}", t!("settings-mcp-auth-signed-in")),
+                McpAuthBadge::None => String::new(),
+            };
         out.push(DynamicRow {
             tab: SettingsTab::Tools,
             group: "MCP".to_owned(),
             label: name.clone(),
             key: format!("mcp.servers.{name}"),
-            description: format!("{transport} · {status}"),
+            description: format!("{transport} · {status}{auth_suffix}"),
             target: DynamicRowTarget::McpServer(name),
         });
     }
 
-    // Tools tab: remembered permission rules.
-    for rule in collect_permission_rules(&input.config, &input.extra_rules) {
+    // Tools tab: live/remembered permission rules.
+    for rule in collect_permission_rules_snapshot(
+        &input.config,
+        input.permission_rules.as_deref(),
+        &input.extra_rules,
+    ) {
         out.push(DynamicRow {
             tab: SettingsTab::Tools,
             group: t!("settings-dynamic-group-rules"),
@@ -402,6 +413,28 @@ pub(super) fn decorate_focus_target(
     theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    decorate_focus_target_inner(content, target, true, view, theme, cx)
+}
+
+/// Like [`decorate_focus_target`], without adding horizontal padding (for flush group child rows).
+pub(super) fn decorate_focus_target_flush(
+    content: AnyElement,
+    target: SettingsFocusTarget,
+    view: &SettingsView,
+    theme: &Theme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    decorate_focus_target_inner(content, target, false, view, theme, cx)
+}
+
+fn decorate_focus_target_inner(
+    content: AnyElement,
+    target: SettingsFocusTarget,
+    pad_x: bool,
+    view: &SettingsView,
+    theme: &Theme,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
     let highlighted = view.is_target_highlighted(&target);
     let pending_scroll = view.is_target_pending_scroll(&target);
     if !highlighted && !pending_scroll {
@@ -412,11 +445,10 @@ pub(super) fn decorate_focus_target(
     div()
         .w_full()
         .when(highlighted, |this| {
-            this.rounded(theme.radii.md)
+            this.when(pad_x, |el| el.rounded(theme.radii.md).px(theme.spacing.s4))
                 .bg(mix(theme.surface, theme.accent, 0.12))
                 .border_l(theme.borders.thick)
                 .border_color(theme.accent)
-                .px(theme.spacing.s4)
         })
         .when(pending_scroll, |this| {
             this.on_children_prepainted(move |children_bounds, window, cx| {
@@ -435,110 +467,5 @@ pub(super) fn decorate_focus_target(
             })
         })
         .child(content)
-        .into_any_element()
-}
-
-pub(super) fn render_rules_section(
-    view: &SettingsView,
-    theme: &Theme,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let rules = collect_permission_rules(&view.config, &view.input.extra_rules);
-
-    let rows: Vec<AnyElement> = rules
-        .iter()
-        .enumerate()
-        .map(|(ix, rule)| {
-            let tone = match rule.kind {
-                RuleDecisionKind::Allow => ChipTone::Green,
-                RuleDecisionKind::Ask => ChipTone::Yellow,
-                RuleDecisionKind::Deny => ChipTone::Red,
-            };
-            let rule_clone = rule.clone();
-            let focus_kind = rule.kind;
-            let focus_pat = rule.pattern.clone();
-
-            let row_el = div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(theme.spacing.s12)
-                .min_h(px(40.0))
-                .px(theme.spacing.s12)
-                .py(theme.spacing.s6)
-                .border(theme.borders.thin)
-                .border_color(theme.line)
-                .rounded(theme.radii.sm)
-                .bg(theme.surface)
-                .child(Chip::new(rule.kind.display_label()).tone(tone))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(theme.fonts.mono.clone())
-                        .text_size(theme.font_sizes.fs_12)
-                        .text_color(theme.fg_strong)
-                        .truncate()
-                        .child(rule.pattern.clone()),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(theme.font_sizes.fs_12)
-                        .text_color(theme.fg_dim)
-                        .child(rule.scope.label()),
-                )
-                .child(
-                    Button::new(
-                        ("settings-rule-remove", ix),
-                        t!("settings-dynamic-rule-remove"),
-                    )
-                    .ghost()
-                    .small()
-                    .on_click(cx.listener(move |this, _, _window, cx| {
-                        this.emit_action(
-                            SettingsAction::RemoveRule {
-                                kind: rule_clone.kind,
-                                pattern: rule_clone.pattern.clone(),
-                                scope: rule_clone.scope,
-                            },
-                            cx,
-                        );
-                    })),
-                )
-                .into_any_element();
-
-            decorate_focus_target(
-                row_el,
-                SettingsFocusTarget::Dynamic(DynamicRowTarget::Rule {
-                    kind: focus_kind,
-                    pattern: focus_pat,
-                }),
-                view,
-                theme,
-                cx,
-            )
-        })
-        .collect();
-
-    div()
-        .flex()
-        .flex_col()
-        .gap(theme.spacing.s6)
-        .child(section_heading(
-            &t!("settings-dynamic-rules-heading"),
-            theme,
-        ))
-        .when(rules.is_empty(), |this| {
-            this.child(
-                div()
-                    .text_size(theme.font_sizes.fs_12)
-                    .text_color(theme.fg_dim)
-                    .child(t!("settings-dynamic-rules-empty")),
-            )
-        })
-        .when(!rules.is_empty(), |this| {
-            this.child(div().flex().flex_col().gap(theme.spacing.s4).children(rows))
-        })
         .into_any_element()
 }

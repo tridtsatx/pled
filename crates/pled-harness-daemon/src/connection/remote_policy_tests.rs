@@ -159,6 +159,9 @@ fn local_tcp_allows_onboarding_clone_and_bypass_while_blocking_admin() {
             model: None,
             effort: None,
             mode: Some(Mode::Bypass),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         }),
         Request::CloneSession {
             session: SessionId::new("ses-1"),
@@ -232,6 +235,9 @@ fn allowed_external_remote_requests_pass() {
             model: None,
             effort: None,
             mode: Some(Mode::Bypass),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         }),
         Request::CloneSession {
             session: SessionId::new("ses-1"),
@@ -244,6 +250,9 @@ fn allowed_external_remote_requests_pass() {
             model: None,
             effort: None,
             mode: Some(Mode::Build),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         }),
         Request::ListSessions {
             limit: 10,

@@ -18,6 +18,7 @@ pub(super) fn render_progress_badge(
 ) -> Option<AnyElement> {
     (total > 1).then(|| {
         div()
+            .flex_shrink_0()
             .flex()
             .flex_row()
             .items_center()
@@ -99,6 +100,8 @@ pub(super) fn render_option_row(
 
     let desc = (!option.description.trim().is_empty()).then(|| {
         div()
+            .w_full()
+            .min_w_0()
             .text_size(theme.font_sizes.fs_12)
             .text_color(theme.fg_dim)
             .child(option.description.clone())
@@ -135,6 +138,7 @@ pub(super) fn render_option_row(
                         .gap(theme.spacing.s8)
                         .child(
                             div()
+                                .min_w_0()
                                 .text_size(theme.font_sizes.fs_13)
                                 .text_color(theme.fg_strong)
                                 .child(option.label.clone()),
@@ -229,13 +233,18 @@ pub(super) fn render_resolved_questions(
                             },
                             px(14.0),
                         ))
-                        .child(div().text_color(theme.fg_dim).child(prompt.clone()))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_color(theme.fg_dim)
+                                .child(prompt.clone()),
+                        )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .truncate()
                                 .text_color(theme.fg_strong)
-                                .text_ellipsis()
                                 .child(rendered),
                         )
                 }),

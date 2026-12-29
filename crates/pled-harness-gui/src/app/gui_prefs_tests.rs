@@ -1,15 +1,17 @@
 use pled_harness_config::Paths;
+use pled_harness_types::SessionId;
 use serde_json::Value;
 use tempfile::tempdir;
 
 use std::path::{Path, PathBuf};
 
 use super::{
-    MAX_PINNED_PROJECTS, load_cli_offered, load_gui_pref, load_ladybug_shown,
-    load_model_picker_view, load_onboarding_skipped, load_pinned_projects, load_rail_detail_width,
-    load_rail_width, load_ui_zoom, save_cli_offered, save_gui_pref, save_ladybug_shown,
-    save_model_picker_view, save_onboarding_skipped, save_pinned_projects, save_rail_detail_width,
-    save_rail_width, save_ui_zoom, with_project_pin,
+    MAX_PINNED_PROJECTS, MAX_SPOILER_IDS, SessionSpoilers, load_cli_offered, load_gui_pref,
+    load_ladybug_shown, load_model_picker_view, load_onboarding_skipped, load_pinned_projects,
+    load_rail_detail_width, load_rail_width, load_session_spoilers, load_ui_zoom, save_cli_offered,
+    save_gui_pref, save_ladybug_shown, save_model_picker_view, save_onboarding_skipped,
+    save_pinned_projects, save_rail_detail_width, save_rail_width, save_session_spoilers,
+    save_ui_zoom, with_project_pin,
 };
 
 #[test]
@@ -182,4 +184,72 @@ fn cli_offer_is_remembered_and_keeps_other_keys() {
     save_cli_offered(&paths).expect("save offer");
     assert!(load_cli_offered(&paths));
     assert_eq!(load_rail_width(&paths), Some(300.0));
+}
+
+#[test]
+fn session_spoilers_round_trip_and_default_clears_key() {
+    let dir = tempdir().expect("tempdir");
+    let paths = Paths::under(dir.path());
+    assert_eq!(load_session_spoilers(&paths), SessionSpoilers::default());
+
+    save_gui_pref(&paths, "other", Some(Value::Bool(true))).expect("save other");
+    let mut spoilers = SessionSpoilers::default();
+    assert!(spoilers.set_many(&[SessionId::new("ses_b"), SessionId::new("ses_a")], true));
+    assert!(!spoilers.set_many(&[SessionId::new("ses_a")], true));
+    save_session_spoilers(&paths, &spoilers).expect("save spoilers");
+    let loaded = load_session_spoilers(&paths);
+    assert_eq!(loaded, spoilers);
+    assert!(loaded.is_spoilered(&SessionId::new("ses_a")));
+    assert!(!loaded.is_spoilered(&SessionId::new("ses_c")));
+    assert_eq!(load_gui_pref(&paths, "other"), Some(Value::Bool(true)));
+
+    assert!(spoilers.set_all(true));
+    assert!(!spoilers.set_all(true));
+    assert!(spoilers.set_many(&[SessionId::new("ses_keep")], false));
+    save_session_spoilers(&paths, &spoilers).expect("save all mode");
+    let loaded = load_session_spoilers(&paths);
+    assert!(loaded.all);
+    assert!(loaded.is_spoilered(&SessionId::new("ses_new")));
+    assert!(!loaded.is_spoilered(&SessionId::new("ses_keep")));
+
+    assert!(spoilers.set_all(false));
+    assert!(spoilers.is_empty());
+    save_session_spoilers(&paths, &spoilers).expect("clear spoilers");
+    assert_eq!(load_gui_pref(&paths, "session_spoilers"), None);
+    assert_eq!(load_gui_pref(&paths, "other"), Some(Value::Bool(true)));
+}
+
+#[test]
+fn session_spoilers_recover_from_damaged_json_and_respect_cap() {
+    let dir = tempdir().expect("tempdir");
+    let paths = Paths::under(dir.path());
+    save_gui_pref(&paths, "session_spoilers", Some(Value::from("bad"))).expect("save");
+    assert_eq!(load_session_spoilers(&paths), SessionSpoilers::default());
+
+    let mut too_many: Vec<Value> = (0..(MAX_SPOILER_IDS + 20))
+        .map(|i| Value::String(format!("s{i:04}")))
+        .collect();
+    too_many.insert(0, Value::from(42));
+    too_many.insert(1, Value::String(String::new()));
+    too_many.push(Value::String("s0001".to_owned()));
+    save_gui_pref(
+        &paths,
+        "session_spoilers",
+        Some(serde_json::json!({ "all": true, "ids": too_many })),
+    )
+    .expect("save");
+    let loaded = load_session_spoilers(&paths);
+    assert!(loaded.all);
+    assert_eq!(loaded.ids.len(), MAX_SPOILER_IDS);
+
+    let mut capped = SessionSpoilers::default();
+    let batch: Vec<SessionId> = (0..(MAX_SPOILER_IDS + 10))
+        .map(|i| SessionId::new(format!("id_{i:04}")))
+        .collect();
+    assert!(capped.set_many(&batch, true));
+    assert_eq!(capped.ids.len(), MAX_SPOILER_IDS);
+    assert!(!capped.set_many(&[SessionId::new("extra")], true));
+    assert!(capped.prune(&[SessionId::new("id_0000")]));
+    assert!(!capped.prune(&[SessionId::new("id_0000")]));
+    assert_eq!(capped.ids.len(), MAX_SPOILER_IDS - 1);
 }

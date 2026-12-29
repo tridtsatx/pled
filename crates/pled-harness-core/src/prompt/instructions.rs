@@ -249,7 +249,7 @@ pub fn git_branch(cwd: &Path) -> Option<String> {
             {
                 return Some(branch.to_string());
             } else if !line.is_empty() {
-                let hash_prefix = &line[..line.len().min(8)];
+                let hash_prefix = &line[..line.floor_char_boundary(8)];
                 return Some(hash_prefix.to_string());
             }
         }

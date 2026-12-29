@@ -1,10 +1,13 @@
 //! `pled mcp`: manage Model Context Protocol servers in config.toml.
 
 use std::io::Write;
+use std::path::PathBuf;
 
 use anyhow::{Context, bail};
+use pled_harness_client::{Client, ClientEvent, ClientOptions};
 use pled_harness_config::Paths;
 use pled_harness_i18n::t;
+use pled_harness_types::{Event, LoginStage, Reply, Request};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value, value};
 
 use crate::cli::McpAction;
@@ -24,7 +27,11 @@ pub struct AddArgs {
     pub no_lazy: bool,
 }
 
-pub fn run(action: Option<McpAction>, paths: &Paths) -> anyhow::Result<()> {
+pub fn run(
+    action: Option<McpAction>,
+    socket: Option<PathBuf>,
+    paths: &Paths,
+) -> anyhow::Result<()> {
     match action.unwrap_or(McpAction::List) {
         // Inside a session the model's list: what its pool reaches.
         McpAction::List => match mcp_call::SessionEnv::from_env() {
@@ -69,7 +76,108 @@ pub fn run(action: Option<McpAction>, paths: &Paths) -> anyhow::Result<()> {
             add(args, paths, &mut std::io::stdout())
         }
         McpAction::Remove { name } => remove(&name, paths, &mut std::io::stdout()),
+        McpAction::Auth { server } => run_auth(&server, socket, paths),
+        McpAction::Logout { server } => run_logout(&server, socket, paths),
     }
+}
+
+fn run_auth(server: &str, socket: Option<PathBuf>, paths: &Paths) -> anyhow::Result<()> {
+    let server = server.trim();
+    if server.is_empty() {
+        bail!("MCP server name must not be empty");
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context(t!("cli-runtime-create-failed"))?;
+    let expected = format!("mcp:{server}");
+    let paths = paths.clone();
+    rt.block_on(async move {
+        let mut client_opts = ClientOptions::new(paths, pled_harness_config::APP_VERSION);
+        client_opts.socket = socket;
+        client_opts.spawn_daemon = true;
+
+        let (client, mut events_rx) = Client::connect(client_opts)
+            .await
+            .context("failed to connect to daemon")?;
+        let reply = client
+            .request(Request::McpAuth {
+                server: server.to_string(),
+            })
+            .await
+            .context("MCP auth request failed")?;
+        match reply {
+            Reply::Ok => {}
+            Reply::Error { message } => bail!("MCP auth failed: {message}"),
+            other => bail!("unexpected daemon reply: {other:?}"),
+        }
+
+        while let Some(client_ev) = events_rx.recv().await {
+            match client_ev {
+                ClientEvent::Event {
+                    event: Event::LoginProgress { provider, stage },
+                    ..
+                } if provider == expected => match stage {
+                    LoginStage::OpenUrl { url, opened } => {
+                        if opened {
+                            println!("Opened browser for {server}: {url}");
+                        } else {
+                            println!("Open this URL to authenticate {server}:\n{url}");
+                        }
+                    }
+                    LoginStage::Waiting => println!("Waiting for {server} authorization..."),
+                    LoginStage::Exchanging => println!("Exchanging authorization code..."),
+                    LoginStage::Done { label } => {
+                        println!("Authenticated MCP server '{server}' ({label}).");
+                        return Ok(());
+                    }
+                    LoginStage::Failed { message } => {
+                        bail!("MCP auth for '{server}' failed: {message}");
+                    }
+                },
+                ClientEvent::Disconnected { reason, .. } => {
+                    bail!("daemon disconnected during MCP auth: {reason}");
+                }
+                _ => {}
+            }
+        }
+        bail!("connection closed before MCP auth completed");
+    })
+}
+
+fn run_logout(server: &str, socket: Option<PathBuf>, paths: &Paths) -> anyhow::Result<()> {
+    let server = server.trim();
+    if server.is_empty() {
+        bail!("MCP server name must not be empty");
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context(t!("cli-runtime-create-failed"))?;
+    let paths = paths.clone();
+    rt.block_on(async move {
+        let mut client_opts = ClientOptions::new(paths, pled_harness_config::APP_VERSION);
+        client_opts.socket = socket;
+        client_opts.spawn_daemon = true;
+
+        let (client, _events_rx) = Client::connect(client_opts)
+            .await
+            .context("failed to connect to daemon")?;
+        let reply = client
+            .request(Request::McpLogout {
+                server: server.to_string(),
+            })
+            .await
+            .context("MCP logout request failed")?;
+        match reply {
+            Reply::Ok => {
+                println!("Signed out of MCP server '{server}'.");
+                Ok(())
+            }
+            Reply::Error { message } => bail!("MCP logout failed: {message}"),
+            other => bail!("unexpected daemon reply: {other:?}"),
+        }
+    })
 }
 
 pub fn list(paths: &Paths, out: &mut impl Write) -> anyhow::Result<()> {

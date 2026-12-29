@@ -85,6 +85,7 @@ import sh.pled.rc.data.PendingAttachmentUi
 import sh.pled.rc.data.PermissionUiState
 import sh.pled.rc.data.QuestionUiState
 import sh.pled.rc.data.SessionUiState
+import sh.pled.rc.data.SyntaxHighlighter
 import sh.pled.rc.data.TranscriptItemUiState
 import sh.pled.rc.ui.components.PledBrailleSpinner
 import sh.pled.rc.ui.components.PledChip
@@ -94,6 +95,7 @@ import sh.pled.rc.ui.components.PledPrimaryButton
 import sh.pled.rc.ui.components.PledSecondaryButton
 import sh.pled.rc.ui.components.PledTextField
 import sh.pled.rc.ui.components.PledTopBar
+import sh.pled.rc.ui.components.SessionMetaRow
 import sh.pled.rc.ui.theme.PledPalette
 import sh.pled.rc.ui.theme.PledRadii
 import sh.pled.rc.ui.theme.PledTheme
@@ -123,6 +125,12 @@ private data class DiffCacheKey(
     val isDark: Boolean,
 )
 
+private data class CodeCacheKey(
+    val code: String,
+    val langHint: String?,
+    val isDark: Boolean,
+)
+
 private data class ToolSummaryKey(
     val name: String,
     val title: String,
@@ -135,7 +143,39 @@ private data class ToolSummaryKey(
 private object ChatRenderCache {
     private val markdownCache = LruCache<MarkdownCacheKey, List<RenderedMarkdownBlock>>(128)
     private val diffCache = LruCache<DiffCacheKey, AnnotatedString>(64)
+    private val codeCache = LruCache<CodeCacheKey, AnnotatedString>(96)
     private val toolSummaryCache = LruCache<ToolSummaryKey, AnnotatedString>(256)
+
+    fun highlightedCode(code: String, langHint: String?, colors: PledPalette): AnnotatedString {
+        val key = CodeCacheKey(code, langHint, colors.isDark)
+        synchronized(codeCache) {
+            codeCache.get(key)?.let { return it }
+        }
+        val lines = SyntaxHighlighter.tokenize(code, langHint)
+        val built = buildAnnotatedString {
+            lines.forEachIndexed { idx, tokens ->
+                for (tok in tokens) {
+                    val style = when (tok.kind) {
+                        SyntaxHighlighter.TokenKind.KEYWORD -> SpanStyle(color = colors.violet)
+                        SyntaxHighlighter.TokenKind.STRING -> SpanStyle(color = colors.green)
+                        SyntaxHighlighter.TokenKind.NUMBER -> SpanStyle(color = colors.yellow)
+                        SyntaxHighlighter.TokenKind.TYPE,
+                        SyntaxHighlighter.TokenKind.PROPERTY -> SpanStyle(color = colors.cyan)
+                        SyntaxHighlighter.TokenKind.FUNCTION -> SpanStyle(color = colors.fgStrong, fontWeight = FontWeight.Medium)
+                        SyntaxHighlighter.TokenKind.COMMENT -> SpanStyle(color = colors.fgDim, fontStyle = FontStyle.Italic)
+                        SyntaxHighlighter.TokenKind.OPERATOR -> SpanStyle(color = colors.fgDim)
+                        SyntaxHighlighter.TokenKind.PLAIN -> SpanStyle(color = colors.fg)
+                    }
+                    withStyle(style) { append(tok.text) }
+                }
+                if (idx < lines.lastIndex) append('\n')
+            }
+        }
+        synchronized(codeCache) {
+            codeCache.put(key, built)
+        }
+        return built
+    }
 
     fun renderedMarkdown(
         markdown: String,
@@ -539,6 +579,7 @@ fun ChatScreen(
                 } else {
                     EmptySessionSummary(
                         session = session,
+                        models = models,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 20.dp, vertical = 28.dp),
@@ -739,6 +780,7 @@ fun ChatScreen(
 @Composable
 private fun EmptySessionSummary(
     session: SessionUiState?,
+    models: List<ModelUiState>,
     modifier: Modifier = Modifier,
 ) {
     val colors = PledTheme.colors
@@ -764,27 +806,16 @@ private fun EmptySessionSummary(
             )
         }
         Spacer(Modifier.height(12.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            session?.gitBranch?.takeIf { it.isNotBlank() }?.let { branch ->
-                val suffix = if (session.gitDirty == true) "*" else ""
-                PledChip(
-                    text = "$branch$suffix",
-                    fg = if (session.gitDirty == true) colors.yellow else colors.green,
-                    bg = colors.surface,
-                    border = colors.line,
-                    monospace = true,
-                )
-            }
-            if (session != null && session.model.isNotBlank()) {
-                PledChip(
-                    text = "${session.model.substringAfterLast('/')} · ${session.effort} · ${session.mode}",
-                    fg = colors.fgDim,
-                    bg = colors.surface,
-                    border = colors.line,
-                    monospace = true,
+        if (session != null && (!session.gitBranch.isNullOrBlank() || session.model.isNotBlank() || session.effort.isNotBlank() || session.mode.isNotBlank())) {
+            Surface(
+                color = colors.surface,
+                shape = RoundedCornerShape(PledRadii.Sm),
+                border = BorderStroke(1.dp, colors.line),
+            ) {
+                SessionMetaRow(
+                    session = session,
+                    models = models,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
         }
@@ -1268,12 +1299,17 @@ private fun ToolRowView(
                     DiffBlock(displayText, modifier = Modifier.padding(vertical = 4.dp))
                 } else {
                     val outSp = (12f * visual.codeFontScale).sp
+                    val toolLang = remember(name, title, displayText) {
+                        SyntaxHighlighter.inferToolLang(name, title, displayText)
+                    }
+                    val highlighted = remember(displayText, toolLang, colors.isDark) {
+                        ChatRenderCache.highlightedCode(displayText, toolLang, colors)
+                    }
                     Text(
-                        text = displayText,
+                        text = highlighted,
                         fontSize = outSp,
                         lineHeight = (outSp.value + 5).sp,
                         fontFamily = FontFamily.Monospace,
-                        color = colors.fg,
                         softWrap = visual.wrapCodeLines,
                         modifier = (if (visual.wrapCodeLines) {
                             Modifier.fillMaxWidth()
@@ -1451,12 +1487,14 @@ private fun CodeBlockCard(
         if (isDiff) {
             DiffBlock(text = displayCode, modifier = Modifier.padding(vertical = 4.dp))
         } else {
+            val highlighted = remember(displayCode, language, colors.isDark) {
+                ChatRenderCache.highlightedCode(displayCode, language, colors)
+            }
             Text(
-                text = displayCode,
+                text = highlighted,
                 fontSize = codeSp,
                 lineHeight = (codeSp.value + 6).sp,
                 fontFamily = FontFamily.Monospace,
-                color = colors.fg,
                 softWrap = visual.wrapCodeLines,
                 modifier = (if (visual.wrapCodeLines) {
                     Modifier.fillMaxWidth()

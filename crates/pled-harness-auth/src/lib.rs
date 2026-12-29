@@ -31,4 +31,6 @@ pub use error::{AuthError, Result};
 pub use flows::{LoginOutcome, Progress, access_token, access_token_in, login};
 pub use pkce::{Pkce, compute_challenge, random_state};
 pub use refresh::{RefreshState, SingleFlight};
-pub use store::{Account, AuthStore, AuthStoreData, ProviderEntry};
+pub use store::{
+    Account, AuthStore, AuthStoreData, MCP_KEY_PREFIX, ProviderEntry, mcp_provider_key,
+};

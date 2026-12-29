@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import sh.pled.rc.data.AuthUiState
+import sh.pled.rc.data.ModelDisplayFormatter
 import sh.pled.rc.data.ModelUiState
 import sh.pled.rc.data.PendingAttachmentUi
 import sh.pled.rc.data.SessionUiState
@@ -104,12 +105,10 @@ fun ComposerBar(
     val cardShape = RoundedCornerShape(PledRadii.Md)
     val currentMode = session?.mode?.ifBlank { "build" } ?: "build"
     val isBypass = !isShellDraft && currentMode.equals("bypass", ignoreCase = true)
-    val matchedModel = models.firstOrNull {
-        it.provider == session?.provider && it.model == session?.model
+    val modelShort = remember(session?.provider, session?.model, models) {
+        ModelDisplayFormatter.compactModelName(session?.provider, session?.model, models)
+            .ifEmpty { "model" }
     }
-    val modelShort = matchedModel?.displayName?.takeIf { it.isNotBlank() }
-        ?: session?.model?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-        ?: "model"
     val effortLabel = session?.effort?.takeIf { it.isNotBlank() } ?: ""
 
     Box(
@@ -511,7 +510,7 @@ fun SessionSettingsSheet(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = model.displayName,
+                                        text = ModelDisplayFormatter.pickerModelName(model),
                                         fontSize = 13.sp,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                         color = if (selected) colors.fgStrong else colors.fg,

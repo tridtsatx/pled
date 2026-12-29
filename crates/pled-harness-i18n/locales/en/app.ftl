@@ -299,3 +299,17 @@ app-cmd-instructions-usage = Usage: /instructions [enable <file name>|foreign ..
 app-cmd-instructions-bad-name = '{ $name }' is not a file name; use a bare name such as CLAUDE.md, or foreign.
 app-cmd-instructions-saved = Saved. Sessions opened from now on read: { $targets }.
 app-cmd-instructions-failed = Could not save the setting: { $error }
+
+## Wave C1a slash commands and session cloning/branching
+app-cmd-usage-help = usage, quotas, and spend overview
+app-cmd-copy-help = copy the last assistant reply or fenced code block
+app-cmd-copy-none = Nothing to copy yet.
+app-cmd-copy-no-code = No fenced code block found to copy.
+app-cmd-copy-usage = Usage: /copy [code]
+app-cmd-clone-help = clone the active session (history, compaction, and plan)
+app-cmd-branch-help = branch the active session from the latest message
+app-cmd-fork-help = branch the active session from the latest message (alias of /branch)
+app-cmd-clone-no-session = No active session to clone.
+app-cmd-branch-no-session = No active session to branch.
+app-session-cloned = cloned to "{ $title }"
+app-session-branched = branched to "{ $title }"

@@ -28,7 +28,7 @@ use super::types::ComposerEvent;
 
 /// Pointer travel (or wheel line) that makes one step on a chip; matches the input's line height.
 const WHEEL_STEP_PX: Pixels = px(21.0);
-const MODE_ICON_SIZE: f32 = 14.0;
+const MODE_ICON_SIZE: f32 = 16.0;
 /// Key labels (neutral `Ctrl`/`Alt`/`Shift` form, see `key_label`) shown in tooltips; the
 /// bindings live in `shell/keymap.rs` (`shift-tab`, `alt-e`) and the composer's key handler.
 const MODE_SHORTCUT: &str = "Shift+Tab";
@@ -45,6 +45,7 @@ pub(super) struct FooterState<'a> {
     /// The draft is a `!` shell command: the mode chip reads `Shell` and stops cycling.
     pub(super) shell_mode: bool,
     pub(super) voice_state: &'a VoiceUiState,
+    pub(super) voice_live_enabled: bool,
     /// Beginner mode hides mode and reasoning effort controls.
     pub(super) beginner_mode: bool,
 }
@@ -55,15 +56,23 @@ pub(super) fn render_footer(
     theme: &Theme,
     cx: &mut Context<Composer>,
 ) -> AnyElement {
+    render_footer_div(state, theme, cx).into_any_element()
+}
+
+pub(super) fn render_footer_div(
+    state: FooterState<'_>,
+    theme: &Theme,
+    cx: &mut Context<Composer>,
+) -> gpui::Div {
     let entity_id = cx.entity_id();
     let tint = mode_warning_tint(mode_tone(state.mode_label.as_ref()));
-    // Neutral for every mode; a muted red mixed from theme tokens only for `Bypass`.
+    // Crisp foreground for every mode; a clearer red mixed from theme tokens only for `Bypass`.
     let (mode_fg, mode_border) = match tint {
         Some(k) => (
-            mix(theme.fg_dim, theme.red, k),
-            mix(theme.line_strong, theme.red, k),
+            mix(theme.fg, theme.red, (k * 1.4).min(0.65)),
+            mix(theme.line_strong, theme.red, (k * 1.2).min(0.55)),
         ),
-        None => (theme.fg_dim, theme.line_strong),
+        None => (theme.fg, theme.line_strong),
     };
     let shell_mode = state.shell_mode;
     let mode = Mode::parse(state.mode_label.as_ref()).unwrap_or_default();
@@ -87,7 +96,7 @@ pub(super) fn render_footer(
         .items_center()
         .justify_center()
         .flex_shrink_0()
-        .size(theme.components.button.height_sm)
+        .size(px(ACTION_BTN_SIZE))
         .rounded(theme.radii.sm)
         .border(theme.borders.thin)
         .border_color(mode_border)
@@ -133,9 +142,10 @@ pub(super) fn render_footer(
         });
     let shell_hint = shell_mode.then(|| {
         div()
+            .min_w_0()
+            .truncate()
             .text_size(theme.font_sizes.fs_12)
             .text_color(theme.fg_faint)
-            .whitespace_nowrap()
             .child(t!("composer-shell-hint"))
     });
 
@@ -144,7 +154,9 @@ pub(super) fn render_footer(
         model_chip::content(state.model_label, state.model_badge, entity_id, theme, cx),
         theme,
     )
+    .flex_shrink_1()
     .min_w_0()
+    .overflow_hidden()
     .when_some(state.model_badge.fusion_tip.clone(), |button, tip| {
         button
             .max_w(px(model_chip::FUSION_CHIP_MAX_WIDTH))
@@ -186,15 +198,20 @@ pub(super) fn render_footer(
         }))
     });
 
-    let voice_el = render_voice_control(state.voice_state, theme, cx);
+    let voice_el = render_voice_control(state.voice_state, state.voice_live_enabled, theme, cx);
     let action_btn = render_action_button(state.action, theme, cx);
 
     div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
-        .gap(theme.spacing.s6)
+        .justify_end()
+        .gap_x(theme.spacing.s6)
+        .gap_y(theme.spacing.s4)
+        .w_full()
         .min_w_0()
+        .overflow_hidden()
         .pt(theme.spacing.s4)
         .pr(theme.spacing.s6)
         .pb(theme.spacing.s6)
@@ -203,12 +220,11 @@ pub(super) fn render_footer(
             this.child(mode_chip)
         })
         .children(shell_hint)
-        .child(div().flex_1().min_w(theme.spacing.s8))
+        .child(div().flex_1().min_w_0())
         .child(model_btn)
         .when(!state.beginner_mode, |this| this.children(effort_btn))
         .child(voice_el)
         .child(action_btn)
-        .into_any_element()
 }
 
 /// The line under the composer card: "press Esc again" while stop is armed, or
@@ -223,14 +239,17 @@ pub(super) fn render_hint_line(
             div()
                 .flex()
                 .flex_row()
-                .items_center()
+                .items_start()
+                .w_full()
+                .min_w_0()
                 .gap(theme.spacing.s4)
-                .h(px(22.0))
+                .min_h(px(22.0))
+                .py(px(2.0))
                 .px(theme.spacing.s4)
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.yellow)
-                .child(Kbd::new("Esc"))
-                .child(t!("composer-esc-stop-hint"))
+                .child(div().flex_shrink_0().child(Kbd::new("Esc")))
+                .child(div().flex_1().min_w_0().child(t!("composer-esc-stop-hint")))
                 .into_any_element(),
         );
     }
@@ -238,14 +257,22 @@ pub(super) fn render_hint_line(
         div()
             .flex()
             .flex_row()
-            .items_center()
+            .items_start()
+            .w_full()
+            .min_w_0()
             .gap(theme.spacing.s4)
-            .h(px(22.0))
+            .min_h(px(22.0))
+            .py(px(2.0))
             .px(theme.spacing.s4)
             .text_size(theme.font_sizes.fs_11)
             .text_color(theme.yellow)
-            .child(Kbd::new("Ctrl+Enter"))
-            .child(t!("composer-ctrl-enter-interrupt-hint"))
+            .child(div().flex_shrink_0().child(Kbd::new("Ctrl+Enter")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(t!("composer-ctrl-enter-interrupt-hint")),
+            )
             .into_any_element()
     })
 }
@@ -335,15 +362,21 @@ fn action_button_base(
 
 fn render_voice_control(
     voice: &VoiceUiState,
+    live_mode_enabled: bool,
     theme: &Theme,
     cx: &mut Context<Composer>,
 ) -> AnyElement {
     let entity_id = cx.entity_id();
     match voice {
         VoiceUiState::Idle => action_button_base("composer-voice-btn", theme, cx)
+            .relative()
             .w(px(ACTION_BTN_SIZE))
             .border(theme.borders.thin)
-            .border_color(theme.line_strong)
+            .border_color(if live_mode_enabled {
+                mix(theme.line_strong, theme.accent, 0.55)
+            } else {
+                theme.line_strong
+            })
             .bg(transparent_black())
             .cursor_pointer()
             .hover(|s| s.bg(theme.hover))
@@ -355,10 +388,36 @@ fn render_voice_control(
                 vec![SharedString::from(t!("composer-voice-tooltip-desc"))],
                 Some(SharedString::new_static(VOICE_SHORTCUT)),
             ))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|_composer, event: &gpui::MouseDownEvent, _window, cx| {
+                    cx.stop_propagation();
+                    let anchor = gpui::Bounds::new(event.position, gpui::size(px(1.0), px(1.0)));
+                    cx.emit(ComposerEvent::VoiceMenu { anchor });
+                }),
+            )
             .on_click(cx.listener(|_composer, _, _window, cx| {
                 cx.emit(ComposerEvent::VoiceToggle);
             }))
-            .child(mic_icon(theme.fg_dim, px(ACTION_ICON_SIZE)))
+            .child(mic_icon(
+                if live_mode_enabled {
+                    theme.accent_text
+                } else {
+                    theme.fg_dim
+                },
+                px(ACTION_ICON_SIZE),
+            ))
+            .when(live_mode_enabled, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(3.0))
+                        .right(px(3.0))
+                        .size(px(5.0))
+                        .rounded_full()
+                        .bg(theme.accent),
+                )
+            })
             .into_any_element(),
         VoiceUiState::Connecting => div()
             .id(("composer-voice-connecting", entity_id))
@@ -381,6 +440,8 @@ fn render_voice_control(
         VoiceUiState::Recording {
             elapsed_secs,
             live,
+            live_mode,
+            silence_progress,
             levels,
             ..
         } => {
@@ -410,13 +471,20 @@ fn render_voice_control(
             let hover_bg = accent_hover_fill(cx);
             div()
                 .id(("composer-voice-recording", entity_id))
+                .relative()
+                .overflow_hidden()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(theme.spacing.s6)
-                .h(px(ACTION_BTN_SIZE))
+                .h(px(if *live_mode {
+                    ACTION_BTN_SIZE + 2.0
+                } else {
+                    ACTION_BTN_SIZE
+                }))
                 .pl(theme.spacing.s8)
                 .pr(px(2.0))
+                .when(*live_mode, |this| this.pb(px(3.0)))
                 .rounded(theme.radii.sm)
                 .border(theme.borders.thin)
                 .border_color(mix(theme.line_strong, theme.red, 0.45))
@@ -430,7 +498,7 @@ fn render_voice_control(
                         .whitespace_nowrap()
                         .child(timer),
                 )
-                .when(*live, |this| {
+                .when(*live || *live_mode, |this| {
                     this.child(
                         div()
                             .px(px(4.0))
@@ -442,6 +510,26 @@ fn render_voice_control(
                             .text_color(theme.accent_text)
                             .whitespace_nowrap()
                             .child(t!("composer-voice-live")),
+                    )
+                })
+                .when(*live_mode && *silence_progress > 0.01, |this| {
+                    let frac = silence_progress.clamp(0.0, 1.0);
+                    this.child(
+                        div()
+                            .absolute()
+                            .bottom(px(1.5))
+                            .left(px(4.0))
+                            .right(px(4.0))
+                            .h(px(2.0))
+                            .rounded_full()
+                            .bg(theme.line)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .w(gpui::relative(frac))
+                                    .bg(theme.accent),
+                            ),
                     )
                 })
                 .child(

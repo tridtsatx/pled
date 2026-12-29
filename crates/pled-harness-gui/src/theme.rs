@@ -257,6 +257,8 @@ impl Default for LayoutMetrics {
 /// Complete design token set registered as a GPUI `Global`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    /// Canonical theme id (`"graphite"`, `"pled-light"`, or custom file stem).
+    pub id: SharedString,
     /// Display name (`[meta] name` of the file, or the builtin's name).
     pub name: SharedString,
     pub mode: ThemeMode,
@@ -446,6 +448,9 @@ pub fn mix(base: Hsla, tint: Hsla, factor: f32) -> Hsla {
 /// Parses `#rgb`, `#rrggbb`, or `#rrggbbaa` hex literals into `Hsla`.
 pub fn parse_hex_color(input: &str) -> Option<Hsla> {
     let hex = input.trim().strip_prefix('#')?;
+    if !hex.is_ascii() {
+        return None;
+    }
     match hex.len() {
         3 => {
             let r = parse_nibble(hex.as_bytes()[0])?;

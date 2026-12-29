@@ -12,10 +12,54 @@ pub mod complete;
 #[path = "mod_tests.rs"]
 mod mod_tests;
 
-use std::path::Path;
+use pled_harness_types::SessionId;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use tokio::io::AsyncReadExt;
 
 pub use complete::{BASH_HISTORY_CAP, record_history};
+
+/// Daemon/executable environment injected into client-side `!cmd` shells so
+/// commands such as `!pled image`, `!pled video`, and `!pled doc` work directly.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BashEnv {
+    pub exe: Option<PathBuf>,
+    pub socket: Option<PathBuf>,
+    pub session: Option<SessionId>,
+}
+
+/// Compute environment variable overrides for a `!cmd` child process.
+/// `PLED_SESSION` is emitted only alongside `PLED_SOCKET` so a remote client
+/// never points a local CLI binary at the wrong daemon socket.
+pub fn env_overrides(env: &BashEnv, base_path: Option<&OsStr>) -> Vec<(String, OsString)> {
+    let mut vars = Vec::new();
+    if let Some(socket) = &env.socket {
+        vars.push(("PLED_SOCKET".to_string(), socket.as_os_str().to_owned()));
+        if let Some(session) = &env.session {
+            vars.push((
+                "PLED_SESSION".to_string(),
+                OsString::from(session.to_string()),
+            ));
+        }
+    }
+    if let Some(exe) = &env.exe {
+        vars.push(("PLED_EXE".to_string(), exe.as_os_str().to_owned()));
+        if let Some(dir) = exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let mut entries: Vec<PathBuf> = base_path
+                .filter(|p| !p.is_empty())
+                .map(|p| std::env::split_paths(p).collect())
+                .unwrap_or_default();
+            if !entries.iter().any(|p| p == dir) {
+                entries.push(dir.to_path_buf());
+                match std::env::join_paths(entries) {
+                    Ok(joined) => vars.push(("PATH".to_string(), joined)),
+                    Err(err) => log::warn!("bash-mode: could not update PATH: {err}"),
+                }
+            }
+        }
+    }
+    vars
+}
 
 /// Programs that require a terminal and cannot run in the GUI's capture mode.
 pub const INTERACTIVE_PROGRAMS: &[&str] = &[
@@ -155,6 +199,15 @@ async fn terminate_child(child: &mut tokio::process::Child, _pid: Option<u32>) {
 pub async fn run_captured(
     cmd: &str,
     cwd: &Path,
+    cancel_rx: tokio::sync::oneshot::Receiver<()>,
+) -> Result<BashOutput, String> {
+    run_captured_with_env(cmd, cwd, &BashEnv::default(), cancel_rx).await
+}
+
+pub async fn run_captured_with_env(
+    cmd: &str,
+    cwd: &Path,
+    env: &BashEnv,
     mut cancel_rx: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<BashOutput, String> {
     let (mut command, shell) = shell_command(cmd);
@@ -164,6 +217,10 @@ pub async fn run_captured(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
+    let base_path = std::env::var_os("PATH");
+    for (key, value) in env_overrides(env, base_path.as_deref()) {
+        command.env(key, value);
+    }
     // The GUI has no console to run a `!cmd` in.
     pled_harness_sys::hide_console_window_tokio(&mut command);
     #[cfg(unix)]

@@ -30,7 +30,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn close_profile_editor(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_profile_editor(&mut self, cx: &mut Context<Self>) {
         self.editing_profile = None;
         self.open_select_key = None;
         cx.notify();
@@ -75,7 +75,10 @@ pub(super) fn render_profiles_section(
             div()
                 .text_size(theme.font_sizes.fs_13)
                 .text_color(theme.fg_dim)
-                .child(t!("settings-sections-profiles-hint")),
+                .child(super::settings_row::render_inline_code_text(
+                    &t!("settings-sections-profiles-hint"),
+                    theme,
+                )),
         )
         .child(
             div()
@@ -101,8 +104,10 @@ fn render_card(
         div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_start()
-            .gap(theme.spacing.s12)
+            .gap_x(theme.spacing.s12)
+            .gap_y(px(2.0))
             .text_size(theme.font_sizes.fs_12)
             .child(
                 div()
@@ -114,7 +119,7 @@ fn render_card(
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(180.0))
                     .text_color(theme.fg)
                     .child(row.value.clone())
                     .when_some(row.note.clone(), |this, note| {
@@ -285,8 +290,9 @@ fn render_editor(
                 .child(
                     Button::new("settings-profile-done", t!("settings-profiles-editor-done"))
                         .small()
-                        .on_click(cx.listener(|this, _, _window, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             this.close_profile_editor(cx);
+                            this.restore_focus(window, cx);
                         })),
                 ),
         )

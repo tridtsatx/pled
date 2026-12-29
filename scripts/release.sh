@@ -87,7 +87,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 for level in "${levels[@]}"; do
-    case "$level" in v3|v4|musl|win-v3|win-v2|win-setup) ;; *) die "unknown level '$level' (v3, v4, musl, win-v3, win-v2 or win-setup)" ;; esac
+    case "$level" in v3|v4|musl|relay|win-v3|win-v2|win-setup) ;; *) die "unknown level '$level' (v3, v4, musl, relay, win-v3, win-v2 or win-setup)" ;; esac
 done
 glibc_levels=()
 for level in "${levels[@]}"; do
@@ -138,7 +138,7 @@ fi
 real_zig="$(command -v zig)"
 rustup target list --installed 2>/dev/null | grep -qx "$TRIPLE" \
     || echo "release: note: could not confirm the $TRIPLE target is installed (rustup target add $TRIPLE)" >&2
-if printf '%s\n' "${levels[@]}" | grep -qx musl; then
+if printf '%s\n' "${levels[@]}" | grep -qE '^(musl|relay)$'; then
     rustup target list --installed 2>/dev/null | grep -qx "$MUSL_TRIPLE" \
         || die "the $MUSL_TRIPLE target is not installed (rustup target add $MUSL_TRIPLE)"
 fi
@@ -200,7 +200,7 @@ rustflags() { # level phase [profile dir]
 # rejects ("too much profile data") and crashes at exit. C code stays out of PGO.
 readonly c_profile_flags="-fno-profile-generate -fno-profile-use"
 
-build() { # level phase [profile arg]; prints the binary path
+build() { # level phase [profile arg]; prints the profile output directory
     local level="$1" phase="$2" dir="$base/dist-$1" flags
     flags="$(rustflags "$level" "$phase" "${3:-}")"
     echo "  RUSTFLAGS=$flags" >&2
@@ -211,9 +211,10 @@ build() { # level phase [profile arg]; prints the binary path
         CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
         TARGET_CFLAGS="$c_profile_flags" TARGET_CXXFLAGS="$c_profile_flags" \
         PLED_BUILD_VARIANT="$level" \
-        RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" -p pled-harness \
+        RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
+        -p pled-harness -p pled-daemon -p pled-doc-worker \
         --target "$TRIPLE.$GLIBC_FLOOR" --target-dir "$dir" >&2 || return 1
-    echo "$dir/$TRIPLE/$PROFILE/pled"
+    echo "$dir/$TRIPLE/$PROFILE"
 }
 
 count_insns() { # binary -> "zmm ymm bmi_fma"
@@ -261,74 +262,111 @@ verify() { # level binary
     printf '%s\t%s\t%s\t%s\n' "$glibc" "$(tr '\n' ' ' <<<"$needed")" "zmm=$zmm ymm=$ymm bmi/fma=$bmi" "$(du -h "$bin" | cut -f1)"
 }
 
-# The static musl build: no GUI, mimalloc, x86-64-v3, no PGO (see the header). Plain zig, not
-# the PGO shim: nothing here is instrumented.
-build_musl() { # prints the binary path
+# The static musl build: pled + pled-daemon + pled-doc-worker (no GUI, mimalloc, x86-64-v3, no PGO).
+build_musl() { # prints the profile output directory
     local dir="$base/dist-musl" flags
     flags="-C target-cpu=x86-64-v3 --remap-path-prefix=$repo_root=pled-harness --remap-path-prefix=$HOME=~"
     echo "  RUSTFLAGS=$flags" >&2
     unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
     CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" PLED_BUILD_VARIANT=musl \
-        RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" -p pled-harness \
+        RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
+        -p pled-harness -p pled-daemon \
         --no-default-features --features "$MUSL_FEATURES" \
         --target "$MUSL_TRIPLE" --target-dir "$dir" >&2 || return 1
-    echo "$dir/$MUSL_TRIPLE/$PROFILE/pled"
+    CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" PLED_BUILD_VARIANT=musl \
+        RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
+        -p pled-doc-worker \
+        --no-default-features --features mimalloc \
+        --target "$MUSL_TRIPLE" --target-dir "$dir" >&2 || return 1
+    echo "$dir/$MUSL_TRIPLE/$PROFILE"
 }
 
-verify_musl() { # binary
-    local bin="$1" needed
-    needed="$(readelf -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
-    [ -z "$needed" ] || die "musl: the binary is not static, NEEDED: $(tr '\n' ' ' <<<"$needed")"
-    file "$bin" | grep -qE 'statically linked|static-pie linked' || die "musl: file does not report a static binary: $(file "$bin")"
-    [ -n "$(harness_fingerprints "$base/dist-musl/$MUSL_TRIPLE/$PROFILE" "target-cpu=x86-64-v3")" ] \
+verify_musl() { # profile_dir
+    local outdir="$1" bin needed
+    for name in pled pled-daemon pled-doc-worker; do
+        bin="$outdir/$name"
+        [ -x "$bin" ] || die "musl: missing $bin"
+        needed="$(readelf -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
+        [ -z "$needed" ] || die "musl: $name is not static, NEEDED: $(tr '\n' ' ' <<<"$needed")"
+        file "$bin" | grep -qE 'statically linked|static-pie linked' || die "musl: file does not report $name as static: $(file "$bin")"
+        grep -aq 'mimalloc' "$bin" || die "musl: no mimalloc in $name (feature lost?)"
+        "$bin" --version >/dev/null || die "musl: '$bin --version' failed"
+    done
+    [ -n "$(harness_fingerprints "$outdir" "target-cpu=x86-64-v3")" ] \
         || die "musl: the build fingerprint of pled-harness lacks target-cpu=x86-64-v3 (flags lost?)"
     local zmm ymm bmi
-    read -r zmm ymm bmi < <(count_insns "$bin")
-    [ "$bmi" -gt 0 ] || die "musl: no BMI/FMA instructions in the binary: target-cpu was not applied"
-    # No GUI: the dependency graph of exactly this build has neither the GUI crate nor pgpui. (Not
-    # a string search in the binary: the embedded .ftl locales cite GUI source paths in comments.)
-    # mimalloc's own strings prove the allocator was linked.
-    ! cargo tree --locked -p pled-harness --no-default-features --features "$MUSL_FEATURES" \
+    read -r zmm ymm bmi < <(count_insns "$outdir/pled-daemon")
+    [ "$bmi" -gt 0 ] || die "musl: no BMI/FMA instructions in pled-daemon: target-cpu was not applied"
+    # No GUI: the dependency graph of the musl build has neither the GUI crate nor pgpui.
+    ! cargo tree --locked -p pled-harness -p pled-daemon --no-default-features --features "$MUSL_FEATURES" \
             --target "$MUSL_TRIPLE" -e normal --prefix none | grep -qE '^(pled-harness-gui|pgpui) ' \
         || die "musl: the build graph contains the GUI (pled-harness-gui or pgpui)"
-    grep -aq 'mimalloc' "$bin" || die "musl: no mimalloc in the binary (feature lost?)"
-    "$bin" --version >/dev/null || die "musl: '$bin --version' failed"
-    printf '%s\t%s\n' "zmm=$zmm ymm=$ymm bmi/fma=$bmi" "$(du -h "$bin" | cut -f1)"
+    printf '%s\t%s\n' "zmm=$zmm ymm=$ymm bmi/fma=$bmi" "$(du -shc "$outdir/pled" "$outdir/pled-daemon" "$outdir/pled-doc-worker" | tail -1 | cut -f1)"
 }
 
-# The Windows client builds (win-v3, win-v2): x86_64-pc-windows-msvc through cargo-xwin, the
-# same release profile as the Linux ones, no PGO (there is no training run for another target).
-build_win() { # level -> prints the binary path
+build_relay() { # prints the binary path
+    local dir="$base/dist-relay" flags
+    flags="-C target-cpu=x86-64-v3 --remap-path-prefix=$repo_root=pled-harness --remap-path-prefix=$HOME=~"
+    echo "  RUSTFLAGS=$flags" >&2
+    unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
+    CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
+        RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
+        -p pled-harness-relay --bin pled-relay \
+        --target "$MUSL_TRIPLE" --target-dir "$dir" >&2 || return 1
+    echo "$dir/$MUSL_TRIPLE/$PROFILE/pled-relay"
+}
+
+verify_relay() { # binary
+    local bin="$1" needed
+    [ -x "$bin" ] || die "relay: missing $bin"
+    needed="$(readelf -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
+    [ -z "$needed" ] || die "relay: binary is not static, NEEDED: $(tr '\n' ' ' <<<"$needed")"
+    file "$bin" | grep -qE 'statically linked|static-pie linked' || die "relay: file does not report a static binary: $(file "$bin")"
+    "$bin" --version >/dev/null || die "relay: '$bin --version' failed"
+    du -h "$bin" | cut -f1
+}
+
+pack_tarball() { # outdir out_tarball
+    local outdir="$1" out="$2" stamp
+    stamp="$(git -C "$repo_root" log -1 --format=%ct HEAD)"
+    tar -C "$outdir" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$stamp" \
+        -cf - pled pled-daemon pled-doc-worker | gzip -9n >"$out.tmp"
+    mv "$out.tmp" "$out"
+    (cd dist && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
+}
+
+# The Windows client builds (win-v3, win-v2): pled.exe + pled-daemon.exe + pled-doc-worker.exe.
+build_win() { # level -> prints the profile output directory
     local level="$1" cpu="x86-64-${1#win-}" dir="$base/dist-$1" flags
     flags="-C target-cpu=$cpu --remap-path-prefix=$repo_root=pled-harness --remap-path-prefix=$HOME=~"
     echo "  RUSTFLAGS=$flags" >&2
     unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
     # The variant the binary bakes in names the published file for self-update, like on Linux.
     PLED_BUILD_VARIANT="${level#win-}" RUSTFLAGS="$flags" \
-        cargo xwin build --locked --profile "$PROFILE" -p pled-harness \
+        cargo xwin build --locked --profile "$PROFILE" \
+        -p pled-harness -p pled-daemon -p pled-doc-worker \
         --target "$WIN_TRIPLE" --target-dir "$dir" >&2 || return 1
-    echo "$dir/$WIN_TRIPLE/$PROFILE/pled.exe"
+    echo "$dir/$WIN_TRIPLE/$PROFILE"
 }
 
-# Cheap checks of a Windows .exe: the target-cpu reached the compiler (build fingerprint) and
-# the code carries the instructions it promises. No run: a Windows binary does not start here.
-verify_win() { # level binary
-    local level="$1" bin="$2" cpu="x86-64-${1#win-}" ymm bmi
-    [ -f "$bin" ] || die "$level: the build left no $bin"
-    [ -n "$(harness_fingerprints "$base/dist-$level/$WIN_TRIPLE/$PROFILE" "target-cpu=$cpu")" ] \
+# Cheap checks of a Windows bundle: all 3 exes exist, target-cpu reached the compiler, and v3 has AVX2/BMI/FMA.
+verify_win() { # level outdir
+    local level="$1" outdir="$2" bin="$2/pled-daemon.exe" cpu="x86-64-${1#win-}" ymm bmi
+    for name in pled.exe pled-daemon.exe pled-doc-worker.exe; do
+        [ -f "$outdir/$name" ] || die "$level: the build left no $outdir/$name"
+    done
+    [ -n "$(harness_fingerprints "$outdir" "target-cpu=$cpu")" ] \
         || die "$level: the build fingerprint of pled-harness lacks target-cpu=$cpu (flags lost?)"
     # AVX2 code uses ymm registers; the v3 build also emits BMI/FMA instructions.
     read -r ymm bmi < <(llvm-objdump -d --no-show-raw-insn "$bin" | awk '
         /%ymm/ { ymm++ }
         $0 ~ /[ \t](shlx|shrx|sarx|rorx|andn|blsr|blsi|blsmsk|bzhi|mulx)[ \t]/ || $0 ~ /[ \t]vfn?m(add|sub)[0-9]+[sp][sd][ \t]/ { bmi++ }
         END { print ymm + 0, bmi + 0 }')
-    # Only v3 promises them: a v2 build may still carry ymm code its dependencies pick at run
-    # time, so their presence proves nothing there and their absence is expected.
     if [ "$level" = win-v3 ]; then
-        [ "$ymm" -gt 0 ] || die "$level: no ymm (AVX2) instructions in the binary: target-cpu was not applied"
-        [ "$bmi" -gt 0 ] || die "$level: no BMI/FMA instructions in the binary: target-cpu was not applied"
+        [ "$ymm" -gt 0 ] || die "$level: no ymm (AVX2) instructions in pled-daemon.exe: target-cpu was not applied"
+        [ "$bmi" -gt 0 ] || die "$level: no BMI/FMA instructions in pled-daemon.exe: target-cpu was not applied"
     fi
-    printf '%s\t%s\n' "ymm=$ymm bmi/fma=$bmi" "$(du -h "$bin" | cut -f1)"
+    printf '%s\t%s\n' "ymm=$ymm bmi/fma=$bmi" "$(du -shc "$outdir/pled.exe" "$outdir/pled-daemon.exe" "$outdir/pled-doc-worker.exe" | tail -1 | cut -f1)"
 }
 
 # Pled Setup (win-setup): the installer, baseline x86-64, no variant of its own.
@@ -354,18 +392,32 @@ verify_win_setup() { # binary
 summary=()
 for level in "${levels[@]}"; do
     started=$SECONDS
+    if [ "$level" = relay ]; then
+        if [ "$step" != all ] && [ "$step" != final ]; then
+            echo "release: relay has no PGO steps, skipped in --step $step" >&2
+            continue
+        fi
+        log "relay: build (static musl, no PGO)"
+        bin="$(build_relay)"
+        log "relay: verifying"
+        size="$(verify_relay "$bin")"
+        out="dist/pled-relay-$version-x86_64-linux-musl"
+        cp "$bin" "$out"
+        (cd dist && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
+        summary+=("relay  $out  static  size $size  $((SECONDS - started))s")
+        continue
+    fi
     if [ "$level" = musl ]; then
         if [ "$step" != all ] && [ "$step" != final ]; then
             echo "release: musl has no PGO steps, skipped in --step $step" >&2
             continue
         fi
         log "musl: build (no GUI, no PGO)"
-        bin="$(build_musl)"
+        outdir="$(build_musl)"
         log "musl: verifying"
-        result="$(verify_musl "$bin")"
-        out="dist/pled-harness-$version-x86_64-linux-musl"
-        cp "$bin" "$out"
-        (cd dist && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
+        result="$(verify_musl "$outdir")"
+        out="dist/pled-harness-$version-x86_64-linux-musl.tar.gz"
+        pack_tarball "$outdir" "$out"
         summary+=("musl  $out  static  size $(cut -f2 <<<"$result")  $(cut -f1 <<<"$result")  no GUI, no PGO  $((SECONDS - started))s")
         continue
     fi
@@ -390,12 +442,19 @@ for level in "${levels[@]}"; do
             continue
         fi
         log "$level: build (Windows, cargo-xwin, no PGO)"
-        bin="$(build_win "$level")"
+        outdir="$(build_win "$level")"
         log "$level: verifying"
-        result="$(verify_win "$level" "$bin")"
+        result="$(verify_win "$level" "$outdir")"
         v="${level#win-}"
-        out="dist/pled-harness-$version-x86_64-windows-$v.exe"
-        cp "$bin" "$out"
+        out="dist/pled-harness-$version-x86_64-windows-$v.zip"
+        python3 -I -c '
+import os, sys, zipfile
+outdir, out = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as zf:
+    for name in ("pled.exe", "pled-daemon.exe", "pled-doc-worker.exe"):
+        zf.write(os.path.join(outdir, name), name)
+os.replace(out + ".tmp", out)
+' "$outdir" "$out"
         (cd dist && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
         summary+=("win-$v  $out  msvc  size $(cut -f2 <<<"$result")  $(cut -f1 <<<"$result")  no PGO  $((SECONDS - started))s")
         continue
@@ -413,8 +472,8 @@ for level in "${levels[@]}"; do
             log "$level: instrumented build"
             # Not `cp "$(build …)"`: a failed build inside an argument does not stop the script,
             # and the copy would pick up whatever binary an earlier build left there.
-            built="$(build "$level" generate "$raw")"
-            cp "$built" "$instrumented"
+            built_dir="$(build "$level" generate "$raw")"
+            cp "$built_dir/pled" "$instrumented"
         fi
 
         if [ "$step" = all ] || [ "$step" = train ]; then
@@ -441,20 +500,23 @@ for level in "${levels[@]}"; do
         profile_note="profile $(du -h "$merged" | cut -f1)"
 
         log "$level: profile-guided build"
-        bin="$(build "$level" use "$merged")"
+        outdir="$(build "$level" use "$merged")"
     else
         log "$level: build (no PGO)"
-        bin="$(build "$level" plain)"
+        outdir="$(build "$level" plain)"
         profile_note="no PGO"
     fi
 
     log "$level: verifying"
-    result="$(verify "$level" "$bin")"
-    out="dist/pled-harness-$version-x86_64-linux-$level"
-    cp "$bin" "$out"
-    (cd dist && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
-    summary+=("$level  $out  glibc<=$(cut -f1 <<<"$result")  size $(cut -f4 <<<"$result")  $(cut -f3 <<<"$result")  $profile_note  $((SECONDS - started))s")
-    echo "  NEEDED: $(cut -f2 <<<"$result")"
+    for bname in pled pled-daemon pled-doc-worker; do
+        [ -x "$outdir/$bname" ] || die "$level: missing $outdir/$bname"
+        result="$(verify "$level" "$outdir/$bname")"
+        echo "  $bname: glibc<=$(cut -f1 <<<"$result") $(cut -f3 <<<"$result") $(cut -f4 <<<"$result")"
+        echo "  $bname NEEDED: $(cut -f2 <<<"$result")"
+    done
+    out="dist/pled-harness-$version-x86_64-linux-$level.tar.gz"
+    pack_tarball "$outdir" "$out"
+    summary+=("$level  $out  glibc<=$(cut -f1 <<<"$result")  bundle $(du -h "$out" | cut -f1)  $profile_note  $((SECONDS - started))s")
 done
 
 log "done: step $step (glibc floor $GLIBC_FLOOR)"

@@ -63,6 +63,7 @@ pub(super) fn epoch_secs(value: &Value) -> Option<i64> {
         Value::String(text) => chrono::DateTime::parse_from_rfc3339(text.trim())
             .map(|dt| dt.timestamp())
             .ok()
+            .filter(|&ts| ts > 0)
             .or_else(|| epoch_secs_of(number(value)?)),
         Value::Number(n) => epoch_secs_of(n.as_f64()?),
         Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,

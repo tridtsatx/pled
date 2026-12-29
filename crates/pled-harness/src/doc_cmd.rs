@@ -1,14 +1,17 @@
-//! `pled doc build <in.xml> -o <out.docx|out.pptx|out.xlsx>`, `pled doc check <in.xml>`, and
+//! `pled doc build <in.xml> -o <out.docx|out.pptx|out.xlsx|out.pdf>`, `pled doc check <in.xml>`, and
 //! `pled doc read <path> [--pages <range>] [--sheet <name>] [--max-chars <n>]`.
 //!
 //! Runs standalone in its own process (no daemon connection, no config load).
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use clap::Subcommand;
-use pled_harness_office::{MAX_FILE_BYTES, OutputFormat, ParseDiagnostic};
+use clap::{Subcommand, ValueHint};
+use pled_harness_doc_types::office::{
+    MAX_FILE_BYTES, OfficeBuildRequest, OfficeCheckRequest, OutputFormat, ParseDiagnostic,
+};
+use pled_harness_docworker::{WorkerLimits, run_office_build, run_office_check};
 
 #[path = "doc_cmd/read.rs"]
 mod read;
@@ -19,25 +22,28 @@ mod doc_cmd_tests;
 
 #[derive(Subcommand, Debug, PartialEq)]
 pub enum DocAction {
-    /// Build a `.docx`, `.pptx`, or `.xlsx` file from an XML DSL source file.
+    /// Build a `.docx`, `.pptx`, `.xlsx`, or `.pdf` file from an XML DSL source file.
     Build {
         /// Input XML DSL file (`<document>`, `<presentation>`, or `<workbook>`).
+        #[arg(value_hint = ValueHint::FilePath)]
         input: PathBuf,
 
-        /// Output file path (`.docx`, `.pptx`, or `.xlsx`; format chosen by extension).
-        #[arg(short = 'o', long = "output", value_name = "FILE")]
+        /// Output file path (`.docx`, `.pptx`, `.xlsx`, or `.pdf`; format chosen by extension).
+        #[arg(short = 'o', long = "output", value_name = "FILE", value_hint = ValueHint::FilePath)]
         output: PathBuf,
     },
 
     /// Parse and validate an XML DSL file, printing warnings and errors.
     Check {
         /// Input XML DSL file to validate.
+        #[arg(value_hint = ValueHint::FilePath)]
         input: PathBuf,
     },
 
     /// Read a PDF or Office document through the sandboxed `doc-worker` and print Markdown to stdout.
     Read {
         /// Document file path (`.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xlsm`, `.xls`, `.ods`, or `.csv`).
+        #[arg(value_hint = ValueHint::FilePath)]
         input: PathBuf,
 
         /// 1-based page range for PDFs (e.g. `1-5,8,10-`).
@@ -77,7 +83,7 @@ pub(crate) fn run_with_io(
     }
 }
 
-fn read_xml_source(path: &Path) -> anyhow::Result<String> {
+fn check_xml_source(path: &Path) -> anyhow::Result<()> {
     let file =
         std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
     let cap = MAX_FILE_BYTES as u64;
@@ -94,17 +100,7 @@ fn read_xml_source(path: &Path) -> anyhow::Result<String> {
         "cannot read {}: file exceeds the {cap} byte limit",
         path.display()
     );
-    let mut bytes = Vec::with_capacity(meta.len().min(cap) as usize);
-    file.take(cap + 1)
-        .read_to_end(&mut bytes)
-        .with_context(|| format!("cannot read {}", path.display()))?;
-    anyhow::ensure!(
-        bytes.len() as u64 <= cap,
-        "cannot read {}: file grew past the {cap} byte limit",
-        path.display()
-    );
-    String::from_utf8(bytes)
-        .with_context(|| format!("cannot read {}: file is not valid UTF-8", path.display()))
+    Ok(())
 }
 
 fn write_diagnostics(err: &mut impl Write, diagnostics: &[ParseDiagnostic]) -> std::io::Result<()> {
@@ -122,13 +118,16 @@ fn build(
 ) -> anyhow::Result<()> {
     let ext = output.extension().and_then(|e| e.to_str()).ok_or_else(|| {
         anyhow::anyhow!(
-            "output path '{}' must have a .docx, .pptx, or .xlsx extension",
+            "output path '{}' must have a .docx, .pptx, .xlsx, or .pdf extension",
             output.display()
         )
     })?;
     let format = OutputFormat::from_extension(ext)?;
-    let source = read_xml_source(input)?;
-    let (bytes, diagnostics) = pled_harness_office::build_dsl(&source, format)?;
+    check_xml_source(input)?;
+    let (bytes, diagnostics) = run_office_build(
+        OfficeBuildRequest::new(input.to_path_buf(), format),
+        WorkerLimits::default(),
+    )?;
     write_diagnostics(err, &diagnostics)?;
     std::fs::write(output, &bytes).with_context(|| format!("cannot write {}", output.display()))?;
     writeln!(out, "built {} ({} bytes)", output.display(), bytes.len())?;
@@ -136,12 +135,14 @@ fn build(
 }
 
 fn check(input: &Path, out: &mut impl Write, err: &mut impl Write) -> anyhow::Result<()> {
-    let source = read_xml_source(input)?;
-    let parsed = pled_harness_office::parse_dsl(&source)?;
-    write_diagnostics(err, &parsed.diagnostics)?;
-    parsed.ensure_nothing_dropped()?;
-    let warnings = parsed.diagnostics.len();
+    check_xml_source(input)?;
+    let checked = run_office_check(
+        OfficeCheckRequest::new(input.to_path_buf()),
+        WorkerLimits::default(),
+    )?;
+    write_diagnostics(err, &checked.diagnostics)?;
+    let warnings = checked.diagnostics.len();
     let noun = if warnings == 1 { "warning" } else { "warnings" };
-    writeln!(out, "ok: <{}> ({warnings} {noun})", parsed.doc.root_name())?;
+    writeln!(out, "ok: <{}> ({warnings} {noun})", checked.root_name)?;
     Ok(())
 }

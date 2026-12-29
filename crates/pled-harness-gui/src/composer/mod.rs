@@ -6,6 +6,7 @@ mod action_state;
 mod actions;
 mod attachments_render;
 pub mod chips;
+pub mod drafts;
 mod footer;
 mod ime;
 pub mod logic;
@@ -51,10 +52,13 @@ use shell::ShellState;
 use trigger_state::TriggerMenuState;
 use wheel::WheelStepper;
 
+pub use drafts::{MAX_DRAFTS, SessionDraft, SessionDraftStore};
 pub use types::{
     AttachRejection, COMPOSER_FILLED_CONTEXT, COMPOSER_KEY_CONTEXT, ComposerCommand, ComposerEvent,
     ComposerFile, ComposerImage, FileCandidates, FileCandidatesProvider,
 };
+
+type PasteEditorOpenCallback = Rc<dyn Fn(u64, String, String, &mut Window, &mut App)>;
 pub use wheel::WheelStep;
 
 pub(super) enum CachedPopupItems {
@@ -83,6 +87,10 @@ pub struct Composer {
     pub(super) popup_selected: usize,
     pub(super) attachments: AttachmentList,
     pub(super) image_previews: HashMap<u64, Arc<gpui::Image>>,
+    pub(super) drafts: drafts::SessionDraftStore,
+    pub(super) active_draft_session: Option<pled_harness_types::SessionId>,
+    pub(super) editing_paste_chip_id: Option<u64>,
+    pub(super) on_open_paste_editor: Option<PasteEditorOpenCallback>,
     lightbox_chip_id: Option<u64>,
     pub(super) queued_steers: QueuedSteerList,
     pub(super) busy: bool,
@@ -110,6 +118,8 @@ pub struct Composer {
     local_files: bool,
     /// Active desktop voice capture/transcription indicator rendered in the footer.
     voice_state: VoiceUiState,
+    /// Whether continuous Live voice mode is enabled in `[voice].live_mode`.
+    voice_live_enabled: bool,
     /// Byte range currently occupied by an active voice draft inside `self.input`.
     pub(super) voice_span: Option<VoiceDraftSpan>,
 }
@@ -142,6 +152,10 @@ impl Composer {
             popup_selected: 0,
             attachments: AttachmentList::new(),
             image_previews: HashMap::new(),
+            drafts: drafts::SessionDraftStore::new(),
+            active_draft_session: None,
+            editing_paste_chip_id: None,
+            on_open_paste_editor: None,
             lightbox_chip_id: None,
             queued_steers: QueuedSteerList::default(),
             busy: false,
@@ -161,6 +175,7 @@ impl Composer {
             ladybug: None,
             local_files: true,
             voice_state: VoiceUiState::Idle,
+            voice_live_enabled: false,
             voice_span: None,
         }
     }
@@ -307,12 +322,21 @@ impl Composer {
         self.input.text()
     }
 
+    /// Registers the host callback invoked when the user clicks a pasted-text chip.
+    pub fn set_on_open_paste_editor(
+        &mut self,
+        handler: impl Fn(u64, String, String, &mut Window, &mut App) + 'static,
+    ) {
+        self.on_open_paste_editor = Some(Rc::new(handler));
+    }
+
     /// Clears the draft text, attachments, popup state, and lightbox.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.input.clear(None);
         self.voice_span = None;
         self.clear_attachments(cx);
         self.lightbox_chip_id = None;
+        self.editing_paste_chip_id = None;
         self.menu_state.reset();
         self.popup_items = None;
         self.popup_selected = 0;
@@ -324,6 +348,14 @@ impl Composer {
     pub fn set_voice_state(&mut self, state: VoiceUiState, cx: &mut Context<Self>) {
         if self.voice_state != state {
             self.voice_state = state;
+            cx.notify();
+        }
+    }
+
+    /// Shows the subtle Live-mode indicator dot on the idle mic button.
+    pub fn set_voice_live_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.voice_live_enabled != enabled {
+            self.voice_live_enabled = enabled;
             cx.notify();
         }
     }
@@ -429,6 +461,11 @@ impl Composer {
         }
     }
 
+    /// Returns `true` when the composer image lightbox is currently open.
+    pub fn is_lightbox_open(&self) -> bool {
+        self.lightbox_chip_id.is_some()
+    }
+
     /// Closes the image lightbox if currently open. Returns `true` when it was closed.
     pub fn close_lightbox_if_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.lightbox_chip_id.is_some() {
@@ -515,6 +552,9 @@ impl Composer {
             }
             if self.lightbox_chip_id == Some(chip_id) {
                 self.lightbox_chip_id = None;
+            }
+            if self.editing_paste_chip_id == Some(chip_id) {
+                self.editing_paste_chip_id = None;
             }
             cx.notify();
         }
@@ -618,6 +658,7 @@ impl Render for Composer {
                 action: action_state::footer_action(self.busy, can_send),
                 shell_mode,
                 voice_state: &self.voice_state,
+                voice_live_enabled: self.voice_live_enabled,
                 beginner_mode: self.beginner_mode,
             },
             &theme,

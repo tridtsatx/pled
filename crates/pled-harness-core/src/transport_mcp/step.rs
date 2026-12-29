@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::Instant;
 
 use pled_harness_types::{
     CallId, Event, ToolStatus, TranscriptItem, TranscriptKind, truncate_head_tail,
@@ -22,6 +23,7 @@ pub(super) struct BuildingTool {
     pub(super) args: String,
     pub(super) args_capped: bool,
     pub(super) item_seq: u64,
+    pub(super) started_at: Instant,
     pub(super) coalescer: DeltaCoalescer,
 }
 
@@ -33,6 +35,7 @@ pub(super) struct StreamedTool {
     pub(super) name: String,
     pub(super) input: Value,
     pub(super) item_seq: u64,
+    pub(super) started_at: Instant,
 }
 
 /// One MCP `tools/call` that arrived before the stream emitted its
@@ -140,6 +143,7 @@ pub(super) fn allocate_building_tool(
             args,
             args_capped,
             item_seq,
+            started_at: Instant::now(),
             coalescer: DeltaCoalescer::new(),
         },
     );
@@ -186,20 +190,12 @@ pub(super) fn flush_and_close_text_cells(
     if let Some(flush) = step.text_coalescer.take()
         && let Some(seq) = step.assistant_item_seq
     {
-        session.events.emit(Event::TextDelta {
-            agent: agent.id(),
-            item_seq: seq,
-            text: flush,
-        });
+        crate::turn::stream::emit_stream_delta(session, agent, seq, flush, false);
     }
     if let Some(flush) = step.reasoning_coalescer.take()
         && let Some(seq) = step.reasoning_item_seq
     {
-        session.events.emit(Event::ReasoningDelta {
-            agent: agent.id(),
-            item_seq: seq,
-            text: flush,
-        });
+        crate::turn::stream::emit_stream_delta(session, agent, seq, flush, true);
     }
     if let Some(seq) = step.reasoning_item_seq.take() {
         let item = TranscriptItem {
@@ -211,11 +207,8 @@ pub(super) fn flush_and_close_text_cells(
                 complete: true,
             },
         };
-        agent
-            .transcript
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .upsert(item.clone());
+        let mut transcript = agent.transcript.lock().unwrap_or_else(|p| p.into_inner());
+        transcript.upsert(item.clone());
         session.events.emit(Event::ItemUpdated(item));
     }
     if let Some(seq) = step.assistant_item_seq.take() {
@@ -228,11 +221,8 @@ pub(super) fn flush_and_close_text_cells(
                 complete: true,
             },
         };
-        agent
-            .transcript
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .upsert(item.clone());
+        let mut transcript = agent.transcript.lock().unwrap_or_else(|p| p.into_inner());
+        transcript.upsert(item.clone());
         session.events.emit(Event::ItemUpdated(item));
     }
 }

@@ -12,7 +12,9 @@ use crate::widgets::{Button, ButtonSize, ButtonVariant, Diff, SegmentedControl, 
 use super::rail::rail_scroll_view;
 use super::rail_detail::{RailDetailActions, RailDetailModel, TaskLogFilter, detail_kv};
 use super::rail_task_meter::task_meter;
-use crate::widgets::log_view::{LogSegment, is_problem_line, log_elements, split_json_blocks};
+use crate::widgets::log_view::{
+    LogSegment, is_problem_line, log_elements_with_find, split_json_blocks,
+};
 use crate::widgets::progress_bar::progress_bar;
 
 pub(super) fn render_task_detail(
@@ -42,6 +44,7 @@ pub(super) fn render_task_detail(
     let on_ack = actions.on_ack_task.clone();
     let kill_id = task_id.clone();
     let ack_id = task_id.clone();
+    let find_hl = model.find.as_ref().and_then(|f| f.state.to_highlight());
 
     div()
         .flex_1()
@@ -66,6 +69,9 @@ pub(super) fn render_task_detail(
                     let meter = task_meter(task);
                     this.child(
                         div()
+                            .w_full()
+                            .min_w_0()
+                            .overflow_hidden()
                             .p(theme.spacing.s8)
                             .rounded(theme.radii.sm)
                             .bg(theme.surface)
@@ -160,10 +166,21 @@ pub(super) fn render_task_detail(
                             .child(t!("shell-rail-task-no-output")),
                     )
                 })
-                .children(log_elements(
-                    &"rail-task-log".into(),
+                .children(log_elements_with_find(
+                    &gpui::ElementId::Name(
+                        format!(
+                            "rail-task-log-{}-{}",
+                            task_id,
+                            match model.task_filter {
+                                TaskLogFilter::All => "all",
+                                TaskLogFilter::Problems => "problems",
+                            }
+                        )
+                        .into(),
+                    ),
                     all_lines,
                     segments,
+                    find_hl.as_ref(),
                     cx,
                 )),
         ))
@@ -187,6 +204,7 @@ pub(super) fn render_file_diff_detail(
     // panel is loading, not empty.
     let loaded = model.panel.diff.as_ref().filter(|d| d.path == path);
     let placeholder = diff_placeholder(loaded.is_some(), loaded.and_then(|d| d.note.as_deref()));
+    let find_hl = model.find.as_ref().and_then(|f| f.state.to_highlight());
 
     rail_scroll_view(
         "rail-file-diff-scroll",
@@ -215,7 +233,8 @@ pub(super) fn render_file_diff_detail(
                         SharedString::from(format!("rail-diff-{path}")),
                         unified.to_owned(),
                     )
-                    .lang_hint(SharedString::from(path.to_owned())),
+                    .lang_hint(SharedString::from(path.to_owned()))
+                    .find_highlight(find_hl),
                 )
             })
             .when(patch.is_none(), |this| {

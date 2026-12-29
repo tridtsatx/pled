@@ -43,6 +43,8 @@ pub enum ValidationError {
     InvalidLocalListen { value: String, reason: &'static str },
     #[error("invalid web.search_url '{value}': {reason}")]
     InvalidSearchUrl { value: String, reason: &'static str },
+    #[error("invalid transports.antigravity.cli_dir_name '{value}': {reason}")]
+    InvalidCliDirName { value: String, reason: &'static str },
     #[error("{}", t!("config-invalid-instruction", value = .value))]
     InvalidInstructionFile { value: String },
     #[error("{}", t!("config-skill-list-limit", limit = .limit.to_string()))]
@@ -193,6 +195,8 @@ pub fn validate_candidate(
                         .map(toml::Value::String)
                         .collect(),
                 ))
+            } else if entry.dotted_key == "transports.antigravity.cli_dir_name" {
+                validate_cli_dir_name(trimmed).map(|()| toml::Value::String(trimmed.to_string()))
             } else if entry.dotted_key == "web.search_url" {
                 if trimmed.is_empty() {
                     Ok(toml::Value::String(String::new()))
@@ -347,7 +351,29 @@ fn validate_search_url(raw: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
-/// Bring every out-of-range or disagreeing value in `config` back into what the
+/// Validate `transports.antigravity.cli_dir_name`: empty (disabled) or `[a-zA-Z0-9._-]+`,
+/// rejecting path separators, `..`, NUL, and whitespace.
+fn validate_cli_dir_name(raw: &str) -> Result<(), ValidationError> {
+    if raw.is_empty() {
+        return Ok(());
+    }
+    let invalid = |reason: &'static str| ValidationError::InvalidCliDirName {
+        value: raw.to_string(),
+        reason,
+    };
+    if raw == "." || raw == ".." || raw.contains("..") {
+        return Err(invalid("must not contain '..' or be '.'"));
+    }
+    if !raw
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(invalid(
+            "may contain only ASCII letters, digits, '.', '_' or '-'",
+        ));
+    }
+    Ok(())
+}
 /// runtime accepts and report what moved. Loading calls this instead of
 /// refusing the file: a stale out-of-range number is a wrong value, not a
 /// reason to leave the user without a working Pled Harness. Nothing is written back

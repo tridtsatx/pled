@@ -237,6 +237,12 @@ impl RenderOnce for Button {
 
         let kbd_element = self.kbd.map(|key| Kbd::new(key).into_any_element());
 
+        let (bg, border, fg) = if self.disabled && self.variant == ButtonVariant::Primary {
+            (theme.surface_2, theme.line_strong, theme.fg_dim)
+        } else {
+            (colors.bg, colors.border, colors.fg)
+        };
+
         div()
             .id(self.id)
             .flex()
@@ -250,13 +256,19 @@ impl RenderOnce for Button {
             .gap(theme.spacing.s6)
             .rounded(style.radius)
             .border(style.border_width)
-            .border_color(colors.border)
-            .bg(colors.bg)
-            .text_color(colors.fg)
+            .border_color(border)
+            .bg(bg)
+            .text_color(fg)
             .text_size(font_size)
             .font_weight(weight)
             .whitespace_nowrap()
-            .when(self.disabled, |this| this.opacity(0.45).cursor_default())
+            .when(self.disabled, |this| {
+                if self.variant == ButtonVariant::Primary {
+                    this.cursor_default()
+                } else {
+                    this.opacity(0.62).cursor_default()
+                }
+            })
             .when(!self.disabled, |this| {
                 this.focusable()
                     .cursor_pointer()
@@ -272,7 +284,7 @@ impl RenderOnce for Button {
                     })
             })
             .children(self.leading_icon)
-            .child(self.label)
+            .child(div().min_w_0().truncate().child(self.label))
             .children(self.trailing_icon)
             .children(kbd_element)
     }
@@ -287,6 +299,7 @@ pub struct IconButton {
     size: ButtonSize,
     disabled: bool,
     active: bool,
+    tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -300,6 +313,7 @@ impl IconButton {
             size: ButtonSize::Md,
             disabled: false,
             active: false,
+            tooltip: None,
             on_click: None,
         }
     }
@@ -330,6 +344,12 @@ impl IconButton {
     /// Highlights the button in its active state.
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
+        self
+    }
+
+    /// Shows a plain text tooltip when hovering this icon button.
+    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
         self
     }
 
@@ -382,6 +402,9 @@ impl RenderOnce for IconButton {
                     .when_some(self.on_click, |el, handler| {
                         el.on_click(move |event, window, cx| handler(event, window, cx))
                     })
+            })
+            .when_some(self.tooltip, |el, tip| {
+                el.tooltip(super::tooltip::text_tooltip(tip))
             })
             .child(self.icon)
     }

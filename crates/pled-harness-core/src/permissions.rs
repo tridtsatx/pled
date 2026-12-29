@@ -7,7 +7,7 @@ pub mod rules;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 
 use pled_harness_tools::ToolKind;
 use pled_harness_types::{
@@ -214,14 +214,14 @@ fn insert_pending(
 #[derive(Default)]
 pub struct PermissionState {
     store: Mutex<PermissionStore>,
-    /// `[permissions] allow` / `deny` of the session's config, parsed once.
-    allow: Vec<rules::Rule>,
-    deny: Vec<rules::Rule>,
+    /// `[permissions] allow` / `deny` of the session's config, hot-reloadable.
+    allow: RwLock<Vec<rules::Rule>>,
+    deny: RwLock<Vec<rules::Rule>>,
     project: rules::Project,
     /// `None`: no project grants (tests, or no config directory).
     grants: Option<grants::Grants>,
     /// Rules dropped at load, for the session notice.
-    problems: Vec<String>,
+    problems: RwLock<Vec<String>>,
 }
 
 /// Problems listed in the session notice; the rest are counted.
@@ -263,12 +263,27 @@ fn first_report(session: &pled_harness_types::SessionId, problems: &[String]) ->
 /// deny rule that silently does nothing must not look like it is in force.
 /// MCP tools (`server__tool`) load later and are not checked.
 pub(crate) fn notify_rule_problems(session: &Session) {
-    let mut problems = session.permissions.problems.clone();
+    let mut problems = session
+        .permissions
+        .problems
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone();
     {
         let tools = session.tools.read().unwrap_or_else(|p| p.into_inner());
+        let allow = session
+            .permissions
+            .allow
+            .read()
+            .unwrap_or_else(|p| p.into_inner());
+        let deny = session
+            .permissions
+            .deny
+            .read()
+            .unwrap_or_else(|p| p.into_inner());
         for (list, rules) in [
-            ("permissions.allow", &session.permissions.allow),
-            ("permissions.deny", &session.permissions.deny),
+            ("permissions.allow", allow.as_slice()),
+            ("permissions.deny", deny.as_slice()),
         ] {
             for rule in rules {
                 let tool = rule.tool();
@@ -322,17 +337,50 @@ impl PermissionState {
         let grants = grants_file.map(|file| grants::Grants::new(file, &project.real));
         Self {
             store: Mutex::default(),
-            allow,
-            deny,
+            allow: RwLock::new(allow),
+            deny: RwLock::new(deny),
             project,
             grants,
-            problems,
+            problems: RwLock::new(problems),
         }
+    }
+
+    /// Hot-reload `[permissions] allow` / `deny` rules without recreating the session.
+    pub fn reload_rules(&self, config: &pled_harness_types::PermissionsConfig) {
+        let (allow, mut problems) = rules::parse_list(&config.allow, "permissions.allow");
+        let (deny, deny_problems) = rules::parse_list(&config.deny, "permissions.deny");
+        problems.extend(deny_problems);
+        for problem in &problems {
+            log::warn!("{problem}");
+        }
+        *self.allow.write().unwrap_or_else(|p| p.into_inner()) = allow;
+        *self.deny.write().unwrap_or_else(|p| p.into_inner()) = deny;
+        *self.problems.write().unwrap_or_else(|p| p.into_inner()) = problems;
+    }
+
+    /// Raw text of the live `allow` and `deny` rule lists.
+    pub fn rule_texts(&self) -> (Vec<String>, Vec<String>) {
+        let allow = self
+            .allow
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .map(|r| r.text().to_string())
+            .collect();
+        let deny = self
+            .deny
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .map(|r| r.text().to_string())
+            .collect();
+        (allow, deny)
     }
 
     /// The deny rules' verdict on `call`.
     pub fn deny_verdict(&self, call: &rules::Call<'_>) -> rules::DenyVerdict {
-        rules::deny_verdict(&self.deny, call, &self.project)
+        let deny = self.deny.read().unwrap_or_else(|p| p.into_inner());
+        rules::deny_verdict(&deny, call, &self.project)
     }
 
     /// Whether the config's allow rules or this project's grants cover the
@@ -346,7 +394,8 @@ impl PermissionState {
             Some(grants) => grants.load().await,
             None => Vec::new(),
         };
-        let all: Vec<&rules::Rule> = self.allow.iter().chain(granted.iter()).collect();
+        let allow = self.allow.read().unwrap_or_else(|p| p.into_inner());
+        let all: Vec<&rules::Rule> = allow.iter().chain(granted.iter()).collect();
         rules::allowed(&all, call, &self.project)
     }
 
@@ -387,6 +436,23 @@ impl PermissionState {
 
     pub fn allow_for_session(&self, key: String) {
         self.lock().allowed_for_session.insert(key);
+    }
+
+    pub fn session_grants(&self) -> Vec<String> {
+        let mut grants: Vec<String> = self.lock().allowed_for_session.iter().cloned().collect();
+        grants.sort();
+        grants
+    }
+
+    pub fn remove_session_grant(&self, key: &str) -> bool {
+        self.lock().allowed_for_session.remove(key)
+    }
+
+    pub fn clear_session_grants(&self) -> usize {
+        let mut store = self.lock();
+        let count = store.allowed_for_session.len();
+        store.allowed_for_session.clear();
+        count
     }
 
     /// Check the AllowSession cache and, on a miss, register the pending

@@ -64,10 +64,15 @@ async fn the_gui_pairs_and_drives_a_remote_daemon_through_the_relay() {
     let host_home = tempfile::tempdir().unwrap();
     let desktop_home = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();
+    let allowed = project
+        .path()
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
     std::fs::write(
         host_home.path().join("config.toml"),
         format!(
-            "[remote]\nenabled = true\nrelay_url = \"{}\"\n",
+            "[remote]\nenabled = true\nrelay_url = \"{}\"\nallowed_roots = [\"{allowed}\"]\n",
             relay.url()
         ),
     )
@@ -166,6 +171,9 @@ async fn the_gui_pairs_and_drives_a_remote_daemon_through_the_relay() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

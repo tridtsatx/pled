@@ -115,6 +115,9 @@ async fn test_lua_plugin_full_flow() {
             }),
             effort: None,
             mode: Some(pled_harness_types::Mode::Bypass),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

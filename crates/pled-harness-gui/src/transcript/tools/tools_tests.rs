@@ -195,3 +195,91 @@ fn patch_diff_covers_changes_past_the_expanded_line_cap() {
         .expect("changed rows are visible");
     assert_eq!(first_change.old_line, Some(413));
 }
+
+#[gpui::test]
+fn expanded_bash_tool_row_stays_within_container_and_wraps_output(cx: &mut gpui::TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::prelude::*;
+    use gpui::{Bounds, Context, Pixels, Window, canvas, div, px};
+
+    use crate::theme::{Theme, ThemeMode};
+
+    cx.update(|cx| Theme::init(ThemeMode::Dark, cx));
+
+    struct BashRowHost {
+        row: ToolCallRow,
+        container: Rc<RefCell<Bounds<Pixels>>>,
+        card_bounds: Rc<RefCell<Bounds<Pixels>>>,
+    }
+
+    impl Render for BashRowHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let c_slot = self.container.clone();
+            let r_slot = self.card_bounds.clone();
+            div()
+                .relative()
+                .w(px(360.0))
+                .flex()
+                .flex_col()
+                .child(
+                    canvas(
+                        move |bounds, _, _| *c_slot.borrow_mut() = bounds,
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .min_w_0()
+                        .child(
+                            canvas(
+                                move |bounds, _, _| *r_slot.borrow_mut() = bounds,
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                        .child(
+                            ToolRow::new("bash-wrap-test", self.row.clone())
+                                .open(true)
+                                .live(false),
+                        ),
+                )
+        }
+    }
+
+    let mut row = ToolCallRow::new("call_sleep", "bash", ToolRowStatus::Failed);
+    row.command = Some("sleep 0".to_owned());
+    row.output = "Waiting refused: background work is still running. Do NOT sleep or poll for it; stop calling tools and wait for the completion wakeup message.".to_owned();
+
+    let container = Rc::new(RefCell::new(Bounds::default()));
+    let card_bounds = Rc::new(RefCell::new(Bounds::default()));
+    let window = cx.add_window({
+        let container = container.clone();
+        let card_bounds = card_bounds.clone();
+        move |_, _| BashRowHost {
+            row,
+            container,
+            card_bounds,
+        }
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+
+    let c = *container.borrow();
+    let r = *card_bounds.borrow();
+    assert!(
+        r.right() <= c.right() + px(0.5),
+        "expanded Bash ToolRow overflowed container: row={r:?} container={c:?}"
+    );
+    assert!(
+        r.size.height > px(160.0),
+        "expected wrapped multi-line bash output inside expanded card, got height={:?}",
+        r.size.height
+    );
+}

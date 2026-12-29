@@ -11,11 +11,14 @@ use pled_harness_app::action::Action;
 use pled_harness_config::registry::SettingsTab;
 use pled_harness_config::toml;
 use pled_harness_i18n::t;
-use pled_harness_types::{Request, ToastLevel};
+use pled_harness_types::{Reply, Request, ToastLevel};
 
 use crate::app::{AppModel, AppUpdate};
 use crate::views::provider_proxy::proxy_reset_key;
-use crate::views::{SettingsAction, SettingsEvent, SettingsView, ThemeAction};
+use crate::views::{
+    MAX_DISPLAYED_MEMORIES, MemorySettingsEvent, SettingsAction, SettingsEvent, SettingsView,
+    ThemeAction,
+};
 
 use super::overlays::build_settings_input;
 
@@ -72,15 +75,24 @@ impl SettingsPane {
             if tab == SettingsTab::Updates && app.core.update_status.is_none() {
                 app.dispatch_ui_action(Action::Send(Request::UpdateStatus), cx);
             }
+            app.refresh_permission_rules(cx);
         });
         let input = settings_input(&app, tab, cx);
         let view = cx.new(|cx| SettingsView::new(input, window, cx));
+        let memory_view = view.read(cx).memory_view().clone();
         let subscriptions = vec![
             cx.subscribe_in(
                 &view,
                 window,
                 |this, _, event: &SettingsEvent, window, cx| {
                     this.on_settings_event(event, window, cx);
+                },
+            ),
+            cx.subscribe_in(
+                &memory_view,
+                window,
+                |this, _, event: &MemorySettingsEvent, _window, cx| {
+                    this.on_memory_event(event, cx);
                 },
             ),
             cx.subscribe_in(&app, window, |this, _, update: &AppUpdate, window, cx| {
@@ -115,6 +127,21 @@ impl SettingsPane {
     pub fn select_tab(&mut self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) {
         self.view
             .update(cx, |view, cx| view.select_tab(tab, window, cx));
+        self.sync_theme_page(cx);
+    }
+
+    /// Switches to `tab` and highlights/scrolls to `dotted_key`.
+    pub fn jump_to_key(
+        &mut self,
+        tab: SettingsTab,
+        dotted_key: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.view.update(cx, |view, cx| {
+            view.select_tab(tab, window, cx);
+            view.jump_to_key(dotted_key, cx);
+        });
         self.sync_theme_page(cx);
     }
 
@@ -278,6 +305,32 @@ impl SettingsPane {
             SettingsAction::SetModelPickerView(view) => {
                 self.app.update(cx, |app, _| app.set_picker_view(*view));
             }
+            SettingsAction::MutatePermissionRule {
+                scope,
+                kind,
+                rule,
+                remove,
+            } => {
+                self.app.update(cx, |app, cx| {
+                    app.mutate_permission_rule(*scope, *kind, rule.clone(), *remove, cx);
+                });
+            }
+            SettingsAction::ClearSessionPermissionGrants => {
+                self.app
+                    .update(cx, |app, cx| app.clear_session_permission_grants(cx));
+            }
+            SettingsAction::McpAuth(server) => {
+                self.app
+                    .update(cx, |app, cx| app.mcp_auth(server.clone(), cx));
+            }
+            SettingsAction::CancelMcpAuth(server) => {
+                self.app
+                    .update(cx, |app, cx| app.cancel_mcp_auth(server.clone(), cx));
+            }
+            SettingsAction::McpLogout(server) => {
+                self.app
+                    .update(cx, |app, cx| app.mcp_logout(server.clone(), cx));
+            }
             SettingsAction::ImportSetupFile => cx.emit(SettingsPaneEvent::ImportSetupFile),
             SettingsAction::EditProvider(_)
             | SettingsAction::AddCustomProvider
@@ -301,6 +354,130 @@ impl SettingsPane {
                     });
                     cx.notify();
                 });
+            }
+        }
+    }
+
+    fn on_memory_event(&mut self, event: &MemorySettingsEvent, cx: &mut Context<Self>) {
+        let cwd = Some(self.app.read(cx).core.cwd());
+        let memory_view = self.view.read(cx).memory_view().clone();
+        match event {
+            MemorySettingsEvent::Refresh { query, scope } => {
+                let req = Request::ListMemories {
+                    query: query.clone(),
+                    scope: *scope,
+                    kind: None,
+                    limit: Some(MAX_DISPLAYED_MEMORIES as u32),
+                    cwd,
+                };
+                let Some(rx) = self.app.read(cx).request_daemon(req) else {
+                    memory_view.update(cx, |m, cx| {
+                        m.set_error(Some(t!("shell-error-not-connected-daemon")), cx);
+                    });
+                    return;
+                };
+                cx.spawn(async move |_, cx| {
+                    let result = rx.await;
+                    memory_view.update(cx, |m, cx| match result {
+                        Ok(Ok(Reply::Memories { entries })) => m.set_entries(entries, cx),
+                        Ok(Ok(Reply::Error { message })) => m.set_error(Some(message), cx),
+                        Ok(Err(err)) => m.set_error(Some(err), cx),
+                        Ok(Ok(_)) | Err(_) => {
+                            m.set_error(Some(t!("shell-error-unexpected-daemon-reply")), cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            MemorySettingsEvent::SaveMemory {
+                id,
+                scope,
+                kind,
+                title,
+                text,
+                tags,
+                pinned,
+            } => {
+                let req = Request::SaveMemory {
+                    id: id.clone(),
+                    scope: *scope,
+                    kind: *kind,
+                    title: title.clone(),
+                    text: text.clone(),
+                    tags: tags.clone(),
+                    pinned: *pinned,
+                    cwd,
+                };
+                let Some(rx) = self.app.read(cx).request_daemon(req) else {
+                    memory_view.update(cx, |m, cx| {
+                        m.set_error(Some(t!("shell-error-not-connected-daemon")), cx);
+                    });
+                    return;
+                };
+                cx.spawn(async move |_, cx| {
+                    let result = rx.await;
+                    memory_view.update(cx, |m, cx| match result {
+                        Ok(Ok(Reply::MemorySaved(entry))) => m.apply_saved_entry(*entry, cx),
+                        Ok(Ok(Reply::Error { message })) => m.set_error(Some(message), cx),
+                        Ok(Err(err)) => m.set_error(Some(err), cx),
+                        Ok(Ok(_)) | Err(_) => {
+                            m.set_error(Some(t!("shell-error-unexpected-daemon-reply")), cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            MemorySettingsEvent::DeleteMemory { id, scope } => {
+                let (id, scope) = (id.clone(), *scope);
+                let req = Request::DeleteMemory {
+                    id: id.clone(),
+                    scope,
+                    cwd,
+                };
+                let Some(rx) = self.app.read(cx).request_daemon(req) else {
+                    memory_view.update(cx, |m, cx| {
+                        m.set_error(Some(t!("shell-error-not-connected-daemon")), cx);
+                    });
+                    return;
+                };
+                cx.spawn(async move |_, cx| {
+                    let result = rx.await;
+                    memory_view.update(cx, |m, cx| match result {
+                        Ok(Ok(Reply::Ok)) => m.remove_entry(scope, &id, cx),
+                        Ok(Ok(Reply::Error { message })) => m.set_error(Some(message), cx),
+                        Ok(Err(err)) => m.set_error(Some(err), cx),
+                        Ok(Ok(_)) | Err(_) => {
+                            m.set_error(Some(t!("shell-error-unexpected-daemon-reply")), cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            MemorySettingsEvent::SetMemoryPinned { id, scope, pinned } => {
+                let req = Request::SetMemoryPinned {
+                    id: id.clone(),
+                    scope: *scope,
+                    pinned: *pinned,
+                    cwd,
+                };
+                let Some(rx) = self.app.read(cx).request_daemon(req) else {
+                    memory_view.update(cx, |m, cx| {
+                        m.set_error(Some(t!("shell-error-not-connected-daemon")), cx);
+                    });
+                    return;
+                };
+                cx.spawn(async move |_, cx| {
+                    let result = rx.await;
+                    memory_view.update(cx, |m, cx| match result {
+                        Ok(Ok(Reply::MemorySaved(entry))) => m.apply_saved_entry(*entry, cx),
+                        Ok(Ok(Reply::Error { message })) => m.set_error(Some(message), cx),
+                        Ok(Err(err)) => m.set_error(Some(err), cx),
+                        Ok(Ok(_)) | Err(_) => {
+                            m.set_error(Some(t!("shell-error-unexpected-daemon-reply")), cx);
+                        }
+                    });
+                })
+                .detach();
             }
         }
     }

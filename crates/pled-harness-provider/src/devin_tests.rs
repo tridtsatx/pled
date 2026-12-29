@@ -675,7 +675,14 @@ async fn test_streamed_tool_call_split_across_three_frames_mid_json() {
         system_static: "".to_string(),
         system_dynamic: "".to_string(),
         messages: shared(vec![Message::user("run ls")]),
-        tools: vec![],
+        tools: vec![pled_harness_types::ToolDefinition {
+            name: "bash".to_string(),
+            description: "Run shell command".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": { "command": { "type": "string" } },
+            }),
+        }],
         effort: None,
         max_output_tokens: None,
         cache_key: None,
@@ -2380,4 +2387,37 @@ async fn test_devin_usage_adds_cached_input_tokens_to_total_prompt() {
             cache_write_tokens: 0,
         })
     );
+}
+
+#[tokio::test]
+async fn toolless_devin_stream_keeps_inline_function_syntax_as_plain_text() {
+    let mut f1 = Writer::new();
+    f1.write_string(1, "bot-summary");
+    f1.write_string(3, r#"Quoted: functions.bash:0{"command":"ls"}"#);
+    f1.write_varint(5, 1);
+
+    let frames = vec![Ok(f1.into_bytes())];
+    let mut stream = super::stream::create_devin_event_stream_with_options(
+        Box::pin(futures::stream::iter(frames)),
+        "swe-2-1".to_string(),
+        false,
+    );
+
+    let mut text = String::new();
+    let mut saw_tool_call = false;
+    let mut stop = None;
+    while let Some(res) = stream.next().await {
+        match res.expect("stream event ok") {
+            StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
+            StreamEvent::ToolCallStart { .. } | StreamEvent::ToolCallArgsDelta { .. } => {
+                saw_tool_call = true;
+            }
+            StreamEvent::MessageEnd { stop: reason } => stop = Some(reason),
+            _ => {}
+        }
+    }
+
+    assert!(!saw_tool_call);
+    assert_eq!(text, r#"Quoted: functions.bash:0{"command":"ls"}"#);
+    assert_eq!(stop, Some(StopReason::EndTurn));
 }

@@ -239,7 +239,46 @@ fn machine_ram_bytes() -> Option<u64> {
     if let Some(bytes) = windows_ram_bytes() {
         return Some(bytes);
     }
-    pled_harness_exec::memrlimit::machine_ram_bytes()
+    #[cfg(target_os = "linux")]
+    if let Some(bytes) = linux_ram_bytes() {
+        return Some(bytes);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(bytes) = macos_ram_bytes() {
+        return Some(bytes);
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn linux_ram_bytes() -> Option<u64> {
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+    for line in meminfo.lines() {
+        let Some(rest) = line.strip_prefix("MemTotal:") else {
+            continue;
+        };
+        let kb: u64 = rest.trim().trim_end_matches(" kB").trim().parse().ok()?;
+        return Some(kb.saturating_mul(1024));
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn macos_ram_bytes() -> Option<u64> {
+    let mut bytes: u64 = 0;
+    let mut len = std::mem::size_of::<u64>();
+    let name = c"hw.memsize";
+    // SAFETY: `name` is NUL-terminated and `bytes`/`len` match `u64`.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            (&mut bytes as *mut u64).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0 && len == std::mem::size_of::<u64>()).then_some(bytes)
 }
 
 #[cfg(windows)]

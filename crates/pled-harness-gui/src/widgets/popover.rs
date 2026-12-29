@@ -161,6 +161,8 @@ pub struct Popover {
     padding: Option<Pixels>,
     priority: usize,
     focus_on_open: bool,
+    /// Whether clicking inside `anchor` should skip `on_mouse_down_out` (for toggle triggers).
+    ignore_anchor_mouse_down_out: bool,
     content: ContentBuilder,
     on_close: Option<CloseHandler>,
 }
@@ -180,6 +182,7 @@ impl Popover {
             padding: None,
             priority: 1,
             focus_on_open: true,
+            ignore_anchor_mouse_down_out: false,
             content: Box::new(move |window, cx| content(window, cx).into_any_element()),
             on_close: None,
         }
@@ -230,6 +233,13 @@ impl Popover {
     /// Moves keyboard focus into the popover when it opens (defaults to `true`).
     pub fn focus_on_open(mut self, focus: bool) -> Self {
         self.focus_on_open = focus;
+        self
+    }
+
+    /// Ignores outside mouse-down events falling inside `anchor`, so toggle buttons do not
+    /// close and immediately re-open the popover on click.
+    pub fn ignore_anchor_mouse_down_out(mut self, ignore: bool) -> Self {
+        self.ignore_anchor_mouse_down_out = ignore;
         self
     }
 
@@ -333,6 +343,22 @@ impl RenderOnce for Popover {
         let border = style.border_color;
         let radius = style.radius;
         let shadow = theme.shadow_pop.clone();
+        let ambient_shadow = gpui::BoxShadow {
+            color: crate::theme::rgba_u8(
+                0,
+                0,
+                0,
+                if matches!(theme.mode, crate::theme::ThemeMode::Dark) {
+                    0.22
+                } else {
+                    0.08
+                },
+            ),
+            offset: point(px(0.0), px(2.0)),
+            blur_radius: px(6.0),
+            spread_radius: px(0.0),
+            inset: false,
+        };
 
         let body = (self.content)(window, cx);
         let frame = crate::frame::bounds(window, cx);
@@ -341,6 +367,8 @@ impl RenderOnce for Popover {
         let esc_close = self.on_close.clone();
         let out_state = state.clone();
         let out_close = self.on_close;
+        let out_anchor = self.anchor;
+        let ignore_anchor = self.ignore_anchor_mouse_down_out;
         let measure_state = state;
 
         let surface = div()
@@ -354,8 +382,11 @@ impl RenderOnce for Popover {
             .border(style.border_width)
             .border_color(border)
             .rounded(radius)
-            .shadow(vec![shadow])
-            .on_mouse_down_out(move |_event, window, cx| {
+            .shadow(vec![ambient_shadow, shadow])
+            .on_mouse_down_out(move |event: &gpui::MouseDownEvent, window, cx| {
+                if ignore_anchor && out_anchor.contains(&event.position) {
+                    return;
+                }
                 close_and_restore(&out_state, out_close.as_ref(), window, cx);
             })
             .on_key_down(move |event: &KeyDownEvent, window, cx| {

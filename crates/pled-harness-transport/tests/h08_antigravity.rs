@@ -99,8 +99,8 @@ fn transport(root: &Path) -> AntigravityTransport {
         args: ["--ignored", "--exact", "fake_acp", "--nocapture", "--"]
             .map(String::from)
             .into(),
-        data_dir: root.join("data"),
         extra_env: vec![("FAKE_AGY_MARKS".into(), root.display().to_string())],
+        ..AntigravityConfig::new(root.join("data"))
     })
 }
 
@@ -117,8 +117,11 @@ fn spec(root: &Path, stable: &str, dynamic: &str) -> SessionSpec {
             command: PathBuf::new(),
             args: vec![],
             tools: vec![],
+            http: None,
         },
+        native_web_search: false,
         resume: None,
+        fork_from: None,
         seed: None,
     }
 }

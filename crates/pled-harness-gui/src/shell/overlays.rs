@@ -8,17 +8,20 @@ use gpui::{AnyElement, App, Bounds, Entity, MouseButton, Pixels, SharedString, d
 use pled_harness_app::state::Connection;
 use pled_harness_config::registry::SettingsTab;
 use pled_harness_i18n::t;
-use pled_harness_types::AgentId;
 use pled_harness_types::time::now_ms;
+use pled_harness_types::{AgentId, SessionId};
 
 use crate::app::AppModel;
+use crate::app::gui_prefs::SessionSpoilers;
 use crate::overlays::context_menu::SelectionMenu;
 use crate::overlays::folder_picker::FolderPicker;
 use crate::overlays::models::{ModelPicker, ModelPickerInput};
 use crate::overlays::palette::{
     CommandPalette, PaletteCategory, PaletteItem, slash_command_palette_items,
 };
+use crate::overlays::paste_editor::PasteEditorOverlay;
 use crate::overlays::peek::{AgentPeek, AgentPeekData};
+use crate::overlays::prompt_history::PromptHistoryOverlay;
 use crate::overlays::sessions::{SessionEntry, SessionSwitcher};
 use crate::overlays::shortcuts::ShortcutsSheet;
 use crate::theme::ActiveTheme as _;
@@ -42,6 +45,9 @@ pub enum ActiveOverlay {
     Sessions(Entity<SessionSwitcher>),
     Shortcuts(Entity<ShortcutsSheet>),
     Selection(Entity<SelectionMenu>),
+    VoiceMenu(Entity<super::voice_menu::VoiceMenu>),
+    PasteEditor(Entity<PasteEditorOverlay>),
+    PromptHistory(Entity<PromptHistoryOverlay>),
     AgentPeek {
         agent: AgentId,
         entity: Entity<AgentPeek>,
@@ -112,6 +118,17 @@ pub fn build_palette_items(app: &AppModel) -> Vec<PaletteItem> {
         )
         .keys(["Ctrl", ","])
         .description(t!("overlay-palette-action-settings-desc")),
+        PaletteItem::new(
+            "action:usage",
+            t!("shell-sidebar-usage"),
+            PaletteCategory::Action,
+        ),
+        PaletteItem::new(
+            "action:prompt_history",
+            t!("shell-palette-prompt-history"),
+            PaletteCategory::Action,
+        )
+        .keys(["Ctrl", "Shift", "R"]),
         PaletteItem::new(
             "action:toggle_beginner_mode",
             t!("overlay-palette-action-toggle-beginner"),
@@ -297,6 +314,31 @@ pub fn build_session_entries(app: &AppModel) -> Vec<SessionEntry> {
     entries
 }
 
+/// Applies the persisted spoiler state onto session list entries.
+pub fn apply_session_spoilers(entries: &mut [SessionEntry], spoilers: &SessionSpoilers) {
+    for entry in entries {
+        entry.spoilered = spoilers.is_spoilered(&entry.meta.id);
+    }
+}
+
+/// Applies the persisted spoiler state onto the empty-session view's recent sessions list.
+pub fn apply_empty_session_spoilers(input: &mut EmptySessionInput, spoilers: &SessionSpoilers) {
+    for item in &mut input.recent_sessions {
+        item.spoilered = spoilers.is_spoilered(&item.id);
+    }
+}
+
+/// Replaces titles of spoilered sessions inside the command palette item list.
+pub fn mask_spoilered_palette_items(items: &mut [PaletteItem], spoilers: &SessionSpoilers) {
+    for item in items {
+        if let Some(raw_id) = item.id.strip_prefix("session:")
+            && spoilers.is_spoilered(&SessionId::new(raw_id))
+        {
+            item.title = SharedString::from(t!("shell-spoiler-hidden-title"));
+        }
+    }
+}
+
 /// The brand icon of every provider the picker may list: a catalog route's
 /// provider or a login entry, by id and, for custom entries, the host of their
 /// configured `base_url`.
@@ -321,6 +363,15 @@ pub(super) fn provider_icons(app: &AppModel) -> std::collections::HashMap<String
 
 /// Builds the [`ModelPickerInput`] snapshot from `app`.
 pub fn build_model_picker_input(app: &AppModel, initial_query: Option<String>) -> ModelPickerInput {
+    build_model_picker_input_with_kind(app, initial_query, None)
+}
+
+/// Builds the [`ModelPickerInput`] snapshot from `app` with an optional pre-selected `ModelKind`.
+pub fn build_model_picker_input_with_kind(
+    app: &AppModel,
+    initial_query: Option<String>,
+    initial_kind: Option<pled_harness_types::ModelKind>,
+) -> ModelPickerInput {
     ModelPickerInput {
         models: app.core.models.clone(),
         flags: app.core.model_flags.clone(),
@@ -335,7 +386,7 @@ pub fn build_model_picker_input(app: &AppModel, initial_query: Option<String>) -
         context_tokens: app.core.session.rail.usage.context_tokens,
         initial_query,
         initial_scope: None,
-        initial_kind: None,
+        initial_kind,
         view: if app.is_beginner_mode() {
             crate::overlays::models::ModelPickerView::Simple
         } else {
@@ -370,12 +421,29 @@ fn dynamic_select_options(app: &AppModel) -> BTreeMap<String, Vec<crate::views::
         )
         .collect();
 
-    let stt_models: Vec<_> = app
+    let mut non_stt: std::collections::BTreeSet<&str> = [
+        "devin",
+        "anthropic",
+        "openai",
+        "opencode",
+        "opencode-go",
+        "opencode-zen",
+    ]
+    .into_iter()
+    .collect();
+    for p in &app.core.auth_providers {
+        if p.auth_kind == "external_cli" {
+            non_stt.insert(p.id.as_str());
+        }
+    }
+
+    let mut stt_models: Vec<_> = app
         .core
         .models
         .iter()
-        .filter(|m| m.is_stt_capable())
+        .filter(|m| m.is_stt_capable() && !non_stt.contains(m.route.provider.as_str()))
         .collect();
+    stt_models.sort_by_key(|m| m.kind != pled_harness_types::ModelKind::Stt);
     let mut voice_items = Vec::new();
     let mut seen_routes = std::collections::BTreeSet::new();
     for m in stt_models {
@@ -388,18 +456,18 @@ fn dynamic_select_options(app: &AppModel) -> BTreeMap<String, Vec<crate::views::
         }
     }
     for (provider_id, pcfg) in &app.core.config.providers {
-        if !pcfg.effective_dialect().supports_stt() {
+        if !pcfg.effective_dialect().supports_stt() || non_stt.contains(provider_id.as_str()) {
             continue;
         }
-        if let Some(default_model) = pcfg.default_model.as_deref().map(str::trim)
-            && !default_model.is_empty()
-        {
-            let route = format!("{provider_id}/{default_model}");
-            if seen_routes.insert(route.clone()) {
-                voice_items.push(crate::views::SelectOptionItem {
-                    value: route.clone().into(),
-                    label: route.into(),
-                });
+        for model in &pcfg.models {
+            if model.kind == Some(pled_harness_types::ModelKind::Stt) || model.audio == Some(true) {
+                let route = format!("{provider_id}/{}", model.id);
+                if seen_routes.insert(route.clone()) {
+                    voice_items.push(crate::views::SelectOptionItem {
+                        value: route.clone().into(),
+                        label: route.into(),
+                    });
+                }
             }
         }
     }
@@ -490,6 +558,8 @@ pub fn build_settings_input(app: &AppModel, initial_tab: SettingsTab) -> Setting
             connected,
         }),
         extra_rules: Vec::new(),
+        permission_rules: app.permission_rules.clone(),
+        mcp_auth_in_progress: app.mcp_auth_in_progress.clone(),
         paths: app.core.paths.clone(),
         network_status: app.core.network_status.clone(),
         remote_status: app.core.remote_status.clone(),
@@ -653,6 +723,7 @@ pub fn render_drawer_layer(
             .id("shell-drawer-scrim")
             .absolute()
             .inset_0()
+            .occlude()
             .bg(theme.scrim)
             .flex()
             .flex_row()
@@ -662,6 +733,7 @@ pub fn render_drawer_layer(
             .child(
                 div()
                     .h_full()
+                    .occlude()
                     .shadow(vec![theme.shadow_modal.clone()])
                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();

@@ -133,3 +133,71 @@ fn non_banner_anchor_resolves_to_new_index_after_head_eviction() {
     // Sentinel offset past the end of entries yields no anchor.
     assert_eq!(capture_anchor(&old, old.len()), None);
 }
+
+#[gpui::test]
+fn markdown_views_stay_bounded_and_evict_lru(cx: &mut gpui::TestAppContext) {
+    use pled_harness_types::Config;
+
+    use super::{MAX_CACHED_MARKDOWN_VIEWS, TranscriptView};
+    use crate::app::theme_mode_for_config;
+    use crate::theme::Theme;
+
+    cx.update(|cx| Theme::init(theme_mode_for_config(&Config::default()), cx));
+    let view = cx.add_window(|_, cx| TranscriptView::new(cx));
+    let _ = view.update(cx, |this, window, cx| {
+        let entries: Vec<TimelineEntry> = (1..=200u64)
+            .map(|id| {
+                TimelineEntry::new(
+                    TimelineKey::Assistant(id),
+                    1,
+                    TimelineEntryKind::Assistant {
+                        cell_id: id,
+                        text: format!("answer {id}"),
+                        complete: true,
+                        ts_ms: id,
+                    },
+                )
+            })
+            .collect();
+        let flips = this.sync_entities(&entries, true, window, cx);
+        assert!(flips.is_empty());
+        this.entries = entries;
+        assert!(
+            this.markdown_views.len() <= 12,
+            "initial sync should only materialize tail views, got {}",
+            this.markdown_views.len()
+        );
+
+        for ix in 0..200 {
+            let _ = this.render_entry(ix, cx);
+            assert!(
+                this.markdown_views.len() <= MAX_CACHED_MARKDOWN_VIEWS,
+                "cache exceeded cap at ix={ix}: {}",
+                this.markdown_views.len()
+            );
+        }
+        assert!(this.markdown_views.contains_key(&200));
+        assert!(!this.markdown_views.contains_key(&1));
+
+        for ix in 10..15 {
+            let _ = this.render_entry(ix, cx);
+        }
+        this.last_visible_range = 10..15;
+        for ix in 0..200 {
+            let _ = this.render_entry(ix, cx);
+            assert!(
+                this.markdown_views.len() <= MAX_CACHED_MARKDOWN_VIEWS,
+                "cache exceeded cap with visible range at ix={ix}: {}",
+                this.markdown_views.len()
+            );
+        }
+        for id in 11..=15 {
+            assert!(
+                this.markdown_views.contains_key(&id),
+                "visible cell {id} should be protected from eviction"
+            );
+        }
+        assert!(this.markdown_views.contains_key(&200));
+        assert!(!this.markdown_views.contains_key(&1));
+    });
+}

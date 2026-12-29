@@ -10,7 +10,9 @@
 //! that inheritance. If a private path is ever placed outside the profile, add the DACL here.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// Creates `path` and missing parents; every directory this call creates is `0700` on Unix.

@@ -1,65 +1,41 @@
-//! JSON wire protocol between the parent process and the `pled doc-worker` child process.
+//! JSON wire protocol between the parent process and `pled-doc-worker`.
 //!
 //! One request JSON document on stdin (closed at EOF), one response JSON document on stdout.
 
-use std::path::PathBuf;
-
-use pled_harness_pdf::{PdfRequest, PdfResponse, WireError};
+pub use pled_harness_doc_types::office::{
+    OfficeBuildRequest, OfficeBuildResult, OfficeCheckRequest, OfficeCheckResult, OfficeRequest,
+    OfficeResult,
+};
+use pled_harness_doc_types::pdf::{PdfRequest, PdfResponse, WireError};
 use serde::{Deserialize, Serialize};
 
 use crate::error::DocError;
-use crate::limits::{MAX_OFFICE_MARKDOWN_CHARS, WorkerLimits};
+use crate::limits::WorkerLimits;
 
 /// Longest Office extension accepted (`docx`, `xlsx`, ...).
 const MAX_EXT_CHARS: usize = 8;
 
 /// Test-only fault injection for exercising isolation. Only honored by the worker when
-/// `PLED_DOC_TEST_HOOK=1` is present in its environment, which the runner sets only when a
-/// test asks for it.
+/// `PLED_DOC_TEST_HOOK=1` is present in its environment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TestFault {
-    /// Sleep until killed by the parent timeout.
     Hang,
-    /// Allocate and touch `mib` MiB, then exit: trips the OS memory cap.
     Oom { mib: usize },
-    /// Allocate and touch `mib` MiB, then hold it until killed: trips the parent's RSS watch.
     HoldMemory { mib: usize },
-    /// Panic immediately inside the worker.
     Panic,
-    /// Emit more stdout bytes than `max_output_bytes`.
     FloodOutput { bytes: usize },
-    /// Report the value of environment variable `name` on stderr and fail.
     ProbeEnv { name: String },
 }
 
-/// One Office document job.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OfficeRequest {
-    pub path: PathBuf,
-    /// Extension without the dot, any case (`docx`, `pptx`, `xlsx`, `xls`, `ods`).
-    pub ext: String,
-    pub max_input_bytes: u64,
-    pub max_markdown_chars: usize,
-}
-
-impl OfficeRequest {
-    pub fn new(path: PathBuf, ext: impl Into<String>) -> Self {
-        Self {
-            path,
-            ext: ext.into(),
-            max_input_bytes: pled_harness_office::MAX_FILE_BYTES as u64,
-            max_markdown_chars: MAX_OFFICE_MARKDOWN_CHARS,
-        }
-    }
-}
-
-/// What the worker is asked to read.
+/// What the worker is asked to run.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DocJob {
     Pdf(PdfRequest),
     Office(OfficeRequest),
+    OfficeBuild(OfficeBuildRequest),
+    OfficeCheck(OfficeCheckRequest),
 }
 
 impl DocJob {
@@ -67,6 +43,8 @@ impl DocJob {
         match self {
             Self::Pdf(req) => &req.path,
             Self::Office(req) => &req.path,
+            Self::OfficeBuild(req) => &req.input,
+            Self::OfficeCheck(req) => &req.input,
         }
     }
 
@@ -74,6 +52,8 @@ impl DocJob {
         match self {
             Self::Pdf(req) => req.limits.max_input_bytes,
             Self::Office(req) => req.max_input_bytes,
+            Self::OfficeBuild(req) => req.max_input_bytes,
+            Self::OfficeCheck(req) => req.max_input_bytes,
         }
     }
 }
@@ -96,6 +76,14 @@ impl DocRequest {
 
     pub fn office(req: OfficeRequest) -> Self {
         Self::new(DocJob::Office(req))
+    }
+
+    pub fn office_build(req: OfficeBuildRequest) -> Self {
+        Self::new(DocJob::OfficeBuild(req))
+    }
+
+    pub fn office_check(req: OfficeCheckRequest) -> Self {
+        Self::new(DocJob::OfficeCheck(req))
     }
 
     fn new(job: DocJob) -> Self {
@@ -123,16 +111,9 @@ impl DocRequest {
                     )))
                 }
             }
+            DocJob::OfficeBuild(_) | DocJob::OfficeCheck(_) => Ok(()),
         }
     }
-}
-
-/// Markdown of one Office document.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OfficeResult {
-    pub markdown: String,
-    /// The text was cut at `max_markdown_chars`.
-    pub truncated: bool,
 }
 
 /// Response written by the worker to stdout.
@@ -141,6 +122,8 @@ pub struct OfficeResult {
 pub enum DocResponse {
     Pdf(PdfResponse),
     Office(OfficeResult),
+    OfficeBuild(OfficeBuildResult),
+    OfficeCheck(OfficeCheckResult),
     PdfFailed(WireError),
     OfficeFailed { message: String },
 }

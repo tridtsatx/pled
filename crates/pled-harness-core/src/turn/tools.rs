@@ -174,6 +174,11 @@ pub(crate) async fn execute_one(
     let registry_snapshot = session.offered_tools(agent);
     let budget = turn_budget(session, agent);
     let mut info = prepare_tool_call(session, agent, &registry_snapshot, call);
+    let step_sig = info
+        .parse_err
+        .is_none()
+        .then(|| budget::step_signature(&[(info.name.as_str(), &info.input)]));
+    budget.begin_step(step_sig);
     let checks = precheck(session, agent, cancel, &budget, &mut info).await;
     let outcome = run_single_tool(
         session.clone(),
@@ -188,13 +193,25 @@ pub(crate) async fn execute_one(
     outcome
 }
 
-/// Whether the turn should end now so `agent` sleeps until its work wakes it:
-/// its last status polls of running work were refused, in a row, and
-/// something will wake it (a task of its own, or, for the main agent, a live
-/// subagent or monitor). Without a wake source the refusals stand and the turn
-/// goes on: ending it would strand the agent.
-pub(crate) fn should_sleep_for_wake(session: &Arc<Session>, agent: &Arc<Agent>) -> bool {
-    turn_budget(session, agent).should_force_sleep() && session.has_wake_source_for(agent)
+/// Why the turn guard ended the turn after a tool step.
+pub(crate) enum TurnGuardStop {
+    /// Repeated polling, sleeping, or filler commands while live work will wake the agent.
+    SleepForWake,
+    /// Repeated idle no-op or identical tool-call steps with no progress.
+    StopSpin,
+}
+
+/// Whether the turn should end now: either to sleep until live work wakes `agent`,
+/// or to stop a turn stuck spinning on no-op or identical calls.
+pub(crate) fn turn_guard_stop(session: &Arc<Session>, agent: &Arc<Agent>) -> Option<TurnGuardStop> {
+    let budget = turn_budget(session, agent);
+    if budget.should_force_sleep() && session.has_wake_source_for(agent) {
+        Some(TurnGuardStop::SleepForWake)
+    } else if budget.should_stop_spin() {
+        Some(TurnGuardStop::StopSpin)
+    } else {
+        None
+    }
 }
 
 pub async fn execute_tool_calls(
@@ -209,6 +226,16 @@ pub async fn execute_tool_calls(
     for call in tool_calls {
         prepared_calls.push(prepare_tool_call(session, agent, &registry_snapshot, call));
     }
+    let step_sig = (!prepared_calls.is_empty()
+        && prepared_calls.iter().all(|call| call.parse_err.is_none()))
+    .then(|| {
+        let pairs: Vec<(&str, &serde_json::Value)> = prepared_calls
+            .iter()
+            .map(|call| (call.name.as_str(), &call.input))
+            .collect();
+        budget::step_signature(&pairs)
+    });
+    budget.begin_step(step_sig);
 
     // Consecutive calls that may run side by side form a group; any other
     // call runs alone, in call order. Each call's pre-dispatch checks

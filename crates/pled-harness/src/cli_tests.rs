@@ -867,6 +867,9 @@ mod tests {
                 model: Some(route),
                 effort: Some(Effort::Max),
                 mode: Some(Mode::Bypass),
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }
         );
     }
@@ -889,6 +892,9 @@ mod tests {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }
         );
     }
@@ -937,10 +943,18 @@ mod tests {
             Some(Effort::High)
         );
         assert_eq!(
+            parse_effort_override(Some("xhigh")).unwrap(),
+            Some(Effort::XHigh)
+        );
+        assert_eq!(
             parse_effort_override(Some("max")).unwrap(),
             Some(Effort::Max)
         );
-        assert!(parse_effort_override(Some("invalid")).is_err());
+        let invalid_err = parse_effort_override(Some("invalid")).unwrap_err();
+        assert!(
+            invalid_err.to_string().contains("xhigh"),
+            "error should list xhigh: {invalid_err}"
+        );
 
         assert!(parse_mode_override(None).unwrap().is_none());
         assert_eq!(

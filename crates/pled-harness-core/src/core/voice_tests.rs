@@ -168,6 +168,42 @@ async fn voice_batch_and_stream_round_trip() {
         finished,
         Reply::VoiceFinished { text, .. } if text == "hello batch"
     ));
+
+    // Duplicate VoiceStart on one connection while active is rejected cleanly.
+    let first = core
+        .handle_voice(
+            &scope,
+            Request::VoiceStart {
+                model: Some("deepgram/nova-3".to_string()),
+                language: None,
+                prompt: None,
+                mode: VoiceStreamMode::Batch,
+            },
+            Arc::clone(&sink),
+        )
+        .await;
+    let Reply::VoiceStarted { stream_id: s1, .. } = first else {
+        panic!("expected first VoiceStarted, got {first:?}");
+    };
+    let second = core
+        .handle_voice(
+            &scope,
+            Request::VoiceStart {
+                model: Some("deepgram/nova-3".to_string()),
+                language: None,
+                prompt: None,
+                mode: VoiceStreamMode::Batch,
+            },
+            Arc::clone(&sink),
+        )
+        .await;
+    assert!(
+        matches!(second, Reply::Error { ref message } if message.contains("already active")),
+        "expected duplicate VoiceStart rejection, got {second:?}"
+    );
+    let _ = core
+        .handle_voice(&scope, Request::VoiceCancel { stream_id: s1 }, sink)
+        .await;
 }
 
 #[tokio::test]

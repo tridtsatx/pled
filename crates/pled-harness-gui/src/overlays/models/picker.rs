@@ -39,6 +39,12 @@ pub struct ModelPicker {
     pub(super) query: String,
     pub(super) list_scroll: UniformListScrollHandle,
     pub(super) detail_scroll: ScrollHandle,
+    pub(super) scopes_scroll: ScrollHandle,
+    pub(super) chip_strip_scroll: ScrollHandle,
+    pub(super) narrow_scopes_scroll: ScrollHandle,
+    pub(super) sort_bar_scroll: ScrollHandle,
+    /// When the viewport is narrower than `SINGLE_PANE_BELOW_W_PX`, toggles list vs detail.
+    pub(super) detail_open_narrow: bool,
     /// The route the detail pane was last drawn for: another model's pane starts at its top.
     pub(super) detail_for: Option<ModelRoute>,
     pub(super) scope: ModelScope,
@@ -97,6 +103,11 @@ impl ModelPicker {
             query: initial_query,
             list_scroll: UniformListScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
+            scopes_scroll: ScrollHandle::new(),
+            chip_strip_scroll: ScrollHandle::new(),
+            narrow_scopes_scroll: ScrollHandle::new(),
+            sort_bar_scroll: ScrollHandle::new(),
+            detail_open_narrow: false,
             detail_for: None,
             scope,
             filters: HashSet::new(),
@@ -173,7 +184,8 @@ impl ModelPicker {
         clamp_effort_for_model(&self.selected_row()?.model, self.desired_effort)
     }
 
-    /// Returns the currently chosen target slot (`Session`, `Subagents`, or `Compaction`).
+    /// Returns the currently chosen target slot (`Session`, `Subagents`, `Compaction`, `Voice`,
+    /// `Image`, or `Video`).
     pub fn use_for(&self) -> ModelUseFor {
         self.use_for
     }
@@ -396,10 +408,9 @@ impl ModelPicker {
         let Some(row) = self.selected_row() else {
             return;
         };
-        if row.model.kind == ModelKind::Stt {
-            self.use_for = ModelUseFor::Voice;
-        } else if !row.model.is_stt_capable() && self.use_for == ModelUseFor::Voice {
-            self.use_for = ModelUseFor::Session;
+        let allowed = ModelUseFor::for_model(&row.model);
+        if !allowed.contains(&self.use_for) {
+            self.use_for = allowed[0];
         }
     }
 
@@ -412,13 +423,18 @@ impl ModelPicker {
             return;
         };
         let route = row.model.route.clone();
-        let (use_for, effort) = if row.model.kind == ModelKind::Stt {
-            (ModelUseFor::Voice, None)
-        } else {
-            (
+        let (use_for, effort) = match row.model.kind {
+            ModelKind::Stt => (ModelUseFor::Voice, None),
+            ModelKind::Image => (ModelUseFor::Image, None),
+            ModelKind::Video => (ModelUseFor::Video, None),
+            ModelKind::Chat
+            | ModelKind::Tts
+            | ModelKind::Embedding
+            | ModelKind::Rerank
+            | ModelKind::Other => (
                 self.use_for,
                 clamp_effort_for_model(&row.model, self.desired_effort),
-            )
+            ),
         };
         cx.emit(ModelPickerEvent::Apply {
             route,

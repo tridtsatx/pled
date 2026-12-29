@@ -242,7 +242,7 @@ pub(super) async fn resume_session(
         providers: core.providers(),
         tools: RwLock::new(session_tools),
         mcp: core.deps.mcp.clone(),
-        plugins: core.deps.plugins.clone(),
+        plugins: core.plugins(),
         app_version: core.deps.app_version.clone(),
         skills,
         scheduler: crate::schedule::Scheduler::new(),

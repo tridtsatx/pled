@@ -16,11 +16,14 @@
 use std::ops::Range;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ElementId, div};
+use gpui::{AnyElement, App, ElementId, StyledText, div};
 use pled_harness_render::syntax::Lang;
 
 use crate::theme::ActiveTheme as _;
 use crate::widgets::CodeBlock;
+use crate::widgets::code_block::{
+    FindHighlight, MAX_FIND_MATCHES, active_match_probe, find_match_ranges, merge_find_highlights,
+};
 
 /// Longest JSON block drawn as code.
 const MAX_BLOCK_BYTES: usize = 64 * 1024;
@@ -46,32 +49,112 @@ pub(crate) fn log_elements(
     segments: Vec<LogSegment>,
     cx: &App,
 ) -> Vec<AnyElement> {
+    log_elements_with_find(id, lines, segments, None, cx)
+}
+
+/// Same as [`log_elements`], with optional case-insensitive find highlighting across plain
+/// lines and JSON code blocks (zero overhead when `find` is `None`).
+pub(crate) fn log_elements_with_find(
+    id: &ElementId,
+    lines: &[String],
+    segments: Vec<LogSegment>,
+    find: Option<&FindHighlight>,
+    cx: &App,
+) -> Vec<AnyElement> {
     let theme = cx.theme();
-    segments
-        .into_iter()
-        .flat_map(|segment| match segment {
-            LogSegment::Text(range) => lines[range]
-                .iter()
-                .map(|line| {
-                    div()
-                        .font_family(theme.fonts.mono.clone())
-                        .text_size(theme.font_sizes.fs_11)
-                        .text_color(theme.fg)
-                        .child(line.clone())
-                        .into_any_element()
-                })
-                .collect::<Vec<_>>(),
-            LogSegment::Json(range) => vec![
-                CodeBlock::new(
-                    (id.clone(), format!("json-{}", range.start)),
-                    lines[range].join("\n"),
-                )
-                .lang(Lang::Json)
-                .show_header(false)
-                .into_any_element(),
-            ],
-        })
-        .collect()
+    let find = find.filter(|h| !h.query.is_empty());
+    let mut match_cursor = 0usize;
+    let mut out = Vec::new();
+    for segment in segments {
+        match segment {
+            LogSegment::Text(range) => {
+                for line in &lines[range] {
+                    let Some(hl) = find else {
+                        out.push(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .font_family(theme.fonts.mono.clone())
+                                .text_size(theme.font_sizes.fs_11)
+                                .text_color(theme.fg)
+                                .child(line.clone())
+                                .into_any_element(),
+                        );
+                        continue;
+                    };
+                    let (matches, _) = find_match_ranges(line, hl.query.as_ref(), MAX_FIND_MATCHES);
+                    if matches.is_empty() {
+                        out.push(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .font_family(theme.fonts.mono.clone())
+                                .text_size(theme.font_sizes.fs_11)
+                                .text_color(theme.fg)
+                                .child(line.clone())
+                                .into_any_element(),
+                        );
+                        continue;
+                    }
+                    let active_local = hl.active_ordinal.and_then(|ord| {
+                        (ord >= match_cursor && ord < match_cursor + matches.len())
+                            .then_some(ord - match_cursor)
+                    });
+                    let highlights =
+                        merge_find_highlights(Vec::new(), &matches, active_local, theme);
+                    let probe = (active_local.is_some())
+                        .then(|| hl.active_bounds.clone())
+                        .flatten()
+                        .map(active_match_probe);
+                    match_cursor += matches.len();
+                    out.push(
+                        div()
+                            .relative()
+                            .w_full()
+                            .min_w_0()
+                            .font_family(theme.fonts.mono.clone())
+                            .text_size(theme.font_sizes.fs_11)
+                            .text_color(theme.fg)
+                            .child(StyledText::new(line.clone()).with_highlights(highlights))
+                            .children(probe)
+                            .into_any_element(),
+                    );
+                }
+            }
+            LogSegment::Json(range) => {
+                let start = range.start;
+                let text = lines[range].join("\n");
+                let local_hl = find.map(|hl| {
+                    let count = text
+                        .split('\n')
+                        .map(|l| {
+                            find_match_ranges(l, hl.query.as_ref(), MAX_FIND_MATCHES)
+                                .0
+                                .len()
+                        })
+                        .sum::<usize>();
+                    let active_ordinal = hl.active_ordinal.and_then(|ord| {
+                        (ord >= match_cursor && ord < match_cursor + count)
+                            .then_some(ord - match_cursor)
+                    });
+                    match_cursor += count;
+                    FindHighlight {
+                        query: hl.query.clone(),
+                        active_ordinal,
+                        active_bounds: active_ordinal.and_then(|_| hl.active_bounds.clone()),
+                    }
+                });
+                out.push(
+                    CodeBlock::new((id.clone(), format!("json-{start}")), text)
+                        .lang(Lang::Json)
+                        .show_header(false)
+                        .find_highlight(local_hl)
+                        .into_any_element(),
+                );
+            }
+        }
+    }
+    out
 }
 
 /// A line the `Problems` tab keeps.

@@ -8,14 +8,18 @@ use std::time::Duration;
 use pled_harness_types::McpServerConfig;
 use serde_json::Value;
 
+use super::super::oauth::McpOAuthManager;
 use super::super::protocol::{JsonRpcNotification, JsonRpcRequest, JsonRpcResponse};
 use super::super::{McpError, SamplingHandler, SamplingRequest};
 use super::sse::parse_sse_events;
 
 pub struct HttpTransport {
+    server_name: String,
+    server_cfg: McpServerConfig,
     url: String,
     headers: BTreeMap<String, String>,
     client: reqwest::Client,
+    oauth: Arc<McpOAuthManager>,
     session_id: Arc<std::sync::RwLock<Option<String>>>,
     alive: Arc<AtomicBool>,
     next_id: AtomicU64,
@@ -26,11 +30,30 @@ pub struct HttpTransport {
 
 impl HttpTransport {
     pub async fn start(
-        _name: &str,
+        name: &str,
         cfg: &McpServerConfig,
         sampling_handler: Option<Arc<dyn SamplingHandler>>,
         sampling_enabled: bool,
         sampling_max_tokens: u32,
+    ) -> Result<Self, McpError> {
+        Self::start_with_oauth(
+            name,
+            cfg,
+            sampling_handler,
+            sampling_enabled,
+            sampling_max_tokens,
+            Arc::new(McpOAuthManager::new()),
+        )
+        .await
+    }
+
+    pub async fn start_with_oauth(
+        name: &str,
+        cfg: &McpServerConfig,
+        sampling_handler: Option<Arc<dyn SamplingHandler>>,
+        sampling_enabled: bool,
+        sampling_max_tokens: u32,
+        oauth: Arc<McpOAuthManager>,
     ) -> Result<Self, McpError> {
         let url = cfg
             .url
@@ -43,9 +66,12 @@ impl HttpTransport {
             .map_err(McpError::Http)?;
 
         Ok(Self {
+            server_name: name.to_string(),
+            server_cfg: cfg.clone(),
             url,
             headers: cfg.headers.clone(),
             client,
+            oauth,
             session_id: Arc::new(std::sync::RwLock::new(None)),
             alive: Arc::new(AtomicBool::new(true)),
             next_id: AtomicU64::new(1),
@@ -53,6 +79,123 @@ impl HttpTransport {
             sampling_enabled: Arc::new(AtomicBool::new(sampling_enabled)),
             sampling_max_tokens: Arc::new(AtomicU32::new(sampling_max_tokens)),
         })
+    }
+
+    fn has_explicit_auth_header(&self) -> bool {
+        self.headers
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("authorization"))
+    }
+
+    fn build_post(&self, bearer_token: Option<&str>) -> reqwest::RequestBuilder {
+        let mut req_builder = self
+            .client
+            .post(&self.url)
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream");
+
+        for (k, v) in &self.headers {
+            req_builder = req_builder.header(k, v);
+        }
+
+        if !self.has_explicit_auth_header()
+            && let Some(token) = bearer_token
+        {
+            req_builder = req_builder.bearer_auth(token);
+        }
+
+        if let Some(sid) = self
+            .session_id
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+        {
+            req_builder = req_builder.header("mcp-session-id", sid);
+        }
+
+        req_builder
+    }
+
+    async fn send_once(
+        &self,
+        body: &str,
+        bearer_token: Option<&str>,
+        timeout: Option<Duration>,
+    ) -> Result<reqwest::Response, McpError> {
+        let req_builder = self.build_post(bearer_token).body(body.to_string());
+        let resp = match timeout {
+            Some(dur) => tokio::time::timeout(dur, req_builder.send())
+                .await
+                .map_err(|_| McpError::Timeout(dur.as_secs()))?
+                .map_err(McpError::Http)?,
+            None => req_builder.send().await.map_err(McpError::Http)?,
+        };
+        self.check_session_id_header(resp.headers());
+        Ok(resp)
+    }
+
+    async fn send_with_oauth_retry(
+        &self,
+        body: &str,
+        timeout: Option<Duration>,
+    ) -> Result<reqwest::Response, McpError> {
+        let explicit_auth = self.has_explicit_auth_header();
+        let initial_token = if explicit_auth {
+            None
+        } else {
+            self.oauth
+                .bearer_token(&self.server_name, &self.server_cfg)
+                .await?
+        };
+
+        let resp = self
+            .send_once(body, initial_token.as_deref(), timeout)
+            .await?;
+        if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(resp);
+        }
+
+        let www_auth = extract_www_authenticate(resp.headers());
+        let challenge = www_auth
+            .as_deref()
+            .map(|h| self.oauth.record_challenge(&self.server_name, h));
+        if explicit_auth {
+            return Err(McpError::AuthRequired {
+                server: self.server_name.clone(),
+                message: "server rejected configured Authorization header with 401 Unauthorized"
+                    .to_string(),
+                resource_metadata: challenge.and_then(|c| c.resource_metadata),
+            });
+        }
+
+        let refreshed_token = self
+            .oauth
+            .refresh_after_unauthorized(
+                &self.server_name,
+                &self.server_cfg,
+                www_auth.as_deref(),
+                initial_token.as_deref(),
+            )
+            .await?;
+
+        let retry_resp = self
+            .send_once(body, Some(&refreshed_token), timeout)
+            .await?;
+        if retry_resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            let retry_www_auth = extract_www_authenticate(retry_resp.headers());
+            let resource_metadata = retry_www_auth
+                .as_deref()
+                .map(|h| self.oauth.record_challenge(&self.server_name, h))
+                .and_then(|c| c.resource_metadata)
+                .or_else(|| challenge.and_then(|c| c.resource_metadata));
+            return Err(McpError::AuthRequired {
+                server: self.server_name.clone(),
+                message: "server rejected refreshed OAuth token with 401 Unauthorized".to_string(),
+                resource_metadata,
+            });
+        }
+
+        Ok(retry_resp)
     }
 
     fn check_session_id_header(&self, headers: &reqwest::header::HeaderMap) {
@@ -115,28 +258,17 @@ impl HttpTransport {
         };
 
         // POST reply back to url
-        let mut req_builder = self
-            .client
-            .post(&self.url)
-            .header("content-type", "application/json")
-            .header("accept", "application/json, text/event-stream");
-
-        for (k, v) in &self.headers {
-            req_builder = req_builder.header(k, v);
-        }
-
-        if let Some(sid) = self
-            .session_id
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-        {
-            req_builder = req_builder.header("mcp-session-id", sid);
-        }
-
+        let bearer = if self.has_explicit_auth_header() {
+            None
+        } else {
+            self.oauth
+                .bearer_token(&self.server_name, &self.server_cfg)
+                .await
+                .ok()
+                .flatten()
+        };
         let body = serde_json::to_string(&reply)?;
-        let resp = req_builder.body(body).send().await?;
-        self.check_session_id_header(resp.headers());
+        let _ = self.send_once(&body, bearer.as_deref(), None).await?;
         Ok(())
     }
 
@@ -154,31 +286,7 @@ impl HttpTransport {
         let req = JsonRpcRequest::new(id, method, params);
         let body = serde_json::to_string(&req)?;
 
-        let mut req_builder = self
-            .client
-            .post(&self.url)
-            .header("content-type", "application/json")
-            .header("accept", "application/json, text/event-stream");
-
-        for (k, v) in &self.headers {
-            req_builder = req_builder.header(k, v);
-        }
-
-        if let Some(sid) = self
-            .session_id
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-        {
-            req_builder = req_builder.header("mcp-session-id", sid);
-        }
-
-        let resp = tokio::time::timeout(timeout, req_builder.body(body).send())
-            .await
-            .map_err(|_| McpError::Timeout(timeout.as_secs()))?
-            .map_err(McpError::Http)?;
-
-        self.check_session_id_header(resp.headers());
+        let resp = self.send_with_oauth_retry(&body, Some(timeout)).await?;
 
         let status = resp.status();
         let content_type = resp
@@ -273,28 +381,7 @@ impl HttpTransport {
     pub async fn notify(&self, method: &str, params: Option<Value>) -> Result<(), McpError> {
         let notif = JsonRpcNotification::new(method, params);
         let body = serde_json::to_string(&notif)?;
-
-        let mut req_builder = self
-            .client
-            .post(&self.url)
-            .header("content-type", "application/json")
-            .header("accept", "application/json, text/event-stream");
-
-        for (k, v) in &self.headers {
-            req_builder = req_builder.header(k, v);
-        }
-
-        if let Some(sid) = self
-            .session_id
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .as_ref()
-        {
-            req_builder = req_builder.header("mcp-session-id", sid);
-        }
-
-        let resp = req_builder.body(body).send().await?;
-        self.check_session_id_header(resp.headers());
+        let _ = self.send_with_oauth_retry(&body, None).await?;
         Ok(())
     }
 
@@ -318,5 +405,20 @@ impl HttpTransport {
 
     pub async fn shutdown(&self) {
         self.alive.store(false, Ordering::SeqCst);
+    }
+}
+
+fn extract_www_authenticate(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let values: Vec<&str> = headers
+        .get_all(reqwest::header::WWW_AUTHENTICATE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if values.is_empty() {
+        None
+    } else {
+        Some(values.join(", "))
     }
 }

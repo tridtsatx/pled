@@ -43,6 +43,38 @@ pub struct DaemonStatus {
 /// `home` is the child's `PLED_HOME`: the daemon lays out its own state from the environment,
 /// so a client that works under a home of its own passes it here and the two share one state.
 /// `None` leaves the environment alone and the daemon finds the user's.
+const DAEMON_BIN_NAME: &str = if cfg!(windows) {
+    "pled-daemon.exe"
+} else {
+    "pled-daemon"
+};
+
+/// Prefer a sibling `pled-daemon` binary next to `exe` (or one directory up for
+/// `target/*/deps/<test>`) when `exe` is a `pled` or `pled-daemon` executable,
+/// leaving custom fake executables passed by tests untouched.
+fn resolve_daemon_exe(exe: &Path) -> PathBuf {
+    let stem = exe.file_stem().and_then(OsStr::to_str).unwrap_or_default();
+    let is_pled_bin = stem == "pled" || stem == "pled-daemon";
+    if is_pled_bin && let Some(dir) = exe.parent() {
+        for candidate_dir in [
+            Some(dir),
+            dir.parent(),
+            dir.ends_with("out")
+                .then(|| dir.ancestors().nth(4))
+                .flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let candidate = candidate_dir.join(DAEMON_BIN_NAME);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    exe.to_path_buf()
+}
+
 pub fn spawn_daemon(
     exe: &Path,
     socket: &Path,
@@ -50,6 +82,8 @@ pub fn spawn_daemon(
     extra_args: &[String],
     home: Option<&Path>,
 ) -> Result<u32, ClientError> {
+    let daemon_exe = resolve_daemon_exe(exe);
+    let exe = daemon_exe.as_path();
     if let Some(parent) = log_file.parent() {
         let p = parent.display();
         std::fs::create_dir_all(parent)
@@ -105,8 +139,26 @@ pub fn spawn_daemon(
 /// up to 3 s for its socket.
 pub(crate) async fn spawn_and_wait(opts: &ClientOptions, socket: &Path) -> Result<(), ClientError> {
     let exe = match &opts.exe {
-        Some(exe) => exe.clone(),
-        None => std::env::current_exe().map_err(|error| ClientError::Spawn(error.to_string()))?,
+        Some(exe) => resolve_daemon_exe(exe),
+        None => {
+            let current =
+                std::env::current_exe().map_err(|error| ClientError::Spawn(error.to_string()))?;
+            // Wait: `current_exe()` in an integration test may be a test binary name, so also check sibling `pled-daemon`.
+            let sibling = current.parent().and_then(|dir| {
+                [
+                    Some(dir),
+                    dir.parent(),
+                    dir.ends_with("out")
+                        .then(|| dir.ancestors().nth(4))
+                        .flatten(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|d| d.join(DAEMON_BIN_NAME))
+                .find(|p| p.is_file())
+            });
+            sibling.unwrap_or(current)
+        }
     };
     spawn_daemon(
         &exe,

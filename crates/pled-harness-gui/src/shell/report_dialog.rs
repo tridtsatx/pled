@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
-    MouseButton, Render, Window, deferred, div, px,
+    MouseButton, Render, ScrollHandle, Window, deferred, div, px,
 };
 use pled_harness_i18n::{key, t};
 use pled_harness_types::{
@@ -13,7 +13,8 @@ use pled_harness_types::{
 use crate::icons::{check_icon, refresh_icon, x_icon};
 use crate::prompts::InlineInput;
 use crate::theme::ActiveTheme as _;
-use crate::widgets::{Button, ErrorText, IconButton, Switch, TextInput};
+use crate::widgets::scrollbar::contain_scroll;
+use crate::widgets::{Button, ErrorText, IconButton, Scrollbar, Switch, TextInput};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportDialogKind {
@@ -55,6 +56,8 @@ pub struct ReportDialog {
     preview_error: Option<String>,
     error: Option<String>,
     busy: bool,
+    card_scroll: ScrollHandle,
+    preview_scroll: ScrollHandle,
     focus_handle: FocusHandle,
 }
 
@@ -156,6 +159,8 @@ impl ReportDialog {
             preview_error: None,
             error: None,
             busy: false,
+            card_scroll: ScrollHandle::new(),
+            preview_scroll: ScrollHandle::new(),
             focus_handle,
         }
     }
@@ -329,6 +334,8 @@ impl ReportDialog {
                 .child(t!("shell-report-privacy-pending"))
         } else if let Some(err) = &self.preview_error {
             div()
+                .w_full()
+                .min_w_0()
                 .px(theme.spacing.s8)
                 .py(theme.spacing.s4)
                 .rounded(theme.radii.sm)
@@ -340,25 +347,34 @@ impl ReportDialog {
             let p = &preview.privacy;
             if p.passed {
                 div()
+                    .w_full()
+                    .min_w_0()
                     .px(theme.spacing.s8)
                     .py(theme.spacing.s4)
                     .rounded(theme.radii.sm)
                     .bg(theme.green_soft)
                     .flex()
                     .flex_row()
-                    .items_center()
+                    .items_start()
                     .gap(theme.spacing.s6)
                     .text_size(theme.font_sizes.fs_11)
                     .text_color(theme.green)
-                    .child(check_icon(theme.green, px(12.0)))
-                    .child(t!(
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .pt(px(2.0))
+                            .child(check_icon(theme.green, px(12.0))),
+                    )
+                    .child(div().flex_1().min_w_0().child(t!(
                         "shell-report-privacy-passed",
                         bytes = p.checked_bytes,
                         kept = p.scrubbed_log_lines,
                         dropped = p.dropped_log_lines,
-                    ))
+                    )))
             } else {
                 div()
+                    .w_full()
+                    .min_w_0()
                     .px(theme.spacing.s8)
                     .py(theme.spacing.s4)
                     .rounded(theme.radii.sm)
@@ -435,18 +451,31 @@ impl ReportDialog {
                     .unwrap_or_else(|| t!("shell-report-preview-empty"));
                 this.child(
                     div()
-                        .id(("report-preview-scroll", entity_id))
-                        .max_h(px(180.0))
-                        .overflow_y_scroll()
-                        .p(theme.spacing.s8)
+                        .relative()
+                        .w_full()
                         .rounded(theme.radii.sm)
                         .border(theme.borders.thin)
                         .border_color(theme.line)
                         .bg(theme.bg)
-                        .font_family(theme.fonts.mono.clone())
-                        .text_size(theme.font_sizes.fs_11)
-                        .text_color(theme.fg_dim)
-                        .child(text),
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .id(("report-preview-scroll", entity_id))
+                                .w_full()
+                                .max_h(px(180.0))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.preview_scroll)
+                                .on_scroll(contain_scroll(self.preview_scroll.clone()))
+                                .p(theme.spacing.s8)
+                                .font_family(theme.fonts.mono.clone())
+                                .text_size(theme.font_sizes.fs_11)
+                                .text_color(theme.fg_dim)
+                                .child(text),
+                        )
+                        .child(Scrollbar::vertical(
+                            ("report-preview-bar", entity_id),
+                            self.preview_scroll.clone(),
+                        )),
                 )
             })
     }
@@ -495,7 +524,9 @@ impl Render for ReportDialog {
                 .on_key_down(cx.listener(Self::handle_key_down))
                 .absolute()
                 .inset_0()
+                .occlude()
                 .bg(theme.scrim)
+                .p(theme.spacing.s16)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -505,124 +536,151 @@ impl Render for ReportDialog {
                 )
                 .child(
                     div()
-                        .id(("report-dialog-card", entity_id))
-                        .w(px(520.0))
+                        .relative()
+                        .w_full()
+                        .max_w(px(520.0))
                         .max_h(px(640.0))
-                        .overflow_y_scroll()
-                        .p(theme.spacing.s16)
                         .rounded(theme.radii.md)
                         .border(theme.borders.thin)
                         .border_color(theme.line_strong)
                         .bg(theme.surface)
                         .shadow(vec![theme.shadow_modal.clone()])
-                        .flex()
-                        .flex_col()
-                        .gap(theme.spacing.s12)
+                        .overflow_hidden()
+                        .occlude()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(
                             div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
+                                .id(("report-dialog-card", entity_id))
+                                .w_full()
+                                .max_h(px(640.0))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.card_scroll)
                                 .child(
                                     div()
-                                        .text_size(theme.font_sizes.fs_14)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.fg_strong)
-                                        .child(title),
-                                )
-                                .child(
-                                    IconButton::new(
-                                        ("report-dialog-close", entity_id),
-                                        x_icon(theme.fg_dim, px(14.0)),
-                                    )
-                                    .on_click(cx.listener(
-                                        |_, _, _, cx| {
-                                            cx.emit(ReportDialogEvent::Cancel);
-                                        },
-                                    )),
+                                        .w_full()
+                                        .p(theme.spacing.s16)
+                                        .flex()
+                                        .flex_col()
+                                        .gap(theme.spacing.s12)
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_size(theme.font_sizes.fs_14)
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(theme.fg_strong)
+                                                        .child(title),
+                                                )
+                                                .child(
+                                                    IconButton::new(
+                                                        ("report-dialog-close", entity_id),
+                                                        x_icon(theme.fg_dim, px(14.0)),
+                                                    )
+                                                    .on_click(cx.listener(|_, _, _, cx| {
+                                                        cx.emit(ReportDialogEvent::Cancel);
+                                                    })),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(theme.font_sizes.fs_12)
+                                                .text_color(theme.fg_dim)
+                                                .child(subtitle),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(theme.spacing.s6)
+                                                .child(field_label(
+                                                    t!("shell-report-category-label"),
+                                                    &theme,
+                                                ))
+                                                .child(self.render_category_chips(cx)),
+                                        )
+                                        .when(self.kind == ReportDialogKind::Bug, |this| {
+                                            this.child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(theme.spacing.s6)
+                                                    .child(field_label(
+                                                        t!("shell-report-title-label"),
+                                                        &theme,
+                                                    ))
+                                                    .child(self.title_input.clone()),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(theme.spacing.s6)
+                                                .child(field_label(body_label, &theme))
+                                                .child(bordered_body),
+                                        )
+                                        .when(self.kind == ReportDialogKind::Bug, |this| {
+                                            this.child(self.render_privacy_section(cx))
+                                        })
+                                        .when(self.kind == ReportDialogKind::Feedback, |this| {
+                                            this.child(
+                                                div()
+                                                    .text_size(theme.font_sizes.fs_11)
+                                                    .text_color(theme.fg_dim)
+                                                    .child(t!("shell-report-feedback-note")),
+                                            )
+                                        })
+                                        .when_some(self.error.clone(), |this, err| {
+                                            this.child(
+                                                ErrorText::new(
+                                                    ("report-dialog-err", entity_id),
+                                                    &err,
+                                                )
+                                                .color(theme.red)
+                                                .text_size(theme.font_sizes.fs_12),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .flex_wrap()
+                                                .justify_end()
+                                                .gap(theme.spacing.s6)
+                                                .child(
+                                                    Button::new(
+                                                        ("report-dialog-cancel", entity_id),
+                                                        t!("shell-menu-cancel"),
+                                                    )
+                                                    .ghost()
+                                                    .small()
+                                                    .on_click(cx.listener(|_, _, _, cx| {
+                                                        cx.emit(ReportDialogEvent::Cancel);
+                                                    })),
+                                                )
+                                                .child(
+                                                    Button::new(
+                                                        ("report-dialog-submit", entity_id),
+                                                        submit_label,
+                                                    )
+                                                    .primary()
+                                                    .small()
+                                                    .disabled(!can_submit)
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.submit(cx);
+                                                    })),
+                                                ),
+                                        ),
                                 ),
                         )
-                        .child(
-                            div()
-                                .text_size(theme.font_sizes.fs_12)
-                                .text_color(theme.fg_dim)
-                                .child(subtitle),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(theme.spacing.s6)
-                                .child(field_label(t!("shell-report-category-label"), &theme))
-                                .child(self.render_category_chips(cx)),
-                        )
-                        .when(self.kind == ReportDialogKind::Bug, |this| {
-                            this.child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(theme.spacing.s6)
-                                    .child(field_label(t!("shell-report-title-label"), &theme))
-                                    .child(self.title_input.clone()),
-                            )
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(theme.spacing.s6)
-                                .child(field_label(body_label, &theme))
-                                .child(bordered_body),
-                        )
-                        .when(self.kind == ReportDialogKind::Bug, |this| {
-                            this.child(self.render_privacy_section(cx))
-                        })
-                        .when(self.kind == ReportDialogKind::Feedback, |this| {
-                            this.child(
-                                div()
-                                    .text_size(theme.font_sizes.fs_11)
-                                    .text_color(theme.fg_dim)
-                                    .child(t!("shell-report-feedback-note")),
-                            )
-                        })
-                        .when_some(self.error.clone(), |this, err| {
-                            this.child(
-                                ErrorText::new(("report-dialog-err", entity_id), &err)
-                                    .color(theme.red)
-                                    .text_size(theme.font_sizes.fs_12),
-                            )
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .justify_end()
-                                .gap(theme.spacing.s6)
-                                .child(
-                                    Button::new(
-                                        ("report-dialog-cancel", entity_id),
-                                        t!("shell-menu-cancel"),
-                                    )
-                                    .ghost()
-                                    .small()
-                                    .on_click(cx.listener(
-                                        |_, _, _, cx| {
-                                            cx.emit(ReportDialogEvent::Cancel);
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    Button::new(("report-dialog-submit", entity_id), submit_label)
-                                        .primary()
-                                        .small()
-                                        .disabled(!can_submit)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.submit(cx);
-                                        })),
-                                ),
-                        ),
+                        .child(Scrollbar::vertical(
+                            ("report-dialog-bar", entity_id),
+                            self.card_scroll.clone(),
+                        )),
                 ),
         )
         .with_priority(15)

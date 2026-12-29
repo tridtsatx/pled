@@ -94,6 +94,18 @@ impl Tool for WriteTool {
         }
         // An overwrite keeps the file's line endings: a CRLF file stays CRLF.
         let content = preserve_line_endings(args.content, old_content.as_deref());
+        let _borrow = ctx
+            .host
+            .ledger_acquire_borrow(
+                &ctx.agent,
+                &full_path,
+                crate::host::BorrowMode::Exclusive,
+                None,
+                None,
+                old_content.as_deref(),
+                Some(content.as_str()),
+            )
+            .await?;
         let pass = ctx
             .host
             .ledger_check(

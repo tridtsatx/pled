@@ -10,6 +10,7 @@ fn local(path: &str) -> ComposerFile {
         size_bytes: Some(10),
         is_dir: false,
         uploaded: None,
+        inline_bytes: None,
     }
 }
 
@@ -20,6 +21,7 @@ fn on_host(name: &str, hash: &str) -> ComposerFile {
         size_bytes: None,
         is_dir: false,
         uploaded: Some(hash.to_owned()),
+        inline_bytes: None,
     }
 }
 
@@ -71,6 +73,7 @@ fn a_chip_with_nothing_to_attach_is_dropped() {
         size_bytes: None,
         is_dir: false,
         uploaded: None,
+        inline_bytes: None,
     };
     assert!(plan_files(vec![ghost], true).is_empty());
 }

@@ -101,6 +101,93 @@ type SndDeviceNameGetHintFn = unsafe extern "C" fn(*const c_void, *const c_char)
 type SndDeviceNameFreeHintFn = unsafe extern "C" fn(*mut *mut c_void) -> c_int;
 
 pub(super) fn list_input_devices() -> Vec<AudioDevice> {
+    if let Some(devices) = list_pulse_input_devices()
+        && !devices.is_empty()
+    {
+        return devices;
+    }
+    list_alsa_input_devices()
+}
+
+/// Enumerates PulseAudio / PipeWire input sources via `pactl --format=json list sources`
+/// with a bounded 400 ms timeout, skipping `.monitor` loopback sources.
+fn list_pulse_input_devices() -> Option<Vec<AudioDevice>> {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn run_pactl_bounded(args: &[&str], timeout: Duration) -> Option<String> {
+        let mut child = Command::new("pactl")
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let mut stdout = child.stdout.take()?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !status.success() {
+                        return None;
+                    }
+                    let mut buf = Vec::new();
+                    let _ = stdout.read_to_end(&mut buf);
+                    return String::from_utf8(buf).ok();
+                }
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
+    }
+
+    let timeout = Duration::from_millis(400);
+    let default_source = run_pactl_bounded(&["get-default-source"], timeout)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let json_raw = run_pactl_bounded(&["--format=json", "list", "sources"], timeout)?;
+    parse_pactl_sources(&json_raw, &default_source)
+}
+
+fn parse_pactl_sources(json_raw: &str, default_source: &str) -> Option<Vec<AudioDevice>> {
+    let entries: Vec<serde_json::Value> = serde_json::from_str(json_raw).ok()?;
+    let mut devices = Vec::new();
+    for entry in entries {
+        let Some(name) = entry.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if name.is_empty() || name.ends_with(".monitor") {
+            continue;
+        }
+        let desc = entry
+            .get("description")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(name);
+        if !devices.iter().any(|d: &AudioDevice| d.id == name) {
+            devices.push(AudioDevice {
+                id: name.to_string(),
+                name: desc.to_string(),
+                is_default: !default_source.is_empty() && name == default_source,
+            });
+        }
+    }
+    Some(devices)
+}
+
+fn list_alsa_input_devices() -> Vec<AudioDevice> {
     let mut devices = Vec::new();
     let Some(lib) = DynLib::open("libasound.so.2") else {
         return devices;

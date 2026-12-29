@@ -352,6 +352,9 @@ async fn live_session_status_events_only_emits_working_and_needs_input() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             SessionId::new("s-idle"),
         )
@@ -366,6 +369,9 @@ async fn live_session_status_events_only_emits_working_and_needs_input() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             SessionId::new("s-working"),
         )
@@ -382,6 +388,9 @@ async fn live_session_status_events_only_emits_working_and_needs_input() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             SessionId::new("s-needs-input"),
         )

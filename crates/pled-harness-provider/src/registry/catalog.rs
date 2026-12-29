@@ -379,6 +379,18 @@ impl ProviderRegistry {
         }
     }
 
+    /// Record a live context window reported by the serving transport (for
+    /// example ACP `usage_update.size`). Overrides missing or stale catalog
+    /// metadata in memory until the provider is replaced; any smaller rejection
+    /// limit recorded via [`Self::limit_context_window`] still caps it.
+    pub fn observe_context_window(&self, route: &ModelRoute, window: u32) {
+        if window == 0 || self.measured.reported_window(route) == Some(window) {
+            return;
+        }
+        self.measured.report_window(route, window);
+        self.tiers.clear();
+    }
+
     /// The context window `route` runs with, `None` when nothing knows it
     /// (the caller falls back to `[context].default_context_window`). The
     /// same precedence as the picker's rows ([`Self::enrich_models`]), read

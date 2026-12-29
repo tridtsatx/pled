@@ -102,9 +102,7 @@ impl Shell {
     pub(super) fn close_report_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.report_dialog = None;
         self.report_dialog_sub = None;
-        if self.active_view == super::layout::ActiveView::Chat && self.first_run.is_none() {
-            self.focus_composer(window, cx);
-        }
+        self.focus_active_surface(window, cx);
         cx.notify();
     }
 

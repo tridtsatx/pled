@@ -22,6 +22,7 @@ registry-tab-disk = Диск
 registry-tab-plugins = Плагины
 
 registry-group-language = Язык
+registry-group-theme = Тема
 registry-group-transcript = Лента
 registry-group-motion = Анимация
 registry-group-notifications = Уведомления
@@ -51,6 +52,7 @@ registry-group-memory-ceiling = Лимит памяти
 registry-group-resource-guard = Защита ресурсов
 registry-group-daemon = Daemon
 registry-group-built-in-tools = Встроенные инструменты
+registry-group-media = Медиа
 registry-group-permissions = Разрешения
 registry-group-subagents = Субагенты
 registry-group-web = Веб
@@ -94,6 +96,34 @@ registry-ui-easter-eggs-desc = Редкие маленькие сюрпризы 
 # ui-notify-after-secs
 registry-ui-notify-after-secs-label = Уведомлять через, сек
 registry-ui-notify-after-secs-desc = Уведомлять о выполненном запросе, только если его выполнение заняло не меньше этого времени
+
+# ui-desktop-notifications
+registry-ui-desktop-notifications-label = Системные уведомления
+registry-ui-desktop-notifications-desc = Показывать нативные уведомления ОС, когда окно не в фокусе
+
+# ui-live-window-title
+registry-ui-live-window-title-label = Живой заголовок окна
+registry-ui-live-window-title-desc = Показывать название и статус активной сессии в заголовке окна
+
+# media-image-model
+registry-media-image-model-label = Модель генерации изображений
+registry-media-image-model-desc = Маршрут provider/model по умолчанию для генерации изображений (пусто — автовыбор)
+
+# media-video-model
+registry-media-video-model-label = Модель генерации видео
+registry-media-video-model-desc = Маршрут provider/model по умолчанию для генерации видео (пусто — автовыбор)
+
+# media-output-dir
+registry-media-output-dir-label = Папка сохранения медиа
+registry-media-output-dir-desc = Необязательная папка для сгенерированных изображений и видео
+
+# media-default-image-size
+registry-media-default-image-size-label = Размер изображения по умолчанию
+registry-media-default-image-size-desc = Необязательный размер изображения по умолчанию (например, 1024x1024)
+
+# media-default-video-duration-secs
+registry-media-default-video-duration-secs-label = Длительность видео по умолчанию
+registry-media-default-video-duration-secs-desc = Длительность сгенерированного видео в секундах по умолчанию
 
 ## Модель
 
@@ -250,6 +280,10 @@ registry-context-instructions-cap-chars-desc = Лимит для всех фай
 # memory-enabled
 registry-memory-enabled-label = Память в prompt
 registry-memory-enabled-desc = Добавлять закреплённые записи памяти и список недавних записей в system prompt
+
+# memory-default-scope
+registry-memory-default-scope-label = Область памяти по умолчанию
+registry-memory-default-scope-desc = Область для memory write, если модель не указала scope: project (локально в проекте) или global (глобально)
 
 # memory-embeddings
 registry-memory-embeddings-label = Эмбеддинги памяти
@@ -461,6 +495,14 @@ registry-tools-skill-enabled-desc = Включить инструмент `skill
 registry-tools-skill-search-enabled-label = Инструмент: skill_search
 registry-tools-skill-search-enabled-desc = Включить инструмент `skill_search`
 
+# tools-generate-image-enabled
+registry-tools-generate-image-enabled-label = Инструмент: generate_image
+registry-tools-generate-image-enabled-desc = Включить инструмент `generate_image`
+
+# tools-generate-video-enabled
+registry-tools-generate-video-enabled-label = Инструмент: generate_video
+registry-tools-generate-video-enabled-desc = Включить инструмент `generate_video`
+
 # permissions-default-mode
 registry-permissions-default-mode-label = Режим разрешений по умолчанию
 registry-permissions-default-mode-desc = Режим по умолчанию: build, auto, plan или bypass
@@ -531,6 +573,10 @@ registry-transports-claude-command-desc = Имя исполняемого фай
 registry-transports-claude-max-live-label = Макс. процессов Claude
 registry-transports-claude-max-live-desc = Сколько подпроцессов Claude Code CLI держать готовыми к работе; при запуске ещё одного закрывается тот, который дольше всех простаивает
 
+# transports-claude-native-web-search
+registry-transports-claude-native-web-search-label = Встроенный веб-поиск Claude
+registry-transports-claude-native-web-search-desc = Оставлять встроенный инструмент WebSearch из Claude Code вместо websearch из Pled
+
 # transports-antigravity-command
 registry-transports-antigravity-command-label = Команда Antigravity CLI
 registry-transports-antigravity-command-desc = Имя исполняемого файла или путь к Antigravity CLI
@@ -538,6 +584,30 @@ registry-transports-antigravity-command-desc = Имя исполняемого �
 # transports-antigravity-args
 registry-transports-antigravity-args-label = Аргументы Antigravity CLI
 registry-transports-antigravity-args-desc = Аргументы для Antigravity CLI через пробел (по умолчанию: acp)
+
+# transports-antigravity-native-web-search
+registry-transports-antigravity-native-web-search-label = Встроенный веб-поиск Antigravity
+registry-transports-antigravity-native-web-search-desc = Оставлять встроенный инструмент search_web из Antigravity вместо websearch из Pled
+
+# transports-antigravity-max-live
+registry-transports-antigravity-max-live-label = Макс. процессов Antigravity
+registry-transports-antigravity-max-live-desc = Максимум тёплых воркеров Antigravity CLI (в режиме per-session) или слотов (в single-process)
+
+# transports-antigravity-process-mode
+registry-transports-antigravity-process-mode-label = Режим процессов Antigravity
+registry-transports-antigravity-process-mode-desc = Режим работы agy acp: auto (один процесс на 1.5.26+ с HTTP MCP), single или per-session
+
+# transports-antigravity-mcp-transport
+registry-transports-antigravity-mcp-transport-label = Транспорт MCP Antigravity
+registry-transports-antigravity-mcp-transport-desc = Транспорт сервера инструментов Pled внутри agy acp: auto (предпочитать HTTP), http или stdio
+
+# transports-antigravity-cli-dir-name
+registry-transports-antigravity-cli-dir-name-label = Подкаталог настроек Antigravity
+registry-transports-antigravity-cli-dir-name-desc = Подкаталог внутри ~/.gemini/antigravity-cli/ для изоляции settings.json и логов (пусто — без изоляции)
+
+# transports-antigravity-mcp-tool-timeout-secs
+registry-transports-antigravity-mcp-tool-timeout-secs-label = Тайм-аут инструментов MCP Antigravity
+registry-transports-antigravity-mcp-tool-timeout-secs-desc = Тайм-аут вызовов инструментов MCP в секундах для Antigravity
 
 # provider-stream-idle-secs
 registry-provider-stream-idle-secs-label = Тайм-аут ожидания данных в потоке
@@ -931,6 +1001,18 @@ registry-voice-max-duration-secs-desc = Максимальная длина од
 # voice.device
 registry-voice-device-label = Микрофон
 registry-voice-device-desc = Идентификатор или имя устройства ввода; пусто — системный микрофон по умолчанию
+
+# voice.noise_suppression
+registry-voice-noise-suppression-label = Шумоподавление
+registry-voice-noise-suppression-desc = Фильтровать фоновый гул и стационарный шум с микрофона перед распознаванием
+
+# voice.live_mode
+registry-voice-live-mode-label = Live-режим голоса
+registry-voice-live-mode-desc = Непрерывный режим без рук: автоматически отправляет сообщение после паузы и продолжает слушать
+
+# voice.silence_timeout_ms
+registry-voice-silence-timeout-ms-label = Пауза Live-режима (мс)
+registry-voice-silence-timeout-ms-desc = Длительность тишины в миллисекундах перед автоотправкой фразы в Live-режиме
 
 # ui.beginner_mode
 registry-group-interface = Интерфейс

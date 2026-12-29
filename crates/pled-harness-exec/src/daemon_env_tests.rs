@@ -48,6 +48,41 @@ async fn a_task_gets_the_pled_executable_once_the_daemon_names_it() {
     assert_eq!(read_exe().await, "/opt/Pled.app/Contents/MacOS/pled");
 }
 
+#[test]
+fn resolve_pled_exe_finds_sibling_and_falls_back_cleanly() {
+    let bin = if cfg!(windows) { "pled.exe" } else { "pled" };
+    let daemon_bin = if cfg!(windows) {
+        "pled-daemon.exe"
+    } else {
+        "pled-daemon"
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let daemon_path = tmp.path().join(daemon_bin);
+    std::fs::write(&daemon_path, b"").unwrap();
+    // Without sibling `pled`, `pled-daemon` falls back to bare `pled` for PATH lookup.
+    assert_eq!(crate::resolve_pled_exe(&daemon_path), PathBuf::from(bin));
+
+    // With sibling `pled`, resolve directly to it.
+    let pled_path = tmp.path().join(bin);
+    std::fs::write(&pled_path, b"").unwrap();
+    assert_eq!(crate::resolve_pled_exe(&daemon_path), pled_path);
+    assert_eq!(crate::resolve_pled_exe(&pled_path), pled_path);
+
+    // Cargo `target/<profile>/deps/<test>` layout resolves `target/<profile>/pled`.
+    let deps_dir = tmp.path().join("deps");
+    std::fs::create_dir_all(&deps_dir).unwrap();
+    let test_exe = deps_dir.join("some_test");
+    std::fs::write(&test_exe, b"").unwrap();
+    assert_eq!(crate::resolve_pled_exe(&test_exe), pled_path);
+
+    // Non-`pled-daemon` custom executable without sibling `pled` is preserved.
+    let other_dir = tempfile::tempdir().unwrap();
+    let custom_exe = other_dir.path().join("custom-harness");
+    std::fs::write(&custom_exe, b"").unwrap();
+    assert_eq!(crate::resolve_pled_exe(&custom_exe), custom_exe);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_gets_the_daemon_socket_and_its_own_session() {
     let tmp = tempfile::tempdir().unwrap();

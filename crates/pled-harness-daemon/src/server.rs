@@ -28,7 +28,7 @@ const GRACEFUL_IDLE_POLL_SECS: u64 = 2;
 
 /// A session untouched this long (no running work, no subscriber) is dropped from memory
 /// by [`Core::evict_idle_sessions`]; it reloads from the store on the next `Resume`.
-const SESSION_MAX_IDLE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+const SESSION_MAX_IDLE: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 /// Serve until shutdown. Returns after cleanup.
 pub async fn run(opts: DaemonOptions, core: Arc<Core>) -> Result<(), DaemonError> {
@@ -55,11 +55,6 @@ pub async fn run(opts: DaemonOptions, core: Arc<Core>) -> Result<(), DaemonError
     if core.network.online() {
         // Update detection: what the last check found, and a new check when one is due.
         core.update_at_start();
-
-        let providers = Arc::clone(&providers);
-        tokio::spawn(async move {
-            providers.prefetch().await;
-        });
     }
 
     // Windows: a daemon run in the foreground also stops cleanly when its console window
@@ -84,6 +79,7 @@ pub async fn run(opts: DaemonOptions, core: Arc<Core>) -> Result<(), DaemonError
         disconnected: Arc::new(tokio::sync::Notify::new()),
         attach_store,
         remote: RemoteApi::default(),
+        config_stamp: connection::ConfigStamp::from_paths(&opts.paths),
     };
     let remote_runtime = core
         .network
@@ -118,12 +114,16 @@ pub async fn run(opts: DaemonOptions, core: Arc<Core>) -> Result<(), DaemonError
 
     let core_for_watcher = Arc::clone(&core);
     let remote_for_watcher = control.remote.clone();
+    let stamp_for_watcher = control.config_stamp.clone();
+    let paths_for_watcher = opts.paths.clone();
     let _watcher = pled_harness_config::ConfigWatcher::watch(
         opts.paths.config_file(),
         std::time::Duration::from_millis(150),
         move |result| {
             let core = Arc::clone(&core_for_watcher);
             let remote = remote_for_watcher.clone();
+            let stamp = stamp_for_watcher.clone();
+            let paths = paths_for_watcher.clone();
             tokio::spawn(async move {
                 match result {
                     Ok(mut new_cfg) => {
@@ -136,6 +136,8 @@ pub async fn run(opts: DaemonOptions, core: Arc<Core>) -> Result<(), DaemonError
                         }
                         if let Err(e) = core.reload_config(new_cfg, &api_keys) {
                             log::warn!("config reload failed: {e}");
+                        } else {
+                            stamp.refresh(&paths);
                         }
                         let _ = core
                             .handle_global(&pled_harness_types::Request::ListMcpServers)
@@ -156,6 +158,7 @@ pub async fn run(opts: DaemonOptions, core: Arc<Core>) -> Result<(), DaemonError
     )
     .ok();
 
+    let mut last_evictions = core.eviction_count();
     loop {
         let conns = control
             .connections
@@ -174,6 +177,11 @@ pub async fn run(opts: DaemonOptions, core: Arc<Core>) -> Result<(), DaemonError
             core.is_idle(),
             core.next_eviction_deadline(SESSION_MAX_IDLE),
         );
+        let evictions = core.eviction_count();
+        if evictions != last_evictions {
+            last_evictions = evictions;
+            schedule.memory_freed(std::time::Instant::now());
+        }
         let due = schedule.due(std::time::Instant::now());
         if due.shutdown {
             log::info!(
@@ -186,6 +194,8 @@ pub async fn run(opts: DaemonOptions, core: Arc<Core>) -> Result<(), DaemonError
             let evicted = core.evict_idle_sessions(SESSION_MAX_IDLE);
             if evicted > 0 {
                 log::info!("evicted {evicted} idle session(s) from memory");
+                last_evictions = core.eviction_count();
+                schedule.memory_freed(std::time::Instant::now());
             }
             schedule.eviction_pass_done(
                 std::time::Instant::now(),
@@ -333,14 +343,9 @@ pub async fn bind_socket(
     })
 }
 
-/// Hand freed heap pages back to the OS. glibc keeps the arenas of a busy period
-/// (hundreds of agents streaming, catalog parsing) resident long after the work is
-/// gone. `IdleSchedule` schedules one trim after the burst, attached clients or not.
-/// A no-op on other allocators and platforms.
+/// Hand freed heap pages back to the OS (registered Rust allocator hook such as
+/// mimalloc's `mi_collect(true)`, plus glibc `malloc_trim(0)` on Linux GNU).
+/// `IdleSchedule` schedules one trim after a burst, attached clients or not.
 fn release_freed_memory() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: `malloc_trim` is thread-safe and only releases unused pages.
-    unsafe {
-        libc::malloc_trim(0);
-    }
+    pled_harness_sys::memory::release_freed_memory();
 }

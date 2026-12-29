@@ -10,7 +10,7 @@ fn after_command(name: &str, items: Vec<TranscriptItem>) -> SessionSnapshot {
     };
     snapshot.meta.id = HarnessSessionId::new(format!("ses_{name}"));
     snapshot.transcript = items;
-    snapshot
+    *snapshot
 }
 
 /// Runs `command` on a fake daemon whose snapshot afterwards holds `items`;

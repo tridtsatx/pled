@@ -1050,8 +1050,10 @@ fn transport_settings_round_trip_with_defaults() {
     let expected = [
         ("transports.claude.command", "claude"),
         ("transports.claude.max_live", "2"),
+        ("transports.claude.native_web_search", "true"),
         ("transports.antigravity.command", "agy"),
         ("transports.antigravity.args", "acp"),
+        ("transports.antigravity.native_web_search", "true"),
     ];
     let mut cfg = Config::default();
     for (key, default) in expected {
@@ -1064,6 +1066,9 @@ fn transport_settings_round_trip_with_defaults() {
     let max_live = find_entry("transports.claude.max_live").expect("registered");
     assert!(validate_candidate(max_live, "0").is_err());
     assert!(validate_candidate(max_live, "4").is_ok());
+
+    let claude_nws = validate("transports.claude.native_web_search", "false").expect("valid");
+    let agy_nws = validate("transports.antigravity.native_web_search", "false").expect("valid");
 
     let args_val = validate("transports.antigravity.args", "acp --verbose").expect("valid");
     assert_eq!(
@@ -1084,17 +1089,33 @@ fn transport_settings_round_trip_with_defaults() {
         "transports.claude.max_live",
         &toml::Value::Integer(4),
     );
+    apply_to_config(&mut cfg, "transports.claude.native_web_search", &claude_nws);
     apply_to_config(
         &mut cfg,
         "transports.antigravity.command",
         &toml::Value::String("/opt/agy".into()),
     );
     apply_to_config(&mut cfg, "transports.antigravity.args", &args_val);
+    apply_to_config(
+        &mut cfg,
+        "transports.antigravity.native_web_search",
+        &agy_nws,
+    );
 
     assert_eq!(cfg.transports.claude.command, "/usr/local/bin/claude");
     assert_eq!(cfg.transports.claude.max_live, 4);
+    assert!(!cfg.transports.claude.native_web_search);
+    assert_eq!(
+        read_value(&cfg, "transports.claude.native_web_search").as_deref(),
+        Some("false")
+    );
     assert_eq!(cfg.transports.antigravity.command, "/opt/agy");
     assert_eq!(cfg.transports.antigravity.args, vec!["acp", "--verbose"]);
+    assert!(!cfg.transports.antigravity.native_web_search);
+    assert_eq!(
+        read_value(&cfg, "transports.antigravity.native_web_search").as_deref(),
+        Some("false")
+    );
     assert_eq!(
         read_value(&cfg, "transports.antigravity.args").as_deref(),
         Some("acp --verbose")

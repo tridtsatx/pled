@@ -6,6 +6,14 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{AuthError, Result};
 
+/// Provider key prefix for MCP server OAuth credentials stored in `auth.json`.
+pub const MCP_KEY_PREFIX: &str = "mcp:";
+
+/// Return the [`AuthStore`] provider key for an MCP server (`mcp:<server>`).
+pub fn mcp_provider_key(server: &str) -> String {
+    format!("{MCP_KEY_PREFIX}{server}")
+}
+
 /// Stored credential for a single account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Account {
@@ -281,6 +289,13 @@ impl AuthStore {
         }
 
         removed
+    }
+
+    /// Remove every account stored under `provider`.
+    ///
+    /// Returns `true` if the provider entry existed and was removed.
+    pub fn remove_provider(&mut self, provider: &str) -> bool {
+        self.data.providers.remove(provider).is_some()
     }
 
     /// Set the active account label for `provider`.

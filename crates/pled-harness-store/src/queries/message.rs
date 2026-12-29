@@ -494,7 +494,66 @@ fn collect_message_page(
     collect_message_rows(rows)
 }
 
+const TOOL_PAIR_LOOKBACK_CAP: u32 = 64;
+
+fn extend_leading_tool_pair(
+    conn: &Connection,
+    session_id: &Value,
+    agent_id: &Value,
+    rows: &mut Vec<MessageRow>,
+) -> Result<(), StoreError> {
+    if !matches!(rows.first(), Some(row) if row.message.role == Role::Tool) {
+        return Ok(());
+    }
+    let (mut cursor, mut scanned, mut prefix_desc) = (rows[0].seq, 0u32, Vec::new());
+    while cursor > 0 && scanned < TOOL_PAIR_LOOKBACK_CAP {
+        let cap = (TOOL_PAIR_LOOKBACK_CAP - scanned).min(16);
+        let batch = collect_message_page(
+            conn,
+            "SELECT seq, content_json FROM messages WHERE session_id = ?1 AND agent_id = ?2 AND seq < ?3 ORDER BY seq DESC LIMIT ?4;",
+            &[
+                session_id.clone(),
+                agent_id.clone(),
+                Value::Integer(cursor as i64),
+                Value::Integer(cap as i64),
+            ],
+        )?;
+        let Some(last) = batch.last() else { break };
+        scanned += batch.len() as u32;
+        cursor = last.seq;
+        let mut done = false;
+        for row in batch {
+            if row.message.role == Role::Tool {
+                prefix_desc.push(row);
+            } else {
+                let has_use = row.message.role == Role::Assistant
+                    && row
+                        .message
+                        .content
+                        .iter()
+                        .any(|b| matches!(b, ContentBlock::ToolUse { .. }));
+                if has_use {
+                    prefix_desc.push(row);
+                }
+                done = true;
+                break;
+            }
+        }
+        if done {
+            break;
+        }
+    }
+    if !prefix_desc.is_empty() {
+        prefix_desc.reverse();
+        prefix_desc.append(rows);
+        *rows = prefix_desc;
+    }
+    Ok(())
+}
+
 /// Up to `limit` messages with `seq < before` (or the last ones), ascending.
+/// Extends backward when the leading row is `Role::Tool` so a `ToolUse` +
+/// `Role::Tool` pair is not split across a page boundary.
 pub fn load_messages_before(
     conn: &Connection,
     session: &SessionId,
@@ -508,12 +567,7 @@ pub fn load_messages_before(
     let mut rows = match before {
         Some(before_seq) => collect_message_page(
             conn,
-            r#"
-            SELECT seq, content_json FROM messages
-            WHERE session_id = ?1 AND agent_id = ?2 AND seq < ?3
-            ORDER BY seq DESC
-            LIMIT ?4;
-            "#,
+            "SELECT seq, content_json FROM messages WHERE session_id = ?1 AND agent_id = ?2 AND seq < ?3 ORDER BY seq DESC LIMIT ?4;",
             &[
                 session_id.clone(),
                 agent_id.clone(),
@@ -523,12 +577,7 @@ pub fn load_messages_before(
         )?,
         None => collect_message_page(
             conn,
-            r#"
-            SELECT seq, content_json FROM messages
-            WHERE session_id = ?1 AND agent_id = ?2
-            ORDER BY seq DESC
-            LIMIT ?3;
-            "#,
+            "SELECT seq, content_json FROM messages WHERE session_id = ?1 AND agent_id = ?2 ORDER BY seq DESC LIMIT ?3;",
             &[
                 session_id.clone(),
                 agent_id.clone(),
@@ -537,6 +586,7 @@ pub fn load_messages_before(
         )?,
     };
     rows.reverse();
+    extend_leading_tool_pair(conn, &session_id, &agent_id, &mut rows)?;
     Ok(rows)
 }
 

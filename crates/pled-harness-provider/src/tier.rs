@@ -136,7 +136,7 @@ pub fn rate(info: &ModelInfo) -> Option<ModelTier> {
 }
 
 fn rate_evidence(info: &ModelInfo) -> Option<Rating> {
-    if info.kind != ModelKind::Chat {
+    if info.kind != ModelKind::Chat || pled_harness_types::is_fusion_route(&info.route) {
         return None;
     }
     let id_words = words(&info.route.model);
@@ -169,6 +169,9 @@ fn rate_evidence(info: &ModelInfo) -> Option<Rating> {
 /// [`rate`], else a guess ([`ESTIMATE_WORDS`], then standard, capped by the
 /// window) flagged as estimated. `None` only for a model that is not a chat model.
 pub fn rate_or_estimate(info: &ModelInfo) -> Option<Rating> {
+    if pled_harness_types::is_fusion_route(&info.route) {
+        return None;
+    }
     if let Some(rating) = rate_evidence(info) {
         return Some(rating);
     }
@@ -196,6 +199,9 @@ pub fn assign(models: &mut [ModelInfo], pinned: impl Fn(&ModelRoute) -> Option<M
     // Base rows first, so a lane finds them whatever the list order.
     let mut bases: HashMap<(String, String), BaseRating> = HashMap::new();
     for model in models.iter_mut() {
+        if pled_harness_types::is_fusion_route(&model.route) {
+            continue;
+        }
         if lane_base(&model.route.model).is_some() {
             continue;
         }
@@ -206,6 +212,9 @@ pub fn assign(models: &mut [ModelInfo], pinned: impl Fn(&ModelRoute) -> Option<M
         );
     }
     for model in models.iter_mut() {
+        if pled_harness_types::is_fusion_route(&model.route) {
+            continue;
+        }
         let Some(base) = lane_base(&model.route.model) else {
             continue;
         };

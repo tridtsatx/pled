@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use pled_harness_pdf::PdfError;
+use pled_harness_doc_types::pdf::PdfError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DocError {

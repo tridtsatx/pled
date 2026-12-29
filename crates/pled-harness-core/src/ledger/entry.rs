@@ -35,6 +35,9 @@ pub(super) struct Seen {
     /// Ranged read of a large file whose whole-file hash is deferred to the next write
     /// check (see [`super::partial`]).
     pub partial: Option<Arc<Partial>>,
+    /// `true` once the agent holds a clean full-file view of `base`, allowing
+    /// subsequent small edits to be delivered as compact delta reads.
+    pub whole_clean: bool,
 }
 
 impl Seen {
@@ -46,6 +49,7 @@ impl Seen {
             wrote: false,
             at: tick,
             partial: None,
+            whole_clean: false,
         }
     }
 }

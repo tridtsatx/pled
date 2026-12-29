@@ -9,7 +9,6 @@ use pled_harness_types::ImageRef;
 
 use crate::theme::Theme;
 use crate::widgets::tooltip::text_tooltip;
-use crate::widgets::{Chip, ChipTone};
 
 use super::thumb_cache::ThumbState;
 use super::thumbs::{chip_label, thumb_size, tooltip_label};
@@ -54,11 +53,19 @@ pub fn render_image_row(
                             let on_open = on_open.clone();
                             let tip =
                                 SharedString::from(tooltip_label(image, i, Some(thumb.file_bytes)));
+                            let drag_path = pled_harness_image::store::global()
+                                .and_then(|store| store.path_of(&image.hash))
+                                .filter(|p| p.is_absolute());
+                            let frame = crate::files::drag::attach_external_file_drag(
+                                frame, drag_path, false, true,
+                            );
                             frame
                                 .cursor_pointer()
                                 .tooltip(text_tooltip(tip))
-                                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                     cx.stop_propagation();
+                                })
+                                .on_click(move |_, window, cx| {
                                     on_open(i, window, cx);
                                 })
                                 .child(
@@ -69,10 +76,27 @@ pub fn render_image_row(
                                 .into_any_element()
                         }
                         ThumbState::Loading => frame.bg(theme.surface_2).into_any_element(),
-                        ThumbState::Missing => Chip::new(chip_label(image, i))
-                            .tone(ChipTone::Neutral)
-                            .mono(true)
-                            .into_any_element(),
+                        ThumbState::Missing => {
+                            let chip_style = &theme.components.chip;
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .max_w_full()
+                                .min_w_0()
+                                .h(chip_style.height)
+                                .px(chip_style.pad_x)
+                                .rounded(chip_style.radius)
+                                .border(chip_style.border_width)
+                                .border_color(theme.line)
+                                .bg(theme.surface_2)
+                                .font_family(theme.fonts.mono.clone())
+                                .text_size(chip_style.font_size)
+                                .text_color(theme.fg_dim)
+                                .overflow_hidden()
+                                .child(div().min_w_0().truncate().child(chip_label(image, i)))
+                                .into_any_element()
+                        }
                     }
                 }),
         )

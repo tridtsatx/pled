@@ -5,10 +5,13 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use pled_harness_doc_types::pdf::format_page_list;
+use pled_harness_doc_types::pdf::limits::{MAX_MARKDOWN_CHARS, PdfLimits};
+use pled_harness_doc_types::pdf::{
+    ImagesResult, MarkdownResult, PdfRequest, PdfResponse, PreparedImagePayload, RenderResult,
+    WorkerMode,
+};
 use pled_harness_docworker::{DocError, WorkerLimits, run_pdf};
-use pled_harness_pdf::limits::{MAX_MARKDOWN_CHARS, PdfLimits};
-use pled_harness_pdf::pages::format_page_list;
-use pled_harness_pdf::{PdfRequest, PdfResponse, PreparedImagePayload, WorkerMode};
 use pled_harness_types::ImageRef;
 
 use crate::registry::MAX_TOOL_OUTPUT_BYTES;
@@ -117,7 +120,7 @@ fn store_payloads(
 }
 
 fn format_markdown_output(
-    res: pled_harness_pdf::MarkdownResult,
+    res: MarkdownResult,
     shown_path: &str,
     vision: bool,
 ) -> Result<ToolOutput, ToolError> {
@@ -179,7 +182,7 @@ fn format_markdown_output(
         && let Some(next) = res.next_page
     {
         let end = next
-            .saturating_add(pled_harness_pdf::limits::DEFAULT_MARKDOWN_PAGES as u32 - 1)
+            .saturating_add(pled_harness_doc_types::pdf::limits::DEFAULT_MARKDOWN_PAGES as u32 - 1)
             .min(res.total_pages);
         let range = if next == end {
             next.to_string()
@@ -203,10 +206,7 @@ fn format_markdown_output(
         .with_images(images))
 }
 
-fn format_images_output(
-    res: pled_harness_pdf::ImagesResult,
-    shown_path: &str,
-) -> Result<ToolOutput, ToolError> {
+fn format_images_output(res: ImagesResult, shown_path: &str) -> Result<ToolOutput, ToolError> {
     let images = store_payloads(&res.images, shown_path)?;
     let mut text = format!(
         "PDF {shown_path} ({} pages): extracted {} embedded image(s), attached below:",
@@ -235,10 +235,7 @@ fn format_images_output(
         .with_images(images))
 }
 
-fn format_render_output(
-    res: pled_harness_pdf::RenderResult,
-    shown_path: &str,
-) -> Result<ToolOutput, ToolError> {
+fn format_render_output(res: RenderResult, shown_path: &str) -> Result<ToolOutput, ToolError> {
     let images = store_payloads(&res.pages, shown_path)?;
     let rendered_nums: Vec<u32> = res.pages.iter().map(|p| p.page).collect();
     let list = format_page_list(&rendered_nums);
@@ -264,7 +261,7 @@ fn format_render_output(
         && let Some(next) = res.next_page
     {
         let end = next
-            .saturating_add(pled_harness_pdf::limits::MAX_RENDER_PAGES as u32 - 1)
+            .saturating_add(pled_harness_doc_types::pdf::limits::MAX_RENDER_PAGES as u32 - 1)
             .min(res.total_pages);
         let range = if next == end {
             next.to_string()

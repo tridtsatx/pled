@@ -21,6 +21,7 @@ pub enum PageNav {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Move {
     Open,
+    Reload,
     Nav(PageNav),
 }
 
@@ -58,6 +59,17 @@ impl Pager {
     /// Starts the first read; the offset to request, `None` when one is already in flight.
     pub fn open(&mut self) -> Option<u64> {
         self.begin(0, Move::Open)
+    }
+
+    /// Re-reads the current offset (or `0` if no page landed yet), preserving the back stack.
+    pub fn reload(&mut self) -> Option<u64> {
+        let offset = self.at.map_or(0, |at| at.offset);
+        self.begin(offset, Move::Reload)
+    }
+
+    /// Whether the loaded content spans more than one page.
+    pub fn is_multi_page(&self) -> bool {
+        self.at.is_some_and(|at| at.offset > 0 || at.next.is_some())
     }
 
     /// The offset to request for `nav`, `None` when it leads nowhere or a read is in flight.
@@ -107,6 +119,7 @@ impl Pager {
         };
         match pending.movement {
             Move::Open | Move::Nav(PageNav::First | PageNav::Last) => self.back.clear(),
+            Move::Reload => {}
             Move::Nav(PageNav::Prev) => {
                 self.back.pop();
             }

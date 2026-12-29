@@ -91,20 +91,12 @@ impl ActiveTurn {
         if let Some(flush) = step.text_coalescer.take_if_due(now)
             && let Some(seq) = step.assistant_item_seq
         {
-            self.session.events.emit(Event::TextDelta {
-                agent: self.agent.id(),
-                item_seq: seq,
-                text: flush,
-            });
+            crate::turn::stream::emit_stream_delta(&self.session, &self.agent, seq, flush, false);
         }
         if let Some(flush) = step.reasoning_coalescer.take_if_due(now)
             && let Some(seq) = step.reasoning_item_seq
         {
-            self.session.events.emit(Event::ReasoningDelta {
-                agent: self.agent.id(),
-                item_seq: seq,
-                text: flush,
-            });
+            crate::turn::stream::emit_stream_delta(&self.session, &self.agent, seq, flush, true);
         }
         for building in step.building_tools.values_mut() {
             if building.coalescer.take_if_due(now).is_some() {
@@ -130,22 +122,19 @@ impl ActiveTurn {
                     complete: false,
                 },
             };
-            self.agent
+            let mut transcript = self
+                .agent
                 .transcript
                 .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .upsert(item.clone());
+                .unwrap_or_else(|p| p.into_inner());
+            transcript.upsert(item.clone());
             self.session.events.emit(Event::ItemAdded(item));
         }
         step.text_acc.push_str(text);
         if let Some(flush) = step.text_coalescer.push(text, now)
             && let Some(seq) = step.assistant_item_seq
         {
-            self.session.events.emit(Event::TextDelta {
-                agent: self.agent.id(),
-                item_seq: seq,
-                text: flush,
-            });
+            crate::turn::stream::emit_stream_delta(&self.session, &self.agent, seq, flush, false);
         }
     }
 
@@ -166,22 +155,19 @@ impl ActiveTurn {
                     complete: false,
                 },
             };
-            self.agent
+            let mut transcript = self
+                .agent
                 .transcript
                 .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .upsert(item.clone());
+                .unwrap_or_else(|p| p.into_inner());
+            transcript.upsert(item.clone());
             self.session.events.emit(Event::ItemAdded(item));
         }
         step.reasoning_acc.push_str(text);
         if let Some(flush) = step.reasoning_coalescer.push(text, now)
             && let Some(seq) = step.reasoning_item_seq
         {
-            self.session.events.emit(Event::ReasoningDelta {
-                agent: self.agent.id(),
-                item_seq: seq,
-                text: flush,
-            });
+            crate::turn::stream::emit_stream_delta(&self.session, &self.agent, seq, flush, true);
         }
     }
 
@@ -194,15 +180,15 @@ impl ActiveTurn {
     /// one `Role::Assistant` history message and finalize their transcript cells.
     pub(crate) async fn commit_step(&self) -> Result<(), CoreError> {
         let _guard = self.commit_lock.lock().await;
-        self.commit_step_locked(None, None).await.map(|_| ())
+        self.commit_step_locked(None, None, true).await.map(|_| ())
     }
 
     pub(super) async fn commit_step_locked(
         &self,
         fallback_args: Option<(&str, &Value)>,
         synthetic_tool: Option<(CallId, String, Value)>,
+        stub_stale: bool,
     ) -> Result<Option<u64>, CoreError> {
-        let is_stream_boundary = fallback_args.is_none() && synthetic_tool.is_none();
         let (
             stale_unmatched,
             msg,
@@ -236,7 +222,7 @@ impl ActiveTurn {
             // If a new assistant step is committing at a stream boundary while
             // an earlier step left unclaimed ToolUses and no MCP call is running,
             // stub them first so history never strands an unanswered ToolUse.
-            let stale_unmatched = if is_stream_boundary
+            let stale_unmatched = if stub_stale
                 && self.in_flight.load(Ordering::Acquire) == 0
                 && !step.unmatched_calls.is_empty()
             {
@@ -283,6 +269,7 @@ impl ActiveTurn {
                     name: building.name,
                     input,
                     item_seq: building.item_seq,
+                    started_at: building.started_at,
                 });
             }
             let synthetic_seq = synthetic_tool.map(|(call_id, name, input)| {
@@ -425,6 +412,19 @@ impl ActiveTurn {
             notified.await;
         }
     }
+
+    pub(super) fn maybe_restore_thinking(&self) {
+        if self.in_flight.load(Ordering::Acquire) == 0
+            && !self.cancel.is_cancelled()
+            && !self.agent.stop_requested()
+        {
+            self.agent
+                .set_status(AgentStatus::Thinking, Some("thinking".to_string()));
+            self.session
+                .events
+                .emit(Event::AgentUpdated(self.agent.info()));
+        }
+    }
 }
 
 /// Shared turn slot connecting [`super::TransportMcpEndpoint`] to the currently
@@ -473,15 +473,7 @@ impl Drop for InFlightGuard {
     fn drop(&mut self) {
         let prev = self.active.in_flight.fetch_sub(1, Ordering::AcqRel);
         if prev == 1 {
-            if !self.active.cancel.is_cancelled() && !self.active.agent.stop_requested() {
-                self.active
-                    .agent
-                    .set_status(AgentStatus::Thinking, Some("thinking".to_string()));
-                self.active
-                    .session
-                    .events
-                    .emit(Event::AgentUpdated(self.active.agent.info()));
-            }
+            self.active.maybe_restore_thinking();
             self.active.idle_notify.notify_waiters();
         }
     }

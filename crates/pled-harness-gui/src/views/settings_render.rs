@@ -11,7 +11,7 @@ use pled_harness_config::registry::SettingsTab;
 use pled_harness_i18n::t;
 
 use crate::icons::{
-    arrow_down_icon, arrow_left_icon, cloud_icon, cpu_icon, file_text_icon, globe_icon,
+    arrow_down_icon, arrow_left_icon, brain_icon, cloud_icon, cpu_icon, file_text_icon, globe_icon,
     keyboard_icon, layers_icon, lock_icon, palette_icon, phone_icon, plug_icon, search_icon,
     server_icon, terminal_icon, tool_icon,
 };
@@ -27,7 +27,6 @@ use super::settings_cli::render_cli_section;
 use super::settings_disk::render_disk_section;
 use super::settings_dynamic::{
     DynamicRowTarget, SearchableRow, SettingsFocusTarget, render_dynamic_search_hit,
-    render_rules_section,
 };
 use super::settings_logic::SettingsAction;
 use super::settings_network::{render_network_lists, render_network_status};
@@ -38,7 +37,9 @@ use super::settings_providers::render_providers_section;
 use super::settings_remote::render_remote_section;
 use super::settings_row::{SettingRowOpts, render_setting_row};
 use super::settings_search::RankedSettingsSearch;
-use super::settings_sections::render_mcp_section;
+use super::settings_sections::{
+    RulesDraftOp, render_mcp_section, render_rules_section_interactive,
+};
 use super::settings_sections_extra::{render_daemon_section, render_keys_section};
 use super::settings_theme::{render_theme_row, render_theme_section};
 use super::settings_update::render_update_section;
@@ -55,6 +56,7 @@ impl SettingsView {
     ) {
         let previous_tab = self.active_tab;
         self.active_tab = tab;
+        self.memory_nav_active = false;
         self.track_theme_page(previous_tab, cx);
         if tab == SettingsTab::Network {
             self.request_network_status_once(cx);
@@ -130,15 +132,7 @@ impl SettingsView {
         let mods = &ks.modifiers;
 
         if key == "escape" && !mods.modified() {
-            if self.provider_auth.state.is_open() {
-                self.close_provider_auth_form(window, cx);
-            } else if self.open_select_key.is_some() {
-                self.close_select_popover(cx);
-            } else if self.is_searching() {
-                self.clear_search(window, cx);
-            } else {
-                self.emit_action(SettingsAction::Close, cx);
-            }
+            self.handle_escape(window, cx);
             cx.stop_propagation();
         } else if is_focus_search_shortcut(key, mods, is_text_input_focused(window)) {
             self.focus_search(window, cx);
@@ -163,6 +157,7 @@ fn is_focus_search_shortcut(key: &str, mods: &Modifiers, text_input_focused: boo
 
 pub(super) fn render_header(
     view: &SettingsView,
+    narrow: bool,
     theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -174,7 +169,11 @@ pub(super) fn render_header(
         .flex()
         .flex_row()
         .items_center()
-        .gap(theme.spacing.s12)
+        .gap(if narrow {
+            theme.spacing.s8
+        } else {
+            theme.spacing.s12
+        })
         .h(px(44.0))
         .pl(theme.spacing.s8)
         .pr(theme.spacing.s12)
@@ -186,9 +185,13 @@ pub(super) fn render_header(
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(theme.spacing.s12)
-                .flex_1()
-                .min_w_0()
+                .gap(if narrow {
+                    theme.spacing.s6
+                } else {
+                    theme.spacing.s12
+                })
+                .when(!narrow, |d| d.flex_1().min_w_0())
+                .when(narrow, |d| d.flex_shrink_0())
                 .child(
                     IconButton::new(
                         ("settings-back", entity_id),
@@ -206,7 +209,7 @@ pub(super) fn render_header(
                         .text_color(theme.fg_strong)
                         .child(t!("settings-title")),
                 )
-                .when(!beginner, |this| {
+                .when(!beginner && !narrow, |this| {
                     this.child(
                         div()
                             .flex_1()
@@ -219,7 +222,7 @@ pub(super) fn render_header(
                     )
                 })
                 .when(beginner, |this| {
-                    this.child(div().flex_1()).child(
+                    this.when(!narrow, |d| d.child(div().flex_1())).child(
                         Button::new(
                             ("settings-exit-beginner", entity_id),
                             t!("settings-beginner-exit-button"),
@@ -240,34 +243,46 @@ pub(super) fn render_header(
                 .flex()
                 .flex_row()
                 .items_center()
-                .flex_shrink_0()
+                .when(narrow, |d| d.flex_1().min_w_0())
+                .when(!narrow, |d| d.flex_shrink_0())
                 .gap(theme.spacing.s6)
-                .child(search_icon(theme.fg_faint, px(14.0)))
-                .child(div().w(px(236.0)).child(view.search_input.clone()))
                 .child(
                     div()
-                        .min_w(px(52.0))
                         .flex_shrink_0()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_end()
-                        .when(has_query, |this| {
-                            this.child(
-                                Button::new(
-                                    ("settings-clear-search", entity_id),
-                                    t!("settings-search-clear"),
+                        .child(search_icon(theme.fg_faint, px(14.0))),
+                )
+                .child(
+                    div()
+                        .when(narrow, |d| d.flex_1().min_w_0())
+                        .when(!narrow, |d| d.w(px(236.0)))
+                        .child(view.search_input.clone()),
+                )
+                .when(!narrow || has_query, |this| {
+                    this.child(
+                        div()
+                            .when(!narrow, |d| d.min_w(px(52.0)))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_end()
+                            .when(has_query, |this| {
+                                this.child(
+                                    Button::new(
+                                        ("settings-clear-search", entity_id),
+                                        t!("settings-search-clear"),
+                                    )
+                                    .ghost()
+                                    .small()
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.clear_search(window, cx);
+                                        },
+                                    )),
                                 )
-                                .ghost()
-                                .small()
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        this.clear_search(window, cx);
-                                    },
-                                )),
-                            )
-                        }),
-                ),
+                            }),
+                    )
+                }),
         )
         .into_any_element()
 }
@@ -275,6 +290,7 @@ pub(super) fn render_header(
 pub(super) fn render_nav(
     view: &SettingsView,
     nav_width: gpui::Pixels,
+    narrow: bool,
     theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -287,7 +303,7 @@ pub(super) fn render_nav(
         gate::settings_tab_shown(*tab, remote) && beginner_gate::settings_tab_shown(*tab, beginner)
     });
     let tab_buttons = shown_tabs.map(|tab| {
-        let active = !searching && view.active_tab == tab;
+        let active = !searching && !view.memory_nav_active && view.active_tab == tab;
         let hit_count = view.search_results.tab_counts[tab.index()];
         let muted = searching && hit_count == 0;
 
@@ -307,6 +323,7 @@ pub(super) fn render_nav(
             .items_center()
             .gap(theme.spacing.s8)
             .h(px(30.0))
+            .flex_shrink_0()
             .px(theme.spacing.s8)
             .rounded(theme.radii.sm)
             .bg(if active {
@@ -326,15 +343,78 @@ pub(super) fn render_nav(
             .child(tab_icon(tab, fg, px(15.0)))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
+                    .when(!narrow, |d| d.flex_1().min_w_0().truncate())
                     .child(settings_catalog::tab_label(tab)),
             )
             .when(searching && hit_count > 0, |this| {
                 this.child(Chip::new(format!("{hit_count}")).mono(true))
             })
     });
+
+    let memory_active = !searching && view.memory_nav_active;
+    let memory_fg = if memory_active {
+        theme.fg_strong
+    } else if searching {
+        theme.fg_faint
+    } else {
+        theme.fg_dim
+    };
+    let memory_nav_button = (!beginner).then(|| {
+        div()
+            .id("settings-nav-memory")
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(theme.spacing.s8)
+            .h(px(30.0))
+            .flex_shrink_0()
+            .px(theme.spacing.s8)
+            .rounded(theme.radii.sm)
+            .bg(if memory_active {
+                theme.sel
+            } else {
+                transparent_black()
+            })
+            .text_size(theme.font_sizes.fs_13)
+            .text_color(memory_fg)
+            .when(memory_active, |this| this.font_weight(FontWeight::SEMIBOLD))
+            .when(!memory_active, |this| {
+                this.hover(|s| s.bg(theme.hover).text_color(theme.fg))
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_memory_section(window, cx);
+            }))
+            .child(brain_icon(memory_fg, px(15.0)))
+            .child(
+                div()
+                    .when(!narrow, |d| d.flex_1().min_w_0().truncate())
+                    .child(t!("settings-nav-memory")),
+            )
+    });
+
+    if narrow {
+        return div()
+            .id(("settings-nav-scroll", entity_id))
+            .w_full()
+            .flex_shrink_0()
+            .bg(theme.bg_side)
+            .border_b(theme.borders.thin)
+            .border_color(theme.line)
+            .overflow_x_scroll()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(2.0))
+                    .px(theme.spacing.s8)
+                    .py(theme.spacing.s6)
+                    .children(tab_buttons)
+                    .children(memory_nav_button),
+            )
+            .into_any_element();
+    }
 
     div()
         .relative()
@@ -350,12 +430,17 @@ pub(super) fn render_nav(
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&view.nav_scroll)
-                .px(theme.spacing.s8)
-                .py(theme.spacing.s12)
-                .flex()
-                .flex_col()
-                .gap(px(1.0))
-                .children(tab_buttons),
+                .child(
+                    div()
+                        .w_full()
+                        .px(theme.spacing.s8)
+                        .py(theme.spacing.s12)
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .children(tab_buttons)
+                        .children(memory_nav_button),
+                ),
         )
         .child(Scrollbar::vertical(
             ("settings-nav-scrollbar", entity_id),
@@ -367,6 +452,7 @@ pub(super) fn render_nav(
 pub(super) fn render_main_pane(
     view: &mut SettingsView,
     grid_cols: u16,
+    narrow: bool,
     window: &mut Window,
     theme: &Theme,
     cx: &mut Context<SettingsView>,
@@ -374,12 +460,16 @@ pub(super) fn render_main_pane(
     let entity_id = cx.entity_id();
     let title = if view.is_searching() {
         t!("settings-search-results", query = view.query.trim())
+    } else if view.memory_nav_active {
+        t!("settings-nav-memory")
     } else {
         settings_catalog::tab_label(view.active_tab)
     };
 
     let content: AnyElement = if view.is_searching() {
         render_search_results(view, window, theme, cx)
+    } else if view.memory_nav_active {
+        view.memory_view.clone().into_any_element()
     } else {
         render_active_tab_content(view, grid_cols, window, theme, cx)
     };
@@ -395,7 +485,11 @@ pub(super) fn render_main_pane(
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&view.main_scroll)
-                .px(theme.spacing.s32)
+                .px(if narrow {
+                    theme.spacing.s16
+                } else {
+                    theme.spacing.s32
+                })
                 .pt(theme.spacing.s20)
                 .pb(theme.spacing.s48)
                 .child(
@@ -439,7 +533,10 @@ fn render_search_results(
                 div()
                     .text_size(theme.font_sizes.fs_13)
                     .text_color(theme.fg_dim)
-                    .child(t!("settings-search-none")),
+                    .child(super::settings_row::render_inline_code_text(
+                        &t!("settings-search-none"),
+                        theme,
+                    )),
             )
             .child(
                 Button::new("settings-empty-clear", t!("settings-search-clear-all"))
@@ -572,7 +669,17 @@ fn render_active_tab_content(
 
     match tab {
         SettingsTab::Tools => {
-            sections.push(render_rules_section(view, theme, cx));
+            sections.push(render_rules_section_interactive(
+                view,
+                &view.rules_draft,
+                theme,
+                cx,
+                |this, op: RulesDraftOp, window, cx| {
+                    if let Some(action) = this.rules_draft.apply(op, window, cx) {
+                        this.emit_action(action, cx);
+                    }
+                },
+            ));
         }
         SettingsTab::Input => {
             if !beginner {

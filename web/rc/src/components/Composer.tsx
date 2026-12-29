@@ -199,7 +199,7 @@ export function Composer({
               return (
                 <div
                   key={u.id}
-                  className={`inline-flex h-6 items-center gap-1.5 rounded-sm border px-2 font-mono text-[11px] ${
+                  className={`inline-flex min-h-6 max-w-full min-w-0 items-center gap-1.5 rounded-sm border px-2 py-0.5 font-mono text-[11px] ${
                     u.status === "error"
                       ? "border-danger/40 bg-danger-soft text-danger"
                       : u.status === "done"
@@ -207,9 +207,13 @@ export function Composer({
                         : "border-line bg-surface text-fg"
                   }`}
                 >
-                  <FileIcon size={12} />
-                  <span className="max-w-[160px] truncate">{u.name}</span>
-                  <span className="text-faint">
+                  <FileIcon size={12} className="shrink-0" />
+                  <span className="max-w-[160px] min-w-0 truncate">{u.name}</span>
+                  <span
+                    className={`min-w-0 text-faint ${
+                      u.status === "error" ? "break-words text-danger/90" : "shrink-0"
+                    }`}
+                  >
                     {u.status === "uploading"
                       ? `${pct}%`
                       : u.status === "error"
@@ -220,7 +224,7 @@ export function Composer({
                     type="button"
                     onClick={() => onRemoveUpload(u.id)}
                     aria-label={`Remove ${u.name}`}
-                    className="rounded-sm p-0.5 hover:bg-hover"
+                    className="shrink-0 rounded-sm p-0.5 hover:bg-hover"
                   >
                     <X size={11} />
                   </button>
@@ -245,10 +249,10 @@ export function Composer({
             onPaste={handlePaste}
             placeholder={
               disabled
-                ? "Connect and select a session to send a message…"
+                ? "Connect and select a session…"
                 : turnActive
-                  ? "Steer the active turn… (Enter sends, Shift+Enter newline)"
-                  : "Message Pled Harness… (Enter sends, Shift+Enter newline)"
+                  ? "Steer the active turn…"
+                  : "Message Pled Harness…"
             }
             className="block max-h-[220px] min-h-[44px] w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[14px] leading-[22px] text-strong placeholder:text-faint focus:outline-none disabled:opacity-50"
           />
@@ -296,7 +300,7 @@ export function Composer({
                 <ModeGlyph mode={activeMode} size={14} />
               </button>
               {modeMenuOpen && (
-                <div className="absolute bottom-9 left-0 z-30 w-64 rounded-md border border-line bg-raised p-1 shadow-lg">
+                <div className="absolute bottom-9 left-0 z-30 w-64 max-w-[calc(100vw-2rem)] rounded-md border border-line bg-raised p-1 shadow-lg">
                   {WEB_ALLOWED_MODES.map((m) => {
                     const meta = MODE_META[m];
                     const selected = activeMode === m;

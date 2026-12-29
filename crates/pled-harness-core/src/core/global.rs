@@ -163,11 +163,21 @@ impl Core {
                                     prompt_names,
                                 )
                             }
+                            pled_harness_mcp::ServerStatus::AuthRequired { message, .. } => {
+                                let s = if is_enabled {
+                                    "auth_required"
+                                } else {
+                                    "disabled"
+                                };
+                                (s.to_string(), Some(message), 0, 0, 0, Vec::new())
+                            }
                             pled_harness_mcp::ServerStatus::Failed(err) => {
                                 let s = if is_enabled { "failed" } else { "disabled" };
                                 (s.to_string(), Some(err), 0, 0, 0, Vec::new())
                             }
                         };
+                    let auth_required = self.deps.mcp.is_auth_required(&name);
+                    let oauth_signed_in = self.deps.mcp.is_oauth_signed_in(&name);
                     servers.push(pled_harness_types::protocol::McpServerInfo {
                         name,
                         status: status_str,
@@ -176,6 +186,8 @@ impl Core {
                         resources,
                         prompts,
                         prompt_names,
+                        auth_required,
+                        oauth_signed_in,
                     });
                 }
                 Some(Reply::McpServers { servers })
@@ -246,6 +258,126 @@ impl Core {
             Request::ListPlugins => Some(Reply::Plugins {
                 plugins: self.installed_plugins(),
             }),
+            Request::ReloadPlugins => Some(self.reload_plugins().await),
+            Request::GetUsageOverview {
+                period,
+                refresh_quotas,
+            } => Some(match self.usage_overview(*period, *refresh_quotas).await {
+                Ok(overview) => Reply::UsageOverview(Box::new(overview)),
+                Err(e) => Reply::Error {
+                    message: e.to_string(),
+                },
+            }),
+            Request::GenerateMedia {
+                kind,
+                prompt,
+                model,
+                size,
+                aspect_ratio,
+                duration_secs,
+                count,
+                reference_images,
+                output_path,
+            } => {
+                let cwd = self.deps.paths.data_dir.join("media");
+                let res = crate::media::generate(
+                    self,
+                    &cwd,
+                    crate::media::MediaParams {
+                        kind: *kind,
+                        prompt: prompt.clone(),
+                        model: model.clone(),
+                        size: size.clone(),
+                        aspect_ratio: aspect_ratio.clone(),
+                        duration_secs: *duration_secs,
+                        count: *count,
+                        reference_images: reference_images.clone(),
+                        output_path: output_path.clone(),
+                    },
+                )
+                .await;
+                Some(match res {
+                    Ok(result) => Reply::MediaGenerated(Box::new(result)),
+                    Err(e) => Reply::Error {
+                        message: e.to_string(),
+                    },
+                })
+            }
+            Request::ListMemories {
+                query,
+                scope,
+                kind,
+                limit,
+                cwd,
+            } => Some(
+                self.list_memories(query.clone(), *scope, *kind, *limit, cwd.clone())
+                    .await,
+            ),
+            Request::SaveMemory {
+                id,
+                scope,
+                kind,
+                title,
+                text,
+                tags,
+                pinned,
+                cwd,
+            } => Some(
+                self.save_memory(super::memory_handlers::SaveMemoryArgs {
+                    id: id.clone(),
+                    scope: *scope,
+                    kind: *kind,
+                    title: title.clone(),
+                    text: text.clone(),
+                    tags: tags.clone(),
+                    pinned: *pinned,
+                    cwd: cwd.clone(),
+                })
+                .await,
+            ),
+            Request::DeleteMemory { id, scope, cwd } => {
+                Some(self.delete_memory(id.clone(), *scope, cwd.clone()).await)
+            }
+            Request::SetMemoryPinned {
+                id,
+                scope,
+                pinned,
+                cwd,
+            } => Some(
+                self.set_memory_pinned(id.clone(), *scope, *pinned, cwd.clone())
+                    .await,
+            ),
+            Request::ListPermissionRules { cwd } => {
+                Some(self.list_permission_rules(None, cwd.as_deref()).await)
+            }
+            Request::MutatePermissionRule {
+                scope,
+                kind,
+                rule,
+                remove,
+                cwd,
+            } => {
+                if *scope == pled_harness_types::admin::PermissionRuleScopeWire::Session {
+                    None
+                } else {
+                    Some(
+                        self.mutate_permission_rule(
+                            None,
+                            *scope,
+                            *kind,
+                            rule.clone(),
+                            *remove,
+                            cwd.as_deref(),
+                        )
+                        .await,
+                    )
+                }
+            }
+            Request::McpAuth { server } => Some(self.handle_mcp_auth(server.clone()).await),
+            Request::CancelMcpAuth { server } => {
+                Some(self.handle_cancel_mcp_auth(server.clone()).await)
+            }
+            Request::McpLogout { server } => Some(self.handle_mcp_logout(server.clone()).await),
             Request::ListAuth => Some(self.handle_list_auth().await),
             Request::NetworkStatus | Request::NetworkRetest => self.handle_network(req),
             Request::UpdateStatus | Request::UpdateCheck | Request::UpdateInstall => {
@@ -303,7 +435,7 @@ impl Core {
                     .await,
             ),
             Request::RunPluginCommand { name, args } => {
-                match self.deps.plugins.run_command(name, args.clone()).await {
+                match self.plugins().run_command(name, args.clone()).await {
                     Ok(outcome) => {
                         let proto_outcome = match outcome {
                             pled_harness_plugin::CommandOutcome::InsertText(text) => {
@@ -340,8 +472,7 @@ impl Core {
         use pled_harness_types::protocol::PluginInfo;
 
         let mut out: Vec<PluginInfo> = self
-            .deps
-            .plugins
+            .plugins()
             .list()
             .into_iter()
             .map(|p| PluginInfo {
@@ -505,6 +636,95 @@ impl Core {
             Err(e) => Reply::Error {
                 message: e.to_string(),
             },
+        }
+    }
+    /// Hot-reload plugins from disk via [`arc_swap::ArcSwap`], preserving the old
+    /// host if every previously loaded plugin fails to reload.
+    async fn reload_plugins(&self) -> Reply {
+        if !self.network.online() {
+            return Reply::Plugins {
+                plugins: self.installed_plugins(),
+            };
+        }
+        let cfg = self.config();
+        let ui_sink = std::sync::Arc::new(CoreUiSink {
+            core: self.self_weak.get().cloned().unwrap_or_default(),
+        });
+        let new_host =
+            std::sync::Arc::new(pled_harness_plugin::PluginHost::load(&cfg.plugins, ui_sink).await);
+        let old_host = self.plugins();
+        if !old_host.plugins.is_empty()
+            && new_host.plugins.is_empty()
+            && !new_host.errors.is_empty()
+        {
+            let detail = new_host
+                .errors
+                .iter()
+                .map(|(name, err)| format!("{name}: {err}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Reply::Error {
+                message: format!("plugin reload failed (keeping previous plugins): {detail}"),
+            };
+        }
+
+        self.plugins.store(std::sync::Arc::clone(&new_host));
+        let old_tool_names: Vec<String> = old_host.tools().into_iter().map(|t| t.name).collect();
+        let mut new_tools = self.deps.tools.clone();
+        for name in &old_tool_names {
+            new_tools = new_tools.without(name);
+        }
+        for tool in pled_harness_tools::builtin::plugin::plugin_tools(new_host) {
+            new_tools.register(tool);
+        }
+        let cached_mcp = self
+            .cached_mcp_tools
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_default();
+        for tool in &cached_mcp {
+            new_tools.register(tool.clone());
+        }
+        if let Ok(sessions) = self.sessions.read() {
+            for session in sessions.values() {
+                if let Ok(mut g) = session.tools.write() {
+                    *g = new_tools.clone();
+                }
+                if let Some(main) = session.main_agent()
+                    && let Ok(mut g) = main.tools.write()
+                {
+                    *g =
+                        pled_harness_tools::orchestrator_tools(&new_tools, session.fusion_active());
+                }
+            }
+        }
+        Reply::Plugins {
+            plugins: self.installed_plugins(),
+        }
+    }
+}
+
+struct CoreUiSink {
+    core: std::sync::Weak<Core>,
+}
+
+impl pled_harness_plugin::UiSink for CoreUiSink {
+    fn toast(&self, text: &str) {
+        if let Some(core) = self.core.upgrade() {
+            core.broadcast_event(Event::PluginToast {
+                plugin: String::new(),
+                text: text.to_string(),
+            });
+        }
+    }
+
+    fn status(&self, text: &str) {
+        if let Some(core) = self.core.upgrade() {
+            core.broadcast_event(Event::PluginStatus {
+                plugin: String::new(),
+                text: text.to_string(),
+            });
         }
     }
 }

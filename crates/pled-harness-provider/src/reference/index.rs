@@ -15,7 +15,8 @@
 use std::collections::HashMap;
 
 use pled_harness_types::{Effort, ModelKind, PriceStep, PriceSteps, Pricing};
-use serde::{Deserialize, Deserializer};
+use serde::Deserializer;
+use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use super::identity;
 
@@ -91,19 +92,17 @@ pub struct ReferenceIndex {
 impl ReferenceIndex {
     /// Parse the (decompressed) payload.
     pub fn parse(json: &[u8]) -> Result<Self, serde_json::Error> {
-        serde_json::from_slice(json).map(Self::from_hosts)
+        let mut de = serde_json::Deserializer::from_slice(json);
+        let hosts = HostsSeed.deserialize(&mut de)?;
+        de.end()?;
+        Ok(Self::fold(hosts))
     }
 
     pub(super) fn from_reader(reader: impl std::io::Read) -> Result<Self, serde_json::Error> {
-        serde_json::from_reader(reader).map(Self::from_hosts)
-    }
-
-    fn from_hosts(raw: HashMap<String, Lenient<RawHost>>) -> Self {
-        Self::fold(
-            raw.into_iter()
-                .filter_map(|(host, body)| body.into_inner().map(|body| (host, body)))
-                .collect(),
-        )
+        let mut de = serde_json::Deserializer::from_reader(reader);
+        let hosts = HostsSeed.deserialize(&mut de)?;
+        de.end()?;
+        Ok(Self::fold(hosts))
     }
 
     pub fn len(&self) -> usize {
@@ -156,12 +155,9 @@ impl ReferenceIndex {
             names.push(host.into_boxed_str());
             // Rows in id order: a tie between two names goes to the first,
             // and that must not depend on the hasher.
-            let mut rows: Vec<(String, Lenient<RawModel>)> = body.models.into_iter().collect();
+            let mut rows = body.models;
             rows.sort_by(|a, b| a.0.cmp(&b.0));
             for (id, row) in rows {
-                let Some(row) = row.into_inner() else {
-                    continue;
-                };
                 if id.chars().count() > MAX_ID_CHARS {
                     continue;
                 }
@@ -215,13 +211,13 @@ struct Votes {
 impl Votes {
     fn add(&mut self, host: u16, tagged: bool, row: RawModel) {
         self.rows += 1;
-        if row.reasoning == Some(true) || row.ladder.is_some() {
+        if row.reasoning == Some(true) || row.ladder_mask != 0 {
             self.reasoning += 1;
         }
-        if row.has_input_modality("image") {
+        if row.vision {
             self.vision += 1;
         }
-        if row.has_input_modality("audio") {
+        if row.audio {
             self.audio += 1;
         }
         if let Some(name) = row.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
@@ -235,7 +231,13 @@ impl Votes {
                 vote(&mut self.output, output);
             }
         }
-        if let Some(ladder) = row.ladder {
+        if row.ladder_mask != 0 {
+            let ladder: Vec<Effort> = Effort::ALL
+                .into_iter()
+                .enumerate()
+                .filter(|(idx, _)| (row.ladder_mask & (1u32 << idx)) != 0)
+                .map(|(_, effort)| effort)
+                .collect();
             vote(&mut self.ladders, ladder);
         }
         if let Some(kind) = row.kind.as_deref().and_then(ModelKind::parse) {
@@ -309,110 +311,874 @@ fn tokens(value: Option<f64>) -> Option<u32> {
     u32::try_from(value as u64).ok()
 }
 
-/// A value of the expected shape, or anything else — skipped rather than
-/// failing the whole payload over one odd host or row.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Lenient<T> {
-    Value(T),
-    Other(serde::de::IgnoredAny),
+/// Result of streaming a field value without buffering into `serde::__private::de::Content`.
+enum Parsed<T> {
+    Ok(T),
+    Malformed,
 }
 
-impl<T> Lenient<T> {
-    fn into_inner(self) -> Option<T> {
-        match self {
-            Lenient::Value(value) => Some(value),
-            Lenient::Other(_) => None,
-        }
+fn drain_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<(), A::Error> {
+    while seq.next_element::<IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+fn drain_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<(), A::Error> {
+    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+struct HostsSeed;
+
+impl<'de> DeserializeSeed<'de> for HostsSeed {
+    type Value = Vec<(String, RawHost)>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_map(HostsVisitor)
     }
 }
 
-#[derive(Deserialize)]
+struct HostsVisitor;
+
+impl<'de> Visitor<'de> for HostsVisitor {
+    type Value = Vec<(String, RawHost)>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a map of hosts")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut hosts = Vec::new();
+        while let Some(host) = map.next_key::<String>()? {
+            if let Some(body) = map.next_value_seed(HostSeed)? {
+                hosts.push((host, body));
+            }
+        }
+        Ok(hosts)
+    }
+}
+
 struct RawHost {
-    models: HashMap<String, Lenient<RawModel>>,
+    models: Vec<(String, RawModel)>,
+}
+
+struct HostSeed;
+
+impl<'de> DeserializeSeed<'de> for HostSeed {
+    type Value = Option<RawHost>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(HostVisitor)
+    }
+}
+
+struct HostVisitor;
+
+impl<'de> Visitor<'de> for HostVisitor {
+    type Value = Option<RawHost>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a host object or ignored value")
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(None)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut models = None;
+        let mut malformed = false;
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "models" {
+                match map.next_value_seed(ModelsMapSeed)? {
+                    Parsed::Ok(list) => models = Some(list),
+                    Parsed::Malformed => malformed = true,
+                }
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        if malformed {
+            return Ok(None);
+        }
+        Ok(models.map(|models| RawHost { models }))
+    }
+}
+
+struct ModelsMapSeed;
+
+impl<'de> DeserializeSeed<'de> for ModelsMapSeed {
+    type Value = Parsed<Vec<(String, RawModel)>>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(ModelsMapVisitor)
+    }
+}
+
+struct ModelsMapVisitor;
+
+impl<'de> Visitor<'de> for ModelsMapVisitor {
+    type Value = Parsed<Vec<(String, RawModel)>>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a map of models")
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut rows = Vec::new();
+        while let Some(id) = map.next_key::<String>()? {
+            if let Some(row) = map.next_value_seed(ModelRowSeed)? {
+                rows.push((id, row));
+            }
+        }
+        Ok(Parsed::Ok(rows))
+    }
 }
 
 /// The fields of one models.dev row the index reads; the rest is skipped.
-#[derive(Deserialize, Default)]
-#[serde(default)]
+#[derive(Default)]
 struct RawModel {
     name: Option<String>,
     kind: Option<String>,
     reasoning: Option<bool>,
-    #[serde(rename = "reasoning_options", deserialize_with = "read_ladder")]
-    ladder: Option<Vec<Effort>>,
+    ladder_mask: u32,
+    vision: bool,
+    audio: bool,
     limit: Option<RawLimit>,
     cost: Option<RawCost>,
-    modalities: Option<RawModalities>,
     int: Option<f64>,
     tps: Option<f64>,
 }
 
-impl RawModel {
-    fn has_input_modality(&self, needle: &str) -> bool {
-        self.modalities
-            .as_ref()
-            .and_then(|m| m.input.as_ref())
-            .is_some_and(|input| input.iter().any(|kind| kind.as_str() == Some(needle)))
+struct ModelRowSeed;
+
+impl<'de> DeserializeSeed<'de> for ModelRowSeed {
+    type Value = Option<RawModel>;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(ModelRowVisitor)
     }
 }
 
-// Compact the arrays before keeping rows for the deterministic host/id sort.
-fn read_ladder<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<Effort>>, D::Error> {
-    let Some(values) = Option::<Vec<RawOption>>::deserialize(d)?
-        .into_iter()
-        .flatten()
-        .find(|option| option.kind.as_deref() == Some("effort"))
-        .and_then(|option| option.values)
-    else {
-        return Ok(None);
-    };
-    let ladder: Vec<_> = Effort::ALL
-        .into_iter()
-        .filter(|effort| {
-            values
-                .iter()
-                .any(|value| value.as_str() == Some(effort.as_str()))
+struct ModelRowVisitor;
+
+impl<'de> Visitor<'de> for ModelRowVisitor {
+    type Value = Option<RawModel>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a model object or ignored value")
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(None)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut row = RawModel::default();
+        let mut malformed = false;
+        while let Some(key) = map.next_key::<String>()? {
+            if malformed {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            match key.as_str() {
+                "name" => match map.next_value_seed(OptStringSeed)? {
+                    Parsed::Ok(v) => row.name = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "kind" => match map.next_value_seed(OptStringSeed)? {
+                    Parsed::Ok(v) => row.kind = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "reasoning" => match map.next_value_seed(OptBoolSeed)? {
+                    Parsed::Ok(v) => row.reasoning = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "reasoning_options" => match map.next_value_seed(OptLadderSeed)? {
+                    Parsed::Ok(mask) => row.ladder_mask = mask,
+                    Parsed::Malformed => malformed = true,
+                },
+                "limit" => match map.next_value_seed(OptLimitSeed)? {
+                    Parsed::Ok(v) => row.limit = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "cost" => match map.next_value_seed(OptCostSeed)? {
+                    Parsed::Ok(v) => row.cost = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "modalities" => match map.next_value_seed(OptModalitiesSeed)? {
+                    Parsed::Ok((vision, audio)) => {
+                        row.vision = vision;
+                        row.audio = audio;
+                    }
+                    Parsed::Malformed => malformed = true,
+                },
+                "int" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => row.int = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "tps" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => row.tps = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok((!malformed).then_some(row))
+    }
+}
+
+struct OptStringSeed;
+impl<'de> DeserializeSeed<'de> for OptStringSeed {
+    type Value = Parsed<Option<String>>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptStringVisitor)
+    }
+}
+struct OptStringVisitor;
+impl<'de> Visitor<'de> for OptStringVisitor {
+    type Value = Parsed<Option<String>>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a string or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(None))
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(Some(v.to_owned())))
+    }
+    fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(Some(v)))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)?;
+        Ok(Parsed::Malformed)
+    }
+}
+
+struct OptBoolSeed;
+impl<'de> DeserializeSeed<'de> for OptBoolSeed {
+    type Value = Parsed<Option<bool>>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptBoolVisitor)
+    }
+}
+struct OptBoolVisitor;
+impl<'de> Visitor<'de> for OptBoolVisitor {
+    type Value = Parsed<Option<bool>>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a boolean or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(None))
+    }
+    fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(Some(v)))
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)?;
+        Ok(Parsed::Malformed)
+    }
+}
+
+struct OptF64Seed;
+impl<'de> DeserializeSeed<'de> for OptF64Seed {
+    type Value = Parsed<Option<f64>>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptF64Visitor)
+    }
+}
+struct OptF64Visitor;
+impl<'de> Visitor<'de> for OptF64Visitor {
+    type Value = Parsed<Option<f64>>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a number or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(None))
+    }
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(Some(v as f64)))
+    }
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(Some(v as f64)))
+    }
+    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(Some(v)))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)?;
+        Ok(Parsed::Malformed)
+    }
+}
+
+struct OptLadderSeed;
+impl<'de> DeserializeSeed<'de> for OptLadderSeed {
+    type Value = Parsed<u32>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptLadderVisitor)
+    }
+}
+struct OptLadderVisitor;
+impl<'de> Visitor<'de> for OptLadderVisitor {
+    type Value = Parsed<u32>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("reasoning_options array or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(0))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut found_effort = false;
+        let mut ladder_mask = 0u32;
+        let mut malformed = false;
+        while let Some(parsed) = seq.next_element_seed(ReasoningOptionSeed)? {
+            match parsed {
+                Parsed::Ok((is_effort, mask)) => {
+                    if !found_effort && is_effort {
+                        found_effort = true;
+                        ladder_mask = mask;
+                    }
+                }
+                Parsed::Malformed => malformed = true,
+            }
+        }
+        Ok(if malformed {
+            Parsed::Malformed
+        } else {
+            Parsed::Ok(ladder_mask)
         })
-        .collect();
-    Ok((!ladder.is_empty()).then_some(ladder))
+    }
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct RawOption {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    values: Option<Vec<serde_json::Value>>,
+struct ReasoningOptionSeed;
+impl<'de> DeserializeSeed<'de> for ReasoningOptionSeed {
+    type Value = Parsed<(bool, u32)>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(ReasoningOptionVisitor)
+    }
+}
+struct ReasoningOptionVisitor;
+impl<'de> Visitor<'de> for ReasoningOptionVisitor {
+    type Value = Parsed<(bool, u32)>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a reasoning option object")
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut is_effort = false;
+        let mut mask = 0u32;
+        let mut malformed = false;
+        while let Some(key) = map.next_key::<String>()? {
+            if malformed {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            match key.as_str() {
+                "type" => match map.next_value_seed(OptStringSeed)? {
+                    Parsed::Ok(kind) => is_effort = kind.as_deref() == Some("effort"),
+                    Parsed::Malformed => malformed = true,
+                },
+                "values" => match map.next_value_seed(OptEffortMaskSeed)? {
+                    Parsed::Ok(m) => mask = m,
+                    Parsed::Malformed => malformed = true,
+                },
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(if malformed {
+            Parsed::Malformed
+        } else {
+            Parsed::Ok((is_effort, mask))
+        })
+    }
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
+struct OptEffortMaskSeed;
+impl<'de> DeserializeSeed<'de> for OptEffortMaskSeed {
+    type Value = Parsed<u32>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptEffortMaskVisitor)
+    }
+}
+struct OptEffortMaskVisitor;
+impl<'de> Visitor<'de> for OptEffortMaskVisitor {
+    type Value = Parsed<u32>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("effort values array or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(0))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut mask = 0u32;
+        while let Some(bit) = seq.next_element_seed(EffortBitSeed)? {
+            mask |= bit;
+        }
+        Ok(Parsed::Ok(mask))
+    }
+}
+
+struct EffortBitSeed;
+impl<'de> DeserializeSeed<'de> for EffortBitSeed {
+    type Value = u32;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(EffortBitVisitor)
+    }
+}
+struct EffortBitVisitor;
+impl<'de> Visitor<'de> for EffortBitVisitor {
+    type Value = u32;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("any json value")
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        let bit = Effort::ALL
+            .into_iter()
+            .position(|effort| effort.as_str() == v)
+            .map_or(0, |idx| 1u32 << idx);
+        Ok(bit)
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(0)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(0)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(0)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(0)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(0)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(0)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(0)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)?;
+        Ok(0)
+    }
+}
+
+#[derive(Default)]
 struct RawLimit {
     context: Option<f64>,
     output: Option<f64>,
+}
+
+struct OptLimitSeed;
+impl<'de> DeserializeSeed<'de> for OptLimitSeed {
+    type Value = Parsed<Option<RawLimit>>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptLimitVisitor)
+    }
+}
+struct OptLimitVisitor;
+impl<'de> Visitor<'de> for OptLimitVisitor {
+    type Value = Parsed<Option<RawLimit>>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a limit object or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(None))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut limit = RawLimit::default();
+        let mut malformed = false;
+        while let Some(key) = map.next_key::<String>()? {
+            if malformed {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            match key.as_str() {
+                "context" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => limit.context = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "output" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => limit.output = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(if malformed {
+            Parsed::Malformed
+        } else {
+            Parsed::Ok(Some(limit))
+        })
+    }
 }
 
 /// models.dev's `cost`. Prices by prompt length come as `tiers` (each with
 /// the context size it starts above); older rows carry only
 /// `context_over_200k`, a mirror of the same step whose name is not its
 /// threshold (the tier next to it may start at 272k), so the tiers win.
-#[derive(Deserialize, Default)]
-#[serde(default)]
+#[derive(Default)]
 struct RawCost {
     input: Option<f64>,
     output: Option<f64>,
     cache_read: Option<f64>,
     cache_write: Option<f64>,
-    tiers: Option<Lenient<Vec<Lenient<RawTier>>>>,
-    context_over_200k: Option<Lenient<RawTier>>,
+    tiers: Vec<RawTier>,
+    context_over_200k: Option<RawTier>,
+}
+
+struct OptCostSeed;
+impl<'de> DeserializeSeed<'de> for OptCostSeed {
+    type Value = Parsed<Option<RawCost>>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptCostVisitor)
+    }
+}
+struct OptCostVisitor;
+impl<'de> Visitor<'de> for OptCostVisitor {
+    type Value = Parsed<Option<RawCost>>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a cost object or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(None))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut cost = RawCost::default();
+        let mut malformed = false;
+        while let Some(key) = map.next_key::<String>()? {
+            if malformed {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            match key.as_str() {
+                "input" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => cost.input = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "output" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => cost.output = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "cache_read" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => cost.cache_read = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "cache_write" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => cost.cache_write = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "tiers" => {
+                    cost.tiers = map.next_value_seed(LenientTiersSeed)?;
+                }
+                "context_over_200k" => {
+                    cost.context_over_200k = map.next_value_seed(LenientTierSeed)?;
+                }
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(if malformed {
+            Parsed::Malformed
+        } else {
+            Parsed::Ok(Some(cost))
+        })
+    }
+}
+
+struct LenientTiersSeed;
+impl<'de> DeserializeSeed<'de> for LenientTiersSeed {
+    type Value = Vec<RawTier>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(LenientTiersVisitor)
+    }
+}
+struct LenientTiersVisitor;
+impl<'de> Visitor<'de> for LenientTiersVisitor {
+    type Value = Vec<RawTier>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("tiers array or ignored value")
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Vec::new())
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Vec::new())
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Vec::new())
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Vec::new())
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Vec::new())
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Vec::new())
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Vec::new())
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)?;
+        Ok(Vec::new())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut tiers = Vec::new();
+        while let Some(tier) = seq.next_element_seed(LenientTierSeed)? {
+            if let Some(tier) = tier {
+                tiers.push(tier);
+            }
+        }
+        Ok(tiers)
+    }
 }
 
 /// Where the unnamed `context_over_200k` step starts.
 const OVER_200K: u32 = 200_000;
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
+#[derive(Default)]
 struct RawTier {
     input: Option<f64>,
     output: Option<f64>,
@@ -421,13 +1187,155 @@ struct RawTier {
     tier: Option<RawTierRange>,
 }
 
+struct LenientTierSeed;
+impl<'de> DeserializeSeed<'de> for LenientTierSeed {
+    type Value = Option<RawTier>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(LenientTierVisitor)
+    }
+}
+struct LenientTierVisitor;
+impl<'de> Visitor<'de> for LenientTierVisitor {
+    type Value = Option<RawTier>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a tier object or ignored value")
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(None)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut tier = RawTier::default();
+        let mut malformed = false;
+        while let Some(key) = map.next_key::<String>()? {
+            if malformed {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            match key.as_str() {
+                "input" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => tier.input = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "output" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => tier.output = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "cache_read" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => tier.cache_read = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "cache_write" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => tier.cache_write = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "tier" => match map.next_value_seed(OptTierRangeSeed)? {
+                    Parsed::Ok(v) => tier.tier = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok((!malformed).then_some(tier))
+    }
+}
+
 /// `{"type": "context", "size": 272000}`: prompts over `size` tokens.
-#[derive(Deserialize, Default)]
-#[serde(default)]
+#[derive(Default)]
 struct RawTierRange {
-    #[serde(rename = "type")]
     kind: Option<String>,
     size: Option<f64>,
+}
+
+struct OptTierRangeSeed;
+impl<'de> DeserializeSeed<'de> for OptTierRangeSeed {
+    type Value = Parsed<Option<RawTierRange>>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptTierRangeVisitor)
+    }
+}
+struct OptTierRangeVisitor;
+impl<'de> Visitor<'de> for OptTierRangeVisitor {
+    type Value = Parsed<Option<RawTierRange>>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a tier range object or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok(None))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut range = RawTierRange::default();
+        let mut malformed = false;
+        while let Some(key) = map.next_key::<String>()? {
+            if malformed {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            match key.as_str() {
+                "type" => match map.next_value_seed(OptStringSeed)? {
+                    Parsed::Ok(v) => range.kind = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                "size" => match map.next_value_seed(OptF64Seed)? {
+                    Parsed::Ok(v) => range.size = v,
+                    Parsed::Malformed => malformed = true,
+                },
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(if malformed {
+            Parsed::Malformed
+        } else {
+            Parsed::Ok(Some(range))
+        })
+    }
 }
 
 impl RawTier {
@@ -474,19 +1382,13 @@ impl RawCost {
 
     /// The price steps, cleaned and capped by [`PriceSteps::from_steps`].
     fn steps(&self) -> Box<[PriceStep]> {
-        let tiers = match &self.tiers {
-            Some(Lenient::Value(tiers)) => tiers.as_slice(),
-            Some(Lenient::Other(_)) | None => &[],
-        };
-        let mut steps: Vec<PriceStep> = tiers
+        let mut steps: Vec<PriceStep> = self
+            .tiers
             .iter()
-            .filter_map(|tier| match tier {
-                Lenient::Value(tier) => tier.step(tier.size()),
-                Lenient::Other(_) => None,
-            })
+            .filter_map(|tier| tier.step(tier.size()))
             .collect();
         if steps.is_empty()
-            && let Some(Lenient::Value(over)) = &self.context_over_200k
+            && let Some(over) = &self.context_over_200k
             && let Some(step) = over.step(Some(OVER_200K))
         {
             steps.push(step);
@@ -495,10 +1397,164 @@ impl RawCost {
     }
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct RawModalities {
-    input: Option<Vec<serde_json::Value>>,
+struct OptModalitiesSeed;
+impl<'de> DeserializeSeed<'de> for OptModalitiesSeed {
+    type Value = Parsed<(bool, bool)>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptModalitiesVisitor)
+    }
+}
+struct OptModalitiesVisitor;
+impl<'de> Visitor<'de> for OptModalitiesVisitor {
+    type Value = Parsed<(bool, bool)>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a modalities object or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok((false, false)))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut vision = false;
+        let mut audio = false;
+        let mut malformed = false;
+        while let Some(key) = map.next_key::<String>()? {
+            if malformed {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            if key == "input" {
+                match map.next_value_seed(OptInputModalitiesSeed)? {
+                    Parsed::Ok((v, a)) => {
+                        vision = v;
+                        audio = a;
+                    }
+                    Parsed::Malformed => malformed = true,
+                }
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(if malformed {
+            Parsed::Malformed
+        } else {
+            Parsed::Ok((vision, audio))
+        })
+    }
+}
+
+struct OptInputModalitiesSeed;
+impl<'de> DeserializeSeed<'de> for OptInputModalitiesSeed {
+    type Value = Parsed<(bool, bool)>;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(OptInputModalitiesVisitor)
+    }
+}
+struct OptInputModalitiesVisitor;
+impl<'de> Visitor<'de> for OptInputModalitiesVisitor {
+    type Value = Parsed<(bool, bool)>;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("input modalities array or null")
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(Parsed::Ok((false, false)))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(Parsed::Malformed)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)?;
+        Ok(Parsed::Malformed)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut vision = false;
+        let mut audio = false;
+        while let Some(flags) = seq.next_element_seed(ModalityFlagSeed)? {
+            vision |= flags.0;
+            audio |= flags.1;
+        }
+        Ok(Parsed::Ok((vision, audio)))
+    }
+}
+
+struct ModalityFlagSeed;
+impl<'de> DeserializeSeed<'de> for ModalityFlagSeed {
+    type Value = (bool, bool);
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(ModalityFlagVisitor)
+    }
+}
+struct ModalityFlagVisitor;
+impl<'de> Visitor<'de> for ModalityFlagVisitor {
+    type Value = (bool, bool);
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("any json value")
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Ok((v == "image", v == "audio"))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok((false, false))
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok((false, false))
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok((false, false))
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok((false, false))
+    }
+    fn visit_bytes<E: de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok((false, false))
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok((false, false))
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+        drain_seq(seq)?;
+        Ok((false, false))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+        drain_map(map)?;
+        Ok((false, false))
+    }
 }
 
 #[cfg(test)]

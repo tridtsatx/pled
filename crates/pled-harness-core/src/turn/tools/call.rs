@@ -186,9 +186,11 @@ pub(super) async fn precheck(
         return checks;
     }
 
-    match budget.check_poll(session, agent, &call.name, &call.input) {
-        Ok(reminder) => checks.poll_reminder = reminder,
-        Err(refusal) => checks.poll_denied = Some(refusal),
+    if call.parse_err.is_none() {
+        match budget.check_poll(session, agent, &call.name, &call.input) {
+            Ok(reminder) => checks.poll_reminder = reminder,
+            Err(refusal) => checks.poll_denied = Some(refusal),
+        }
     }
 
     if checks.poll_denied.is_none() && call.parse_err.is_none() {
@@ -490,7 +492,10 @@ pub(super) async fn run_single_tool(
         session.config.context.tool_output_cap_chars,
         &mut reads,
     );
-    let preview = cap_output_bytes(preview, MAX_TOOL_OUTPUT_BYTES).into_owned();
+    // Fits `PREVIEW_CAP_CHARS` (16_000 chars) even for 4-byte UTF-8 while keeping
+    // transcript cells and broadcast slots bounded; full output lives in tool inspections.
+    const MAX_PREVIEW_BYTES: usize = 64 * 1024;
+    let preview = cap_output_bytes(preview, MAX_PREVIEW_BYTES).into_owned();
     let duration_ms = start.elapsed().as_millis() as u64;
     log::debug!(
         "tool call result: session={} agent={} tool={} call_id={} status={:?} duration={}ms is_error={is_error}",

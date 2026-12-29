@@ -77,7 +77,9 @@ impl ToolKind {
             "bash" | "shell" => Self::Bash,
             "edit" | "multi_edit" | "edit_file" | "apply_patch" | "write" | "write_file"
             | "memory_write" | "memory_forget" => Self::Edit,
-            "websearch" | "webfetch" | "web" | "web_search" | "web_fetch" => Self::Web,
+            "websearch" | "webfetch" | "web" | "web_search" | "web_fetch" | "search_web" => {
+                Self::Web
+            }
             "agent" | "ask_parent" | "subagent" => Self::Agent,
             "mcp" => Self::Mcp,
             _ if lower.contains("__") => Self::Mcp,
@@ -96,11 +98,13 @@ impl ToolKind {
             "ls" | "list" => t!("transcript-tool-title-list"),
             "write" | "write_file" => t!("transcript-tool-title-create"),
             "edit" | "multi_edit" | "edit_file" | "apply_patch" => t!("transcript-tool-title-edit"),
-            "websearch" | "web_search" => t!("transcript-tool-title-web-search"),
+            "websearch" | "web_search" | "search_web" => t!("transcript-tool-title-web-search"),
             "webfetch" | "web_fetch" => t!("transcript-tool-title-web-fetch"),
             "web" => t!("transcript-tool-title-web"),
             "agent" | "subagent" => t!("transcript-tool-title-subagent"),
             "ask_parent" => t!("transcript-tool-title-ask-parent"),
+            "generate_image" => t!("transcript-tool-title-generate-image"),
+            "generate_video" => t!("transcript-tool-title-generate-video"),
             "mcp" => "MCP".to_owned(),
             _ if lower.contains("__") => "MCP".to_owned(),
             _ => capitalize_tool_name(name),
@@ -386,6 +390,14 @@ impl ToolGroup {
 pub enum GroupedTranscriptEntry {
     Single(Box<ToolCallRow>),
     Group(ToolGroup),
+}
+
+/// Whether `name` is one of the media generation tools (`generate_image`, `generate_video`).
+pub fn is_media_tool(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "generate_image" | "generate_video"
+    )
 }
 
 /// Returns `true` when `row` is eligible to fold into a [`ToolGroup`].

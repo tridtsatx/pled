@@ -129,6 +129,9 @@ async fn a_remote_client_runs_a_turn_and_reconnects_through_the_relay() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -141,6 +144,9 @@ async fn a_remote_client_runs_a_turn_and_reconnects_through_the_relay() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

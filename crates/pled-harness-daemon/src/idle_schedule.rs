@@ -103,6 +103,15 @@ impl IdleSchedule {
         }
     }
 
+    /// Large resident state was dropped (for example, an idle session evicted).
+    /// Coalesce into one trim while idle; during busy work the return to idle
+    /// will arm it instead.
+    pub(crate) fn memory_freed(&mut self, now: Instant) {
+        if self.core_idle {
+            self.trim_at = Some(now + TRIM_DELAY);
+        }
+    }
+
     pub(crate) fn trimmed(&mut self) {
         self.trim_at = None;
     }

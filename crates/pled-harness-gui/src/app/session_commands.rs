@@ -65,6 +65,20 @@ impl AppModel {
         }
     }
 
+    /// Removes floating toasts whose auto-dismiss TTL has elapsed.
+    pub fn expire_toasts(&mut self, now: std::time::Instant, cx: &mut Context<Self>) -> bool {
+        if self.core.prune_expired_toasts(now) {
+            cx.emit(AppUpdate {
+                toasts: true,
+                ..AppUpdate::default()
+            });
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
     /// Clears all floating toasts (used on the next user action instead of idle timers).
     pub(crate) fn clear_toasts(&mut self) -> bool {
         if self.core.toasts.is_empty() {
@@ -459,6 +473,7 @@ impl AppModel {
         self.file_viewer = None;
         self.path_stats.clear();
         self.task_tails.clear();
+        self.permission_rules = None;
     }
 
     /// Opens the full-output viewer on `call_id` and reads its first page.
@@ -841,6 +856,198 @@ impl AppModel {
             let index = FileIndex::build(&root);
             let _ = tx.send(GuiBg::FileIndexReady { index });
         });
+    }
+
+    /// Pages in older transcript history for the viewed subagent (`Action::LoadAgentHistory`).
+    pub fn load_older_agent_history(&mut self, agent: AgentId, cx: &mut Context<Self>) {
+        if !matches!(
+            &self.core.session.panel.target,
+            Some(PanelTarget::Agent(id)) if id == &agent
+        ) {
+            return;
+        }
+        self.dispatch_ui_action(Action::LoadAgentHistory, cx);
+    }
+
+    /// Fetches live global/project/session permission rules (`Reply::PermissionRules`).
+    pub fn refresh_permission_rules(&mut self, cx: &mut Context<Self>) {
+        let req = Request::ListPermissionRules {
+            cwd: Some(self.core.cwd()),
+        };
+        let Some(rx) = self.request_daemon(req) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(pled_harness_types::Reply::PermissionRules { rules })) = rx.await else {
+                return;
+            };
+            let _ = this.update(cx, |app, cx| {
+                app.permission_rules = Some(rules);
+                cx.emit(AppUpdate {
+                    settings: true,
+                    ..AppUpdate::default()
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Adds or removes a live permission rule (`Request::MutatePermissionRule`) and updates state.
+    pub fn mutate_permission_rule(
+        &mut self,
+        scope: pled_harness_types::PermissionRuleScopeWire,
+        kind: pled_harness_types::PermissionRuleKindWire,
+        rule: String,
+        remove: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let req = Request::MutatePermissionRule {
+            scope,
+            kind,
+            rule,
+            remove,
+            cwd: Some(self.core.cwd()),
+        };
+        let Some(rx) = self.request_daemon(req) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |app, cx| match result {
+                Ok(Ok(pled_harness_types::Reply::PermissionRules { rules })) => {
+                    app.permission_rules = Some(rules);
+                    cx.emit(AppUpdate {
+                        settings: true,
+                        ..AppUpdate::default()
+                    });
+                    cx.notify();
+                }
+                Ok(Ok(pled_harness_types::Reply::Error { message })) => {
+                    app.show_toast(ToastLevel::Error, &message, cx);
+                }
+                Ok(Err(err)) => app.show_toast(ToastLevel::Error, &err, cx),
+                Ok(Ok(_)) | Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    /// Clears all runtime `AllowSession` grants and refreshes live permission rules.
+    pub fn clear_session_permission_grants(&mut self, cx: &mut Context<Self>) {
+        let Some(rx) = self.request_daemon(Request::ClearSessionPermissionGrants) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |app, cx| match result {
+                Ok(Ok(pled_harness_types::Reply::Ok)) => {
+                    app.refresh_permission_rules(cx);
+                }
+                Ok(Ok(pled_harness_types::Reply::Error { message })) => {
+                    app.show_toast(ToastLevel::Error, &message, cx);
+                }
+                Ok(Err(err)) => app.show_toast(ToastLevel::Error, &err, cx),
+                Ok(Ok(_)) | Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    /// Starts interactive OAuth login for an HTTP MCP server (`Request::McpAuth`).
+    pub fn mcp_auth(&mut self, server: String, cx: &mut Context<Self>) {
+        self.mcp_auth_in_progress.insert(server.clone());
+        cx.emit(AppUpdate {
+            settings: true,
+            ..AppUpdate::default()
+        });
+        cx.notify();
+        let Some(rx) = self.request_daemon(Request::McpAuth {
+            server: server.clone(),
+        }) else {
+            self.mcp_auth_in_progress.remove(&server);
+            cx.emit(AppUpdate {
+                settings: true,
+                ..AppUpdate::default()
+            });
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |app, cx| {
+                match result {
+                    Ok(Ok(pled_harness_types::Reply::Ok)) => {
+                        app.dispatch_ui_action(Action::Send(Request::ListMcpServers), cx);
+                    }
+                    Ok(Ok(pled_harness_types::Reply::Error { message })) => {
+                        app.mcp_auth_in_progress.remove(&server);
+                        app.show_toast(ToastLevel::Error, &message, cx);
+                    }
+                    Ok(Err(err)) => {
+                        app.mcp_auth_in_progress.remove(&server);
+                        app.show_toast(ToastLevel::Error, &err, cx);
+                    }
+                    Ok(Ok(_)) | Err(_) => {
+                        app.mcp_auth_in_progress.remove(&server);
+                    }
+                }
+                cx.emit(AppUpdate {
+                    settings: true,
+                    ..AppUpdate::default()
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Cancels an in-progress MCP OAuth flow (`Request::CancelMcpAuth`).
+    pub fn cancel_mcp_auth(&mut self, server: String, cx: &mut Context<Self>) {
+        self.mcp_auth_in_progress.remove(&server);
+        cx.emit(AppUpdate {
+            settings: true,
+            ..AppUpdate::default()
+        });
+        cx.notify();
+        let Some(rx) = self.request_daemon(Request::CancelMcpAuth { server }) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |app, cx| match result {
+                Ok(Ok(pled_harness_types::Reply::Ok)) => {
+                    app.dispatch_ui_action(Action::Send(Request::ListMcpServers), cx);
+                }
+                Ok(Ok(pled_harness_types::Reply::Error { message })) => {
+                    app.show_toast(ToastLevel::Error, &message, cx);
+                }
+                Ok(Err(err)) => app.show_toast(ToastLevel::Error, &err, cx),
+                Ok(Ok(_)) | Err(_) => {}
+            });
+        })
+        .detach();
+    }
+
+    /// Clears stored OAuth tokens for an MCP server (`Request::McpLogout`).
+    pub fn mcp_logout(&mut self, server: String, cx: &mut Context<Self>) {
+        let Some(rx) = self.request_daemon(Request::McpLogout { server }) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |app, cx| match result {
+                Ok(Ok(pled_harness_types::Reply::Ok)) => {
+                    app.dispatch_ui_action(Action::Send(Request::ListMcpServers), cx);
+                }
+                Ok(Ok(pled_harness_types::Reply::Error { message })) => {
+                    app.show_toast(ToastLevel::Error, &message, cx);
+                }
+                Ok(Err(err)) => app.show_toast(ToastLevel::Error, &err, cx),
+                Ok(Ok(_)) | Err(_) => {}
+            });
+        })
+        .detach();
     }
 
     fn spawn_file_diff(&mut self, path: String) {

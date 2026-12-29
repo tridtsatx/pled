@@ -12,12 +12,22 @@ use pled_harness_types::{PathKind, PathPage};
 use super::output_viewer::format_bytes;
 use super::pager::{PageNav, Pager};
 
+/// How a Markdown file is displayed in the rail file viewer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FileViewMode {
+    #[default]
+    Rendered,
+    Source,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileViewer {
     /// The path as the link named it (what the daemon resolves and the reply echoes).
     pub asked: String,
     pager: Pager,
     page: Option<PathPage>,
+    view_mode: FileViewMode,
+    generation: u64,
 }
 
 impl FileViewer {
@@ -26,6 +36,8 @@ impl FileViewer {
             asked,
             pager: Pager::default(),
             page: None,
+            view_mode: FileViewMode::default(),
+            generation: 0,
         }
     }
 
@@ -41,8 +53,46 @@ impl FileViewer {
         self.pager.open()
     }
 
+    pub fn reload(&mut self) -> Option<u64> {
+        self.pager.reload()
+    }
+
     pub fn go(&mut self, nav: PageNav) -> Option<u64> {
         self.pager.go(nav)
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether the currently loaded page can be displayed as rendered Markdown.
+    pub fn can_render_markdown(&self) -> bool {
+        self.page.as_ref().is_some_and(|p| {
+            p.kind == PathKind::File
+                && !p.binary
+                && !p.text.is_empty()
+                && crate::files::links::is_markdown_path(&p.path)
+                && p.offset == 0
+        })
+    }
+
+    /// Active view mode clamped to [`FileViewMode::Source`] when Markdown rendering does not apply.
+    pub fn effective_view_mode(&self) -> FileViewMode {
+        if self.can_render_markdown() {
+            self.view_mode
+        } else {
+            FileViewMode::Source
+        }
+    }
+
+    /// Switches the requested view mode, returning `true` when it changed.
+    pub fn set_view_mode(&mut self, mode: FileViewMode) -> bool {
+        if self.view_mode == mode {
+            return false;
+        }
+        self.view_mode = mode;
+        self.generation = self.generation.wrapping_add(1);
+        true
     }
 
     /// The reply to the request in flight; a page for another path, or nothing asked, is
@@ -52,6 +102,7 @@ impl FileViewer {
             return false;
         }
         self.page = Some(page);
+        self.generation = self.generation.wrapping_add(1);
         true
     }
 

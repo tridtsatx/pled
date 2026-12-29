@@ -199,6 +199,11 @@ impl TranscriptView {
         }
     }
 
+    /// Returns `true` when the transcript image lightbox is currently open.
+    pub fn is_lightbox_open(&self) -> bool {
+        self.lightbox.is_some()
+    }
+
     /// Closes the lightbox if it is open. Returns `true` when it was.
     pub fn close_lightbox_if_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let open = self.lightbox.is_some();

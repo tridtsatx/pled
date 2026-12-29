@@ -159,6 +159,7 @@ impl<'a> ExternalUsage<'a> {
         let excess = total.saturating_sub(self.counted);
         if !excess.is_empty() {
             if self.live {
+                // `throughput::tokens_per_sec` drops implausibly fast buffered bursts.
                 if !self.timed_message && excess.output_tokens > 0 && self.spans_ms > 0 {
                     crate::turn::throughput::report(
                         self.session,

@@ -59,7 +59,7 @@ fn connected(connection_epoch: u64) -> ClientEvent {
 pub(super) fn snapshot(connection_epoch: u64, seq: u64) -> ClientEvent {
     ClientEvent::Snapshot {
         context: event_context(connection_epoch),
-        snapshot: SessionSnapshot {
+        snapshot: Box::new(SessionSnapshot {
             meta: SessionMeta {
                 created_at_ms: 1,
                 updated_at_ms: 1,
@@ -88,7 +88,7 @@ pub(super) fn snapshot(connection_epoch: u64, seq: u64) -> ClientEvent {
             monitors: Vec::new(),
             instructions: Default::default(),
             seq,
-        },
+        }),
     }
 }
 
@@ -220,7 +220,7 @@ pub(super) async fn scripted_session_state(
     let server_requests = Arc::clone(&requests);
     let id = HarnessSessionId::new(format!("ses_{name}"));
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -359,7 +359,7 @@ async fn serve_close_connection(
 async fn close_retries_after_reconnect_before_success() {
     let id = HarnessSessionId::new("ses_close_retry");
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -656,7 +656,7 @@ async fn run_preflight_prompt(case: PromptCase) -> (Vec<String>, AcpStopReason) 
         PromptCase::SnapshotRetry => "ses_snapshot_retry",
     });
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -1036,7 +1036,7 @@ async fn handle_reconnect_idle_connection(
 async fn run_reconnect_idle_prompt(send_turn_started: bool) -> (Vec<String>, AcpStopReason) {
     let id = HarnessSessionId::new("ses_disconnect_idle");
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -1221,7 +1221,7 @@ async fn handle_idle_burst_connection(
 async fn run_idle_burst_prompt() -> (Vec<String>, AcpStopReason) {
     let id = HarnessSessionId::new("ses_idle_burst");
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -1419,7 +1419,7 @@ async fn handle_lagged_prompt_connection(
 async fn run_lagged_prompt() -> (Vec<String>, AcpStopReason) {
     let id = HarnessSessionId::new("ses_lagged_broadcast");
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -1819,7 +1819,7 @@ fn initial_snapshot_state_preserves_active_permissions_and_sequence() {
         unreachable!()
     };
 
-    let state = InitialSnapshotState::from(&snapshot);
+    let state = InitialSnapshotState::from(snapshot.as_ref());
     assert!(state.turn_active);
     assert_eq!(state.snapshot_seq, 42);
     assert_eq!(state.pending_permissions.len(), 1);
@@ -1961,7 +1961,7 @@ async fn repeated_snapshot_replays_only_new_items_and_authoritative_suffix() {
         },
     };
     let mut baseline = match snapshot(1, 10) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     baseline.meta.id = state.id.clone();
@@ -2085,7 +2085,7 @@ async fn repeated_snapshot_replays_only_new_items_and_authoritative_suffix() {
 async fn sequential_prompts_replay_only_new_transcript_items() {
     let id = HarnessSessionId::new("ses_sequential_replay");
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -2467,7 +2467,7 @@ fn correlated_snapshot_turn_fences_scope_terminal_error() {
     let active_for_stop = active.clone();
     assert!(state.observe(&ClientEvent::Snapshot {
         context: event_context(1),
-        snapshot: active,
+        snapshot: Box::new(active),
     }));
     assert!(state.turn_started_confirmed);
     assert!(state.idle_snapshot_stop(&active_for_stop).is_none());
@@ -2477,7 +2477,7 @@ fn correlated_snapshot_turn_fences_scope_terminal_error() {
     terminal.terminal_error = Some("expected failure".into());
     assert!(state.observe(&ClientEvent::Snapshot {
         context: event_context(1),
-        snapshot: terminal,
+        snapshot: Box::new(terminal),
     }));
     let Some(AcpError::Client(ClientError::Daemon(message))) =
         state.snapshot_terminal_error(&snapshot_with_terminal_error(&expected, "expected failure"))
@@ -2494,7 +2494,7 @@ fn snapshot_state(seq: u64) -> SessionSnapshot {
     let ClientEvent::Snapshot { snapshot, .. } = snapshot(1, seq) else {
         unreachable!()
     };
-    snapshot
+    *snapshot
 }
 
 fn snapshot_with_terminal_error(turn: &TurnId, error: &str) -> SessionSnapshot {
@@ -2929,7 +2929,7 @@ async fn permission_wait_is_cancelled_by_session_close() {
 async fn resync_marker_recovers_prompt_snapshot_permissions_and_turn_end() {
     let id = HarnessSessionId::new("ses_resync");
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -3220,7 +3220,7 @@ async fn handle_session_setup_connection(
 async fn concurrent_resume_uses_one_attach() {
     let id = HarnessSessionId::new("ses_singleflight_resume");
     let mut attached = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     attached.meta.id = id.clone();
@@ -3269,7 +3269,7 @@ async fn concurrent_resume_uses_one_attach() {
 async fn load_and_resume_resolve_pending_permissions_once() {
     let id = HarnessSessionId::new("ses_load_permissions");
     let mut attached = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     attached.meta.id = id.clone();
@@ -3433,7 +3433,7 @@ async fn handle_lost_user_message_connection(
 async fn user_message_reply_loss_retries_with_same_message_id() {
     let id = HarnessSessionId::new("ses_lost_user_reply");
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -3589,7 +3589,7 @@ async fn handle_permission_reply_retry_connection(
 async fn permission_reply_retries_on_reconnected_context() {
     let id = HarnessSessionId::new("ses_permission_retry");
     let mut attached = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     attached.meta.id = id.clone();
@@ -3727,7 +3727,7 @@ async fn serve_history(
 
 fn history_load_snapshot(id: &HarnessSessionId, first_seq: u64) -> SessionSnapshot {
     let mut attached = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     attached.meta.id = id.clone();
@@ -3872,7 +3872,7 @@ async fn history_replay_stops_at_the_page_cap() {
 async fn cancel_during_prompt_submission_never_holds_the_submission_lock() {
     let id = HarnessSessionId::new("ses_cancel_submission");
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();
@@ -4045,7 +4045,7 @@ async fn captured_context_never_moves_the_session_backwards() {
 async fn prompt_snapshot_never_downgrades_the_stored_session_context() {
     let id = HarnessSessionId::new("ses_snapshot_fence");
     let mut initial = match snapshot(1, 0) {
-        ClientEvent::Snapshot { snapshot, .. } => snapshot,
+        ClientEvent::Snapshot { snapshot, .. } => *snapshot,
         _ => unreachable!(),
     };
     initial.meta.id = id.clone();

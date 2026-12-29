@@ -82,6 +82,8 @@ pub(crate) struct State {
     /// A forced compaction found nothing it could fold or shake, and said so: once per
     /// generation, not on every step the prompt stays over its ceiling.
     pub ceiling_stuck: bool,
+    /// Do not re-try optional (`Verdict::Compact`) compaction until `requests` reaches this.
+    pub compact_cooldown_until: u32,
 }
 
 impl Default for State {
@@ -107,6 +109,7 @@ impl Default for State {
             prospect: None,
             next_handle: None,
             ceiling_stuck: false,
+            compact_cooldown_until: 0,
         }
     }
 }
@@ -141,6 +144,7 @@ impl State {
             self.milestones.clear();
             self.first_cut = None;
             self.ceiling_stuck = false;
+            self.compact_cooldown_until = 0;
             if let Some(last) = &mut self.last {
                 last.messages = 0;
                 last.reusable =
@@ -203,6 +207,7 @@ impl State {
         self.last_reasoning = 0;
         self.density = self.known_density(route);
         self.growth = DEFAULT_GROWTH;
+        self.compact_cooldown_until = 0;
     }
 
     pub fn mark(&mut self, calls: impl IntoIterator<Item = CallId>) -> usize {

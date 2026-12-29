@@ -369,6 +369,9 @@ async fn test_01_text_only_turn() {
             }),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -447,6 +450,9 @@ async fn test_02_tool_turn_bypass_mode() {
             }),
             effort: None,
             mode: Some(Mode::Bypass),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -523,6 +529,9 @@ async fn user_steer_during_tool_call_commits_after_tool_result() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: Some(Mode::Build),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -695,6 +704,9 @@ async fn test_03_permission_ask_in_build_mode() {
             }),
             effort: None,
             mode: Some(Mode::Build),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -780,6 +792,9 @@ async fn test_04_injection_at_point_d() {
             }),
             effort: None,
             mode: Some(Mode::Bypass),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -865,6 +880,9 @@ async fn read_tool_output_pages_the_whole_output_of_a_capped_call() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: Some(Mode::Bypass),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -991,6 +1009,9 @@ async fn test_05_subagent_spawn_and_finish() {
             }),
             effort: None,
             mode: Some(Mode::Bypass),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1082,6 +1103,9 @@ async fn test_06_interrupt_mid_stream() {
             }),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1165,6 +1189,9 @@ async fn interrupt_during_permission_wait_denies_and_unwinds() {
             }),
             effort: None,
             mode: Some(Mode::Build),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1267,6 +1294,9 @@ async fn explain_permission_runs_detached_and_broadcasts() {
             }),
             effort: None,
             mode: Some(Mode::Build),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1409,6 +1439,9 @@ async fn tool_call_args_stream_into_the_transcript_cell() {
             }),
             effort: None,
             mode: Some(Mode::Bypass),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1547,6 +1580,9 @@ async fn open_status_session(core: &Arc<Core>, tmp: &tempfile::TempDir, mode: Mo
         }),
         effort: None,
         mode: Some(mode),
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     })
     .await
     .unwrap()
@@ -1752,6 +1788,9 @@ async fn preallocated_new_attach_reuses_the_same_session() {
         model: Some(ModelRoute::new("mock", "mock-model")),
         effort: None,
         mode: None,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     };
     let session_id = SessionId::new("pled-attach-test-idempotent");
 
@@ -1784,6 +1823,9 @@ async fn preallocated_latest_attach_stays_bound_after_newer_session() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1809,6 +1851,9 @@ async fn preallocated_latest_attach_stays_bound_after_newer_session() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1843,6 +1888,9 @@ async fn concurrent_resume_keeps_one_live_session() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1872,6 +1920,9 @@ async fn task_router_recovers_after_lag_and_keeps_routing() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1956,6 +2007,9 @@ async fn w128_agent_admission_and_fanout() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: Some(Mode::Bypass),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -2068,6 +2122,9 @@ async fn list_skills_reads_project_dirs_and_picks_up_new_files() {
             }),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

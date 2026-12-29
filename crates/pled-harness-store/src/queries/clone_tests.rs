@@ -167,6 +167,7 @@ async fn seed_rich_session(store: &Store, source: &SessionId) {
             Some(&ExternalSessionRef {
                 transport: "claude-sub".into(),
                 external_id: "ext-99".into(),
+                pending_fork: None,
             }),
         )
         .await
@@ -323,7 +324,7 @@ async fn seed_rich_session(store: &Store, source: &SessionId) {
 
 #[test]
 fn migrate_v23_to_v24_adds_lineage_columns_and_preserves_sessions() {
-    assert_eq!(SCHEMA_VERSION, 24);
+    assert_eq!(SCHEMA_VERSION, 25);
     let mut conn = Connection::open_in_memory().unwrap();
     migrate(&mut conn).unwrap();
     conn.execute_batch(
@@ -340,7 +341,7 @@ fn migrate_v23_to_v24_adds_lineage_columns_and_preserves_sessions() {
     migrate(&mut conn).unwrap();
     migrate(&mut conn).unwrap();
 
-    assert_eq!(schema_version(&conn).unwrap(), 24);
+    assert_eq!(schema_version(&conn).unwrap(), 25);
     let loaded = crate::queries::get_session(&conn, &SessionId::new("ses_v23"))
         .unwrap()
         .unwrap();
@@ -807,4 +808,53 @@ async fn upsert_session_and_generated_title_preserve_lineage() {
     assert_eq!(after_title.name.as_deref(), Some("Auto title"));
     assert_eq!(after_title.parent_session, Some(source));
     assert_eq!(after_title.branched_from_seq, Some(7));
+}
+
+#[tokio::test]
+async fn full_clone_preserves_antigravity_pending_fork_while_partial_branch_clears_it() {
+    let store = Store::open_in_memory().unwrap();
+    let src = SessionId::new("ses_agy_src");
+    let full = SessionId::new("ses_agy_full");
+    let branch = SessionId::new("ses_agy_branch");
+    let main = AgentId::main();
+    store
+        .upsert_session(&session_meta(src.as_str(), Some("Agy")))
+        .await
+        .unwrap();
+    store
+        .upsert_agent(&src, &agent_info(main.clone(), AgentKind::Main), None)
+        .await
+        .unwrap();
+    store
+        .set_agent_external_session(
+            &src,
+            &main,
+            Some(&ExternalSessionRef::new("antigravity", "ext-parent-123")),
+        )
+        .await
+        .unwrap();
+    store
+        .append_message(&src, &main, 0, &Message::user("hi"))
+        .await
+        .unwrap();
+
+    store
+        .clone_session(&src, &full, None, false, None)
+        .await
+        .unwrap();
+    let full_restore = store.agent_restore(&full, &main).await.unwrap();
+    assert_eq!(
+        full_restore.external_session,
+        Some(ExternalSessionRef::pending_fork(
+            "antigravity",
+            "ext-parent-123"
+        ))
+    );
+
+    store
+        .clone_session(&src, &branch, Some(0), false, None)
+        .await
+        .unwrap();
+    let branch_restore = store.agent_restore(&branch, &main).await.unwrap();
+    assert_eq!(branch_restore.external_session, None);
 }

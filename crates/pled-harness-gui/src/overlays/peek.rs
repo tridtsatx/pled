@@ -185,9 +185,8 @@ impl AgentPeek {
         }
         self.open = true;
         self.needs_focus = true;
-        if let Some(last) = self.entries.len().checked_sub(1) {
-            self.scroll_handle.scroll_to_item(last);
-        }
+        self.scroll_handle
+            .set_offset(gpui::point(px(0.0), -self.scroll_handle.max_offset().y));
         cx.notify();
     }
 
@@ -310,10 +309,9 @@ impl AgentPeek {
         let (entries, omitted) = build_peek_entries(&self.data.transcript, self.data.max_rows);
         self.entries = entries;
         self.omitted_count = omitted;
-        if self.entries.len() > prev_len
-            && let Some(last) = self.entries.len().checked_sub(1)
-        {
-            self.scroll_handle.scroll_to_item(last);
+        if self.entries.len() > prev_len {
+            self.scroll_handle
+                .set_offset(gpui::point(px(0.0), -self.scroll_handle.max_offset().y));
         }
     }
 
@@ -403,6 +401,12 @@ impl AgentPeek {
         cx: &mut Context<Self>,
     ) {
         if self.steer_open {
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                self.steer_open = false;
+                window.focus(&self.focus_handle, cx);
+                cx.notify();
+                cx.stop_propagation();
+            }
             return;
         }
         if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
@@ -423,7 +427,7 @@ impl Render for AgentPeek {
                     window.focus(&handle, cx);
                 });
             }
-            self.render_peek_body(&theme, cx)
+            self.render_peek_body(f32::from(crate::frame::size(window, cx).width), &theme, cx)
         } else {
             div().into_any_element()
         };

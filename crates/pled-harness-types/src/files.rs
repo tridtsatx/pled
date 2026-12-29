@@ -56,6 +56,10 @@ pub enum FileKind {
     /// A spreadsheet: `.xlsx`, `.xls`, `.ods`.
     Xlsx,
     Image,
+    /// `.mp4`, `.webm`, `.mov`, `.mkv`, `.m4v`, `.avi`.
+    Video,
+    /// `.wav`, `.mp3`, `.ogg`, `.flac`, `.m4a`, `.opus`.
+    Audio,
     /// `.zip`, `.tar`, `.gz` and friends: a container, not something to read.
     Archive,
     /// Anything else with non-text bytes.
@@ -73,6 +77,8 @@ impl FileKind {
             FileKind::Pptx => "pptx",
             FileKind::Xlsx => "xlsx",
             FileKind::Image => "image",
+            FileKind::Video => "video",
+            FileKind::Audio => "audio",
             FileKind::Archive => "archive",
             FileKind::Binary => "binary",
             FileKind::Dir => "dir",
@@ -90,6 +96,8 @@ impl FileKind {
             "xlsx" | "xls" | "ods" => FileKind::Xlsx,
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "ico" | "heic"
             | "avif" => FileKind::Image,
+            "mp4" | "webm" | "mov" | "mkv" | "m4v" | "avi" => FileKind::Video,
+            "wav" | "mp3" | "ogg" | "flac" | "m4a" | "opus" => FileKind::Audio,
             "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "rar" => FileKind::Archive,
             _ => return None,
         };

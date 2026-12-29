@@ -139,11 +139,21 @@ impl Agent {
             let last = crate::transcript::store_item_message_seq(before.saturating_sub(1));
             floor.min(last.map_or(0, |seq| seq + 1))
         });
+        let agent_id = self.id();
+        let cancelled = match store.cancelled_message_seqs(session_id, &agent_id).await {
+            Ok(set) => set,
+            Err(error) => {
+                log::warn!("cancelled seq lookup failed for {agent_id}: {error}");
+                return (Vec::new(), false);
+            }
+        };
         if max_items == 0 {
-            return (Vec::new(), cursor > 0);
+            let has_more =
+                has_visible_older(store, session_id, &agent_id, before_seq, cursor, &cancelled)
+                    .await;
+            return (Vec::new(), has_more);
         }
 
-        let agent_id = self.id();
         let mut items: Vec<TranscriptItem> = Vec::new();
         let mut more = true;
 
@@ -174,9 +184,11 @@ impl Agent {
                     break;
                 }
 
+                let raw_len = rows.len() as u64;
                 let first_seq = rows[0].seq;
                 let tuples: Vec<_> = rows
                     .into_iter()
+                    .filter(|row| !cancelled.contains(&row.seq))
                     .map(|row| (row.seq, Arc::new(row.message)))
                     .collect();
                 let mut projected = crate::transcript::history_to_items(&agent_id, &tuples);
@@ -186,21 +198,23 @@ impl Agent {
 
                 if projected.len() > want {
                     // Overran the item budget. Re-read proportionally fewer
-                    // messages, using the ratio this window just revealed. Each
-                    // retry strictly shrinks the read, so this terminates.
-                    let shrunk =
-                        ((tuples.len() as u64 * want as u64) / projected.len() as u64).max(1);
-                    let shrunk = u32::try_from(shrunk).unwrap_or(1);
-                    if shrunk < read_limit {
+                    // messages, using the ratio this window just revealed.
+                    // Clamping to `read_limit - 1` guarantees termination even
+                    // when `load_messages_before` extended backward for a tool pair.
+                    let shrunk = ((raw_len * want as u64) / projected.len() as u64).max(1);
+                    let shrunk = u32::try_from(shrunk)
+                        .unwrap_or(1)
+                        .min(read_limit.saturating_sub(1));
+                    if shrunk >= 1 && shrunk < read_limit {
                         read_limit = shrunk;
                         continue;
                     }
-                    // Cannot shrink: one message is wider than the whole
-                    // budget. Take it whole — a bounded overrun beats dropping
-                    // the message or looping forever.
+                    // Cannot shrink: one message (or indivisible tool pair) is
+                    // wider than the whole budget. Take it whole — a bounded
+                    // overrun beats dropping the message or looping forever.
                 } else if projected.is_empty() {
-                    // A window of hidden messages projects to nothing. Consume
-                    // it so the cursor still moves, then read further back.
+                    // A window of hidden/cancelled messages projects to nothing.
+                    // Consume it so the cursor still moves, then read further back.
                     cursor = first_seq;
                     break;
                 }
@@ -213,7 +227,12 @@ impl Agent {
 
         // Later windows are older: put the page in age order, as seqs are.
         items.sort_by_key(|item| item.seq);
-        (items, more && cursor > 0)
+        let has_more = if more && cursor > 0 {
+            has_visible_older(store, session_id, &agent_id, before_seq, cursor, &cancelled).await
+        } else {
+            false
+        };
+        (items, has_more)
     }
 
     /// Last `limit` transcript items before `before_seq` from the in-memory tail;
@@ -287,4 +306,62 @@ impl Agent {
         let floor = transcript.history_floor;
         (items, floor.is_some() || tail.next().is_some(), floor)
     }
+}
+
+const OLDER_PROBE_BATCH: u32 = 64;
+const MAX_OLDER_PROBE_BATCHES: usize = 64;
+
+/// Check whether at least one visible (non-hidden, non-cancelled) transcript
+/// item exists strictly before `cursor` (and before `before_seq`, if given).
+/// Bounded by `MAX_OLDER_PROBE_BATCHES * OLDER_PROBE_BATCH` scanned rows.
+async fn has_visible_older(
+    store: &pled_harness_store::Store,
+    session_id: &pled_harness_types::SessionId,
+    agent_id: &pled_harness_types::AgentId,
+    before_seq: Option<u64>,
+    mut probe: u64,
+    cancelled: &std::collections::HashSet<u64>,
+) -> bool {
+    use std::sync::Arc;
+
+    for _ in 0..MAX_OLDER_PROBE_BATCHES {
+        if probe == 0 {
+            return false;
+        }
+        let rows = match store
+            .load_messages_before(
+                session_id,
+                agent_id,
+                (probe != crate::transcript::STORE_END).then_some(probe),
+                OLDER_PROBE_BATCH,
+            )
+            .await
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("history older-probe failed for {agent_id}: {error}");
+                return false;
+            }
+        };
+        let Some(first_seq) = rows.first().map(|row| row.seq) else {
+            return false;
+        };
+        let tuples: Vec<_> = rows
+            .into_iter()
+            .filter(|row| !cancelled.contains(&row.seq))
+            .map(|row| (row.seq, Arc::new(row.message)))
+            .collect();
+        let mut projected = crate::transcript::history_to_items(agent_id, &tuples);
+        if let Some(before) = before_seq {
+            projected.truncate(projected.partition_point(|entry| entry.item.seq < before));
+        }
+        if !projected.is_empty() {
+            return true;
+        }
+        if first_seq >= probe {
+            return false;
+        }
+        probe = first_seq;
+    }
+    true
 }

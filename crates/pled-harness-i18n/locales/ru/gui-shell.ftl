@@ -26,6 +26,7 @@ shell-upload-title = { $count ->
 shell-upload-body = Сообщение уйдёт, когда файлы будут на host.
 # { $name } — файл, который не ушёл, { $host } — удалённый host.
 shell-upload-failed-title = Не удалось отправить { $name } на { $host }
+shell-upload-local-failed-title = Не удалось отправить { $name } в daemon
 shell-upload-failed-body = Сообщение не отправлено: { $error }
 shell-toast-needs-terminal-title = нужен терминал
 # { $command } — команда shell.
@@ -34,6 +35,13 @@ shell-toast-no-model-title = Модель не выбрана
 shell-toast-no-model-body = Подключите провайдера (Настройки → Провайдеры) и выберите модель, чтобы начать сессию.
 shell-toast-command-cancelled = команда остановлена
 shell-toast-no-effort-control = Для этой модели уровень рассуждений не настраивается
+
+## Контекстное меню микрофона.
+shell-voice-menu-devices = Устройство ввода
+shell-voice-menu-live-mode = Live-режим (автоотправка после паузы)
+shell-voice-menu-noise-suppression = Шумоподавление
+shell-voice-menu-choose-model = Выбрать модель голоса…
+shell-voice-menu-settings = Настройки голоса…
 
 ## Уведомление о приостановке сессии.
 # { $cap } — число, { $label } — имя CLI (Claude Code, Antigravity).
@@ -146,7 +154,9 @@ shell-promo-chip-until = −{ $percent }% до { $until }
 
 ## Подписи к лимитам подписок.
 shell-rate-5h = 5ч
+shell-rate-1d = 1д
 shell-rate-7d = 7д
+shell-rate-monthly = месяц
 shell-rate-5h-named = 5ч { $name }
 shell-rate-7d-named = 7д { $name }
 shell-rate-quota = квота
@@ -154,7 +164,7 @@ shell-rate-value-resets = { $pct }% · сброс в { $time }
 
 ## Всплывающее окно контекста и снимок контекста.
 shell-context-no-model = Нет модели
-shell-context-popover-title = Контекст и расход tokens
+shell-context-popover-title = Контекст и расход токенов
 shell-context-window = Окно
 shell-context-io = Вход / выход
 shell-context-cache-hit = Попадания в кэш
@@ -263,7 +273,7 @@ shell-rail-detail-output = Вывод
 shell-rail-kv-status = Статус
 shell-rail-kv-model = Модель
 shell-rail-kv-effort = Рассуждения
-shell-rail-kv-tokens = Tokens
+shell-rail-kv-tokens = Токены
 shell-rail-tokens-in-out = { $input } вх. · { $output } вых.
 shell-rail-kv-duration = Длительность
 shell-rail-earlier-items = { $count ->
@@ -283,6 +293,20 @@ shell-rail-file-open-editor = Открыть в редакторе
 shell-rail-file-empty-folder = Папка пуста.
 shell-rail-file-not-text = { $name } не текстовый файл.
 shell-rail-file-empty-file = Файл пуст.
+shell-rail-file-copy = Копировать
+shell-rail-file-copy-page = Копировать страницу
+shell-rail-file-copied = Скопировано
+shell-rail-file-copy-path = Копировать путь
+shell-rail-file-path-copied = Путь скопирован
+shell-rail-file-reload = Обновить
+shell-rail-file-mode-rendered = Просмотр
+shell-rail-file-mode-source = Исходник
+shell-rail-file-lines = { $count ->
+    [one] { $count } строка
+    [few] { $count } строки
+    [many] { $count } строк
+   *[other] { $count } строки
+}
 shell-rail-output-nav-first = В начало
 shell-rail-output-nav-prev = Назад
 shell-rail-output-nav-next = Дальше
@@ -347,6 +371,13 @@ shell-menu-open-folder = Открыть папку
 shell-menu-delete-empty = Удалить пустые сессии
 shell-menu-pin-project = Закрепить проект
 shell-menu-unpin-project = Открепить проект
+shell-menu-spoiler = Скрыть под спойлер
+shell-menu-reveal = Раскрыть
+shell-menu-spoiler-all = Скрыть все сессии
+shell-menu-reveal-all = Раскрыть все сессии
+shell-menu-spoiler-count = Под спойлер: { $count }
+shell-menu-reveal-count = Раскрыть: { $count }
+shell-spoiler-hidden-title = Скрытая сессия
 shell-menu-confirm-delete-one = Удалить «{ $title }»? История сессии будет удалена безвозвратно.
 shell-menu-confirm-delete-many = { $count ->
     [one] Удалить { $count } сессию? Её история будет удалена безвозвратно.
@@ -465,11 +496,91 @@ shell-report-cat-crash = Сбой
 shell-report-cat-ui = Интерфейс
 shell-report-cat-tools = Тулы
 shell-report-cat-provider = Провайдер
-shell-report-cat-remote = Remote
+shell-report-cat-remote = Удалённое управление
 shell-report-cat-performance = Скорость
 shell-report-cat-other = Другое
 shell-report-fb-cat-feature = Новая функция
 shell-report-fb-cat-improvement = Улучшение
-shell-report-fb-cat-ux = UX
+shell-report-fb-cat-ux = Интерфейс (UX)
 shell-report-fb-cat-performance = Скорость
 shell-report-fb-cat-other = Другое
+
+## Экран использования и квот
+usage-balance-available = Доступно { $amount }
+usage-balance-label = Баланс
+usage-balance-total = Всего { $amount }
+usage-balance-used = Израсходовано { $amount }
+usage-col-cache = Кэш Ч/З
+usage-col-cost = Стоимость
+usage-col-input = Вход
+usage-col-model = Модель
+usage-col-output = Выход
+usage-col-project = Проект
+usage-col-provider = Провайдер
+usage-col-requests = Запр.
+usage-col-sessions = Сессии
+usage-col-tokens = Токены
+usage-daily-scale-cost = Расход по дням · пик { $max }
+usage-daily-scale-tokens = Токены по дням · пик { $max }
+usage-daily-tooltip-tokens = { $tokens } токенов · запросов: { $requests }
+usage-empty-hint = За этот период данные об использовании ещё не записаны.
+usage-empty-loading-hint = Загрузка локальной статистики расходов и текущих квот провайдеров.
+usage-empty-title = Нет данных об использовании
+usage-period-30d = 30 д
+usage-period-7d = 7 д
+usage-period-all = Всё
+usage-period-today = Сегодня
+usage-quota-used-left = израсходовано { $used }% · осталось { $left }%
+usage-quotas-empty = Данные о квотах, балансах и кредитах сброса пока не получены.
+usage-reset-available = доступно: { $count }
+usage-reset-confirm = Подтвердить сброс
+usage-reset-credits-label = Кредиты сброса
+usage-reset-now = сброс сейчас
+usage-reset-redeem = Сбросить лимит
+usage-reset-redeeming = Сброс…
+usage-resets-in = сброс через { $left }
+usage-section-by-model = По моделям
+usage-section-by-project = По проектам
+usage-section-by-provider = По провайдерам
+usage-section-daily = Динамика по дням
+usage-section-quotas = Текущие квоты и балансы
+usage-status-loading = Загрузка…
+usage-summary-cache = Попадания в кэш
+usage-summary-cache-detail = чтение { $read } · запись { $write }
+usage-summary-cost = Локальные расходы
+usage-summary-cost-note = Оценка по тарифицированным запросам
+usage-summary-requests = Запросы
+usage-summary-requests-note = Записано в локальной базе SQLite
+usage-summary-tokens = Всего токенов
+usage-summary-tokens-detail = вх { $input } · вых { $output } · рассужд { $reasoning }
+usage-title = Использование и квоты
+usage-unpriced-count = запросов без тарифа: { $count }
+usage-updated-ago = обновлено { $ago }
+
+## Панель предпросмотра, поиск и история агента
+shell-rail-file-doc-preview = Предпросмотр
+shell-rail-file-open-viewer = Открыть в программе
+shell-rail-file-doc-empty = Не удалось извлечь текст для предпросмотра из { $name }.
+shell-rail-find-prev = Предыдущее совпадение
+shell-rail-find-next = Следующее совпадение
+shell-rail-find-close = Закрыть поиск
+shell-rail-find-placeholder = Поиск в панели…
+shell-rail-agent-load-older = Загрузить ранние
+shell-rail-agent-loading-older = Загрузка…
+
+## Уведомления, заголовок окна, меню сессий и боковая панель
+shell-notify-turn-finished-title = Готово: { $session }
+shell-notify-turn-finished-body = Агент завершил ход.
+shell-notify-needs-attention-title = Требуется внимание: { $session }
+shell-notify-needs-attention-body = Агент ждёт вашего ответа.
+shell-notify-turn-failed-title = Ошибка: { $session }
+shell-notify-turn-failed-body = Ход завершился с ошибкой.
+shell-window-title-live = { $session } — { $product }
+shell-window-title-live-remote = { $name } (удалённый) · { $session } — { $product }
+shell-menu-clone = Клонировать
+shell-menu-open-in-new-window = Открыть в новом окне
+shell-sidebar-branched-from = Ответвлено от «{ $parent }»
+shell-sidebar-cloned-from = Клонировано из «{ $parent }»
+shell-sidebar-usage = Использование
+shell-copy-copied = Скопировано в буфер обмена.
+shell-palette-prompt-history = Поиск по истории запросов

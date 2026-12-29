@@ -182,3 +182,23 @@ fn the_nearest_deadline_wins() {
     s.observe(t0, 0, true, Some(secs(t0, 900)));
     assert_eq!(s.next_deadline(), Some(secs(t0, 600)));
 }
+
+#[test]
+fn memory_freed_trims_when_idle_and_waits_while_busy() {
+    let t0 = Instant::now();
+    let mut s = IdleSchedule::new(t0, None);
+    s.trimmed();
+    assert_eq!(s.next_deadline(), None);
+
+    let freed_idle = secs(t0, 30);
+    s.memory_freed(freed_idle);
+    assert_eq!(s.next_deadline(), Some(freed_idle + TRIM_DELAY));
+    assert!(!s.due(freed_idle).trim);
+    assert!(s.due(freed_idle + TRIM_DELAY).trim);
+    s.trimmed();
+    assert_eq!(s.next_deadline(), None);
+
+    s.observe(secs(t0, 60), 1, false, None);
+    s.memory_freed(secs(t0, 65));
+    assert_eq!(s.next_deadline(), None);
+}

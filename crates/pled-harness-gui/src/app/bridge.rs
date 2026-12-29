@@ -54,7 +54,7 @@ pub enum BridgeMsg {
     },
     ConnectFailed(String),
     ClientEvent(ClientEvent),
-    Bg(GuiBg),
+    Bg(Box<GuiBg>),
     /// One-shot wake fired only after `RESYNC_DEBOUNCE_MS` when a seq-gap resync was debounced.
     ResyncDue,
 }
@@ -254,7 +254,7 @@ async fn run_bridge_loop(
             res = &mut connect_fut => break res,
             bg = bg_rx.recv() => {
                 if let Some(msg) = bg
-                    && !forward(&ui_tx, BridgeMsg::Bg(msg), &mut shutdown_rx).await
+                    && !forward(&ui_tx, BridgeMsg::Bg(Box::new(msg)), &mut shutdown_rx).await
                 {
                     return;
                 }
@@ -275,7 +275,7 @@ async fn run_bridge_loop(
                 tokio::select! {
                     bg = bg_rx.recv() => {
                         let Some(msg) = bg else { break };
-                        if !forward(&ui_tx, BridgeMsg::Bg(msg), &mut shutdown_rx).await {
+                        if !forward(&ui_tx, BridgeMsg::Bg(Box::new(msg)), &mut shutdown_rx).await {
                             break;
                         }
                     }
@@ -305,7 +305,7 @@ async fn run_bridge_loop(
             }
             bg = bg_rx.recv() => {
                 let Some(bg_msg) = bg else { break };
-                if !forward(&ui_tx, BridgeMsg::Bg(bg_msg), &mut shutdown_rx).await {
+                if !forward(&ui_tx, BridgeMsg::Bg(Box::new(bg_msg)), &mut shutdown_rx).await {
                     break;
                 }
             }

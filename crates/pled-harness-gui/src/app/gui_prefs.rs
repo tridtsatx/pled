@@ -2,11 +2,13 @@
 //! (eviction-notice dismissal, Activity rail and detail widths, the ladybug's last walk). Writers merge one key at a time so
 //! unrelated keys survive.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use pled_harness_config::Paths;
+use pled_harness_types::SessionId;
 use serde_json::{Map, Number, Value};
 
 use crate::overlays::models::ModelPickerView;
@@ -24,9 +26,12 @@ const MODEL_PICKER_VIEW_KEY: &str = "model_picker_view";
 const LADYBUG_SHOWN_KEY: &str = "ladybug_shown_ms";
 const ONBOARDING_SKIPPED_KEY: &str = "onboarding_provider_skipped";
 const CLI_OFFERED_KEY: &str = "cli_command_offered";
+const SESSION_SPOILERS_KEY: &str = "session_spoilers";
 
 /// Projects that can be pinned at once; keeps the prefs file and the sidebar bounded.
 pub const MAX_PINNED_PROJECTS: usize = 32;
+/// Maximum explicit session IDs stored in the spoiler set (either hidden or revealed exceptions).
+pub const MAX_SPOILER_IDS: usize = 512;
 
 static GUI_PREFS_LOCK: Mutex<()> = Mutex::new(());
 
@@ -221,6 +226,106 @@ pub fn with_project_pin(projects: &[PathBuf], cwd: &Path, pinned: bool) -> Optio
     }
 }
 
+/// Persisted chat-title spoiler preferences.
+///
+/// When `all` is `false`, `ids` lists the explicitly spoilered sessions.
+/// When `all` is `true`, every session (including newly created ones) is spoilered except `ids`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionSpoilers {
+    pub all: bool,
+    pub ids: BTreeSet<SessionId>,
+}
+
+impl SessionSpoilers {
+    /// Whether this represents the default state (nothing spoilered and not in hide-all mode).
+    pub fn is_empty(&self) -> bool {
+        !self.all && self.ids.is_empty()
+    }
+
+    /// Whether `id` should currently be masked under a spoiler.
+    pub fn is_spoilered(&self, id: &SessionId) -> bool {
+        if self.all {
+            !self.ids.contains(id)
+        } else {
+            self.ids.contains(id)
+        }
+    }
+
+    /// Sets spoiler-all mode and clears any per-session exceptions. Returns `true` if changed.
+    pub fn set_all(&mut self, spoilered: bool) -> bool {
+        if self.all == spoilered && self.ids.is_empty() {
+            return false;
+        }
+        self.all = spoilered;
+        self.ids.clear();
+        true
+    }
+
+    /// Marks `ids` as spoilered or revealed. Returns `true` if the exception set changed.
+    pub fn set_many(&mut self, ids: &[SessionId], spoilered: bool) -> bool {
+        let mut changed = false;
+        for id in ids {
+            if spoilered == self.all {
+                changed |= self.ids.remove(id);
+            } else if self.ids.len() < MAX_SPOILER_IDS {
+                changed |= self.ids.insert(id.clone());
+            }
+        }
+        changed
+    }
+
+    /// Removes deleted session IDs from the exception set. Returns `true` if changed.
+    pub fn prune(&mut self, ids: &[SessionId]) -> bool {
+        let mut changed = false;
+        for id in ids {
+            changed |= self.ids.remove(id);
+        }
+        changed
+    }
+}
+
+/// Loads persisted session spoiler preferences (missing or malformed entries read as default).
+pub fn load_session_spoilers(paths: &Paths) -> SessionSpoilers {
+    let Some(Value::Object(obj)) = load_gui_pref(paths, SESSION_SPOILERS_KEY) else {
+        return SessionSpoilers::default();
+    };
+    let all = obj.get("all").and_then(Value::as_bool).unwrap_or(false);
+    let mut ids = BTreeSet::new();
+    if let Some(Value::Array(items)) = obj.get("ids") {
+        for item in items {
+            let Some(raw) = item.as_str().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if ids.len() >= MAX_SPOILER_IDS {
+                break;
+            }
+            ids.insert(SessionId::new(raw));
+        }
+    }
+    SessionSpoilers { all, ids }
+}
+
+/// Persists session spoiler preferences; the default empty state removes the key.
+pub fn save_session_spoilers(paths: &Paths, spoilers: &SessionSpoilers) -> std::io::Result<()> {
+    let value = (!spoilers.is_empty()).then(|| {
+        let mut obj = Map::new();
+        obj.insert("all".to_owned(), Value::Bool(spoilers.all));
+        obj.insert(
+            "ids".to_owned(),
+            Value::Array(
+                spoilers
+                    .ids
+                    .iter()
+                    .take(MAX_SPOILER_IDS)
+                    .map(|id| Value::String(id.as_str().to_owned()))
+                    .collect(),
+            ),
+        );
+        Value::Object(obj)
+    });
+    save_gui_pref(paths, SESSION_SPOILERS_KEY, value)
+}
+
 impl super::AppModel {
     /// Remembers the model picker's view: in memory now, in `gui_prefs.json` off the UI thread.
     pub fn set_picker_view(&mut self, view: ModelPickerView) {
@@ -272,6 +377,16 @@ impl super::AppModel {
         self.rt_handle.spawn_blocking(move || {
             if let Err(err) = save_pinned_projects(&paths, &projects) {
                 log::warn!("failed to persist pinned projects: {err}");
+            }
+        });
+    }
+
+    /// Writes the session spoiler state off the UI thread.
+    pub fn persist_session_spoilers(&self, spoilers: SessionSpoilers) {
+        let paths = self.core.paths.clone();
+        self.rt_handle.spawn_blocking(move || {
+            if let Err(err) = save_session_spoilers(&paths, &spoilers) {
+                log::warn!("failed to persist session spoilers: {err}");
             }
         });
     }

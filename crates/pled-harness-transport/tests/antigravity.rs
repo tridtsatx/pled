@@ -40,8 +40,8 @@ fn make_transport(
             "-u".to_string(),
             fake_agy_script().to_string_lossy().into_owned(),
         ],
-        data_dir: data_dir.to_path_buf(),
         extra_env: env,
+        ..AntigravityConfig::new(data_dir)
     })
 }
 
@@ -70,8 +70,11 @@ fn base_spec(cwd: &Path) -> SessionSpec {
                 "/tmp/s".to_string(),
             ],
             tools: vec!["read_file".to_string()],
+            http: None,
         },
+        native_web_search: false,
         resume: None,
+        fork_from: None,
         seed: None,
     }
 }
@@ -132,6 +135,10 @@ async fn initialize_once_for_two_sessions_custom_agent_and_last_close_shuts_down
         "argv missing --process-per-session: {argv:?}"
     );
     assert!(
+        argv.windows(2).any(|w| w == ["--cli_dir_name", "pled"]),
+        "argv missing --cli_dir_name pled: {argv:?}"
+    );
+    assert!(
         argv.contains(&"--include-default-customizations=false"),
         "argv missing --include-default-customizations=false: {argv:?}"
     );
@@ -147,7 +154,7 @@ async fn initialize_once_for_two_sessions_custom_agent_and_last_close_shuts_down
     assert!(agent_file.contains("inheritCustomizations: false"));
     assert!(!agent_file.contains("inheritMcp:"));
     assert!(agent_file.contains("tools: []"));
-    assert!(agent_file.contains("mcpServers:\n  - name: p\n"));
+    assert!(agent_file.contains("mcpServers:\n  - name: p\n    timeoutSeconds: 3600\n"));
     assert!(agent_file.contains("STABLE-PROMPT-BODY"));
 
     let init_count = events
@@ -230,20 +237,19 @@ async fn streaming_updates_permissions_usage_seed_and_images() {
         collected,
         vec![
             TransportEvent::ExternalSessionId(sid.clone()),
+            TransportEvent::ContextWindow(1_048_576),
             TransportEvent::Stream(StreamEvent::ReasoningDelta {
                 text: "thinking step".to_string()
             }),
             TransportEvent::ContextTokens(4200),
+            TransportEvent::ContextWindow(1_048_576),
             TransportEvent::Stream(StreamEvent::ToolCallStart {
                 index: 0,
                 id: CallId::new("call_p1"),
                 name: "read_file".to_string(),
             }),
             TransportEvent::Stream(StreamEvent::TextDelta {
-                text: "Hello ".to_string()
-            }),
-            TransportEvent::Stream(StreamEvent::TextDelta {
-                text: "world!".to_string()
+                text: "Hello world!".to_string()
             }),
             TransportEvent::TurnEnd {
                 stop: StopReason::EndTurn,
@@ -341,7 +347,7 @@ async fn models_cached_and_folded_and_set_model_works_or_reports_unsupported() {
         "models() should shut down idle agy acp after probe"
     );
 
-    // Second `models()` call hits the transport cache without spawning again.
+    // Second `models()` call refreshes (CatalogCache owns TTL, not the transport).
     let models_again = transport.models().await.unwrap();
     assert_eq!(models, models_again);
     assert_eq!(
@@ -349,8 +355,8 @@ async fn models_cached_and_folded_and_set_model_works_or_reports_unsupported() {
             .iter()
             .filter(|e| e.get("event").and_then(Value::as_str) == Some("start"))
             .count(),
-        1,
-        "cached models() should not respawn agy acp"
+        2,
+        "models() must not short-circuit on a perpetual transport cache"
     );
 
     let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
@@ -571,25 +577,25 @@ async fn status_reports_version_and_login_hint_or_not_installed() {
     let transport = AntigravityTransport::new(AntigravityConfig {
         command: wrapper,
         args: vec![],
-        data_dir: tmp.path().join("data"),
         extra_env: vec![],
+        ..AntigravityConfig::new(tmp.path().join("data"))
     });
     let st = transport.status().await;
     assert!(st.installed);
     assert_eq!(st.version.as_deref(), Some("1.5.24"));
     assert_eq!(st.signed_in, None);
-    assert_eq!(st.login_hint, "agy acp --login");
+    assert_eq!(st.login_hint, "agy login");
 
     let missing = AntigravityTransport::new(AntigravityConfig {
         command: tmp.path().join("does-not-exist-agy"),
         args: vec!["acp".to_string()],
-        data_dir: tmp.path().join("data-missing"),
         extra_env: vec![],
+        ..AntigravityConfig::new(tmp.path().join("data-missing"))
     });
     let st_missing = missing.status().await;
     assert!(!st_missing.installed);
     assert_eq!(st_missing.version, None);
-    assert_eq!(st_missing.login_hint, "agy acp --login");
+    assert_eq!(st_missing.login_hint, "agy login");
 }
 
 #[tokio::test]
@@ -939,11 +945,11 @@ async fn explicit_process_and_customization_flags_in_config_are_not_duplicated()
             "--process-per-session=false".to_string(),
             "--include-default-customizations=true".to_string(),
         ],
-        data_dir,
         extra_env: vec![(
             "FAKE_AGY_LOG".to_string(),
             log_path.to_string_lossy().into_owned(),
         )],
+        ..AntigravityConfig::new(data_dir)
     });
 
     let session = transport.open(base_spec(&project_dir)).await.unwrap();
@@ -976,4 +982,26 @@ async fn explicit_process_and_customization_flags_in_config_are_not_duplicated()
             .collect::<Vec<_>>(),
         vec!["--include-default-customizations=true"]
     );
+}
+
+#[tokio::test]
+async fn fetch_rate_limits_runs_usage_json_and_parses_windows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data_dir = tmp.path().join("data");
+    let log_path = tmp.path().join("agy-usage.jsonl");
+    let transport = make_transport(&data_dir, &log_path, Vec::new());
+
+    let windows = transport
+        .fetch_rate_limits()
+        .await
+        .unwrap()
+        .expect("usage windows returned");
+    assert_eq!(windows.len(), 4);
+    assert_eq!(windows[0].id, "five_hour_gemini");
+    assert!((windows[0].utilization - 0.31).abs() < 1e-6);
+    assert_eq!(windows[1].id, "seven_day_gemini");
+    assert_eq!(windows[2].id, "five_hour_claude/gpt");
+    assert_eq!(windows[2].utilization, 0.0);
+    assert_eq!(windows[2].resets_at, None);
+    assert_eq!(windows[3].id, "seven_day_claude/gpt");
 }

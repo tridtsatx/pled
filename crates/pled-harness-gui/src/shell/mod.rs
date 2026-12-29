@@ -1,27 +1,28 @@
 //! Desktop workspace shell: root view, responsive docking chrome (topbar, sidebar,
 //! activity rail), keymap actions/gestures, and overlay/view coordination.
 
-mod cli_dialog;
-mod context_popover;
+pub(crate) mod cli_dialog;
+pub(crate) mod context_popover;
 mod context_snapshot;
-mod effort_popover;
-mod eviction_dialog;
+pub(crate) mod effort_popover;
+pub(crate) mod eviction_dialog;
 pub mod keymap;
 pub mod layout;
-mod message_jump;
-mod message_jump_logic;
+pub(crate) mod message_jump;
+pub(crate) mod message_jump_logic;
 pub mod overlays;
 pub mod rail;
-mod rail_cards;
+pub(crate) mod rail_cards;
 pub mod rail_detail;
-mod rail_file;
-mod rail_output;
+pub(crate) mod rail_file;
+pub mod rail_find;
+pub(crate) mod rail_output;
 mod rail_resize;
-mod rail_task_diff;
-mod rail_task_meter;
-mod report_dialog;
-mod reset_panel;
-mod reset_popover_block;
+pub(crate) mod rail_task_diff;
+pub(crate) mod rail_task_meter;
+pub(crate) mod report_dialog;
+pub(crate) mod reset_panel;
+pub(crate) mod reset_popover_block;
 pub mod root;
 mod root_actions;
 mod root_cli;
@@ -30,25 +31,27 @@ mod root_folders;
 mod root_host;
 mod root_keys;
 mod root_ladybug;
+mod root_rail_file;
 mod root_remote;
 mod root_render;
 mod root_report;
 mod root_session_menu;
 mod root_setup;
 pub mod session_logic;
-mod session_menu;
-mod session_menu_logic;
+pub(crate) mod session_menu;
+pub(crate) mod session_menu_logic;
 mod session_nav;
 pub(crate) mod settings_pane;
-mod setup_passphrase_dialog;
+pub(crate) mod setup_passphrase_dialog;
 pub mod sidebar;
 mod sidebar_groups;
 mod sidebar_rows;
-mod sidebar_select;
-mod sidekick_card;
+pub(crate) mod sidebar_select;
+pub(crate) mod sidekick_card;
 pub mod toasts;
 pub mod topbar;
 mod usage_meters;
+pub(crate) mod voice_menu;
 
 #[cfg(test)]
 #[path = "shell_tests.rs"]

@@ -25,17 +25,28 @@ pub struct SettingsRequest {
     app: Entity<AppModel>,
     /// The settings page being asked for.
     pub tab: SettingsTab,
+    /// Optional dotted registry key to highlight/focus on open (e.g. `"voice.model"`).
+    pub focus_key: Option<&'static str>,
 }
 
 impl SettingsRequest {
     pub(crate) fn new(app: Entity<AppModel>, tab: SettingsTab) -> Self {
-        Self { app, tab }
+        Self {
+            app,
+            tab,
+            focus_key: None,
+        }
+    }
+
+    pub(crate) fn with_focus_key(mut self, key: &'static str) -> Self {
+        self.focus_key = Some(key);
+        self
     }
 
     /// Opens Pled Harness's own settings window on the requested page, or brings the one that is open
     /// for this panel to the front.
     pub fn open_in_harness_window(self, cx: &mut App) {
-        super::settings_window::open(self.app, self.tab, cx);
+        super::settings_window::open_at(self.app, self.tab, self.focus_key, cx);
     }
 }
 

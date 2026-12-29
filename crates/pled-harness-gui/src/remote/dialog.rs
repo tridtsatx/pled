@@ -5,7 +5,8 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
-    SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, size,
+    ScrollHandle, SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, div,
+    px, size,
 };
 use pled_harness_i18n::{key, t};
 use tokio::runtime::Handle;
@@ -13,7 +14,7 @@ use tokio::runtime::Handle;
 use crate::GuiOptions;
 use crate::prompts::InlineInput;
 use crate::theme::{ActiveTheme as _, Theme};
-use crate::widgets::Button;
+use crate::widgets::{Button, Scrollbar};
 
 use super::{DEFAULT_NAME, RemoteHost, default_device_name, paired_names};
 
@@ -51,6 +52,7 @@ struct ConnectDialog {
     error: Option<SharedString>,
     /// The pairing under way; dropping it drops its result.
     pairing: Option<Task<()>>,
+    scroll: ScrollHandle,
     focus_handle: FocusHandle,
 }
 
@@ -132,6 +134,7 @@ impl ConnectDialog {
             device,
             error: error.or(list_error).map(SharedString::from),
             pairing: None,
+            scroll: ScrollHandle::new(),
             focus_handle: cx.focus_handle(),
         }
     }
@@ -294,61 +297,78 @@ impl Render for ConnectDialog {
             .key_context("ConnectRemoteDialog")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .relative()
             .size_full()
-            .overflow_y_scroll()
             .bg(theme.bg)
             .font_family(theme.fonts.ui.clone())
-            .p(theme.spacing.s24)
-            .flex()
-            .flex_col()
-            .gap(theme.spacing.s16)
             .child(
                 div()
-                    .text_size(theme.font_sizes.fs_16)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.fg_strong)
-                    .child(t!("shell-remote-dialog-title")),
+                    .id("connect-remote-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(
+                        div()
+                            .w_full()
+                            .p(theme.spacing.s24)
+                            .flex()
+                            .flex_col()
+                            .gap(theme.spacing.s16)
+                            .child(
+                                div()
+                                    .text_size(theme.font_sizes.fs_16)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.fg_strong)
+                                    .child(t!("shell-remote-dialog-title")),
+                            )
+                            .child(note(t!("shell-remote-dialog-intro")))
+                            .when(!self.paired.is_empty(), |this| {
+                                this.child(label(t!("shell-remote-paired-hosts"), &theme))
+                                    .child(div().flex().flex_col().children(paired))
+                            })
+                            .child(label(t!("shell-remote-pair-new-host"), &theme))
+                            .child(note(t!("shell-remote-pair-instructions")))
+                            .child(labelled(t!("shell-remote-label-code"), &self.code, &theme))
+                            .child(labelled(
+                                t!("shell-remote-label-host-name"),
+                                &self.name,
+                                &theme,
+                            ))
+                            .child(labelled(
+                                t!("shell-remote-label-device-name"),
+                                &self.device,
+                                &theme,
+                            ))
+                            .when_some(self.error.clone(), |this, error| {
+                                this.child(
+                                    div()
+                                        .text_size(theme.font_sizes.fs_13)
+                                        .text_color(theme.red)
+                                        .child(error),
+                                )
+                            })
+                            .child(
+                                div().flex().flex_row().justify_end().child(
+                                    Button::new(
+                                        "pair-remote",
+                                        if busy {
+                                            t!("shell-remote-button-pairing")
+                                        } else {
+                                            t!("shell-remote-button-pair")
+                                        },
+                                    )
+                                    .primary()
+                                    .disabled(busy)
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.pair(window, cx)),
+                                    ),
+                                ),
+                            ),
+                    ),
             )
-            .child(note(t!("shell-remote-dialog-intro")))
-            .when(!self.paired.is_empty(), |this| {
-                this.child(label(t!("shell-remote-paired-hosts"), &theme))
-                    .child(div().flex().flex_col().children(paired))
-            })
-            .child(label(t!("shell-remote-pair-new-host"), &theme))
-            .child(note(t!("shell-remote-pair-instructions")))
-            .child(labelled(t!("shell-remote-label-code"), &self.code, &theme))
-            .child(labelled(
-                t!("shell-remote-label-host-name"),
-                &self.name,
-                &theme,
+            .child(Scrollbar::vertical(
+                "connect-remote-scrollbar",
+                self.scroll.clone(),
             ))
-            .child(labelled(
-                t!("shell-remote-label-device-name"),
-                &self.device,
-                &theme,
-            ))
-            .when_some(self.error.clone(), |this, error| {
-                this.child(
-                    div()
-                        .text_size(theme.font_sizes.fs_13)
-                        .text_color(theme.red)
-                        .child(error),
-                )
-            })
-            .child(
-                div().flex().flex_row().justify_end().child(
-                    Button::new(
-                        "pair-remote",
-                        if busy {
-                            t!("shell-remote-button-pairing")
-                        } else {
-                            t!("shell-remote-button-pair")
-                        },
-                    )
-                    .primary()
-                    .disabled(busy)
-                    .on_click(cx.listener(|this, _, window, cx| this.pair(window, cx))),
-                ),
-            )
     }
 }

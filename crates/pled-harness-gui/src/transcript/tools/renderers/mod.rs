@@ -240,7 +240,8 @@ fn render_git_status_section(
         div()
             .flex()
             .flex_col()
-            .min_w(px(220.0))
+            .w_full()
+            .min_w_0()
             .flex_1()
             .gap(theme.spacing.s2)
             .child(
@@ -286,6 +287,8 @@ fn render_git_log_view(v: &GitLogView, cx: &App) -> AnyElement {
             .flex()
             .flex_row()
             .items_center()
+            .min_w_0()
+            .overflow_hidden()
             .gap(theme.spacing.s12)
             .min_h(theme.layout.row_h)
             .px(theme.spacing.s12)
@@ -350,35 +353,44 @@ fn render_git_diff_view(id: &ElementId, v: &GitDiffView, cx: &App) -> AnyElement
     let shown = v.files.len().min(MAX_RENDERED_DIFF_FILES);
     let omitted = v.files.len().saturating_sub(shown);
 
-    let file_views = v.files.iter().take(shown).enumerate().map(|(ix, file)| {
-        if file.is_binary {
-            return div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px(theme.spacing.s12)
-                .py(theme.spacing.s8)
-                .rounded(theme.radii.md)
-                .border(theme.borders.thin)
-                .border_color(theme.line)
-                .bg(theme.bg_side)
-                .child(
-                    div()
-                        .font_family(theme.fonts.mono.clone())
-                        .text_size(theme.font_sizes.fs_12)
-                        .text_color(theme.fg_strong)
-                        .child(file.path.clone()),
-                )
-                .child(Chip::new(t!("transcript-git-binary-changed")).tone(ChipTone::Neutral))
-                .into_any_element();
-        }
+    let file_views =
+        v.files.iter().take(shown).enumerate().map(|(ix, file)| {
+            if file.is_binary {
+                return div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .min_w_0()
+                    .gap(theme.spacing.s8)
+                    .px(theme.spacing.s12)
+                    .py(theme.spacing.s8)
+                    .rounded(theme.radii.md)
+                    .border(theme.borders.thin)
+                    .border_color(theme.line)
+                    .bg(theme.bg_side)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(theme.fonts.mono.clone())
+                            .text_size(theme.font_sizes.fs_12)
+                            .text_color(theme.fg_strong)
+                            .child(file.path.clone()),
+                    )
+                    .child(div().flex_shrink_0().child(
+                        Chip::new(t!("transcript-git-binary-changed")).tone(ChipTone::Neutral),
+                    ))
+                    .into_any_element();
+            }
 
-        Diff::from_unified((id.clone(), format!("git-diff-{ix}")), file.patch.clone())
-            .file_path(file.path.clone())
-            .max_height(px(320.0))
-            .into_any_element()
-    });
+            Diff::from_unified((id.clone(), format!("git-diff-{ix}")), file.patch.clone())
+                .file_path(file.path.clone())
+                .max_height(px(320.0))
+                .into_any_element()
+        });
 
     div()
         .flex()

@@ -1,26 +1,33 @@
 //! Lua plugin implementation using `mlua`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use mlua::{HookTriggers, Lua, LuaSerdeExt, Value as LuaValue, VmState};
+use mlua::chunk::ChunkMode;
+use mlua::{Lua, LuaSerdeExt, Value as LuaValue};
 use serde_json::Value;
 
 use crate::error::PluginError;
+use crate::lua_api::{LuaApiContext, PluginEffect, install_pled_api};
+use crate::lua_sandbox::{create_sandboxed_lua, map_lua_error, run_with_lua_timeout};
 use crate::runtime::PluginRuntime;
 use crate::sink::UiSink;
 use crate::types::{
     CommandOutcome, HookEvent, HookResult, PluginCommandDef, PluginKind, PluginManifest,
-    PluginToolDef,
+    PluginPermissions, PluginToolDef,
 };
+use crate::validate::MAX_LUA_SCRIPT_BYTES;
+
+const BLOCKING_TIMEOUT_GRACE: Duration = Duration::from_millis(100);
 
 pub struct LuaPlugin {
     manifest: PluginManifest,
     tools: Vec<PluginToolDef>,
     commands: Vec<PluginCommandDef>,
     lua: Arc<std::sync::Mutex<Lua>>,
+    api_ctx: LuaApiContext,
     timeout: Duration,
 }
 
@@ -32,46 +39,51 @@ impl LuaPlugin {
         hook_timeout_ms: u64,
         ui_sink: Arc<dyn UiSink>,
     ) -> Result<Self, PluginError> {
-        let script = std::fs::read_to_string(entry_path).map_err(PluginError::Io)?;
+        let default_cwd = entry_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+        let api_ctx = LuaApiContext::new(manifest.permissions.clone(), default_cwd, ui_sink);
+        Self::load_with_context(
+            manifest,
+            entry_path,
+            lua_memory_mb,
+            hook_timeout_ms,
+            api_ctx,
+        )
+    }
 
-        let lua = Lua::new();
+    pub fn load_with_context(
+        manifest: &PluginManifest,
+        entry_path: &Path,
+        lua_memory_mb: u32,
+        hook_timeout_ms: u64,
+        api_ctx: LuaApiContext,
+    ) -> Result<Self, PluginError> {
+        let meta = std::fs::metadata(entry_path).map_err(PluginError::Io)?;
+        if meta.len() > MAX_LUA_SCRIPT_BYTES {
+            return Err(PluginError::Lua(format!(
+                "script exceeds maximum size of {MAX_LUA_SCRIPT_BYTES} bytes"
+            )));
+        }
+        let script = std::fs::read_to_string(entry_path).map_err(PluginError::Io)?;
+        let timeout = Duration::from_millis(hook_timeout_ms);
+
+        let lua = create_sandboxed_lua()?;
+        install_pled_api(&lua, &api_ctx)?;
+
         let mem_limit_bytes = (lua_memory_mb as usize).saturating_mul(1024 * 1024);
         let _ = lua.set_memory_limit(mem_limit_bytes);
 
-        // Inject pled globals
-        let pled = lua.create_table().map_err(map_lua_error)?;
-        let sink_toast = ui_sink.clone();
-        pled.set(
-            "toast",
-            lua.create_function(move |_, text: String| {
-                sink_toast.toast(&text);
-                Ok(())
-            })
-            .map_err(map_lua_error)?,
-        )
-        .map_err(map_lua_error)?;
+        let script_name = entry_path.to_string_lossy().into_owned();
+        let plugin_table: mlua::Table = run_with_lua_timeout(&lua, timeout, |lua| {
+            lua.load(&script)
+                .set_name(&script_name)
+                .set_mode(ChunkMode::Text)
+                .eval()
+                .map_err(map_lua_error)
+        })?;
 
-        let sink_status = ui_sink.clone();
-        pled.set(
-            "status",
-            lua.create_function(move |_, text: String| {
-                sink_status.status(&text);
-                Ok(())
-            })
-            .map_err(map_lua_error)?,
-        )
-        .map_err(map_lua_error)?;
-
-        lua.globals().set("pled", pled).map_err(map_lua_error)?;
-
-        // Execute plugin script
-        let plugin_table: mlua::Table = lua
-            .load(&script)
-            .set_name(entry_path.to_string_lossy())
-            .eval()
-            .map_err(map_lua_error)?;
-
-        // Extract tools definitions
         let mut tools = Vec::new();
         if let Ok(tools_table) = plugin_table.get::<mlua::Table>("tools") {
             for tool_tab in tools_table.sequence_values::<mlua::Table>().flatten() {
@@ -89,7 +101,6 @@ impl LuaPlugin {
             }
         }
 
-        // Extract commands definitions
         let mut commands = Vec::new();
         if let Ok(commands_table) = plugin_table.get::<mlua::Table>("commands") {
             for cmd_tab in commands_table.sequence_values::<mlua::Table>().flatten() {
@@ -99,7 +110,6 @@ impl LuaPlugin {
             }
         }
 
-        // Store root plugin table in registry
         lua.set_named_registry_value("__pled_plugin", plugin_table)
             .map_err(map_lua_error)?;
 
@@ -108,8 +118,19 @@ impl LuaPlugin {
             tools,
             commands,
             lua: Arc::new(std::sync::Mutex::new(lua)),
-            timeout: Duration::from_millis(hook_timeout_ms),
+            api_ctx,
+            timeout,
         })
+    }
+
+    /// Permissions declared in this plugin's manifest.
+    pub fn permissions(&self) -> &PluginPermissions {
+        &self.manifest.permissions
+    }
+
+    /// Drains UI and log effects recorded by this plugin since the previous drain.
+    pub fn drain_effects(&self) -> Vec<PluginEffect> {
+        self.api_ctx.drain_effects()
     }
 
     async fn run_blocking<F, R>(&self, f: F) -> Result<R, PluginError>
@@ -124,26 +145,10 @@ impl LuaPlugin {
             let lua = lua_arc
                 .lock()
                 .map_err(|e| PluginError::Lua(e.to_string()))?;
-            let deadline = Instant::now() + timeout;
-
-            // Abortion hook for runaway scripts
-            let _ = lua.set_hook(
-                HookTriggers::default().every_nth_instruction(1000),
-                move |_lua, _debug| {
-                    if Instant::now() >= deadline {
-                        Err(mlua::Error::runtime("__PLED_TIMEOUT__"))
-                    } else {
-                        Ok(VmState::Continue)
-                    }
-                },
-            );
-
-            let result = f(&lua);
-            lua.remove_hook();
-            result
+            run_with_lua_timeout(&lua, timeout, f)
         });
 
-        match tokio::time::timeout(timeout, task).await {
+        match tokio::time::timeout(timeout.saturating_add(BLOCKING_TIMEOUT_GRACE), task).await {
             Ok(Ok(res)) => res,
             Ok(Err(join_err)) => Err(PluginError::Lua(join_err.to_string())),
             Err(_) => Err(PluginError::Timeout),
@@ -251,6 +256,7 @@ impl PluginRuntime for LuaPlugin {
     }
 
     async fn hook(&self, event: HookEvent) -> Result<HookResult, PluginError> {
+        let api_ctx = self.api_ctx.clone();
         self.run_blocking(move |lua| {
             let plugin_table: mlua::Table = lua
                 .named_registry_value("__pled_plugin")
@@ -263,18 +269,26 @@ impl PluginRuntime for LuaPlugin {
                 HookEvent::PreToolCall {
                     name,
                     input,
-                    cwd: _,
+                    cwd,
                     paths,
                     globs,
                 } => {
                     let Ok(func) = hooks_table.get::<mlua::Function>("pre_tool_call") else {
                         return Ok(HookResult::Continue);
                     };
+                    let _cwd_guard = if !cwd.as_os_str().is_empty() {
+                        Some(api_ctx.scoped_cwd(cwd.clone()))
+                    } else {
+                        None
+                    };
                     let lua_input = lua.to_value(&input).map_err(map_lua_error)?;
-                    // A third argument, `{ paths = {...}, globs = {...} }`: the
-                    // files the call names (absolute); a two-argument hook ignores it.
+                    // A third argument, `{ paths = {...}, globs = {...}, cwd = "..." }`.
                     let targets = lua
-                        .to_value(&serde_json::json!({ "paths": paths, "globs": globs }))
+                        .to_value(&serde_json::json!({
+                            "paths": paths,
+                            "globs": globs,
+                            "cwd": cwd.to_string_lossy(),
+                        }))
                         .map_err(map_lua_error)?;
                     let result: LuaValue = func
                         .call((name, lua_input, targets))
@@ -333,23 +347,6 @@ impl PluginRuntime for LuaPlugin {
     }
 }
 
-fn map_lua_error(err: mlua::Error) -> PluginError {
-    match &err {
-        mlua::Error::MemoryError(_) => PluginError::MemoryLimit(err.to_string()),
-        mlua::Error::RuntimeError(msg) if msg.contains("__PLED_TIMEOUT__") => PluginError::Timeout,
-        _ => {
-            let msg = err.to_string();
-            if msg.contains("not enough memory") || msg.contains("memory limit") {
-                PluginError::MemoryLimit(msg)
-            } else if msg.contains("__PLED_TIMEOUT__") {
-                PluginError::Timeout
-            } else {
-                PluginError::Lua(msg)
-            }
-        }
-    }
-}
-
 fn parse_lua_command_outcome(lua: &Lua, val: LuaValue) -> Result<CommandOutcome, PluginError> {
     match val {
         LuaValue::Nil => Ok(CommandOutcome::Nothing),
@@ -391,12 +388,10 @@ fn parse_lua_command_outcome(lua: &Lua, val: LuaValue) -> Result<CommandOutcome,
 
 fn parse_lua_hook_result(lua: &Lua, val: LuaValue) -> Result<HookResult, PluginError> {
     match val {
-        LuaValue::Nil => Ok(HookResult::Continue),
-        LuaValue::Boolean(false) => Ok(HookResult::Continue),
-        LuaValue::Boolean(true) => Ok(HookResult::Continue),
+        LuaValue::Nil | LuaValue::Boolean(_) => Ok(HookResult::Continue),
         LuaValue::String(s) => {
             let str_val = s.to_str().map_err(map_lua_error)?;
-            if str_val.as_ref() == "continue" {
+            if str_val.as_ref().eq_ignore_ascii_case("continue") {
                 Ok(HookResult::Continue)
             } else {
                 Ok(HookResult::Deny {
@@ -405,29 +400,61 @@ fn parse_lua_hook_result(lua: &Lua, val: LuaValue) -> Result<HookResult, PluginE
             }
         }
         LuaValue::Table(tab) => {
-            if let Ok(reason) = tab.get::<String>("deny") {
-                return Ok(HookResult::Deny { reason });
+            if let Ok(Some(deny_val)) = tab.get::<Option<LuaValue>>("deny") {
+                match deny_val {
+                    LuaValue::Boolean(false) => {}
+                    LuaValue::Boolean(true) => {
+                        let reason = tab
+                            .get::<String>("reason")
+                            .or_else(|_| tab.get::<String>("message"))
+                            .unwrap_or_else(|_| "denied".to_string());
+                        return Ok(HookResult::Deny { reason });
+                    }
+                    LuaValue::String(s) => {
+                        let reason = s.to_str().map_err(map_lua_error)?.to_string();
+                        return Ok(HookResult::Deny { reason });
+                    }
+                    LuaValue::Table(sub) => {
+                        let reason = sub
+                            .get::<String>("reason")
+                            .or_else(|_| sub.get::<String>("message"))
+                            .unwrap_or_else(|_| "denied".to_string());
+                        return Ok(HookResult::Deny { reason });
+                    }
+                    other => {
+                        let json_val: Value = lua.from_value(other).map_err(map_lua_error)?;
+                        return Ok(HookResult::Deny {
+                            reason: json_val.to_string(),
+                        });
+                    }
+                }
             }
             if let Ok(reason) = tab.get::<String>("error") {
                 return Ok(HookResult::Deny { reason });
             }
-            if let Ok(modify_input) = tab.get::<LuaValue>("modify_input") {
+            if let Ok(Some(modify_input)) = tab.get::<Option<LuaValue>>("modify_input") {
                 let json_val: Value = lua.from_value(modify_input).map_err(map_lua_error)?;
                 return Ok(HookResult::ModifyInput(json_val));
             }
-            if let Ok(typ) = tab.get::<String>("type") {
-                match typ.as_str() {
-                    "continue" => return Ok(HookResult::Continue),
-                    "deny" => {
+            if let Ok(typ) = tab
+                .get::<String>("type")
+                .or_else(|_| tab.get::<String>("action"))
+            {
+                match typ.to_ascii_lowercase().as_str() {
+                    "continue" | "allow" => return Ok(HookResult::Continue),
+                    "deny" | "block" => {
                         let reason = tab
                             .get::<String>("reason")
+                            .or_else(|_| tab.get::<String>("message"))
                             .unwrap_or_else(|_| "denied".to_string());
                         return Ok(HookResult::Deny { reason });
                     }
                     "modify_input" | "modify" => {
                         let input = tab
-                            .get::<LuaValue>("input")
+                            .get::<Option<LuaValue>>("input")
+                            .or_else(|_| tab.get::<Option<LuaValue>>("modify_input"))
                             .ok()
+                            .flatten()
                             .and_then(|v| lua.from_value(v).ok())
                             .unwrap_or(Value::Null);
                         return Ok(HookResult::ModifyInput(input));
@@ -435,8 +462,16 @@ fn parse_lua_hook_result(lua: &Lua, val: LuaValue) -> Result<HookResult, PluginE
                     _ => {}
                 }
             }
-            if tab.contains_key("continue").unwrap_or(false) {
-                return Ok(HookResult::Continue);
+            if let Ok(Some(cont)) = tab.get::<Option<bool>>("continue") {
+                return if cont {
+                    Ok(HookResult::Continue)
+                } else {
+                    let reason = tab
+                        .get::<String>("reason")
+                        .or_else(|_| tab.get::<String>("message"))
+                        .unwrap_or_else(|_| "denied".to_string());
+                    Ok(HookResult::Deny { reason })
+                };
             }
             let json_val: Value = lua
                 .from_value(LuaValue::Table(tab))

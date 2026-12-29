@@ -14,39 +14,50 @@ use crate::server::App;
 
 const PREFIX: &str = "pled-harness-";
 
-/// What follows the version in a file name of `kind`: `windows-setup`, `macos`, `linux-<variant>`
-/// (`linux-v3`, `linux-musl`) or `windows-<variant>` (`windows-v3`), `None` for anything else.
-fn tail(kind: &str) -> Option<String> {
+/// Candidate suffixes for `kind`, ordered by preference on equal version (bundle archives first).
+fn tails(kind: &str) -> Option<Vec<String>> {
     if !kind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return None;
     }
     match kind {
-        "windows-setup" => Some("-x86_64-windows-setup.exe".into()),
-        "macos" => Some("-aarch64-macos.dmg".into()),
+        "windows-setup" => Some(vec!["-x86_64-windows-setup.exe".into()]),
+        "macos" => Some(vec!["-aarch64-macos.dmg".into()]),
         _ => match kind.split_once('-')? {
-            ("linux", v) if !v.is_empty() => Some(format!("-x86_64-linux-{v}")),
-            ("windows", v) if !v.is_empty() => Some(format!("-x86_64-windows-{v}.exe")),
+            ("linux", v) if !v.is_empty() => Some(vec![
+                format!("-x86_64-linux-{v}.tar.gz"),
+                format!("-x86_64-linux-{v}"),
+            ]),
+            ("windows", v) if !v.is_empty() => Some(vec![
+                format!("-x86_64-windows-{v}.zip"),
+                format!("-x86_64-windows-{v}.exe"),
+            ]),
             _ => None,
         },
     }
 }
 
-/// The file with the highest version among those named `pled-harness-<version><tail>`.
-fn newest<'a>(files: &'a [Entry], tail: &str) -> Option<&'a str> {
+/// The file with the highest version among `pled-harness-<version><tail>`; ties prefer earlier tails.
+fn newest<'a>(files: &'a [Entry], tails: &[String]) -> Option<&'a str> {
     files
         .iter()
         .filter_map(|f| {
-            let version = f.name.strip_prefix(PREFIX)?.strip_suffix(tail)?;
+            let body = f.name.strip_prefix(PREFIX)?;
+            let (pref_idx, tail) = tails
+                .iter()
+                .enumerate()
+                .find(|(_, tail)| body.ends_with(tail.as_str()))?;
+            let version = body.strip_suffix(tail.as_str())?;
             let plain = version.bytes().all(|b| b.is_ascii_digit() || b == b'.');
             let key = parse_version(version).filter(|_| plain)?;
-            Some((key, f.name.as_str()))
+            // Higher priority for earlier tails (bundle archives over legacy single binaries).
+            Some((key, usize::MAX - pref_idx, f.name.as_str()))
         })
-        .max_by(|a, b| a.0.cmp(&b.0))
-        .map(|(_, name)| name)
+        .max_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)))
+        .map(|(_, _, name)| name)
 }
 
 pub async fn latest(State(app): State<App>, UrlPath(kind): UrlPath<String>) -> Response {
-    let (Some(dl), Some(tail)) = (&app.downloads, tail(&kind)) else {
+    let (Some(dl), Some(tails)) = (&app.downloads, tails(&kind)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let files = match dl.listing(Product::Harness).await {
@@ -56,7 +67,7 @@ pub async fn latest(State(app): State<App>, UrlPath(kind): UrlPath<String>) -> R
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let Some(location) = newest(&files, &tail)
+    let Some(location) = newest(&files, &tails)
         .and_then(|name| HeaderValue::from_str(&format!("/download/{name}")).ok())
     else {
         return StatusCode::NOT_FOUND.into_response();

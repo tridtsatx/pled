@@ -89,7 +89,23 @@ pub(crate) const AGY_STRIP_ENV: &[&str] = &[
     "GOOGLE_GEMINI_BASE_URL",
     "GOOGLE_VERTEX_BASE_URL",
     "GEMINI_DEFAULT_PROJECT",
+    "AGY_ADC_AUTH",
+    "AGY_ACCOUNT",
+    "AGY_BUSINESS_PAYGO_TIER",
+    "ANTIGRAVITY_LS_ADDRESS",
+    "ANTIGRAVITY_CSRF_TOKEN",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_PROJECT_ID",
+    "ANTIGRAVITY_PERM_GRANTS",
+    "ANTIGRAVITY_SIDECAR_ID",
+    "ANTIGRAVITY_SIDECAR_TOKEN",
+    "ANTIGRAVITY_SIDECAR_URL",
 ];
+
+/// Prefixes stripped from inherited environments for Antigravity (`agy`).
+pub(crate) const AGY_STRIP_PREFIXES: &[&str] = &["AGY_LLM_GATEWAY_", "ANTIGRAVITY_SIDECAR_"];
+
+const LOOPBACK_NO_PROXY: &[&str] = &["127.0.0.1", "localhost", "::1"];
 
 /// Whether two environment variable names are the same variable: Windows ignores case
 /// (`Path` is `PATH`), elsewhere names are exact. `windows` is `cfg!(windows)`, a parameter so
@@ -102,7 +118,12 @@ fn same_name(a: &str, b: &str, windows: bool) -> bool {
     }
 }
 
-fn should_strip_inherited(key: &str, strip_exact: &[&str], windows: bool) -> bool {
+fn should_strip_inherited(
+    key: &str,
+    strip_exact: &[&str],
+    strip_prefixes: &[&str],
+    windows: bool,
+) -> bool {
     if strip_exact
         .iter()
         .chain(PLED_PROVIDER_SECRET_ENV)
@@ -110,10 +131,91 @@ fn should_strip_inherited(key: &str, strip_exact: &[&str], windows: bool) -> boo
     {
         return true;
     }
+    if strip_prefixes.iter().any(|prefix| {
+        if windows {
+            key.len() >= prefix.len() && key[..prefix.len()].eq_ignore_ascii_case(prefix)
+        } else {
+            key.starts_with(prefix)
+        }
+    }) {
+        return true;
+    }
     // Strip any `*_API_KEY` env var (including user-configured custom Pled Harness providers)
     // so daemon provider credentials never leak into external CLIs.
     key.len() > "_API_KEY".len()
         && key[key.len() - "_API_KEY".len()..].eq_ignore_ascii_case("_API_KEY")
+}
+
+/// Ensures loopback addresses (`127.0.0.1`, `localhost`, `::1`) are present in a
+/// comma-separated `NO_PROXY` / `no_proxy` value without removing existing entries.
+pub(crate) fn merge_no_proxy_loopback(existing: Option<&str>) -> String {
+    let mut parts: Vec<String> = existing
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    for host in LOOPBACK_NO_PROXY {
+        if !parts.iter().any(|p| p.eq_ignore_ascii_case(host)) {
+            parts.push((*host).to_string());
+        }
+    }
+    parts.join(",")
+}
+
+/// Computes `NO_PROXY` and `no_proxy` overrides guaranteeing loopback bypass for
+/// local HTTP MCP while preserving `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`.
+pub(crate) fn loopback_no_proxy_overrides(extra_env: &[(String, String)]) -> Vec<(String, String)> {
+    let lookup = |name: &str| -> Option<String> {
+        extra_env
+            .iter()
+            .rev()
+            .find(|(k, _)| same_name(k, name, cfg!(windows)))
+            .map(|(_, v)| v.clone())
+            .or_else(|| std::env::var(name).ok())
+    };
+    let merged_upper = merge_no_proxy_loopback(lookup("NO_PROXY").as_deref());
+    let merged_lower = merge_no_proxy_loopback(lookup("no_proxy").as_deref());
+    // When only one casing was set in the environment, share the combined list in both.
+    let combined = match (lookup("NO_PROXY"), lookup("no_proxy")) {
+        (Some(_), None) => merged_upper.clone(),
+        (None, Some(_)) => merged_lower.clone(),
+        (None, None) => merged_upper.clone(),
+        (Some(_), Some(_)) => {
+            let mut merged = merged_upper;
+            for part in merged_lower
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if !merged
+                    .split(',')
+                    .any(|e| e.trim().eq_ignore_ascii_case(part))
+                {
+                    if !merged.is_empty() {
+                        merged.push(',');
+                    }
+                    merged.push_str(part);
+                }
+            }
+            merged
+        }
+    };
+    let mut out = extra_env.to_vec();
+    upsert_env_strings(&mut out, "NO_PROXY", combined.clone(), cfg!(windows));
+    if !cfg!(windows) {
+        upsert_env_strings(&mut out, "no_proxy", combined, false);
+    }
+    out
+}
+
+fn upsert_env_strings(env: &mut Vec<(String, String)>, key: &str, val: String, windows: bool) {
+    if let Some((_, existing)) = env.iter_mut().find(|(k, _)| same_name(k, key, windows)) {
+        *existing = val;
+    } else {
+        env.push((key.to_string(), val));
+    }
 }
 
 /// Build a sanitized child environment from an inherited environment iterator.
@@ -135,12 +237,34 @@ pub(crate) fn sanitize_env<I>(
 where
     I: IntoIterator<Item = (OsString, OsString)>,
 {
-    sanitize_env_for(inherited, strip_exact, forced, extra, cfg!(windows))
+    sanitize_env_for(inherited, strip_exact, &[], forced, extra, cfg!(windows))
+}
+
+/// Like [`sanitize_env`], additionally stripping inherited variables matching `strip_prefixes`.
+pub(crate) fn sanitize_env_with_prefixes<I>(
+    inherited: I,
+    strip_exact: &[&str],
+    strip_prefixes: &[&str],
+    forced: &[(&str, &str)],
+    extra: &[(String, String)],
+) -> Vec<(OsString, OsString)>
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
+    sanitize_env_for(
+        inherited,
+        strip_exact,
+        strip_prefixes,
+        forced,
+        extra,
+        cfg!(windows),
+    )
 }
 
 fn sanitize_env_for<I>(
     inherited: I,
     strip_exact: &[&str],
+    strip_prefixes: &[&str],
     forced: &[(&str, &str)],
     extra: &[(String, String)],
     windows: bool,
@@ -151,7 +275,7 @@ where
     let mut out: Vec<(OsString, OsString)> = inherited
         .into_iter()
         .filter(|(k, _)| match k.to_str() {
-            Some(s) => !should_strip_inherited(s, strip_exact, windows),
+            Some(s) => !should_strip_inherited(s, strip_exact, strip_prefixes, windows),
             None => true,
         })
         .collect();

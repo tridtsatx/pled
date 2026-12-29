@@ -10,6 +10,95 @@ pub(super) const MAIN_HISTORY_PAGES: u64 = 2;
 const SUB_HISTORY_PAGES: u64 = 1;
 const RESUME_WINDOW_FLOOR: u64 = 128;
 const RESUME_WINDOW_CEILING: u64 = 2048;
+/// Cap total resumed message bytes so oversized tool outputs cannot pin tens of MiB
+/// in `Agent::history` while keeping at least the newest [`MIN_RESUMED_HISTORY_ROWS`].
+const MAX_RESUMED_HISTORY_BYTES: usize = 8 * 1024 * 1024;
+const MIN_RESUMED_HISTORY_ROWS: usize = 20;
+
+fn approx_value_bytes(value: &serde_json::Value) -> usize {
+    match value {
+        serde_json::Value::Null => 4,
+        serde_json::Value::Bool(_) => 5,
+        serde_json::Value::Number(_) => 16,
+        serde_json::Value::String(s) => s.len().saturating_add(2),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .fold(2usize, |acc, v| acc.saturating_add(approx_value_bytes(v))),
+        serde_json::Value::Object(map) => map.iter().fold(2usize, |acc, (k, v)| {
+            acc.saturating_add(k.len())
+                .saturating_add(4)
+                .saturating_add(approx_value_bytes(v))
+        }),
+    }
+}
+
+fn approx_message_bytes(message: &pled_harness_types::Message) -> usize {
+    message.content.iter().fold(64usize, |acc, block| {
+        let block_bytes = match block {
+            pled_harness_types::ContentBlock::Text { text } => text.len(),
+            pled_harness_types::ContentBlock::Reasoning { text, signature } => text
+                .len()
+                .saturating_add(signature.as_deref().map_or(0, str::len)),
+            pled_harness_types::ContentBlock::ToolUse { id, name, input } => id
+                .as_str()
+                .len()
+                .saturating_add(name.len())
+                .saturating_add(approx_value_bytes(input)),
+            pled_harness_types::ContentBlock::ToolResult {
+                call_id, content, ..
+            } => call_id.as_str().len().saturating_add(content.len()),
+            pled_harness_types::ContentBlock::Image { source } => match source {
+                pled_harness_types::ImageSource::Path(path) => path.as_os_str().len(),
+                pled_harness_types::ImageSource::Bytes { mime, data } => {
+                    mime.len().saturating_add(data.len())
+                }
+                pled_harness_types::ImageSource::Stored {
+                    mime,
+                    hash,
+                    source_path,
+                    ..
+                } => mime
+                    .len()
+                    .saturating_add(hash.len())
+                    .saturating_add(source_path.as_deref().map_or(0, str::len)),
+                pled_harness_types::ImageSource::Upload { hash, mime, name } => hash
+                    .len()
+                    .saturating_add(mime.len())
+                    .saturating_add(name.len()),
+            },
+        };
+        acc.saturating_add(block_bytes)
+    })
+}
+
+fn trim_history_rows(
+    rows: &mut Vec<(u64, Arc<pled_harness_types::Message>)>,
+    max_bytes: usize,
+    min_rows: usize,
+) {
+    let mut total_bytes = 0usize;
+    let mut keep_from = rows.len();
+    for (idx, (_, message)) in rows.iter().enumerate().rev() {
+        let kept = rows.len() - keep_from;
+        let msg_bytes = approx_message_bytes(message);
+        if kept >= min_rows && total_bytes.saturating_add(msg_bytes) > max_bytes {
+            break;
+        }
+        total_bytes = total_bytes.saturating_add(msg_bytes);
+        keep_from = idx;
+    }
+    if keep_from > 0 {
+        rows.drain(..keep_from);
+    }
+    // A window that opens on the results of a call whose request fell outside
+    // it would show the model answers to nothing: it starts at the first row
+    // that is not one. The rows left out stay in the store, below the floor.
+    let orphans = rows
+        .iter()
+        .take_while(|(_, message)| message.role == pled_harness_types::Role::Tool)
+        .count();
+    rows.drain(..orphans);
+}
 
 pub(super) fn resume_window(history_page: u32, pages: u64) -> u64 {
     (history_page as u64)
@@ -47,14 +136,11 @@ async fn window_rows(
     if page.has_more && rows.len() > window as usize {
         rows.drain(..rows.len() - window as usize);
     }
-    // A window that opens on the results of a call whose request fell outside
-    // it would show the model answers to nothing: it starts at the first row
-    // that is not one. The rows left out stay in the store, below the floor.
-    let orphans = rows
-        .iter()
-        .take_while(|(_, message)| message.role == pled_harness_types::Role::Tool)
-        .count();
-    rows.drain(..orphans);
+    trim_history_rows(
+        &mut rows,
+        MAX_RESUMED_HISTORY_BYTES,
+        MIN_RESUMED_HISTORY_ROWS,
+    );
     Ok(rows)
 }
 
@@ -176,4 +262,54 @@ pub(crate) async fn load_subagent_history(
     )
     .await?;
     Ok(hydrated.history)
+}
+
+#[cfg(test)]
+mod tests {
+    use pled_harness_types::{CallId, ContentBlock, Message, Role};
+
+    use super::*;
+
+    #[test]
+    fn trim_history_rows_caps_bytes_keeps_tail_and_drops_leading_orphans() {
+        let big = "a".repeat(2 * 1024 * 1024);
+        let mut rows: Vec<(u64, Arc<Message>)> = Vec::new();
+        for seq in 0..30u64 {
+            let msg = if seq == 8 || seq == 9 {
+                Message::new(
+                    Role::Tool,
+                    vec![ContentBlock::ToolResult {
+                        call_id: CallId::new(format!("c{seq}")),
+                        content: "ok".into(),
+                        is_error: false,
+                    }],
+                )
+            } else if seq < 8 {
+                Message::user(big.clone())
+            } else {
+                Message::user(format!("msg {seq}"))
+            };
+            rows.push((seq, Arc::new(msg)));
+        }
+
+        trim_history_rows(
+            &mut rows,
+            MAX_RESUMED_HISTORY_BYTES,
+            MIN_RESUMED_HISTORY_ROWS,
+        );
+        assert!(rows.len() >= MIN_RESUMED_HISTORY_ROWS);
+        assert_ne!(rows[0].1.role, Role::Tool);
+        let total: usize = rows.iter().map(|(_, m)| approx_message_bytes(m)).sum();
+        assert!(total <= MAX_RESUMED_HISTORY_BYTES);
+        assert_eq!(rows.last().unwrap().0, 29);
+
+        // Even when the newest 20 rows exceed max_bytes, at least min_rows survive
+        // (minus any leading orphan tool results).
+        let mut huge: Vec<(u64, Arc<Message>)> = (0..25u64)
+            .map(|seq| (seq, Arc::new(Message::user(big.clone()))))
+            .collect();
+        trim_history_rows(&mut huge, 1024, MIN_RESUMED_HISTORY_ROWS);
+        assert_eq!(huge.len(), MIN_RESUMED_HISTORY_ROWS);
+        assert_eq!(huge[0].0, 5);
+    }
 }

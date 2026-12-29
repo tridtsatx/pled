@@ -99,6 +99,7 @@ impl AppModel {
             }
             ClientEvent::Disconnected { reason, .. } => {
                 self.daemon_info.connect_error = Some(reason.clone());
+                self.mcp_auth_in_progress.clear();
                 self.reset_voice_on_disconnect(update);
                 update.chrome = true;
                 update.settings = true;
@@ -316,7 +317,25 @@ impl AppModel {
             Event::PluginStatus { .. } | Event::Resync { .. } => {
                 update.chrome = true;
             }
-            Event::LoginProgress { .. } | Event::AuthUpdated(_) => {
+            Event::LoginProgress { provider, stage } => {
+                if let Some(server) = provider.strip_prefix("mcp:") {
+                    match stage {
+                        pled_harness_types::LoginStage::OpenUrl { .. }
+                        | pled_harness_types::LoginStage::Waiting
+                        | pled_harness_types::LoginStage::Exchanging => {
+                            self.mcp_auth_in_progress.insert(server.to_owned());
+                        }
+                        pled_harness_types::LoginStage::Done { .. }
+                        | pled_harness_types::LoginStage::Failed { .. } => {
+                            self.mcp_auth_in_progress.remove(server);
+                        }
+                    }
+                }
+                update.auth = true;
+                update.models = true;
+                update.settings = true;
+            }
+            Event::AuthUpdated(_) => {
                 update.auth = true;
                 update.models = true;
                 update.settings = true;
@@ -452,7 +471,9 @@ pub(crate) fn mark_bg_dirty(bg: &GuiBg, update: &mut AppUpdate) {
         GuiBg::LoadHistoryReply { .. } | GuiBg::BashCompleted { .. } => {
             update.transcript = true;
         }
-        GuiBg::LoadPanelReply { .. } | GuiBg::FileDiffReady { .. } => {
+        GuiBg::LoadPanelReply { .. }
+        | GuiBg::LoadAgentHistoryReply { .. }
+        | GuiBg::FileDiffReady { .. } => {
             update.panel = true;
             update.rail = true;
         }

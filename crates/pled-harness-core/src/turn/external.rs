@@ -12,23 +12,28 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use futures::{Stream, StreamExt};
-use pled_harness_transport::{LoopTransport, TransportEvent};
+use pled_harness_transport::{LoopTransport, TransportError, TransportEvent};
 use pled_harness_types::{
     AgentStatus, Effort, Event, ModelRoute, RateWindowInfo, StreamEvent, ToolDefinition, TurnId,
     TurnStop, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
+pub(crate) use super::external_helpers::native_web_search_configured;
 use super::external_helpers::{
-    drain_external_steer, mark_consumed_admissions, persist_external_id_if_changed,
+    MAX_STEERS_PER_TURN, MidTurnSteerOutcome, drain_external_steer, mark_consumed_admissions,
+    persist_external_id_if_changed, try_deliver_mid_turn_steer,
 };
-use super::external_open::{EnsureOutcome, ReadyExternal, ensure_external_session};
+use super::external_open::{
+    EnsureOutcome, ReadyExternal, ensure_external_session, last_assistant_text,
+    maybe_spawn_external_title,
+};
 use super::{TurnEnd, compaction_input_tokens, lifecycle};
 use crate::CoreError;
 use crate::admission_stop::AdmissionStop;
 use crate::agent::{Agent, STREAMING_REASONING, STREAMING_TEXT};
 use crate::session::Session;
-use crate::transport_mcp::ActiveTurn;
+use crate::transport_mcp::{ActiveTurn, TransportMcpEndpoint};
 
 #[path = "external_usage.rs"]
 pub(crate) mod usage;
@@ -65,6 +70,55 @@ async fn finalize_pending_provider_switch(
     }
 }
 
+struct TurnCleanup<'a> {
+    session: &'a Arc<Session>,
+    agent: &'a Arc<Agent>,
+    transport_id: &'a str,
+}
+
+impl TurnCleanup<'_> {
+    async fn interrupt(
+        &self,
+        consumed: &[String],
+        usage: Usage,
+        active_ctx: Option<(&TransportMcpEndpoint, &ActiveTurn)>,
+    ) -> TurnEnd {
+        if let Some((mcp, active)) = active_ctx {
+            mcp.bridge().clear_active();
+            active.cancel_and_drain_inflight().await;
+            crate::turn::tools::stub_dangling_tool_calls(self.session, self.agent).await;
+            active.finish_interrupted().await;
+        }
+        finalize_pending_provider_switch(self.session, self.agent, self.transport_id).await;
+        mark_consumed_admissions(self.session, consumed, AdmissionStop::Interrupted).await;
+        TurnEnd::new(
+            lifecycle::handle_interrupted(self.session, self.agent),
+            usage,
+        )
+    }
+
+    async fn fail(
+        &self,
+        consumed: &[String],
+        usage: Usage,
+        message: String,
+        active_ctx: Option<(&TransportMcpEndpoint, &ActiveTurn)>,
+    ) -> TurnEnd {
+        if let Some((mcp, active)) = active_ctx {
+            mcp.bridge().clear_active();
+            active.cancel_and_drain_inflight().await;
+            active.finish_failed().await;
+            crate::turn::tools::stub_dangling_tool_calls(self.session, self.agent).await;
+        }
+        finalize_pending_provider_switch(self.session, self.agent, self.transport_id).await;
+        mark_consumed_admissions(self.session, consumed, AdmissionStop::failed(&message)).await;
+        TurnEnd::new(
+            lifecycle::finish_failed_turn(self.session, self.agent, message),
+            usage,
+        )
+    }
+}
+
 /// Run an agent turn via an external CLI [`LoopTransport`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_external_turn(
@@ -80,16 +134,24 @@ pub(crate) async fn run_external_turn(
     system_static: String,
     system_dynamic: String,
     tools_def: Vec<ToolDefinition>,
+    native_web_search_tool: Option<&'static str>,
     mut turn_usage: Usage,
 ) -> TurnEnd {
+    let cleanup = TurnCleanup {
+        session: &session,
+        agent: &agent,
+        transport_id: transport.id(),
+    };
     let mut consumed_admissions: Vec<String> = Vec::new();
+    let mut emitted_rate_limit = false;
+    let mut reseeded_on_send = false;
+    let mut stop_continuations: u32 = 0;
 
     loop {
         if cancel.is_cancelled() {
-            finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Interrupted)
+            return cleanup
+                .interrupt(&consumed_admissions, turn_usage, None)
                 .await;
-            return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
         }
 
         let ReadyExternal {
@@ -108,32 +170,20 @@ pub(crate) async fn run_external_turn(
             &system_static,
             &system_dynamic,
             &tools_def,
+            native_web_search_tool,
         )
         .await
         {
             EnsureOutcome::Ready(ready) => ready,
             EnsureOutcome::Interrupted => {
-                finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(
-                    &session,
-                    &consumed_admissions,
-                    AdmissionStop::Interrupted,
-                )
-                .await;
-                return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
+                return cleanup
+                    .interrupt(&consumed_admissions, turn_usage, None)
+                    .await;
             }
             EnsureOutcome::Failed(message) => {
-                finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(
-                    &session,
-                    &consumed_admissions,
-                    AdmissionStop::failed(&message),
-                )
-                .await;
-                return TurnEnd::new(
-                    lifecycle::finish_failed_turn(&session, &agent, message),
-                    turn_usage,
-                );
+                return cleanup
+                    .fail(&consumed_admissions, turn_usage, message, None)
+                    .await;
             }
         };
 
@@ -145,36 +195,35 @@ pub(crate) async fn run_external_turn(
             biased;
             _ = cancel.cancelled() => {
                 let _ = ext_session.interrupt().await;
-                mcp.bridge().clear_active();
-                active.cancel_and_drain_inflight().await;
-                crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
-                active.finish_interrupted().await;
-                finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Interrupted).await;
-                return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
+                return cleanup
+                    .interrupt(&consumed_admissions, turn_usage, Some((&mcp, &active)))
+                    .await;
             }
             res = ext_session.send(input) => res,
         };
 
         let mut stream = match send_res {
             Ok(s) => s,
-            Err(err) => {
+            Err(TransportError::SessionNotFound(detail)) if !reseeded_on_send => {
+                reseeded_on_send = true;
+                log::warn!(
+                    "external session not found during send on {}: {detail}; resetting and reseeding once",
+                    transport.id()
+                );
                 mcp.bridge().clear_active();
                 active.cancel_and_drain_inflight().await;
-                active.finish_failed().await;
-                crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
-                finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                let message = err.to_string();
-                mark_consumed_admissions(
-                    &session,
-                    &consumed_admissions,
-                    AdmissionStop::failed(&message),
-                )
-                .await;
-                return TurnEnd::new(
-                    lifecycle::finish_failed_turn(&session, &agent, message),
-                    turn_usage,
-                );
+                agent.reset_external_session(&session).await;
+                continue;
+            }
+            Err(err) => {
+                return cleanup
+                    .fail(
+                        &consumed_admissions,
+                        turn_usage,
+                        err.to_string(),
+                        Some((&mcp, &active)),
+                    )
+                    .await;
             }
         };
 
@@ -182,8 +231,14 @@ pub(crate) async fn run_external_turn(
         let mut turn_end_usage = Usage::default();
         let mut stream_err: Option<String> = None;
         let mut interrupted = false;
+        let mut steers_sent: usize = 0;
+        let mut steer_degraded = false;
 
         loop {
+            let can_steer = ext_session.supports_mid_turn_steer()
+                && !steer_degraded
+                && steers_sent < MAX_STEERS_PER_TURN;
+
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {
@@ -193,9 +248,7 @@ pub(crate) async fn run_external_turn(
                 res = next_or_flush(&mut stream, active.next_flush_deadline()) => {
                     let now = Instant::now();
                     match res {
-                        Err(FlushDue) => {
-                            active.flush_due(now);
-                        }
+                        Err(FlushDue) => active.flush_due(now),
                         Ok(None) => break,
                         Ok(Some(Ok(event))) => {
                             if !first_event_recorded {
@@ -215,14 +268,12 @@ pub(crate) async fn run_external_turn(
                                 }
                                 TransportEvent::ExternalSessionId(ext_id) => {
                                     persist_external_id_if_changed(
-                                        &session,
-                                        &agent,
-                                        transport.id(),
-                                        ext_id,
+                                        &session, &agent, transport.id(), ext_id,
                                     )
                                     .await;
                                 }
                                 TransportEvent::RateLimit(windows) => {
+                                    emitted_rate_limit = true;
                                     let mapped = windows
                                         .into_iter()
                                         .map(|w| RateWindowInfo {
@@ -237,7 +288,28 @@ pub(crate) async fn run_external_turn(
                                     });
                                 }
                                 TransportEvent::ContextTokens(input_tokens) => {
-                                    agent.note_request_usage(&Usage { input_tokens, ..Usage::default() });
+                                    agent.note_request_usage(&Usage {
+                                        input_tokens,
+                                        ..Usage::default()
+                                    });
+                                }
+                                TransportEvent::ContextWindow(window) => {
+                                    let before = session.providers.context_window(&active_route);
+                                    session
+                                        .providers
+                                        .observe_context_window(&active_route, window);
+                                    if session.providers.context_window(&active_route) != before {
+                                        session.publish_context_window();
+                                    }
+                                }
+                                TransportEvent::NativeToolResult { call_id, output, is_error } => {
+                                    if let Err(err) = active
+                                        .on_native_tool_result(call_id, output, is_error)
+                                        .await
+                                    {
+                                        stream_err = Some(err.to_string());
+                                        break;
+                                    }
                                 }
                                 TransportEvent::TurnUsage(usage) => turn_end_usage = usage,
                                 TransportEvent::TurnEnd { stop: _, usage } => {
@@ -252,6 +324,23 @@ pub(crate) async fn run_external_turn(
                         }
                     }
                 }
+                _ = agent.injections.wait_nonempty(), if can_steer => {
+                    match try_deliver_mid_turn_steer(
+                        &session,
+                        &agent,
+                        ext_session.as_ref(),
+                        transport.id(),
+                        admission.as_deref(),
+                        &turn_id,
+                        &mut consumed_admissions,
+                    )
+                    .await
+                    {
+                        MidTurnSteerOutcome::Delivered => steers_sent += 1,
+                        MidTurnSteerOutcome::NothingToSend => {}
+                        MidTurnSteerOutcome::FallbackToPostTurn => steer_degraded = true,
+                    }
+                }
             }
         }
 
@@ -259,95 +348,36 @@ pub(crate) async fn run_external_turn(
 
         if interrupted {
             let _ = ext_session.interrupt().await;
-            mcp.bridge().clear_active();
-            active.cancel_and_drain_inflight().await;
-            crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
-            active.finish_interrupted().await;
-            finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            mark_consumed_admissions(&session, &consumed_admissions, AdmissionStop::Interrupted)
+            return cleanup
+                .interrupt(&consumed_admissions, turn_usage, Some((&mcp, &active)))
                 .await;
-            return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
         }
-
         if let Some(message) = stream_err {
-            mcp.bridge().clear_active();
-            active.cancel_and_drain_inflight().await;
-            active.finish_failed().await;
-            crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
-            finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            mark_consumed_admissions(
-                &session,
-                &consumed_admissions,
-                AdmissionStop::failed(&message),
-            )
-            .await;
-            return TurnEnd::new(
-                lifecycle::finish_failed_turn(&session, &agent, message),
-                turn_usage,
-            );
+            return cleanup
+                .fail(
+                    &consumed_admissions,
+                    turn_usage,
+                    message,
+                    Some((&mcp, &active)),
+                )
+                .await;
         }
-
         if let Err(err) = active.commit_step().await {
-            mcp.bridge().clear_active();
-            active.cancel_and_drain_inflight().await;
-            active.finish_failed().await;
-            crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
-            finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-            let message = err.to_string();
-            mark_consumed_admissions(
-                &session,
-                &consumed_admissions,
-                AdmissionStop::failed(&message),
-            )
-            .await;
-            return TurnEnd::new(
-                lifecycle::finish_failed_turn(&session, &agent, message),
-                turn_usage,
-            );
+            return cleanup
+                .fail(
+                    &consumed_admissions,
+                    turn_usage,
+                    err.to_string(),
+                    Some((&mcp, &active)),
+                )
+                .await;
         }
 
         mcp.bridge().clear_active();
         active.cancel_and_drain_inflight().await;
         crate::turn::tools::stub_dangling_tool_calls(&session, &agent).await;
 
-        if agent.id().is_main()
-            && session
-                .meta
-                .read()
-                .unwrap_or_else(|p| p.into_inner())
-                .name
-                .is_none()
-        {
-            let answer = agent
-                .history
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.role == pled_harness_types::Role::Assistant)
-                .cloned();
-            if let Some(text) = answer.as_ref().and_then(|m| {
-                m.content.iter().find_map(|block| {
-                    if let pled_harness_types::ContentBlock::Text { text } = block
-                        && !text.is_empty()
-                    {
-                        Some(text.as_str())
-                    } else {
-                        None
-                    }
-                })
-            }) {
-                crate::naming::maybe_spawn_title(
-                    &session,
-                    &agent,
-                    &provider,
-                    &active_route.model,
-                    text,
-                );
-            }
-        }
-
+        maybe_spawn_external_title(&session, &agent, &provider, &active_route.model);
         if let Some(ext_id) = ext_session.external_id() {
             persist_external_id_if_changed(&session, &agent, transport.id(), ext_id).await;
         }
@@ -365,23 +395,39 @@ pub(crate) async fn run_external_turn(
         // A loop transport keeps its own cache: only the hard ceiling applies. The
         // freehand profile has none: it compacts on overflow, `/compact` or the model's ask.
         let ceiling = crate::economy::ceiling(&session, &active_route);
-        if last_input_tokens >= ceiling.tokens
-            && !crate::economy::is_freehand(&session, &agent)
-            && let Err(err) = crate::compaction::compact_decided(
+        if last_input_tokens >= ceiling.tokens && !crate::economy::is_freehand(&session, &agent) {
+            match crate::compaction::compact_decided(
                 &session,
                 &agent,
                 last_input_tokens,
                 None,
                 false,
                 ceiling.fraction,
+                Some(&cancel),
             )
             .await
-        {
-            log::warn!(
-                "compaction failed: session={} agent={}: {err}",
-                session.id,
-                agent.id()
-            );
+            {
+                Ok(_) => {}
+                Err(CoreError::Provider(pled_harness_provider::ProviderError::Cancelled)) => {
+                    log::debug!(
+                        "compaction cancelled: session={} agent={}",
+                        session.id,
+                        agent.id()
+                    );
+                }
+                Err(err) => {
+                    log::warn!(
+                        "compaction failed: session={} agent={}: {err}",
+                        session.id,
+                        agent.id()
+                    );
+                }
+            }
+            if cancel.is_cancelled() {
+                return cleanup
+                    .interrupt(&consumed_admissions, turn_usage, None)
+                    .await;
+            }
         }
 
         // Deliver any steer / notice injections queued while the external turn ran
@@ -396,20 +442,33 @@ pub(crate) async fn run_external_turn(
         .await
         {
             Ok(true) => continue,
-            Ok(false) => break,
+            Ok(false) => {
+                if agent.id().is_main()
+                    && !agent.stop_requested()
+                    && !cancel.is_cancelled()
+                    && crate::hooks::continue_after_stop(
+                        &session,
+                        &agent,
+                        &last_assistant_text(&agent).unwrap_or_default(),
+                        "completed",
+                        &mut stop_continuations,
+                        &cancel,
+                    )
+                    .await
+                {
+                    if cancel.is_cancelled() {
+                        return cleanup
+                            .interrupt(&consumed_admissions, turn_usage, None)
+                            .await;
+                    }
+                    continue;
+                }
+                break;
+            }
             Err(err) => {
-                finalize_pending_provider_switch(&session, &agent, transport.id()).await;
-                let message = err.to_string();
-                mark_consumed_admissions(
-                    &session,
-                    &consumed_admissions,
-                    AdmissionStop::failed(&message),
-                )
-                .await;
-                return TurnEnd::new(
-                    lifecycle::finish_failed_turn(&session, &agent, message),
-                    turn_usage,
-                );
+                return cleanup
+                    .fail(&consumed_admissions, turn_usage, err.to_string(), None)
+                    .await;
             }
         }
     }
@@ -420,6 +479,18 @@ pub(crate) async fn run_external_turn(
     if agent.id().is_main() {
         agent.set_status(AgentStatus::Idle, None);
         session.events.emit(Event::AgentUpdated(agent.info()));
+    }
+
+    if !emitted_rate_limit {
+        let events = session.events.clone();
+        crate::limits::spawn_refresh(
+            transport.id(),
+            Arc::clone(&provider),
+            crate::limits::AFTER_REQUEST_INTERVAL,
+            move |event| {
+                events.emit(event);
+            },
+        );
     }
 
     TurnEnd {

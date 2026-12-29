@@ -57,7 +57,7 @@ function TaskRow({
           <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-faint">
             <span>{formatDuration(elapsed)}</span>
             {task.exit_code !== undefined && <span>exit {task.exit_code}</span>}
-            {task.progress?.message && <span>{task.progress.message}</span>}
+            {task.progress?.message && <span className="min-w-0 break-words">{task.progress.message}</span>}
           </div>
           {task.progress?.percent !== undefined && (
             <div className="mt-1.5 h-1 overflow-hidden rounded-xs bg-line2">
@@ -135,9 +135,9 @@ function AgentRow({ agent, onStop }: { agent: AgentInfo; onStop: (id: string) =>
         <div className="mt-1 truncate font-mono text-[11px] text-fg">{agent.activity}</div>
       )}
       {agent.summary && (
-        <div className="mt-1 line-clamp-2 text-[11.5px] text-dim">{agent.summary}</div>
+        <div className="mt-1 line-clamp-2 break-words text-[11.5px] text-dim">{agent.summary}</div>
       )}
-      <div className="mt-1.5 flex items-center gap-2 font-mono text-[10.5px] text-faint">
+      <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-faint">
         <span>{formatDuration(elapsed)}</span>
         <span>
           {agent.tokens_in.toLocaleString()}↑ / {agent.tokens_out.toLocaleString()}↓
@@ -217,7 +217,7 @@ export function ActivityDrawer({
                             : "bg-line2"
                       }`}
                     />
-                    <span className={item.status === "done" ? "text-dim line-through" : "text-fg"}>
+                    <span className={`min-w-0 break-words ${item.status === "done" ? "text-dim line-through" : "text-fg"}`}>
                       {item.content}
                     </span>
                   </div>

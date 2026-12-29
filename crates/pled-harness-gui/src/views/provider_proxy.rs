@@ -122,7 +122,7 @@ pub fn proxy_reset_key(provider: &str, cfg: Option<&ProviderConfig>) -> String {
 /// The open proxy editor (at most one at a time).
 #[derive(Default)]
 pub(super) struct ProxyEditorState {
-    open: Option<ProxyEditor>,
+    pub(super) open: Option<ProxyEditor>,
 }
 
 impl ProxyEditorState {
@@ -132,7 +132,7 @@ impl ProxyEditorState {
     }
 }
 
-struct ProxyEditor {
+pub(super) struct ProxyEditor {
     provider: String,
     mode: ProxyMode,
     url: Entity<InlineInput>,
@@ -148,6 +148,11 @@ fn stored_proxy<'a>(config: &'a Config, provider: &str) -> Option<&'a str> {
 
 impl SettingsView {
     fn open_proxy_editor(&mut self, provider: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.provider_auth.state.is_submitting() || self.provider_overrides.is_submitting() {
+            return;
+        }
+        self.close_provider_auth_form(window, cx);
+        self.provider_overrides.close();
         let raw = stored_proxy(&self.config, &provider);
         let mode = proxy_mode_of(raw);
         let seed = match mode {
@@ -175,9 +180,12 @@ impl SettingsView {
                         view.update(cx, |this, cx| this.save_proxy_editor(cx));
                     }
                 })
-                .on_cancel(move |_window, cx| {
+                .on_cancel(move |window, cx| {
                     if let Some(view) = weak_cancel.upgrade() {
-                        view.update(cx, |this, cx| this.close_proxy_editor(cx));
+                        view.update(cx, |this, cx| {
+                            this.close_proxy_editor(cx);
+                            this.restore_focus(window, cx);
+                        });
                     }
                 });
             if !seed.is_empty() {
@@ -197,7 +205,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn close_proxy_editor(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_proxy_editor(&mut self, cx: &mut Context<Self>) {
         if self.proxy_editor.open.take().is_some() {
             cx.notify();
         }
@@ -253,17 +261,21 @@ impl SettingsView {
     }
 }
 
-/// The small "Proxy…" button of a card whose proxy is the default (no line, no editor open).
+/// Returns the compact proxy label shown as an inline chip when a non-default proxy is active.
+pub(super) fn provider_proxy_chip_label(view: &SettingsView, provider: &str) -> Option<String> {
+    let raw = stored_proxy(&view.config, provider);
+    let global = view.config.provider.proxy.as_deref();
+    proxy_line_visible(raw, global).then(|| proxy_summary(raw, global))
+}
+
+/// The small "Proxy…" button kept consistently in the card action bar whenever the editor is closed.
 pub(super) fn render_provider_proxy_button(
     view: &SettingsView,
     ix: usize,
     provider: &str,
     cx: &mut Context<SettingsView>,
 ) -> Option<AnyElement> {
-    let raw = stored_proxy(&view.config, provider);
-    if proxy_line_visible(raw, view.config.provider.proxy.as_deref())
-        || view.proxy_editor.is_open_for(provider)
-    {
+    if view.proxy_editor.is_open_for(provider) {
         return None;
     }
     let provider = provider.to_owned();
@@ -281,8 +293,7 @@ pub(super) fn render_provider_proxy_button(
     )
 }
 
-/// The proxy line (and editor when open) of one provider card; `None` while the proxy is the
-/// default and not being edited (see [`render_provider_proxy_button`]).
+/// The inline proxy editor when open for `provider`; `None` while closed.
 pub(super) fn render_provider_proxy(
     view: &SettingsView,
     ix: usize,
@@ -290,19 +301,15 @@ pub(super) fn render_provider_proxy(
     theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> Option<AnyElement> {
-    let raw = stored_proxy(&view.config, provider);
-    let global = view.config.provider.proxy.as_deref();
-    if !proxy_line_visible(raw, global) && !view.proxy_editor.is_open_for(provider) {
-        return None;
-    }
-    let summary = proxy_summary(raw, global);
     let editor = view
         .proxy_editor
         .open
         .as_ref()
-        .filter(|e| e.provider == provider);
+        .filter(|e| e.provider == provider)?;
+    let raw = stored_proxy(&view.config, provider);
+    let global = view.config.provider.proxy.as_deref();
+    let summary = proxy_summary(raw, global);
 
-    let provider_owned = provider.to_owned();
     let line = div()
         .flex()
         .flex_row()
@@ -316,24 +323,7 @@ pub(super) fn render_provider_proxy(
                 .text_color(theme.fg_dim)
                 .truncate()
                 .child(summary),
-        )
-        .when(editor.is_none(), |this| {
-            this.child(
-                Button::new(
-                    ("settings-proxy-edit", ix),
-                    t!("settings-proxy-button-edit"),
-                )
-                .ghost()
-                .small()
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_proxy_editor(provider_owned.clone(), window, cx);
-                })),
-            )
-        });
-
-    let Some(editor) = editor else {
-        return Some(line.into_any_element());
-    };
+        );
 
     let options = [ProxyMode::Inherit, ProxyMode::Direct, ProxyMode::Custom]
         .into_iter()
@@ -354,6 +344,7 @@ pub(super) fn render_provider_proxy(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
                     .gap(theme.spacing.s6)
                     .child(
@@ -386,8 +377,9 @@ pub(super) fn render_provider_proxy(
                         )
                         .ghost()
                         .small()
-                        .on_click(cx.listener(|this, _, _window, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             this.close_proxy_editor(cx);
+                            this.restore_focus(window, cx);
                         })),
                     ),
             )

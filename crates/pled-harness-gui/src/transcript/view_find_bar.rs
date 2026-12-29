@@ -21,46 +21,65 @@ impl TranscriptView {
             div()
                 .absolute()
                 .top(theme.spacing.s8)
-                .right(theme.spacing.s24)
+                .left_0()
+                .right_0()
+                .px(theme.spacing.s12)
                 .flex()
                 .flex_row()
-                .items_center()
-                .gap(theme.spacing.s6)
-                .p(theme.spacing.s6)
-                .bg(theme.raised)
-                .border(theme.borders.thin)
-                .border_color(theme.line_strong)
-                .rounded(theme.radii.md)
-                .shadow(vec![theme.shadow_pop.clone()])
-                .child(div().w(px(220.0)).child(self.find_input.clone()))
+                .justify_end()
                 .child(
                     div()
-                        .min_w(px(40.0))
-                        .text_size(theme.font_sizes.fs_12)
-                        .text_color(if none { theme.red } else { theme.fg_dim })
-                        .child(if none {
-                            t!("transcript-find-no-match")
-                        } else {
-                            counter
-                        }),
-                )
-                .child(
-                    IconButton::new("find-prev", arrow_up_icon(theme.fg_dim, px(13.0)))
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.find_step(-1, cx))),
-                )
-                .child(
-                    IconButton::new("find-next", arrow_down_icon(theme.fg_dim, px(13.0)))
-                        .small()
-                        .on_click(cx.listener(|this, _, _, cx| this.find_step(1, cx))),
-                )
-                .child(
-                    IconButton::new("find-close", x_icon(theme.fg_dim, px(13.0)))
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_find(window, cx);
-                            cx.emit(TranscriptViewEvent::FindClosed);
-                        })),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .max_w_full()
+                        .min_w_0()
+                        .gap(theme.spacing.s6)
+                        .p(theme.spacing.s6)
+                        .bg(theme.raised)
+                        .border(theme.borders.thin)
+                        .border_color(theme.line_strong)
+                        .rounded(theme.radii.md)
+                        .shadow(vec![theme.shadow_pop.clone()])
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(110.0))
+                                .w(px(220.0))
+                                .max_w(px(220.0))
+                                .child(self.find_input.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .min_w(px(32.0))
+                                .text_size(theme.font_sizes.fs_12)
+                                .text_color(if none { theme.red } else { theme.fg_dim })
+                                .whitespace_nowrap()
+                                .child(if none {
+                                    t!("transcript-find-no-match")
+                                } else {
+                                    counter
+                                }),
+                        )
+                        .child(
+                            IconButton::new("find-prev", arrow_up_icon(theme.fg_dim, px(13.0)))
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| this.find_step(-1, cx))),
+                        )
+                        .child(
+                            IconButton::new("find-next", arrow_down_icon(theme.fg_dim, px(13.0)))
+                                .small()
+                                .on_click(cx.listener(|this, _, _, cx| this.find_step(1, cx))),
+                        )
+                        .child(
+                            IconButton::new("find-close", x_icon(theme.fg_dim, px(13.0)))
+                                .small()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.close_find(window, cx);
+                                    cx.emit(TranscriptViewEvent::FindClosed);
+                                })),
+                        ),
                 )
                 .into_any_element(),
         )

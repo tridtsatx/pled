@@ -759,6 +759,7 @@ fn migrate_v13_persists_and_clears_agent_external_session() {
     let ext = crate::ExternalSessionRef {
         transport: "claude-sub".into(),
         external_id: "ext-uuid-42".into(),
+        pending_fork: None,
     };
     crate::queries::set_agent_external_session(
         &conn,

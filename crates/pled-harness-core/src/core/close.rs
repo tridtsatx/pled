@@ -100,6 +100,7 @@ impl Core {
             let agent_id = agent.id();
             session.cancel_questions_for(&agent_id);
             session.cancel_permissions_for(&agent_id);
+            session.ledger.release_agent(&agent_id);
             agent.close_external_session().await;
             // Only what the close interrupts becomes `Stopped`. A finished or
             // failed agent keeps its outcome: relabelled `Stopped`, it would
@@ -174,7 +175,9 @@ impl Core {
                 sessions.remove(id);
             }
         }
+        session.ledger.clear();
         crate::style_guard::forget_session(id);
+        crate::profile::forget_session_controls(id);
         self.leases.forget(id);
         self.user_message_ids.write().await.remove(id);
     }

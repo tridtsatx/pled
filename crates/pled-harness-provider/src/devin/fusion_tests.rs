@@ -117,3 +117,70 @@ async fn the_virtual_fusion_model_is_not_requestable() {
         Ok(_) => panic!("Fusion must not reach the wire as a model"),
     }
 }
+
+fn make_provider_with_models(catalog: bool, models: &[&str], base_url: &str) -> super::Devin {
+    let cfg = pled_harness_types::ProviderConfig {
+        base_url: base_url.to_string(),
+        catalog,
+        models: models
+            .iter()
+            .map(|id| pled_harness_types::ModelConfig {
+                id: (*id).to_string(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    super::Devin::new(
+        "devin-test",
+        cfg,
+        pled_harness_types::ProviderDefaults::default(),
+        "test-api-key",
+        "test-session-token",
+        base_url,
+        std::collections::BTreeMap::new(),
+    )
+    .expect("valid provider")
+}
+
+#[tokio::test]
+async fn catalog_false_and_fallback_include_one_fusion_only_when_non_empty() {
+    let empty_static = make_provider_with_models(false, &[], "http://127.0.0.1:1");
+    assert!(empty_static.list_models().await.expect("list").is_empty());
+    assert!(empty_static.fallback_models().is_empty());
+
+    let non_empty_static =
+        make_provider_with_models(false, &["swe-2", "fusion"], "http://127.0.0.1:1");
+    let listed = non_empty_static.list_models().await.expect("list");
+    let ids: Vec<&str> = listed.iter().map(|m| m.route.model.as_str()).collect();
+    assert_eq!(ids, vec!["swe-2", FUSION_MODEL_ID]);
+
+    let fallback = non_empty_static.fallback_models();
+    let fallback_ids: Vec<&str> = fallback.iter().map(|m| m.route.model.as_str()).collect();
+    assert_eq!(fallback_ids, vec!["swe-2", FUSION_MODEL_ID]);
+}
+
+#[tokio::test]
+async fn catalog_true_with_configured_models_does_not_duplicate_fusion() {
+    let (port, server) = serve_catalog(&[("SWE-2 Medium", "swe-2-medium")]).await;
+    let provider = make_provider_with_models(
+        true,
+        &["custom-lead", "fusion"],
+        &format!("http://127.0.0.1:{port}"),
+    );
+    let models = provider.list_models().await.expect("catalog");
+    server.await.unwrap();
+
+    let ids: Vec<&str> = models.iter().map(|m| m.route.model.as_str()).collect();
+    assert_eq!(ids, vec!["custom-lead", "swe-2", FUSION_MODEL_ID]);
+    assert_eq!(ids.iter().filter(|&&id| id == FUSION_MODEL_ID).count(), 1);
+}
+
+#[tokio::test]
+async fn catalog_true_empty_response_omits_fusion() {
+    let (port, server) = serve_catalog(&[]).await;
+    let provider = make_provider_with_models(true, &[], &format!("http://127.0.0.1:{port}"));
+    let models = provider.list_models().await.expect("empty catalog");
+    server.await.unwrap();
+    assert!(models.is_empty());
+}

@@ -101,6 +101,9 @@ async fn allowlist_filters_catalog_and_refuses_disallowed_selection_and_subagent
             model: Some(ModelRoute::new("opencode", "big-pickle")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap_err()
@@ -115,6 +118,9 @@ async fn allowlist_filters_catalog_and_refuses_disallowed_selection_and_subagent
             model: Some(ModelRoute::new("devin", "swe-2-1")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

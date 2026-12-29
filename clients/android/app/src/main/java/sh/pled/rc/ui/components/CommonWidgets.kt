@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -51,6 +52,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import sh.pled.rc.data.ConnectionBadgeKind
 import sh.pled.rc.data.ConnectionUiState
+import sh.pled.rc.data.ModelDisplayFormatter
+import sh.pled.rc.data.ModelUiState
+import sh.pled.rc.data.SessionUiState
 import sh.pled.rc.ui.theme.PledRadii
 import sh.pled.rc.ui.theme.PledTheme
 
@@ -452,10 +456,13 @@ fun PledFloatingToast(
     modifier: Modifier = Modifier,
 ) {
     val colors = PledTheme.colors
-    val border = if (isError) colors.red.copy(alpha = 0.50f) else colors.lineStrong
-    val dot = if (isError) colors.red else colors.green
+    val accent = if (isError) colors.red else colors.green
+    val badgeBg = if (isError) colors.redSoft else colors.greenSoft
+    val border = colors.lineStrong.copy(alpha = 0.72f)
+    val badgeIcon = if (isError) PledIcons.CloseX else PledIcons.Check
     Surface(
         modifier = modifier
+            .widthIn(min = 200.dp, max = 340.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -464,25 +471,42 @@ fun PledFloatingToast(
         color = colors.raised,
         shape = RoundedCornerShape(PledRadii.Md),
         border = BorderStroke(1.dp, border),
-        shadowElevation = 6.dp,
+        shadowElevation = 8.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(dot),
-            )
+                    .size(22.dp)
+                    .clip(PledRadii.ShapeSm)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = badgeIcon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
             Text(
                 text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isError) colors.red else colors.fgStrong,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.fgStrong,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+            )
+            PledIconButton(
+                icon = PledIcons.CloseX,
+                contentDescription = "Dismiss notification",
+                onClick = onDismiss,
+                size = 24.dp,
+                iconSize = 13.dp,
+                tint = colors.fgDim,
             )
         }
     }
@@ -670,4 +694,105 @@ fun formatRelativeAge(updatedAtMs: Long, nowMs: Long = System.currentTimeMillis(
         diffSec < 86_400 -> "${diffSec / 3600}h"
         else -> "${diffSec / 86_400}d"
     }
+}
+
+/**
+ * Compact session metadata line in canonical order:
+ * `branch · [provider icon] Pretty Model · effort · permission mode`.
+ */
+@Composable
+fun SessionMetaRow(
+    session: SessionUiState,
+    models: List<ModelUiState>,
+    modifier: Modifier = Modifier,
+) {
+    val colors = PledTheme.colors
+    val branch = session.gitBranch?.trim()?.takeIf { it.isNotEmpty() }
+    val prettyModel = remember(session.provider, session.model, models) {
+        ModelDisplayFormatter.compactModelName(session.provider, session.model, models)
+    }
+    val effort = session.effort.trim()
+    val mode = session.mode.trim()
+    if (branch == null && prettyModel.isEmpty() && effort.isEmpty() && mode.isEmpty()) {
+        return
+    }
+
+    var hasPreceding = false
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (branch != null) {
+            val suffix = if (session.gitDirty == true) "*" else ""
+            Text(
+                text = "$branch$suffix",
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = if (session.gitDirty == true) colors.yellow else colors.green,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 96.dp),
+            )
+            hasPreceding = true
+        }
+        if (prettyModel.isNotEmpty()) {
+            if (hasPreceding) MetaDot(colors.fgFaint)
+            Row(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ProviderBrandIcon(
+                    provider = session.provider,
+                    size = 12.dp,
+                    tint = colors.fgDim,
+                )
+                Text(
+                    text = prettyModel,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.fgDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            hasPreceding = true
+        }
+        if (effort.isNotEmpty()) {
+            if (hasPreceding) MetaDot(colors.fgFaint)
+            Text(
+                text = effort,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = colors.fgFaint,
+                maxLines = 1,
+                softWrap = false,
+            )
+            hasPreceding = true
+        }
+        if (mode.isNotEmpty()) {
+            if (hasPreceding) MetaDot(colors.fgFaint)
+            val isBypass = mode.equals("bypass", ignoreCase = true)
+            Text(
+                text = mode,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = if (isBypass) colors.red else colors.fgFaint,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MetaDot(color: Color) {
+    Text(
+        text = "·",
+        fontSize = 11.sp,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+    )
 }

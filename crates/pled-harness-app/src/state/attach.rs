@@ -146,6 +146,9 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }),
             pled_harness_types::Attach::New { .. } | pled_harness_types::Attach::Latest { .. } => {
                 None

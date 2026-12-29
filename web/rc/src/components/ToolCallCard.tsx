@@ -14,7 +14,9 @@ import {
 import { formatDuration } from "../protocol/ndjson";
 import type { DiffStat, ToolStatus } from "../protocol/types";
 import { DiffView, looksLikeUnifiedDiff } from "./DiffView";
+import { HighlightedCode } from "./Markdown";
 import { PledBrailleSpinner } from "./PledBrailleSpinner";
+import { inferToolLang } from "../syntax/highlight";
 
 /** Extracts trailing `[exit code N]` marker matching the desktop GUI's `model_transcript.rs`. */
 function extractExitCodeAndBody(preview: string): { exitCode?: number; body: string } {
@@ -155,7 +157,7 @@ export function ToolCallCard({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`transcript-tool-row flex w-full items-center gap-2 rounded-sm pr-2 pl-1 text-left transition-colors hover:bg-hover ${
+        className={`transcript-tool-row flex w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-sm py-0.5 pr-2 pl-1 text-left transition-colors hover:bg-hover sm:flex-nowrap sm:gap-2 sm:py-0 ${
           open ? "bg-hover" : "bg-transparent"
         }`}
       >
@@ -212,7 +214,7 @@ export function ToolCallCard({
       {open && (
         <div className="mt-1 overflow-hidden rounded-md border border-line bg-side">
           {intent && (
-            <p className="m-0 border-b border-line bg-surface px-3 py-1.5 text-[12px] text-dim">
+            <p className="m-0 border-b border-line bg-surface px-3 py-1.5 text-[12px] break-words text-dim">
               {intent}
             </p>
           )}
@@ -221,7 +223,7 @@ export function ToolCallCard({
               <DiffView text={body} />
             ) : (
               <pre className="transcript-code code-pre m-0 max-h-80 overflow-auto p-3 font-mono text-fg">
-                {body}
+                <HighlightedCode value={body} lang={inferToolLang(name, title, body)} />
               </pre>
             )
           ) : (

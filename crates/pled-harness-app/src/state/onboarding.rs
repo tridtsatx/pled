@@ -51,18 +51,27 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                 cwd,
                 effort: asked,
                 mode,
+                profile,
+                max_turns,
+                max_budget_usd,
                 ..
             } => Some(Attach::New {
                 cwd: cwd.clone(),
                 model: Some(route.clone()),
                 effort: effort.or(*asked),
                 mode: *mode,
+                profile: *profile,
+                max_turns: *max_turns,
+                max_budget_usd: *max_budget_usd,
             }),
             Attach::Latest { cwd } => Some(Attach::New {
                 cwd: cwd.clone(),
                 model: Some(route.clone()),
                 effort,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }),
             // A resumed session carries its own model; it never lands here.
             Attach::Resume { .. } => None,

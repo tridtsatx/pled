@@ -322,7 +322,7 @@ fn markdown_budget_leaves_room_for_the_frame_and_stays_in_bounds() {
     assert_eq!(markdown_budget(100, "x"), 512, "tiny caps still read");
     assert_eq!(
         markdown_budget(usize::MAX, "x"),
-        pled_harness_pdf::limits::MAX_MARKDOWN_CHARS
+        pled_harness_doc_types::pdf::limits::MAX_MARKDOWN_CHARS
     );
 }
 

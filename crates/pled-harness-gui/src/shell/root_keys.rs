@@ -10,9 +10,9 @@ use crate::theme::{Theme, ZOOM_DEFAULT, step_zoom};
 
 use super::keymap::{
     ClearChat, CopyLastReply, FindInTranscript, GoToMessage, NextOwnMessage, NextSession,
-    PrevOwnMessage, PrevSession, RetryTurn, SwitchSlot1, SwitchSlot2, SwitchSlot3, SwitchSlot4,
-    SwitchSlot5, SwitchSlot6, SwitchSlot7, SwitchSlot8, SwitchSlot9, TranscriptBottom,
-    TranscriptTop, ZoomIn, ZoomOut, ZoomReset,
+    OpenPromptHistory, PrevOwnMessage, PrevSession, RetryTurn, SwitchSlot1, SwitchSlot2,
+    SwitchSlot3, SwitchSlot4, SwitchSlot5, SwitchSlot6, SwitchSlot7, SwitchSlot8, SwitchSlot9,
+    TranscriptBottom, TranscriptTop, ZoomIn, ZoomOut, ZoomReset,
 };
 use super::layout::ActiveView;
 use super::message_jump::{MessageJump, MessageJumpEvent};
@@ -33,9 +33,18 @@ impl Shell {
             .on_action(cx.listener(|this, _: &GoToMessage, window, cx| {
                 this.go_to_message(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &OpenPromptHistory, window, cx| {
+                if this.chat_visible() {
+                    this.open_prompt_history(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &RetryTurn, _, cx| this.retry_turn(cx)))
-            .on_action(cx.listener(|this, _: &NextSession, _, cx| this.step_session_by(1, cx)))
-            .on_action(cx.listener(|this, _: &PrevSession, _, cx| this.step_session_by(-1, cx)))
+            .on_action(cx.listener(|this, _: &NextSession, window, cx| {
+                this.step_session_by(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevSession, window, cx| {
+                this.step_session_by(-1, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &PrevOwnMessage, _, cx| this.jump_own(false, cx)))
             .on_action(cx.listener(|this, _: &NextOwnMessage, _, cx| this.jump_own(true, cx)))
             .on_action(cx.listener(|this, _: &TranscriptTop, _, cx| {
@@ -52,15 +61,33 @@ impl Shell {
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(Some(1), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(Some(-1), cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(None, cx)))
-            .on_action(cx.listener(|this, _: &SwitchSlot1, _, cx| this.switch_slot(1, cx)))
-            .on_action(cx.listener(|this, _: &SwitchSlot2, _, cx| this.switch_slot(2, cx)))
-            .on_action(cx.listener(|this, _: &SwitchSlot3, _, cx| this.switch_slot(3, cx)))
-            .on_action(cx.listener(|this, _: &SwitchSlot4, _, cx| this.switch_slot(4, cx)))
-            .on_action(cx.listener(|this, _: &SwitchSlot5, _, cx| this.switch_slot(5, cx)))
-            .on_action(cx.listener(|this, _: &SwitchSlot6, _, cx| this.switch_slot(6, cx)))
-            .on_action(cx.listener(|this, _: &SwitchSlot7, _, cx| this.switch_slot(7, cx)))
-            .on_action(cx.listener(|this, _: &SwitchSlot8, _, cx| this.switch_slot(8, cx)))
-            .on_action(cx.listener(|this, _: &SwitchSlot9, _, cx| this.switch_slot(9, cx)))
+            .on_action(cx.listener(|this, _: &SwitchSlot1, window, cx| {
+                this.switch_slot(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchSlot2, window, cx| {
+                this.switch_slot(2, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchSlot3, window, cx| {
+                this.switch_slot(3, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchSlot4, window, cx| {
+                this.switch_slot(4, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchSlot5, window, cx| {
+                this.switch_slot(5, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchSlot6, window, cx| {
+                this.switch_slot(6, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchSlot7, window, cx| {
+                this.switch_slot(7, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchSlot8, window, cx| {
+                this.switch_slot(8, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SwitchSlot9, window, cx| {
+                this.switch_slot(9, window, cx);
+            }))
     }
 
     /// The conversation is what is on screen: no settings page, first run or overlay over it.
@@ -153,7 +180,7 @@ impl Shell {
         }
     }
 
-    fn step_session_by(&mut self, delta: isize, cx: &mut Context<Self>) {
+    fn step_session_by(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay.is_some() || self.first_run.is_some() {
             return;
         }
@@ -163,10 +190,10 @@ impl Shell {
             let current = app.core.session.meta.as_ref().map(|m| m.id.clone());
             step_session(&order, current.as_ref(), delta).cloned()
         };
-        self.switch_to(target, cx);
+        self.switch_to(target, window, cx);
     }
 
-    fn switch_slot(&mut self, slot: usize, cx: &mut Context<Self>) {
+    fn switch_slot(&mut self, slot: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.overlay.is_some() || self.first_run.is_some() {
             return;
         }
@@ -175,10 +202,15 @@ impl Shell {
             let order = sidebar_order(&build_session_entries(app), &self.pinned_projects);
             slot_session(&order, slot).cloned()
         };
-        self.switch_to(target, cx);
+        self.switch_to(target, window, cx);
     }
 
-    fn switch_to(&mut self, target: Option<pled_harness_types::SessionId>, cx: &mut Context<Self>) {
+    fn switch_to(
+        &mut self,
+        target: Option<pled_harness_types::SessionId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(id) = target else { return };
         let is_current = self
             .app
@@ -192,7 +224,9 @@ impl Shell {
             return;
         }
         self.drawer = None;
-        self.active_view = ActiveView::Chat;
+        if self.active_view != ActiveView::Chat {
+            self.close_full_view(window, cx);
+        }
         self.app.update(cx, |app, cx| app.switch_session(id, cx));
         cx.notify();
     }

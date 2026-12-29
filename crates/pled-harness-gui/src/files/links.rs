@@ -127,7 +127,13 @@ pub(crate) fn windows_path(path: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {
     Text,
+    Pdf,
+    Docx,
+    Pptx,
+    Xlsx,
     Image,
+    Video,
+    Audio,
     Html,
 }
 
@@ -138,10 +144,25 @@ pub fn file_kind(path: &str) -> FileKind {
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
+        "pdf" => FileKind::Pdf,
+        "docx" => FileKind::Docx,
+        "pptx" => FileKind::Pptx,
+        "xlsx" | "xls" | "ods" => FileKind::Xlsx,
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff" => FileKind::Image,
+        "mp4" | "webm" | "mov" | "mkv" | "m4v" | "avi" => FileKind::Video,
+        "wav" | "mp3" | "ogg" | "flac" | "m4a" | "opus" => FileKind::Audio,
         "html" | "htm" | "xhtml" => FileKind::Html,
         _ => FileKind::Text,
     }
+}
+
+/// Whether `path` names a PDF/Office file that `Request::ReadPath` converts to a sandboxed
+/// Markdown preview via `pled-harness-docworker`.
+pub fn is_document_preview_path(path: &str) -> bool {
+    let ext = file_name(path)
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    matches!(ext.as_deref(), Some("pdf" | "docx" | "pptx" | "xlsx"))
 }
 
 /// The last component of `path` (the whole path when it has none).
@@ -151,6 +172,14 @@ pub fn file_name(path: &str) -> &str {
         .next()
         .filter(|name| !name.is_empty())
         .unwrap_or(path)
+}
+
+/// Whether `path`'s extension names a Markdown document (rendered with a Source toggle in the rail).
+pub fn is_markdown_path(path: &str) -> bool {
+    let ext = file_name(path)
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    matches!(ext.as_deref(), Some("md" | "markdown" | "mdx" | "mkd"))
 }
 
 /// `file://` URL of an absolute local path, as plain ASCII: reserved and non-ASCII characters

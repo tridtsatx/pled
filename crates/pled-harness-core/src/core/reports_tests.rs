@@ -71,6 +71,9 @@ async fn open_session_with_secret_content(
             model: Some(ModelRoute::new("mock", "m")),
             effort: None,
             mode: Some(Mode::Build),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

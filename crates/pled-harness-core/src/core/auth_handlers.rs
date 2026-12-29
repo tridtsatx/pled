@@ -35,13 +35,28 @@ impl Core {
         }
     }
 
+    pub fn try_load_auth_store(&self) -> Result<AuthStore, pled_harness_auth::AuthError> {
+        AuthStore::load_from(self.deps.paths.auth_file())
+    }
+
     pub fn load_auth_store(&self) -> AuthStore {
         let path = self.deps.paths.auth_file();
-        AuthStore::load_from(&path).unwrap_or_else(|_| AuthStore::new_empty(path))
+        AuthStore::load_from(&path).unwrap_or_else(|err| {
+            log::warn!("failed to load auth store at {}: {err}", path.display());
+            AuthStore::new_empty(path)
+        })
     }
 
     pub async fn handle_list_auth(&self) -> Reply {
-        let store = self.load_auth_store();
+        let store = match self.try_load_auth_store() {
+            Ok(store) => store,
+            Err(err) => {
+                log::warn!("refusing to treat corrupt auth store as empty: {err}");
+                return Reply::Error {
+                    message: format!("{err} (fix or remove the file to recover)"),
+                };
+            }
+        };
         // Never wait for the CLI probes here (they take seconds): answer with
         // the last known statuses; a stale cache refreshes in the background
         // and the result arrives as `AuthUpdated` events.
@@ -180,7 +195,20 @@ impl Core {
             match driver.login(&provider_clone, on_progress).await {
                 Ok(outcome) => {
                     if let Some(core) = core_weak.upgrade() {
-                        let mut store = core.load_auth_store();
+                        let mut store = match core.try_load_auth_store() {
+                            Ok(store) => store,
+                            Err(err) => {
+                                let msg = format!(
+                                    "{err} (refusing to overwrite corrupt auth file; fix or remove it to recover)"
+                                );
+                                log::warn!("{msg}");
+                                core.emit_global(Event::LoginProgress {
+                                    provider: provider_clone.clone(),
+                                    stage: LoginStage::Failed { message: msg },
+                                });
+                                return;
+                            }
+                        };
                         store.upsert(&provider_clone, outcome.account.clone());
                         if let Err(e) = store.save() {
                             log::warn!("failed to save auth store after login: {e}");
@@ -327,7 +355,16 @@ impl Core {
             };
         }
 
-        let mut store = self.load_auth_store();
+        let mut store = match self.try_load_auth_store() {
+            Ok(store) => store,
+            Err(err) => {
+                return Reply::Error {
+                    message: format!(
+                        "{err} (refusing to overwrite corrupt auth file; fix or remove it to recover)"
+                    ),
+                };
+            }
+        };
         let base_label = format!("{canonical}-api-key");
         let label = if new_account {
             store.label_for_new_api_key(&canonical, &base_label, trimmed_key)
@@ -392,7 +429,16 @@ impl Core {
 
     pub async fn handle_logout(&self, provider: String, label: Option<String>) -> Reply {
         let canonical = resolve_provider_id(&self.config(), &provider);
-        let mut store = self.load_auth_store();
+        let mut store = match self.try_load_auth_store() {
+            Ok(store) => store,
+            Err(err) => {
+                return Reply::Error {
+                    message: format!(
+                        "{err} (refusing to overwrite corrupt auth file; fix or remove it to recover)"
+                    ),
+                };
+            }
+        };
         if let Some(lbl) = &label {
             store.remove(&canonical, lbl);
         } else {
@@ -431,7 +477,16 @@ impl Core {
 
     pub async fn handle_set_auth_account(&self, provider: String, label: String) -> Reply {
         let canonical = resolve_provider_id(&self.config(), &provider);
-        let mut store = self.load_auth_store();
+        let mut store = match self.try_load_auth_store() {
+            Ok(store) => store,
+            Err(err) => {
+                return Reply::Error {
+                    message: format!(
+                        "{err} (refusing to overwrite corrupt auth file; fix or remove it to recover)"
+                    ),
+                };
+            }
+        };
         if let Err(e) = store.set_active(&canonical, &label) {
             return Reply::Error {
                 message: e.to_string(),
@@ -460,6 +515,154 @@ impl Core {
             &transports,
         );
         Reply::AuthStatus { providers }
+    }
+
+    /// Start interactive OAuth login for an HTTP MCP server (single-flight per server).
+    /// Progress streams on `Event::LoginProgress` with `provider = "mcp:<server>"`.
+    pub async fn handle_mcp_auth(&self, server: String) -> Reply {
+        let trimmed = server.trim();
+        if trimmed.is_empty() {
+            return Reply::Error {
+                message: "MCP server name cannot be empty".to_string(),
+            };
+        }
+        if !self.deps.mcp.server_names().iter().any(|n| n == trimmed) {
+            return Reply::Error {
+                message: format!("unknown MCP server '{trimmed}'"),
+            };
+        }
+
+        let server_name = trimmed.to_string();
+        let core_weak = self.self_weak.get().cloned().unwrap_or_default();
+
+        let mut active = self.active_mcp_auths.lock().await;
+        if let Some(prev) = active.remove(&server_name) {
+            let _ = self.deps.mcp.cancel_oauth(&server_name);
+            prev.handle.abort();
+            let _ = prev.handle.await;
+        }
+
+        let login_id = self.next_login_id.fetch_add(1, AtomicOrdering::SeqCst);
+        let server_clone = server_name.clone();
+        let handle = tokio::spawn(async move {
+            let progress_provider = format!("mcp:{server_clone}");
+            let progress_weak = core_weak.clone();
+            let on_progress: Arc<dyn Fn(pled_harness_mcp::oauth::OAuthProgress) + Send + Sync> =
+                Arc::new(move |progress| {
+                    if let Some(core) = progress_weak.upgrade() {
+                        let stage = match progress {
+                            pled_harness_mcp::oauth::OAuthProgress::OpenUrl { url, opened } => {
+                                LoginStage::OpenUrl { url, opened }
+                            }
+                            pled_harness_mcp::oauth::OAuthProgress::Waiting => LoginStage::Waiting,
+                            pled_harness_mcp::oauth::OAuthProgress::Exchanging => {
+                                LoginStage::Exchanging
+                            }
+                        };
+                        core.emit_global(Event::LoginProgress {
+                            provider: progress_provider.clone(),
+                            stage,
+                        });
+                    }
+                });
+
+            let result = match core_weak.upgrade() {
+                Some(core) => core.deps.mcp.start_oauth(&server_clone, on_progress).await,
+                None => return,
+            };
+            if let Some(core) = core_weak.upgrade() {
+                let provider = format!("mcp:{server_clone}");
+                match result {
+                    Ok(()) => {
+                        core.refresh_secrets(&core.config(), &core.load_auth_store());
+                        core.emit_global(Event::LoginProgress {
+                            provider,
+                            stage: LoginStage::Done {
+                                label: pled_harness_mcp::oauth::DEFAULT_ACCOUNT_LABEL.to_string(),
+                            },
+                        });
+                    }
+                    Err(err) => {
+                        core.emit_global(Event::LoginProgress {
+                            provider,
+                            stage: LoginStage::Failed {
+                                message: err.to_string(),
+                            },
+                        });
+                    }
+                }
+                let mut map = core.active_mcp_auths.lock().await;
+                if map.get(&server_clone).is_some_and(|e| e.id == login_id) {
+                    map.remove(&server_clone);
+                }
+            }
+        });
+
+        active.insert(
+            server_name,
+            ActiveLogin {
+                id: login_id,
+                handle,
+            },
+        );
+        Reply::Ok
+    }
+
+    /// Cancel an in-progress MCP OAuth flow for `server`.
+    pub async fn handle_cancel_mcp_auth(&self, server: String) -> Reply {
+        let trimmed = server.trim();
+        if trimmed.is_empty() {
+            return Reply::Error {
+                message: "MCP server name cannot be empty".to_string(),
+            };
+        }
+        let cancelled_pool = self.deps.mcp.cancel_oauth(trimmed);
+        let removed = {
+            let mut active = self.active_mcp_auths.lock().await;
+            active.remove(trimmed)
+        };
+        let had_task = removed.is_some();
+        if let Some(prev) = removed {
+            prev.handle.abort();
+            let _ = prev.handle.await;
+        }
+        if cancelled_pool || had_task {
+            self.emit_global(Event::LoginProgress {
+                provider: format!("mcp:{trimmed}"),
+                stage: LoginStage::Failed {
+                    message: "Sign-in cancelled".to_string(),
+                },
+            });
+        }
+        Reply::Ok
+    }
+
+    /// Clear stored OAuth tokens for an MCP server and refresh secret redaction.
+    pub async fn handle_mcp_logout(&self, server: String) -> Reply {
+        let trimmed = server.trim();
+        if trimmed.is_empty() {
+            return Reply::Error {
+                message: "MCP server name cannot be empty".to_string(),
+            };
+        }
+        let removed = {
+            let mut active = self.active_mcp_auths.lock().await;
+            active.remove(trimmed)
+        };
+        if let Some(prev) = removed {
+            let _ = self.deps.mcp.cancel_oauth(trimmed);
+            prev.handle.abort();
+            let _ = prev.handle.await;
+        }
+        match self.deps.mcp.logout_oauth(trimmed).await {
+            Ok(()) => {
+                self.refresh_secrets(&self.config(), &self.load_auth_store());
+                Reply::Ok
+            }
+            Err(err) => Reply::Error {
+                message: err.to_string(),
+            },
+        }
     }
 }
 

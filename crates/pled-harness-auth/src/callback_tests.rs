@@ -171,3 +171,28 @@ fn callback_page_escapes_provider_text() {
     assert!(!html.contains("<script>x"));
     assert!(html.contains("&lt;script&gt;x&lt;/script&gt;"));
 }
+
+#[tokio::test]
+async fn test_callback_skips_favicon_requests() {
+    let listener = bind_callback(None).expect("bind ephemeral callback");
+    let port = listener.port();
+
+    let client_handle = tokio::spawn(async move {
+        let fav1 = send_raw_request(port, "/favicon.ico").await;
+        let fav2 = send_raw_request(port, "/favicon.ico?v=1").await;
+        let callback =
+            send_raw_request(port, "/oauth/callback?code=real_code&state=expected_state").await;
+        (fav1, fav2, callback)
+    });
+
+    let params = listener
+        .wait(Duration::from_secs(5), "expected_state")
+        .await
+        .expect("wait should skip favicon requests");
+    assert_eq!(params.code.as_deref(), Some("real_code"));
+
+    let (fav1, fav2, callback) = client_handle.await.expect("client task");
+    assert!(fav1.starts_with("HTTP/1.1 204 No Content"));
+    assert!(fav2.starts_with("HTTP/1.1 204 No Content"));
+    assert!(callback.starts_with("HTTP/1.1 200 OK"));
+}

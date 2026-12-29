@@ -176,4 +176,31 @@ fn registry_registers_both_transports_and_rebuilds_only_changed_on_reload() {
     assert!(!report.rebuilt.contains(&ANTIGRAVITY_ID.to_string()));
     assert!(!Arc::ptr_eq(&claude_before, &reg.get(CLAUDE_ID).unwrap()));
     assert!(Arc::ptr_eq(&agy_before, &reg.get(ANTIGRAVITY_ID).unwrap()));
+
+    // Changing any new Antigravity transport field rebuilds antigravity only.
+    let mut updated_agy = updated.clone();
+    updated_agy.transports.antigravity.cli_dir_name = "custom-pled".to_string();
+    updated_agy.transports.antigravity.mcp_tool_timeout_secs = 7200;
+    let report = reg
+        .reload(&updated_agy, &std::collections::BTreeMap::new(), None)
+        .expect("reload");
+    assert!(report.rebuilt.contains(&ANTIGRAVITY_ID.to_string()));
+    assert!(!report.rebuilt.contains(&CLAUDE_ID.to_string()));
+    assert!(!Arc::ptr_eq(&agy_before, &reg.get(ANTIGRAVITY_ID).unwrap()));
+}
+
+#[test]
+fn map_transport_error_handles_session_not_found_and_auth() {
+    match super::map_transport_error(TransportError::SessionNotFound("gone".into())) {
+        ProviderError::Rejected(msg) => assert!(msg.contains("gone"), "{msg}"),
+        other => panic!("expected Rejected, got {other:?}"),
+    }
+    assert!(matches!(
+        super::map_transport_error(TransportError::NotSignedIn("login".into())),
+        ProviderError::Auth(_)
+    ));
+    assert!(matches!(
+        super::map_transport_error(TransportError::Cancelled),
+        ProviderError::Cancelled
+    ));
 }

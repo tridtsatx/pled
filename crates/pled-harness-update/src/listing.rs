@@ -77,8 +77,8 @@ pub fn parse(json: &str) -> Result<Vec<Release>, UpdateError> {
         .collect())
 }
 
-/// `pled-harness-1.1.0-x86_64-linux-v4` is `("1.1.0", "v4")`,
-/// `pled-harness-1.2.0-x86_64-windows-v3.exe` is `("1.2.0", "windows-v3")`,
+/// `pled-harness-1.1.0-x86_64-linux-v4` (or `.tar.gz`) is `("1.1.0", "v4")`,
+/// `pled-harness-1.2.0-x86_64-windows-v3.exe` (or `.zip`) is `("1.2.0", "windows-v3")`,
 /// `pled-harness-1.2.0-aarch64-macos.dmg` is `("1.2.0", "macos")`. The version must be
 /// plain dotted numbers: `1.2.0-rc1` is a pre-release and is not offered. The installer
 /// (`...-x86_64-windows-setup.exe`) is not a release binary.
@@ -90,7 +90,11 @@ pub fn parse_name(name: &str) -> Option<(String, String)> {
     let (version, variant) = match rest.strip_suffix(MACOS_SUFFIX) {
         Some(version) => (version, MACOS_VARIANT.to_string()),
         None => {
-            let rest = rest.strip_suffix(WINDOWS_SUFFIX).unwrap_or(rest);
+            let rest = rest
+                .strip_suffix(".tar.gz")
+                .or_else(|| rest.strip_suffix(".zip"))
+                .or_else(|| rest.strip_suffix(WINDOWS_SUFFIX))
+                .unwrap_or(rest);
             // A Windows variant is namespaced (`windows-v3`) so it never collides with a
             // Linux one; the file itself is the same shape.
             match rest.split_once("-x86_64-windows-") {
@@ -110,12 +114,15 @@ pub fn parse_name(name: &str) -> Option<(String, String)> {
     (plain && named && parse_version(version).is_some()).then(|| (version.to_string(), variant))
 }
 
-/// The highest version published for `variant`.
+/// The highest version published for `variant`; on equal version, bundle archives win.
 pub fn newest<'a>(releases: &'a [Release], variant: &str) -> Option<&'a Release> {
     releases
         .iter()
         .filter(|release| release.variant == variant)
-        .max_by_key(|release| parse_version(&release.version))
+        .max_by_key(|release| {
+            let is_bundle = release.name.ends_with(".tar.gz") || release.name.ends_with(".zip");
+            (parse_version(&release.version), is_bundle)
+        })
 }
 
 pub(crate) fn is_sha256(text: &str) -> bool {

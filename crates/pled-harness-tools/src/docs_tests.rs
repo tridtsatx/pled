@@ -149,7 +149,7 @@ fn doc_names_are_unique_and_grammatical() {
         assert!(re.is_match(name), "{name}");
         assert!(seen.insert(name), "{name} twice");
     }
-    assert_eq!(seen.len(), 13);
+    assert_eq!(seen.len(), 14);
 }
 
 #[test]

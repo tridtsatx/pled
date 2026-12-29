@@ -19,8 +19,8 @@ use pled_harness_transport::{
 };
 use pled_harness_types::{
     Attach, CallId, Config, ContentBlock, Effort, Event, Mode, ModelRoute, PermissionDecision,
-    Role, SessionId, StopReason, StreamEvent, ToolStatus, TranscriptKind, TurnStop, Usage,
-    WebConfig,
+    Role, SessionId, StopReason, StreamEvent, ToolDefinition, ToolStatus, TranscriptKind, TurnStop,
+    Usage, WebConfig,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -169,7 +169,13 @@ type TurnRunner = Box<
 
 struct FakeTransportState {
     opens: Vec<SessionSpec>,
+    open_errors: VecDeque<TransportError>,
+    open_external_ids: VecDeque<Option<String>>,
     sends: Vec<UserInput>,
+    send_errors: VecDeque<TransportError>,
+    steers: Vec<UserInput>,
+    steer_results: VecDeque<Result<(), TransportError>>,
+    steer_notify: Arc<Notify>,
     set_models: Vec<(String, Option<Effort>)>,
     interrupts: usize,
     closes: usize,
@@ -183,7 +189,9 @@ struct FakeTransport {
     id: String,
     models: Vec<TransportModel>,
     supports_set_model: bool,
+    supports_mid_turn_steer: bool,
     initial_external_id: Option<String>,
+    native_web_search_tool: Option<&'static str>,
     state: Arc<Mutex<FakeTransportState>>,
 }
 
@@ -208,10 +216,18 @@ impl FakeTransport {
                 },
             ],
             supports_set_model,
+            supports_mid_turn_steer: false,
             initial_external_id: None,
+            native_web_search_tool: None,
             state: Arc::new(Mutex::new(FakeTransportState {
                 opens: Vec::new(),
+                open_errors: VecDeque::new(),
+                open_external_ids: VecDeque::new(),
                 sends: Vec::new(),
+                send_errors: VecDeque::new(),
+                steers: Vec::new(),
+                steer_results: VecDeque::new(),
+                steer_notify: Arc::new(Notify::new()),
                 set_models: Vec::new(),
                 interrupts: 0,
                 closes: 0,
@@ -220,6 +236,18 @@ impl FakeTransport {
                 open_gate: None,
             })),
         })
+    }
+
+    fn with_steer(id: &str, context_window: u32) -> Arc<Self> {
+        let mut t = Arc::try_unwrap(Self::new(id, context_window, true))
+            .ok()
+            .unwrap();
+        t.supports_mid_turn_steer = true;
+        Arc::new(t)
+    }
+
+    fn steers(&self) -> Vec<UserInput> {
+        self.state.lock().unwrap().steers.clone()
     }
 
     fn set_open_gate(&self, entered: Arc<Notify>, release: Arc<Notify>) {
@@ -294,6 +322,7 @@ impl FakeTransport {
 struct FakeSession {
     spec: SessionSpec,
     supports_set_model: bool,
+    supports_mid_turn_steer: bool,
     external_id: Mutex<Option<String>>,
     state: Arc<Mutex<FakeTransportState>>,
 }
@@ -318,20 +347,34 @@ impl LoopTransport for FakeTransport {
         Ok(self.models.clone())
     }
 
+    fn native_web_search_tool(&self) -> Option<&'static str> {
+        self.native_web_search_tool
+    }
+
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn TransportSession>, TransportError> {
-        let gate = {
+        let (gate, open_err, ext_id) = {
             let mut st = self.state.lock().unwrap();
             st.opens.push(spec.clone());
-            st.open_gate.take()
+            let gate = st.open_gate.take();
+            let err = st.open_errors.pop_front();
+            let ext_id = st
+                .open_external_ids
+                .pop_front()
+                .unwrap_or_else(|| self.initial_external_id.clone());
+            (gate, err, ext_id)
         };
         if let Some((entered, release)) = gate {
             entered.notify_one();
             release.notified().await;
         }
+        if let Some(err) = open_err {
+            return Err(err);
+        }
         Ok(Box::new(FakeSession {
             spec,
             supports_set_model: self.supports_set_model,
-            external_id: Mutex::new(self.initial_external_id.clone()),
+            supports_mid_turn_steer: self.supports_mid_turn_steer,
+            external_id: Mutex::new(ext_id),
             state: Arc::clone(&self.state),
         }))
     }
@@ -344,11 +387,20 @@ impl TransportSession for FakeSession {
     }
 
     async fn send(&self, input: UserInput) -> Result<TurnStream, TransportError> {
-        let runner = {
+        let (send_err, runner) = {
             let mut st = self.state.lock().unwrap();
             st.sends.push(input.clone());
-            st.scripts.pop_front()
+            let send_err = st.send_errors.pop_front();
+            let runner = if send_err.is_some() {
+                None
+            } else {
+                st.scripts.pop_front()
+            };
+            (send_err, runner)
         };
+        if let Some(err) = send_err {
+            return Err(err);
+        }
         let (tx, rx) = mpsc::unbounded_channel();
         let spec = self.spec.clone();
         if let Some(run) = runner {
@@ -398,6 +450,20 @@ impl TransportSession for FakeSession {
         let mut state = self.state.lock().unwrap();
         state.closes += 1;
         state.closed.notify_one();
+    }
+
+    fn supports_mid_turn_steer(&self) -> bool {
+        self.supports_mid_turn_steer
+    }
+
+    async fn steer(&self, input: UserInput) -> Result<(), TransportError> {
+        let res = {
+            let mut st = self.state.lock().unwrap();
+            st.steers.push(input);
+            st.steer_results.pop_front().unwrap_or(Ok(()))
+        };
+        self.state.lock().unwrap().steer_notify.notify_waiters();
+        res
     }
 }
 
@@ -562,6 +628,9 @@ async fn open_main_session(
         model: Some(route),
         effort: Some(Effort::Medium),
         mode: Some(mode),
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     })
     .await
     .expect("open session")
@@ -2376,6 +2445,7 @@ async fn tool_set_and_stable_prompt_changes_close_and_reseed_external_session() 
         "MODIFIED STABLE PROMPT",
         "## Environment\n- Mode: build\n",
         &defs,
+        None,
     )
     .await;
     assert!(matches!(
@@ -2642,8 +2712,11 @@ async fn dropping_agent_without_close_external_session_releases_endpoint_and_ses
                         socket_path.to_string_lossy().into_owned(),
                     ],
                     tools: vec!["echo".to_string()],
+                    http: None,
                 },
+                native_web_search: false,
                 resume: None,
+                fork_from: None,
                 seed: None,
             })
             .await
@@ -3018,5 +3091,1174 @@ async fn loop_transport_activity_follows_stream_and_mcp_calls() {
         ],
         "all updates: {updates:?}"
     );
+    core.close_session(&sid).await;
+}
+
+struct FakeWebSearchTool;
+
+#[async_trait]
+impl Tool for FakeWebSearchTool {
+    fn name(&self) -> &str {
+        "websearch"
+    }
+
+    fn description(&self) -> &str {
+        "Fake websearch"
+    }
+
+    fn schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": { "query": { "type": "string" } },
+            "required": ["query"]
+        })
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Network
+    }
+
+    async fn call(&self, _input: Value, _ctx: &ToolCtx) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::text("pled websearch"))
+    }
+}
+
+fn fake_transport_with_native_search(id: &str, native_tool: &'static str) -> Arc<FakeTransport> {
+    let base = FakeTransport::new(id, 200_000, true);
+    Arc::new(FakeTransport {
+        id: base.id.clone(),
+        models: base.models.clone(),
+        supports_set_model: base.supports_set_model,
+        supports_mid_turn_steer: base.supports_mid_turn_steer,
+        initial_external_id: base.initial_external_id.clone(),
+        native_web_search_tool: Some(native_tool),
+        state: Arc::clone(&base.state),
+    })
+}
+
+#[tokio::test]
+async fn native_web_search_drops_pled_websearch_and_updates_dynamic_note() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = fake_transport_with_native_search(ANTIGRAVITY_ID, "search_web");
+    transport.push_text_turn("done", Usage::default());
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(EchoTool));
+    tools.register(Arc::new(FakeWebSearchTool));
+    let core = build_core(Paths::under(temp.path()), Config::default(), reg, tools).await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let mut events = core.subscribe(&sid).unwrap();
+    core.session(&sid)
+        .unwrap()
+        .submit_user_message("search something".to_string())
+        .await
+        .unwrap();
+    let (stop, _) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+
+    let opens = transport.opens();
+    assert_eq!(opens.len(), 1);
+    assert!(opens[0].native_web_search);
+    assert!(!opens[0].mcp.tools.iter().any(|t| t == "websearch"));
+    assert!(
+        opens[0].system.dynamic.contains("native `search_web` tool"),
+        "dynamic prompt missing native note:\n{}",
+        opens[0].system.dynamic
+    );
+    core.close_session(&sid).await;
+}
+
+#[tokio::test]
+async fn native_web_search_disabled_in_config_keeps_pled_websearch() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = fake_transport_with_native_search(ANTIGRAVITY_ID, "search_web");
+    transport.push_text_turn("done", Usage::default());
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let mut tools = ToolRegistry::new();
+    tools.register(Arc::new(EchoTool));
+    tools.register(Arc::new(FakeWebSearchTool));
+    let mut cfg = Config::default();
+    cfg.transports.antigravity.native_web_search = false;
+    let core = build_core(Paths::under(temp.path()), cfg, reg, tools).await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let mut events = core.subscribe(&sid).unwrap();
+    core.session(&sid)
+        .unwrap()
+        .submit_user_message("search something".to_string())
+        .await
+        .unwrap();
+    let (stop, _) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+
+    let opens = transport.opens();
+    assert_eq!(opens.len(), 1);
+    assert!(!opens[0].native_web_search);
+    assert!(
+        opens[0]
+            .mcp
+            .tools
+            .iter()
+            .any(|t| t == "websearch" || t == "tool")
+    );
+    core.close_session(&sid).await;
+}
+
+#[tokio::test]
+async fn native_tool_result_without_message_end_commits_cleanly() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = fake_transport_with_native_search(ANTIGRAVITY_ID, "search_web");
+    transport.push_turn(|_spec, _input, tx| async move {
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::ToolCallStart {
+            index: 0,
+            id: CallId::new("nat_agy_1"),
+            name: "search_web".to_string(),
+        })));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::ToolCallArgsDelta {
+            index: 0,
+            delta: r#"{"query":"rust"}"#.to_string(),
+        })));
+        let _ = tx.send(Ok(TransportEvent::NativeToolResult {
+            call_id: CallId::new("nat_agy_1"),
+            output: "Rust website".to_string(),
+            is_error: false,
+        }));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::TextDelta {
+            text: "Found it.".to_string(),
+        })));
+        let _ = tx.send(Ok(TransportEvent::TurnEnd {
+            stop: StopReason::EndTurn,
+            usage: Usage::default(),
+        }));
+    });
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(
+        Paths::under(temp.path()),
+        Config::default(),
+        reg,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let mut events = core.subscribe(&sid).unwrap();
+    let session = core.session(&sid).unwrap();
+    session
+        .submit_user_message("find rust".to_string())
+        .await
+        .unwrap();
+    let (stop, collected) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+
+    let agent = session.main_agent().unwrap();
+    let history = agent.history.lock().unwrap().messages.clone();
+    assert!(history.iter().any(|m| {
+        m.content.iter().any(|b| {
+            matches!(
+                b,
+                ContentBlock::ToolUse { id, name, .. }
+                    if id.as_str() == "nat_agy_1" && name == "search_web"
+            )
+        })
+    }));
+    assert!(history.iter().any(|m| {
+        m.content.iter().any(|b| {
+            matches!(
+                b,
+                ContentBlock::ToolResult { call_id, content, is_error }
+                    if call_id.as_str() == "nat_agy_1" && content == "Rust website" && !is_error
+            )
+        })
+    }));
+    let ok_cell = collected.iter().any(|ev| {
+        matches!(
+            ev,
+            Event::ItemUpdated(item)
+                if matches!(
+                    &item.kind,
+                    TranscriptKind::ToolCall { call_id, status, preview, .. }
+                        if call_id.as_str() == "nat_agy_1"
+                            && *status == ToolStatus::Ok
+                            && preview == "Rust website"
+                )
+        )
+    });
+    assert!(ok_cell, "expected Ok ToolCall cell, got: {collected:?}");
+
+    let inspected = crate::tool_inspection::get_tool_call_details(
+        &session,
+        &agent.id(),
+        &CallId::new("nat_agy_1"),
+    )
+    .await
+    .expect("tool inspection saved");
+    assert_eq!(inspected.name, "search_web");
+    assert_eq!(inspected.result.as_deref(), Some("Rust website"));
+    assert!(!inspected.is_error);
+    core.close_session(&sid).await;
+}
+
+#[tokio::test]
+async fn native_tool_result_with_message_end_does_not_stub() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = fake_transport_with_native_search(CLAUDE_ID, "WebSearch");
+    transport.push_turn(|_spec, _input, tx| async move {
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::ToolCallStart {
+            index: 0,
+            id: CallId::new("nat_cl_1"),
+            name: "WebSearch".to_string(),
+        })));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::ToolCallArgsDelta {
+            index: 0,
+            delta: r#"{"query":"tokio"}"#.to_string(),
+        })));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::MessageEnd {
+            stop: StopReason::ToolUse,
+        })));
+        let _ = tx.send(Ok(TransportEvent::NativeToolResult {
+            call_id: CallId::new("nat_cl_1"),
+            output: "Tokio docs".to_string(),
+            is_error: false,
+        }));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::TextDelta {
+            text: "Done.".to_string(),
+        })));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::MessageEnd {
+            stop: StopReason::EndTurn,
+        })));
+        let _ = tx.send(Ok(TransportEvent::TurnEnd {
+            stop: StopReason::EndTurn,
+            usage: Usage::default(),
+        }));
+    });
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(
+        Paths::under(temp.path()),
+        Config::default(),
+        reg,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(CLAUDE_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let mut events = core.subscribe(&sid).unwrap();
+    let session = core.session(&sid).unwrap();
+    session
+        .submit_user_message("find tokio".to_string())
+        .await
+        .unwrap();
+    let (stop, collected) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+
+    let agent = session.main_agent().unwrap();
+    let history = agent.history.lock().unwrap().messages.clone();
+    let matching_results: Vec<_> = history
+        .iter()
+        .flat_map(|m| m.content.iter())
+        .filter_map(|b| match b {
+            ContentBlock::ToolResult {
+                call_id,
+                content,
+                is_error,
+            } if call_id.as_str() == "nat_cl_1" => Some((content.as_str(), *is_error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(matching_results, vec![("Tokio docs", false)]);
+    assert!(collected.iter().any(|ev| {
+        matches!(
+            ev,
+            Event::ItemUpdated(item)
+                if matches!(
+                    &item.kind,
+                    TranscriptKind::ToolCall { call_id, status, preview, .. }
+                        if call_id.as_str() == "nat_cl_1"
+                            && *status == ToolStatus::Ok
+                            && preview == "Tokio docs"
+                )
+        )
+    }));
+    core.close_session(&sid).await;
+}
+
+async fn http_mcp_post(url: &str, bearer: &str, body: Value) -> (u16, String) {
+    let without_scheme = url.strip_prefix("http://").expect("http scheme");
+    let (addr, path) = without_scheme.split_once('/').expect("url path");
+    let payload = body.to_string();
+    let req = format!(
+        "POST /{path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {bearer}\r\nContent-Type: application/json\r\nAccept: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{payload}",
+        payload.len()
+    );
+    let mut stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .expect("connect HTTP MCP");
+    stream.write_all(req.as_bytes()).await.expect("write HTTP");
+    let mut raw = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut stream, &mut raw)
+        .await
+        .expect("read HTTP");
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((raw.as_str(), ""));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok())
+        .expect("HTTP status");
+    (status, body.to_string())
+}
+
+#[tokio::test]
+async fn antigravity_http_mcp_route_guard_serves_always_load_and_unregisters() {
+    use pled_harness_mcp::server::HttpMcpHub;
+    use pled_harness_types::AntigravityMcpTransport;
+
+    let hub = HttpMcpHub::bind().await.expect("bind HttpMcpHub");
+    let defs = vec![ToolDefinition {
+        name: "echo".to_string(),
+        description: "echo tool".to_string(),
+        input_schema: json!({"type": "object"}),
+    }];
+
+    // Shutdown path unregisters HTTP route immediately.
+    let ep1 = crate::transport_mcp::TransportMcpEndpoint::start_with_http(
+        ANTIGRAVITY_ID,
+        defs.clone(),
+        Some(Arc::clone(&hub)),
+        AntigravityMcpTransport::Auto,
+    )
+    .expect("start endpoint with http");
+    let http1 = ep1.http_endpoint().expect("HTTP route registered").clone();
+    let (status, body) = http_mcp_post(
+        &http1.url,
+        &http1.bearer_token,
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+    )
+    .await;
+    assert_eq!(status, 200, "tools/list failed: {body}");
+    let parsed: Value = serde_json::from_str(&body).expect("JSON response");
+    assert_eq!(
+        parsed["result"]["tools"][0]["_meta"]["antigravity/alwaysLoad"],
+        Value::Bool(true)
+    );
+    ep1.shutdown().await;
+    let (after_shutdown, _) = http_mcp_post(
+        &http1.url,
+        &http1.bearer_token,
+        json!({"jsonrpc":"2.0","id":2,"method":"ping","params":{}}),
+    )
+    .await;
+    assert_eq!(after_shutdown, 404, "route must be gone after shutdown");
+
+    // Drop path (without shutdown) also unregisters HTTP route cleanly.
+    let ep2 = crate::transport_mcp::TransportMcpEndpoint::start_with_http(
+        ANTIGRAVITY_ID,
+        defs,
+        Some(Arc::clone(&hub)),
+        AntigravityMcpTransport::Http,
+    )
+    .expect("start second endpoint");
+    let http2 = ep2.http_endpoint().expect("HTTP route registered").clone();
+    drop(ep2);
+    let (after_drop, _) = http_mcp_post(
+        &http2.url,
+        &http2.bearer_token,
+        json!({"jsonrpc":"2.0","id":3,"method":"ping","params":{}}),
+    )
+    .await;
+    assert_eq!(after_drop, 404, "route must be gone after Drop");
+    hub.shutdown();
+}
+
+#[tokio::test]
+async fn http_mcp_falls_back_to_stdio_when_disabled_or_hub_shutdown() {
+    use pled_harness_mcp::server::HttpMcpHub;
+    use pled_harness_types::AntigravityMcpTransport;
+
+    let hub = HttpMcpHub::bind().await.expect("bind HttpMcpHub");
+    let defs = vec![ToolDefinition {
+        name: "echo".to_string(),
+        description: "echo tool".to_string(),
+        input_schema: json!({"type": "object"}),
+    }];
+
+    // Explicit Stdio mode skips HTTP route registration.
+    let ep_stdio = crate::transport_mcp::TransportMcpEndpoint::start_with_http(
+        ANTIGRAVITY_ID,
+        defs.clone(),
+        Some(Arc::clone(&hub)),
+        AntigravityMcpTransport::Stdio,
+    )
+    .expect("stdio mode endpoint");
+    assert!(ep_stdio.http_endpoint().is_none());
+    assert!(ep_stdio.socket_path().exists());
+    ep_stdio.shutdown().await;
+
+    // Claude transport skips HTTP route registration.
+    let ep_claude = crate::transport_mcp::TransportMcpEndpoint::start_with_http(
+        CLAUDE_ID,
+        defs.clone(),
+        Some(Arc::clone(&hub)),
+        AntigravityMcpTransport::Auto,
+    )
+    .expect("claude endpoint");
+    assert!(ep_claude.http_endpoint().is_none());
+    ep_claude.shutdown().await;
+
+    // Shut-down hub degrades gracefully to stdio socket.
+    hub.shutdown();
+    let ep_fb = crate::transport_mcp::TransportMcpEndpoint::start_with_http(
+        ANTIGRAVITY_ID,
+        defs,
+        Some(hub),
+        AntigravityMcpTransport::Auto,
+    )
+    .expect("fallback endpoint");
+    assert!(ep_fb.http_endpoint().is_none());
+    assert!(ep_fb.socket_path().exists());
+    let mut client = McpSocketClient::connect(ep_fb.socket_path()).await;
+    assert_eq!(client.list_tools().await.len(), 1);
+    ep_fb.shutdown().await;
+}
+
+#[tokio::test]
+async fn pending_fork_passes_fork_from_and_clears_on_success() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::new(ANTIGRAVITY_ID, 200_000, true);
+    transport
+        .state
+        .lock()
+        .unwrap()
+        .open_external_ids
+        .push_back(Some("child-ext-1".to_string()));
+    transport.push_text_turn("forked reply", Usage::default());
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(
+        Paths::under(temp.path()),
+        Config::default(),
+        reg,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let session = core.session(&sid).unwrap();
+    let agent = session.main_agent().unwrap();
+    let pending =
+        pled_harness_store::ExternalSessionRef::pending_fork(ANTIGRAVITY_ID, "parent-ext-9");
+    agent.set_persisted_external_session(Some(pending.clone()));
+    session
+        .store
+        .set_agent_external_session(&sid, &agent.id(), Some(&pending))
+        .await
+        .unwrap();
+
+    let mut events = core.subscribe(&sid).unwrap();
+    session
+        .submit_user_message("continue".to_string())
+        .await
+        .unwrap();
+    let (stop, _) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+
+    let opens = transport.opens();
+    assert_eq!(opens.len(), 1);
+    assert_eq!(opens[0].fork_from.as_deref(), Some("parent-ext-9"));
+    assert_eq!(opens[0].resume, None);
+    assert_eq!(opens[0].seed, None);
+
+    let persisted = agent.persisted_external_session().expect("child persisted");
+    assert_eq!(persisted.external_id, "child-ext-1");
+    assert_eq!(persisted.pending_fork, None);
+    core.close_session(&sid).await;
+}
+
+#[tokio::test]
+async fn pending_fork_falls_back_to_seed_on_unsupported_and_session_not_found() {
+    for err in [
+        TransportError::Unsupported("session/fork"),
+        TransportError::SessionNotFound("parent gone".to_string()),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let transport = FakeTransport::new(ANTIGRAVITY_ID, 200_000, true);
+        {
+            let mut st = transport.state.lock().unwrap();
+            st.open_errors.push_back(err);
+            st.open_external_ids.push_back(None);
+            st.open_external_ids
+                .push_back(Some("fresh-ext-2".to_string()));
+        }
+        transport.push_text_turn("seeded reply", Usage::default());
+
+        let mut reg = ProviderRegistry::empty();
+        reg.insert(Arc::new(TransportProvider::new(
+            Arc::clone(&transport) as Arc<dyn LoopTransport>
+        )));
+        let core = build_core(
+            Paths::under(temp.path()),
+            Config::default(),
+            reg,
+            ToolRegistry::new(),
+        )
+        .await;
+        let sid = open_main_session(
+            &core,
+            temp.path(),
+            ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+            Mode::Build,
+        )
+        .await;
+        let session = core.session(&sid).unwrap();
+        let agent = session.main_agent().unwrap();
+        agent
+            .history
+            .lock()
+            .unwrap()
+            .push(pled_harness_types::Message::assistant_text("prior context"));
+        let pending =
+            pled_harness_store::ExternalSessionRef::pending_fork(ANTIGRAVITY_ID, "parent-ext-1");
+        agent.set_persisted_external_session(Some(pending));
+
+        let mut events = core.subscribe(&sid).unwrap();
+        session
+            .submit_user_message("after fork failure".to_string())
+            .await
+            .unwrap();
+        let (stop, _) = wait_for_turn_end(&mut events).await;
+        assert_eq!(stop, TurnStop::Completed);
+
+        let opens = transport.opens();
+        assert_eq!(opens.len(), 2, "must fall back once to fresh seeded open");
+        assert_eq!(opens[0].fork_from.as_deref(), Some("parent-ext-1"));
+        assert_eq!(opens[1].fork_from, None);
+        assert_eq!(opens[1].resume, None);
+        assert!(
+            opens[1]
+                .seed
+                .as_deref()
+                .unwrap_or("")
+                .contains("prior context")
+        );
+        let persisted = agent
+            .persisted_external_session()
+            .expect("fresh id persisted");
+        assert_eq!(persisted.external_id, "fresh-ext-2");
+        assert_eq!(persisted.pending_fork, None);
+        core.close_session(&sid).await;
+    }
+}
+
+#[tokio::test]
+async fn resume_session_not_found_reseeds_once_and_does_not_loop() {
+    // Case 1: first open fails SessionNotFound, second succeeds with seed.
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::new(ANTIGRAVITY_ID, 200_000, true);
+    {
+        let mut st = transport.state.lock().unwrap();
+        st.open_errors
+            .push_back(TransportError::SessionNotFound("stale".to_string()));
+        st.open_external_ids.push_back(None);
+        st.open_external_ids
+            .push_back(Some("reseeded-id".to_string()));
+    }
+    transport.push_text_turn("recovered", Usage::default());
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(
+        Paths::under(temp.path()),
+        Config::default(),
+        reg,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let session = core.session(&sid).unwrap();
+    let agent = session.main_agent().unwrap();
+    agent
+        .history
+        .lock()
+        .unwrap()
+        .push(pled_harness_types::Message::assistant_text("remember me"));
+    agent.set_persisted_external_session(Some(pled_harness_store::ExternalSessionRef::new(
+        ANTIGRAVITY_ID,
+        "stale-ext",
+    )));
+
+    let mut events = core.subscribe(&sid).unwrap();
+    session
+        .submit_user_message("hello again".to_string())
+        .await
+        .unwrap();
+    let (stop, _) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+    let opens = transport.opens();
+    assert_eq!(opens.len(), 2);
+    assert_eq!(opens[0].resume.as_deref(), Some("stale-ext"));
+    assert_eq!(opens[1].resume, None);
+    assert!(
+        opens[1]
+            .seed
+            .as_deref()
+            .unwrap_or("")
+            .contains("remember me")
+    );
+    assert_eq!(
+        agent.persisted_external_session().unwrap().external_id,
+        "reseeded-id"
+    );
+    core.close_session(&sid).await;
+
+    // Case 2: both opens fail SessionNotFound -> stops after exactly 2 opens.
+    let temp2 = tempfile::tempdir().unwrap();
+    let transport2 = FakeTransport::new(ANTIGRAVITY_ID, 200_000, true);
+    {
+        let mut st = transport2.state.lock().unwrap();
+        st.open_errors
+            .push_back(TransportError::SessionNotFound("gone-1".to_string()));
+        st.open_errors
+            .push_back(TransportError::SessionNotFound("gone-2".to_string()));
+    }
+    let mut reg2 = ProviderRegistry::empty();
+    reg2.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport2) as Arc<dyn LoopTransport>
+    )));
+    let core2 = build_core(
+        Paths::under(temp2.path()),
+        Config::default(),
+        reg2,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid2 = open_main_session(
+        &core2,
+        temp2.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let session2 = core2.session(&sid2).unwrap();
+    session2
+        .main_agent()
+        .unwrap()
+        .set_persisted_external_session(Some(pled_harness_store::ExternalSessionRef::new(
+            ANTIGRAVITY_ID,
+            "stale-ext",
+        )));
+    let mut events2 = core2.subscribe(&sid2).unwrap();
+    session2
+        .submit_user_message("hi".to_string())
+        .await
+        .unwrap();
+    let (stop2, _) = wait_for_turn_end(&mut events2).await;
+    assert!(matches!(stop2, TurnStop::Failed { .. }));
+    assert_eq!(
+        transport2.opens().len(),
+        2,
+        "must not retry infinitely on open"
+    );
+    core2.close_session(&sid2).await;
+}
+
+#[tokio::test]
+async fn send_session_not_found_reseeds_once_and_does_not_loop() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::new(ANTIGRAVITY_ID, 200_000, true);
+    {
+        let mut st = transport.state.lock().unwrap();
+        st.send_errors
+            .push_back(TransportError::SessionNotFound("evicted gone".to_string()));
+        st.open_external_ids.push_back(Some("old-ext".to_string()));
+        st.open_external_ids.push_back(Some("new-ext".to_string()));
+    }
+    transport.push_text_turn("replayed ok", Usage::default());
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(
+        Paths::under(temp.path()),
+        Config::default(),
+        reg,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let session = core.session(&sid).unwrap();
+    session
+        .main_agent()
+        .unwrap()
+        .history
+        .lock()
+        .unwrap()
+        .push(pled_harness_types::Message::assistant_text("seed fact"));
+
+    let mut events = core.subscribe(&sid).unwrap();
+    session
+        .submit_user_message("replay me".to_string())
+        .await
+        .unwrap();
+    let (stop, _) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+    assert_eq!(transport.opens().len(), 2);
+    assert!(
+        transport.opens()[1]
+            .seed
+            .as_deref()
+            .unwrap_or("")
+            .contains("seed fact")
+    );
+    assert_eq!(transport.sends().len(), 2);
+    assert!(transport.sends()[1].text.contains("replay me"));
+    assert_eq!(
+        session
+            .main_agent()
+            .unwrap()
+            .persisted_external_session()
+            .unwrap()
+            .external_id,
+        "new-ext"
+    );
+    core.close_session(&sid).await;
+
+    // Repeated SessionNotFound on send stops after a single reseed.
+    let temp2 = tempfile::tempdir().unwrap();
+    let transport2 = FakeTransport::new(ANTIGRAVITY_ID, 200_000, true);
+    {
+        let mut st = transport2.state.lock().unwrap();
+        st.send_errors
+            .push_back(TransportError::SessionNotFound("gone-1".to_string()));
+        st.send_errors
+            .push_back(TransportError::SessionNotFound("gone-2".to_string()));
+    }
+    let mut reg2 = ProviderRegistry::empty();
+    reg2.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport2) as Arc<dyn LoopTransport>
+    )));
+    let core2 = build_core(
+        Paths::under(temp2.path()),
+        Config::default(),
+        reg2,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid2 = open_main_session(
+        &core2,
+        temp2.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let mut events2 = core2.subscribe(&sid2).unwrap();
+    core2
+        .session(&sid2)
+        .unwrap()
+        .submit_user_message("fail once".to_string())
+        .await
+        .unwrap();
+    let (stop2, _) = wait_for_turn_end(&mut events2).await;
+    assert!(matches!(stop2, TurnStop::Failed { .. }));
+    assert_eq!(
+        transport2.sends().len(),
+        2,
+        "must not retry send infinitely"
+    );
+    core2.close_session(&sid2).await;
+}
+
+#[tokio::test]
+async fn context_window_event_updates_registry_and_publishes_usage() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::new(ANTIGRAVITY_ID, 128_000, true);
+    transport.push_turn(|_spec, _input, tx| async move {
+        let _ = tx.send(Ok(TransportEvent::ContextWindow(1_048_576)));
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::TextDelta {
+            text: "big window".to_string(),
+        })));
+        let _ = tx.send(Ok(TransportEvent::TurnEnd {
+            stop: StopReason::EndTurn,
+            usage: Usage::default(),
+        }));
+    });
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(
+        Paths::under(temp.path()),
+        Config::default(),
+        reg,
+        ToolRegistry::new(),
+    )
+    .await;
+    let route = ModelRoute::new(ANTIGRAVITY_ID, "model-a");
+    let sid = open_main_session(&core, temp.path(), route.clone(), Mode::Build).await;
+    let mut events = core.subscribe(&sid).unwrap();
+    core.session(&sid)
+        .unwrap()
+        .submit_user_message("check window".to_string())
+        .await
+        .unwrap();
+    let (stop, collected) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+    assert_eq!(core.providers().context_window(&route), Some(1_048_576));
+    assert!(
+        collected.iter().any(|ev| {
+            matches!(ev, Event::UsageUpdated(u) if u.context_window == Some(1_048_576))
+        })
+    );
+    core.close_session(&sid).await;
+}
+
+#[tokio::test]
+async fn mid_turn_steer_delivers_in_flight_and_respects_cap_and_rollback() {
+    // 1. In-flight delivery + cap of 32 steers per active turn; 33rd goes post-turn.
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::with_steer(ANTIGRAVITY_ID, 200_000);
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let started_t = Arc::clone(&started);
+    let release_t = Arc::clone(&release);
+    transport.push_turn(move |_spec, _input, tx| async move {
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::TextDelta {
+            text: "working".to_string(),
+        })));
+        started_t.notify_one();
+        release_t.notified().await;
+        let _ = tx.send(Ok(TransportEvent::TurnEnd {
+            stop: StopReason::EndTurn,
+            usage: Usage::default(),
+        }));
+    });
+    transport.push_text_turn("post-turn drained", Usage::default());
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(
+        Paths::under(temp.path()),
+        Config::default(),
+        reg,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let session = core.session(&sid).unwrap();
+    let agent = session.main_agent().unwrap();
+    let mut events = core.subscribe(&sid).unwrap();
+    let steer_notify = transport.state.lock().unwrap().steer_notify.clone();
+
+    session
+        .submit_user_message("start".to_string())
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+
+    for i in 0..33 {
+        agent
+            .injections
+            .push(crate::inject::Injection::SystemNotice(format!("steer-{i}")));
+        if i < 32 {
+            timeout(Duration::from_secs(5), steer_notify.notified())
+                .await
+                .unwrap();
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        transport.steers().len(),
+        32,
+        "must cap mid-turn steers at 32"
+    );
+    release.notify_one();
+    let (stop, _) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+    assert_eq!(
+        transport.sends().len(),
+        2,
+        "33rd steer must fall back to post-turn send"
+    );
+    assert!(transport.sends()[1].text.contains("steer-32"));
+    core.close_session(&sid).await;
+
+    // 2. Steer error rolls back injection for post-turn delivery.
+    let temp2 = tempfile::tempdir().unwrap();
+    let transport2 = FakeTransport::with_steer(ANTIGRAVITY_ID, 200_000);
+    transport2
+        .state
+        .lock()
+        .unwrap()
+        .steer_results
+        .push_back(Err(TransportError::Unsupported("no steer")));
+    let started2 = Arc::new(Notify::new());
+    let release2 = Arc::new(Notify::new());
+    let started2_t = Arc::clone(&started2);
+    let release2_t = Arc::clone(&release2);
+    transport2.push_turn(move |_spec, _input, tx| async move {
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::TextDelta {
+            text: "working".to_string(),
+        })));
+        started2_t.notify_one();
+        release2_t.notified().await;
+        let _ = tx.send(Ok(TransportEvent::TurnEnd {
+            stop: StopReason::EndTurn,
+            usage: Usage::default(),
+        }));
+    });
+    transport2.push_text_turn("recovered steer", Usage::default());
+
+    let mut reg2 = ProviderRegistry::empty();
+    reg2.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport2) as Arc<dyn LoopTransport>
+    )));
+    let core2 = build_core(
+        Paths::under(temp2.path()),
+        Config::default(),
+        reg2,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid2 = open_main_session(
+        &core2,
+        temp2.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let session2 = core2.session(&sid2).unwrap();
+    let agent2 = session2.main_agent().unwrap();
+    let mut events2 = core2.subscribe(&sid2).unwrap();
+    let steer_notify2 = transport2.state.lock().unwrap().steer_notify.clone();
+
+    session2
+        .submit_user_message("start".to_string())
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), started2.notified())
+        .await
+        .unwrap();
+    agent2
+        .injections
+        .push(crate::inject::Injection::SystemNotice(
+            "must-survive".to_string(),
+        ));
+    timeout(Duration::from_secs(5), steer_notify2.notified())
+        .await
+        .unwrap();
+    release2.notify_one();
+    let (stop2, _) = wait_for_turn_end(&mut events2).await;
+    assert_eq!(stop2, TurnStop::Completed);
+    assert_eq!(transport2.steers().len(), 1);
+    assert_eq!(transport2.sends().len(), 2);
+    assert!(transport2.sends()[1].text.contains("must-survive"));
+    core2.close_session(&sid2).await;
+}
+
+#[tokio::test]
+async fn mid_turn_admitted_user_steer_commits_once_without_resending() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::with_steer(ANTIGRAVITY_ID, 200_000);
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let started_t = Arc::clone(&started);
+    let release_t = Arc::clone(&release);
+    transport.push_turn(move |_spec, _input, tx| async move {
+        let _ = tx.send(Ok(TransportEvent::Stream(StreamEvent::TextDelta {
+            text: "first step".to_string(),
+        })));
+        started_t.notify_one();
+        release_t.notified().await;
+        let _ = tx.send(Ok(TransportEvent::TurnEnd {
+            stop: StopReason::EndTurn,
+            usage: Usage::default(),
+        }));
+    });
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(
+        Paths::under(temp.path()),
+        Config::default(),
+        reg,
+        ToolRegistry::new(),
+    )
+    .await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let session = core.session(&sid).unwrap();
+    let mut events = core.subscribe(&sid).unwrap();
+    let steer_notify = transport.state.lock().unwrap().steer_notify.clone();
+
+    session
+        .submit_user_message("initial prompt".to_string())
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+
+    // Submit an admitted user message while the turn is active -> mid-turn steer.
+    session
+        .submit_user_message_with_images_idempotent(
+            "mid-turn guidance".to_string(),
+            Vec::new(),
+            "steer-msg-1".to_string(),
+            42,
+        )
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), steer_notify.notified())
+        .await
+        .unwrap();
+    let steers = transport.steers();
+    assert_eq!(steers.len(), 1);
+    assert!(
+        steers[0].text.contains("mid-turn guidance"),
+        "got {:?}",
+        steers[0].text
+    );
+
+    release.notify_one();
+    let (stop, _) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+    assert_eq!(
+        transport.sends().len(),
+        1,
+        "steered admission must not re-send post-turn"
+    );
+
+    let record = session
+        .store
+        .get_message_admission(&sid, "steer-msg-1")
+        .await
+        .unwrap()
+        .expect("admission exists");
+    assert_eq!(
+        record.state,
+        pled_harness_store::MessageAdmissionState::Terminal
+    );
+    assert_eq!(record.terminal_stop.as_deref(), Some("completed"));
+    core.close_session(&sid).await;
+}
+
+#[tokio::test]
+async fn external_turn_stop_hook_continues_once_and_respects_cap() {
+    let temp = tempfile::tempdir().unwrap();
+    let transport = FakeTransport::new(ANTIGRAVITY_ID, 200_000, true);
+    transport.push_text_turn("attempt 1", Usage::default());
+    transport.push_text_turn("attempt 2", Usage::default());
+    transport.push_text_turn("attempt 3", Usage::default());
+    transport.push_text_turn("attempt 4", Usage::default());
+
+    let mut cfg = Config::default();
+    cfg.hooks.stop.push(pled_harness_types::HookRule {
+        matcher: String::new(),
+        command: "echo keep going >&2; exit 2".to_string(),
+        timeout_secs: 5,
+    });
+
+    let mut reg = ProviderRegistry::empty();
+    reg.insert(Arc::new(TransportProvider::new(
+        Arc::clone(&transport) as Arc<dyn LoopTransport>
+    )));
+    let core = build_core(Paths::under(temp.path()), cfg, reg, ToolRegistry::new()).await;
+    let sid = open_main_session(
+        &core,
+        temp.path(),
+        ModelRoute::new(ANTIGRAVITY_ID, "model-a"),
+        Mode::Build,
+    )
+    .await;
+    let mut events = core.subscribe(&sid).unwrap();
+    core.session(&sid)
+        .unwrap()
+        .submit_user_message("run".to_string())
+        .await
+        .unwrap();
+    let (stop, _) = wait_for_turn_end(&mut events).await;
+    assert_eq!(stop, TurnStop::Completed);
+    // Initial send + MAX_STOP_CONTINUATIONS (3) continuations.
+    assert_eq!(
+        transport.sends().len(),
+        1 + crate::hooks::MAX_STOP_CONTINUATIONS as usize
+    );
+    assert!(transport.sends()[1].text.contains("keep going"));
     core.close_session(&sid).await;
 }

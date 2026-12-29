@@ -6,6 +6,7 @@ pub(super) async fn submit_prompt(
     client: &Client,
     state: &mut RunState,
     prompt: &str,
+    files: &[FileAttachment],
     message_id: &str,
 ) -> anyhow::Result<PromptAttempt> {
     if state.prompt_submitted {
@@ -26,7 +27,7 @@ pub(super) async fn submit_prompt(
                 images: Vec::new(),
                 message_id: Some(message_id.to_string()),
                 attachments: Vec::new(),
-                files: Vec::new(),
+                files: files.to_vec(),
             },
         )
         .await;
@@ -155,6 +156,7 @@ pub(super) async fn apply_snapshot(
         json,
         recovery_reason,
         prompt,
+        files,
         message_id,
     } = input;
     if !state.accept_snapshot(context, snapshot, client) {
@@ -190,7 +192,7 @@ pub(super) async fn apply_snapshot(
     }
     drain_pending_permissions(client, state).await?;
     if *prompt_retry {
-        match submit_prompt(client, state, prompt, message_id).await? {
+        match submit_prompt(client, state, prompt, files, message_id).await? {
             PromptAttempt::Submitted => *prompt_retry = false,
             PromptAttempt::Retry => {}
         }
@@ -218,7 +220,7 @@ pub(super) async fn wait_for_attached_snapshot(
                 if context == client.event_context()
                     && client.session().as_ref() == Some(&snapshot.meta.id) =>
             {
-                return Ok(snapshot);
+                return Ok(*snapshot);
             }
             ClientEvent::AttachFailed { attach, reason, .. } => {
                 return Err(anyhow::anyhow!(

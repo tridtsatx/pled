@@ -38,7 +38,7 @@ use std::sync::{Mutex, MutexGuard};
 use pled_harness_config::Paths;
 use pled_harness_types::{Attach, Event, Reply, Request, SessionId, SessionSnapshot};
 
-pub use connection::{Client, Connector};
+pub use connection::{Client, Connector, GenerateMediaParams, SaveMemoryParams};
 pub use daemon_ctl::{DaemonStatus, StopOutcome, daemon_status, spawn_daemon, stop_daemon};
 pub use daemon_version::{DaemonOutcome, DaemonVersionChange};
 pub use event_queue::EventReceiver;
@@ -133,7 +133,7 @@ pub enum ClientEvent {
     },
     Snapshot {
         context: ClientEventContext,
-        snapshot: SessionSnapshot,
+        snapshot: Box<SessionSnapshot>,
     },
     ResyncNeeded {
         context: ClientEventContext,
@@ -165,13 +165,8 @@ pub enum ClientError {
     StaleSession,
     #[error("request sequence cannot contain connection transition: {request}")]
     InvalidSequenceRequest { request: &'static str },
-    /// No reply in time to a request on an established connection. A daemon of
-    /// an older build that does not know the request never answers it, so the
-    /// text names that cause too.
-    #[error(
-        "request timed out: {0} (no reply from the daemon; if it runs an older build that \
-         does not know this request, restart it with `pled daemon stop`)"
-    )]
+    /// No reply in time to a request on an established connection.
+    #[error("request timed out: {0} (daemon did not reply before the deadline)")]
     Timeout(&'static str),
     /// The daemon did not answer a handshake or control exchange (connect,
     /// `Hello`, `daemon_ctl`) in time.

@@ -19,7 +19,8 @@ use crate::theme::{ActiveTheme as _, Theme};
 use crate::widgets::{Button, Popover};
 
 use super::session_menu_logic::{
-    MenuTarget, SessionMenuAction, delete_empty_prompt, delete_prompt, menu_items,
+    MenuTarget, SessionMenuAction, SpoilerSummary, delete_empty_prompt, delete_prompt,
+    menu_items_with_options,
 };
 
 /// Key context of the open menu.
@@ -33,6 +34,7 @@ pub enum SessionMenuEvent {
         name: String,
     },
     Clone(SessionId),
+    OpenInNewWindow(SessionId),
     Pin {
         id: SessionId,
         pinned: bool,
@@ -43,6 +45,13 @@ pub enum SessionMenuEvent {
     },
     /// Archive these sessions in one request.
     Archive(Vec<SessionId>),
+    /// Spoiler or reveal these sessions.
+    Spoiler {
+        ids: Vec<SessionId>,
+        spoilered: bool,
+    },
+    /// Spoiler or reveal every session (default for new sessions too).
+    SpoilerAll(bool),
     /// Delete these sessions in one request (already confirmed).
     Delete(Vec<SessionId>),
     CopyId(SessionId),
@@ -61,6 +70,8 @@ pub struct SessionMenu {
     target: MenuTarget,
     anchor: Point<Pixels>,
     empty_ids: Vec<SessionId>,
+    spoilers: SpoilerSummary,
+    open_folder: bool,
     /// What the open confirmation deletes, and what it asks.
     pending_delete: Vec<SessionId>,
     delete_question: String,
@@ -85,6 +96,7 @@ impl SessionMenu {
     pub fn new(
         target: MenuTarget,
         empty_ids: Vec<SessionId>,
+        spoilers: SpoilerSummary,
         open_folder: bool,
         anchor: Point<Pixels>,
         window: &mut Window,
@@ -107,10 +119,18 @@ impl SessionMenu {
                 })
         });
         Self {
-            nav: MenuNavState::new(menu_items(&target, empty_ids.len(), open_folder)),
+            nav: MenuNavState::new(menu_items_with_options(
+                &target,
+                empty_ids.len(),
+                spoilers,
+                open_folder,
+                true,
+            )),
             target,
             anchor,
             empty_ids,
+            spoilers,
+            open_folder,
             pending_delete: Vec::new(),
             delete_question: String::new(),
             mode: Mode::Menu,
@@ -119,6 +139,18 @@ impl SessionMenu {
             previous_focus: window.focused(cx),
             needs_focus: true,
         }
+    }
+
+    /// Controls whether "Open in new window" is shown (off inside embedded hosts).
+    pub fn allow_new_window(mut self, allow: bool) -> Self {
+        self.nav = MenuNavState::new(menu_items_with_options(
+            &self.target,
+            self.empty_ids.len(),
+            self.spoilers,
+            self.open_folder,
+            allow,
+        ));
+        self
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -160,7 +192,16 @@ impl SessionMenu {
     fn target_ids(&self) -> Vec<SessionId> {
         match &self.target {
             MenuTarget::Session { id, .. } => vec![id.clone()],
-            MenuTarget::Selection { ids } => ids.clone(),
+            MenuTarget::Selection { ids, .. } => ids.clone(),
+            MenuTarget::Project { .. } => Vec::new(),
+        }
+    }
+
+    /// All sessions targeted for client-side actions such as Spoiler/Reveal (including busy).
+    fn all_target_ids(&self) -> Vec<SessionId> {
+        match &self.target {
+            MenuTarget::Session { id, .. } => vec![id.clone()],
+            MenuTarget::Selection { all_ids, .. } => all_ids.clone(),
             MenuTarget::Project { .. } => Vec::new(),
         }
     }
@@ -177,6 +218,9 @@ impl SessionMenu {
             (SessionMenuAction::Clone, MenuTarget::Session { id, .. }) => {
                 self.finish(SessionMenuEvent::Clone(id), window, cx);
             }
+            (SessionMenuAction::OpenInNewWindow, MenuTarget::Session { id, .. }) => {
+                self.finish(SessionMenuEvent::OpenInNewWindow(id), window, cx);
+            }
             (SessionMenuAction::Pin | SessionMenuAction::Unpin, MenuTarget::Session { id, .. }) => {
                 let pinned = action == SessionMenuAction::Pin;
                 self.finish(SessionMenuEvent::Pin { id, pinned }, window, cx);
@@ -191,6 +235,15 @@ impl SessionMenu {
             (SessionMenuAction::Archive, _) => {
                 let ids = self.target_ids();
                 self.finish(SessionMenuEvent::Archive(ids), window, cx);
+            }
+            (SessionMenuAction::Spoiler | SessionMenuAction::Reveal, _) => {
+                let ids = self.all_target_ids();
+                let spoilered = action == SessionMenuAction::Spoiler;
+                self.finish(SessionMenuEvent::Spoiler { ids, spoilered }, window, cx);
+            }
+            (SessionMenuAction::SpoilerAll | SessionMenuAction::RevealAll, _) => {
+                let spoilered = action == SessionMenuAction::SpoilerAll;
+                self.finish(SessionMenuEvent::SpoilerAll(spoilered), window, cx);
             }
             (SessionMenuAction::CopyId, MenuTarget::Session { id, .. }) => {
                 self.finish(SessionMenuEvent::CopyId(id), window, cx);
@@ -212,6 +265,7 @@ impl SessionMenu {
             (
                 SessionMenuAction::Rename
                 | SessionMenuAction::Clone
+                | SessionMenuAction::OpenInNewWindow
                 | SessionMenuAction::Pin
                 | SessionMenuAction::Unpin
                 | SessionMenuAction::CopyId

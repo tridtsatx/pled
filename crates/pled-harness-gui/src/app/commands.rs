@@ -9,94 +9,22 @@ use pled_harness_app::commands::{CommandEffect, execute as execute_slash_command
 use pled_harness_app::state::{PermExplain, set_fusion_action};
 use pled_harness_config::toml;
 use pled_harness_i18n::t;
-use pled_harness_types::protocol::PROMPT_MAX_IMAGES;
 use pled_harness_types::{
-    Attach, Effort, FusionChoice, ImageSource, Mode, ModelRoute, PermissionDecision, PermissionId,
+    Attach, Effort, FusionChoice, Mode, ModelRoute, PermissionDecision, PermissionId,
     QuestionAnswer, QuestionId, Request, ToastLevel,
 };
 
 use crate::composer::{ComposerFile, ComposerImage};
 use crate::overlays::models::ModelUseFor;
 
-use super::file_plan::{plan_files, ready_files};
-use super::{AppModel, AppUpdate};
+use super::file_plan::{plan_files, plan_images, ready_files, ready_images};
+use super::{AppModel, AppUpdate, RestoredDraft};
 
 /// Per-image byte cap matching `pled_harness_image::prepare::MAX_INPUT_BYTES` (16 MiB).
 pub const MAX_IMAGE_INPUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Total raw image bytes per submitted message (50 MiB).
 pub const MAX_TOTAL_IMAGE_BYTES: usize = 50 * 1024 * 1024;
-
-/// Converts [`ComposerImage`] payloads into protocol [`ImageSource`] entries for
-/// `Request::UserMessage`, preferring [`ImageSource::Path`] when a disk path exists and
-/// falling back to [`ImageSource::Bytes`] for clipboard pastes while enforcing protocol
-/// count ([`PROMPT_MAX_IMAGES`]), per-image ([`MAX_IMAGE_INPUT_BYTES`]), and total
-/// ([`MAX_TOTAL_IMAGE_BYTES`]) size caps.
-pub fn convert_composer_images(images: Vec<ComposerImage>) -> (Vec<ImageSource>, Vec<String>) {
-    let mut out = Vec::with_capacity(images.len().min(PROMPT_MAX_IMAGES));
-    let mut warnings = Vec::new();
-    let mut total_bytes: usize = 0;
-
-    for (idx, img) in images.into_iter().enumerate() {
-        if out.len() >= PROMPT_MAX_IMAGES {
-            warnings.push(t!("shell-image-warn-too-many", max = PROMPT_MAX_IMAGES));
-            break;
-        }
-        let label = img
-            .name
-            .clone()
-            .filter(|n| !n.trim().is_empty())
-            .or_else(|| img.path.as_ref().map(|p| p.display().to_string()))
-            .unwrap_or_else(|| t!("shell-image-default-label", index = idx + 1));
-
-        let byte_len = if !img.bytes.is_empty() {
-            img.bytes.len()
-        } else if let Some(path) = &img.path {
-            std::fs::metadata(path)
-                .map(|m| usize::try_from(m.len()).unwrap_or(usize::MAX))
-                .unwrap_or(0)
-        } else {
-            0
-        };
-
-        if byte_len > MAX_IMAGE_INPUT_BYTES {
-            warnings.push(t!(
-                "shell-image-warn-too-large",
-                label = &label,
-                mib = MAX_IMAGE_INPUT_BYTES / (1024 * 1024)
-            ));
-            continue;
-        }
-        if total_bytes.saturating_add(byte_len) > MAX_TOTAL_IMAGE_BYTES {
-            warnings.push(t!(
-                "shell-image-warn-total-too-large",
-                label = &label,
-                mib = MAX_TOTAL_IMAGE_BYTES / (1024 * 1024)
-            ));
-            continue;
-        }
-
-        if let Some(path) = img.path {
-            total_bytes = total_bytes.saturating_add(byte_len);
-            out.push(ImageSource::Path(path));
-        } else if !img.bytes.is_empty() {
-            let mime = if img.mime.trim().is_empty() {
-                "image/png".to_owned()
-            } else {
-                img.mime
-            };
-            total_bytes = total_bytes.saturating_add(byte_len);
-            out.push(ImageSource::Bytes {
-                mime,
-                data: img.bytes.to_vec(),
-            });
-        } else {
-            warnings.push(t!("shell-image-warn-empty", label = &label));
-        }
-    }
-
-    (out, warnings)
-}
 
 impl AppModel {
     /// Submits a user prompt (slash command, `!bash`, normal message, or steer while busy).
@@ -159,8 +87,14 @@ impl AppModel {
         cx: &mut Context<Self>,
     ) {
         let trimmed = text.trim();
-        let images = super::remote::images_for_host(images, self.remote.is_some());
-        let (image_sources, image_warnings) = convert_composer_images(images);
+        let original_draft = RestoredDraft {
+            text: text.clone(),
+            images: images.clone(),
+            files: files.clone(),
+        };
+        let is_remote = self.remote.is_some();
+        let images = super::remote::images_for_host(images, is_remote);
+        let (image_slots, image_warnings) = plan_images(images, is_remote);
         let mut update = AppUpdate::default();
         let now = Instant::now();
         if self.clear_toasts() {
@@ -170,7 +104,7 @@ impl AppModel {
             self.core.push_toast(ToastLevel::Warn, warning, None, now);
             update.toasts = true;
         }
-        if trimmed.is_empty() && image_sources.is_empty() && files.is_empty() {
+        if trimmed.is_empty() && image_slots.is_empty() && files.is_empty() {
             if !update.is_empty() {
                 cx.emit(update);
                 cx.notify();
@@ -178,7 +112,7 @@ impl AppModel {
             return;
         }
 
-        let plain = image_sources.is_empty() && files.is_empty();
+        let plain = image_slots.is_empty() && files.is_empty();
         if plain && trimmed.starts_with('/') {
             let effects = execute_slash_command(&mut self.core, trimmed);
             for effect in effects {
@@ -190,6 +124,7 @@ impl AppModel {
                         if matches!(ui_cmd, pled_harness_app::commands::UiCommand::SessionLeft) {
                             self.clear_fetched();
                             self.peek_cache.clear();
+                            self.in_flight_drafts.clear();
                             update.session_reset = true;
                         }
                         update.ui_commands.push(ui_cmd);
@@ -243,22 +178,27 @@ impl AppModel {
                 Some(t!("shell-toast-no-model-body")),
                 Instant::now(),
             );
+            update.restored_drafts.push(original_draft);
             update.toasts = true;
+            update.chrome = true;
             cx.emit(update);
             cx.notify();
             return;
         }
-        let slots = plan_files(files, self.remote.is_some());
+        let file_slots = plan_files(files, is_remote);
+        let msg_id = format!("gui-{}", pled_harness_types::ids::ClientId::generate());
+        self.record_in_flight_draft(msg_id.clone(), original_draft);
         let mut request = Request::UserMessage {
             text,
-            images: image_sources,
-            message_id: None,
+            images: Vec::new(),
+            message_id: Some(msg_id),
             attachments: Vec::new(),
             files: Vec::new(),
         };
-        match ready_files(&slots) {
-            Some(ready) => {
-                if let Request::UserMessage { files, .. } = &mut request {
+        match (ready_images(&image_slots), ready_files(&file_slots)) {
+            (Some(ready_imgs), Some(ready)) => {
+                if let Request::UserMessage { images, files, .. } = &mut request {
+                    *images = ready_imgs;
                     *files = ready;
                 }
                 let action = if send_now {
@@ -268,7 +208,7 @@ impl AppModel {
                 };
                 self.dispatch_ui_action_into(action, &mut update);
             }
-            None => self.send_after_uploads(request, slots, send_now, &mut update),
+            _ => self.send_after_uploads(request, image_slots, file_slots, send_now, &mut update),
         }
         update.transcript = true;
         update.chrome = true;
@@ -395,34 +335,18 @@ impl AppModel {
                 cx.emit(update);
                 cx.notify();
             }
-            ModelUseFor::Subagents => {
+            ModelUseFor::Subagents
+            | ModelUseFor::Compaction
+            | ModelUseFor::Voice
+            | ModelUseFor::Image
+            | ModelUseFor::Video => {
                 if !update.is_empty() {
                     cx.emit(update);
                     cx.notify();
                 }
-                self.update_setting(
-                    "agents.default_model",
-                    toml::Value::String(route.to_string()),
-                    cx,
-                );
-            }
-            ModelUseFor::Compaction => {
-                if !update.is_empty() {
-                    cx.emit(update);
-                    cx.notify();
+                if let Some(key) = use_for.setting_key() {
+                    self.update_setting(key, toml::Value::String(route.to_string()), cx);
                 }
-                self.update_setting(
-                    "context.compaction_model",
-                    toml::Value::String(route.to_string()),
-                    cx,
-                );
-            }
-            ModelUseFor::Voice => {
-                if !update.is_empty() {
-                    cx.emit(update);
-                    cx.notify();
-                }
-                self.update_setting("voice.model", toml::Value::String(route.to_string()), cx);
             }
         }
     }
@@ -481,6 +405,9 @@ impl AppModel {
                 model: Some(route),
                 effort: locked_effort.or(*effort),
                 mode: *mode,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             _ => {
                 let mut attach = self.core.new_session_attach(folder, Some(route));

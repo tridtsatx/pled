@@ -152,6 +152,11 @@ impl Request {
                         ImageSource::Bytes { mime, .. } | ImageSource::Stored { mime, .. } => {
                             check_chars("image mime", mime, NAME_MAX_CHARS)?;
                         }
+                        ImageSource::Upload { hash, mime, name } => {
+                            check_sha256("image upload hash", hash)?;
+                            check_chars("image mime", mime, NAME_MAX_CHARS)?;
+                            check_bytes("image upload name", name, PATH_MAX_BYTES)?;
+                        }
                         ImageSource::Path(_) => {}
                     }
                 }
@@ -442,6 +447,94 @@ impl Request {
             Self::VoiceFinish { stream_id } | Self::VoiceCancel { stream_id } => {
                 check_id("voice stream id", stream_id)
             }
+            Self::GetUsageOverview { .. }
+            | Self::ClearSessionPermissionGrants
+            | Self::SetProfile { .. }
+            | Self::ReloadPlugins => Ok(()),
+            Self::GenerateMedia {
+                prompt,
+                model,
+                size,
+                aspect_ratio,
+                reference_images,
+                output_path,
+                ..
+            } => {
+                check_bytes("media prompt", prompt, FREE_TEXT_MAX_CHARS * 4)?;
+                check_chars(
+                    "media model",
+                    model.as_deref().unwrap_or(""),
+                    TITLE_MAX_CHARS,
+                )?;
+                check_chars("media size", size.as_deref().unwrap_or(""), 32)?;
+                check_chars(
+                    "media aspect ratio",
+                    aspect_ratio.as_deref().unwrap_or(""),
+                    32,
+                )?;
+                if reference_images.len() > 8 {
+                    return Err(LimitError {
+                        field: "media reference images",
+                        unit: LimitUnit::Items,
+                        actual: reference_images.len(),
+                        limit: 8,
+                    });
+                }
+                for path in reference_images {
+                    check_bytes("media reference image", path, PATH_MAX_BYTES)?;
+                }
+                check_bytes(
+                    "media output path",
+                    output_path.as_deref().unwrap_or(""),
+                    PATH_MAX_BYTES,
+                )
+            }
+            Self::ListMemories { query, cwd, .. } => {
+                check_chars(
+                    "memory query",
+                    query.as_deref().unwrap_or(""),
+                    TITLE_MAX_CHARS,
+                )?;
+                check_cwd("memory cwd", cwd.as_deref())
+            }
+            Self::SaveMemory {
+                id,
+                title,
+                text,
+                tags,
+                cwd,
+                ..
+            } => {
+                if let Some(id) = id {
+                    check_id("memory id", id)?;
+                }
+                check_chars("memory title", title, 120)?;
+                check_chars("memory text", text, 4000)?;
+                if tags.len() > 16 {
+                    return Err(LimitError {
+                        field: "memory tags",
+                        unit: LimitUnit::Items,
+                        actual: tags.len(),
+                        limit: 16,
+                    });
+                }
+                for tag in tags {
+                    check_chars("memory tag", tag, 64)?;
+                }
+                check_cwd("memory cwd", cwd.as_deref())
+            }
+            Self::DeleteMemory { id, cwd, .. } | Self::SetMemoryPinned { id, cwd, .. } => {
+                check_id("memory id", id)?;
+                check_cwd("memory cwd", cwd.as_deref())
+            }
+            Self::ListPermissionRules { cwd } => check_cwd("permission cwd", cwd.as_deref()),
+            Self::MutatePermissionRule { rule, cwd, .. } => {
+                check_chars("permission rule", rule, 512)?;
+                check_cwd("permission cwd", cwd.as_deref())
+            }
+            Self::McpAuth { server }
+            | Self::CancelMcpAuth { server }
+            | Self::McpLogout { server } => check_id("mcp server", server),
         }
     }
 }

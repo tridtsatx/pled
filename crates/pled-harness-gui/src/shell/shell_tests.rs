@@ -526,3 +526,27 @@ fn main_agent_works_only_in_a_live_turn_subagents_on_their_status() {
     let done = agent_with(AgentId::new("sub-2"), AgentStatus::Finished);
     assert!(!agent_works(&done, true));
 }
+
+#[test]
+fn double_shift_ignores_synthesized_shift_key_and_rejects_chord() {
+    use gpui::Modifiers;
+    use std::time::{Duration, Instant};
+    let mut det = super::keymap::DoubleShiftDetector::default();
+    let t0 = Instant::now();
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::none()
+    };
+    let none = Modifiers::none();
+    // First clean Shift tap.
+    assert!(!det.on_modifiers_changed(shift, t0, 400));
+    assert!(!det.on_modifiers_changed(none, t0 + Duration::from_millis(60), 400));
+    // Simulated GPUI synthesized `"shift"` keystroke is ignored by Shell's observe_keystrokes;
+    // pressing and releasing Shift again fires on the second clean release.
+    assert!(!det.on_modifiers_changed(shift, t0 + Duration::from_millis(160), 400));
+    assert!(det.on_modifiers_changed(none, t0 + Duration::from_millis(220), 400));
+    // Now arm again and taint with a chord.
+    assert!(!det.on_modifiers_changed(shift, t0 + Duration::from_millis(260), 400));
+    det.on_other_key();
+    assert!(!det.on_modifiers_changed(none, t0 + Duration::from_millis(300), 400));
+}

@@ -5,11 +5,12 @@ use std::io::IsTerminal;
 use anyhow::Context;
 #[cfg(all(test, feature = "gui"))]
 use interactive::has_display_env;
-#[cfg(feature = "acp")]
-use pled_harness_client::ClientOptions;
 use pled_harness_config::Paths;
 use pled_harness_i18n::t;
 
+#[path = "completions_cmd.rs"]
+mod completions_cmd;
+pub use completions_cmd::ShellArg;
 #[path = "daemon.rs"]
 mod daemon;
 #[path = "doc_cmd.rs"]
@@ -18,10 +19,9 @@ pub use doc_cmd::DocAction;
 #[path = "i18n_cmd.rs"]
 mod i18n_cmd;
 pub use i18n_cmd::I18nAction;
-mod calibrate_cmd;
 mod console;
-#[path = "import_cmd.rs"]
-mod import_cmd;
+#[path = "image_cmd.rs"]
+mod image_cmd;
 #[cfg(feature = "gui")]
 mod interactive;
 #[path = "login_cmd.rs"]
@@ -33,8 +33,6 @@ mod mcp_call;
 mod mcp_cmd;
 #[cfg(feature = "gui")]
 mod open_url;
-#[path = "plugins_cmd.rs"]
-mod plugins_cmd;
 #[path = "remote_cmd.rs"]
 mod remote_cmd;
 #[path = "remote_host_cmd.rs"]
@@ -49,8 +47,6 @@ mod report_cmd;
 mod run;
 #[path = "run_wait.rs"]
 mod run_wait;
-#[path = "serve.rs"]
-mod serve;
 #[path = "service_cmd.rs"]
 mod service_cmd;
 #[cfg(not(windows))]
@@ -62,6 +58,8 @@ mod service_task;
 #[cfg(not(windows))]
 #[path = "service_unit.rs"]
 mod service_unit;
+#[path = "video_cmd.rs"]
+mod video_cmd;
 pub use service_cmd::ServiceAction;
 #[path = "sessions.rs"]
 mod sessions;
@@ -94,13 +92,15 @@ mod cli_tests;
 
 mod args;
 mod overrides;
+#[cfg(test)]
+pub use args::PluginsAction;
 pub use args::{
-    Cli, Command, DaemonAction, McpAction, PluginsAction, RemoteAction, SessionsAction,
-    UpdateVariant,
+    Cli, Command, DaemonAction, McpAction, RemoteAction, SessionsAction, UpdateVariant,
 };
 pub use overrides::{
-    build_attach, override_requests, parse_effort_override, parse_mode_override,
-    parse_model_override, resolve_prompt,
+    apply_attach_options, build_attach, override_requests, parse_effort_override,
+    parse_mode_override, parse_model_override, parse_profile_override, resolve_attachments,
+    resolve_prompt,
 };
 
 pub fn main(cli: Cli) -> anyhow::Result<()> {
@@ -125,19 +125,26 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
     if let Some(Command::Doc { action }) = cli.command {
         return doc_cmd::run(action);
     }
+    if let Some(Command::Completions { shell }) = cli.command {
+        return completions_cmd::run(shell);
+    }
 
     let paths = Paths::discover();
-    paths.ensure_dirs().context(t!("cli-dirs-create-failed"))?;
+    paths
+        .ensure_dirs()
+        .with_context(|| t!("cli-dirs-create-failed"))?;
     let config = pled_harness_config::load(&paths).with_context(|| {
         // A bad value or sibling file need not prevent reading ui.language.
-        let table = std::fs::read_to_string(&paths.config_file)
-            .ok()
-            .and_then(|text| text.parse::<pled_harness_config::toml::Table>().ok());
-        let language = table
-            .as_ref()
-            .and_then(|table| table.get("ui")?.get("language")?.as_str())
-            .unwrap_or(pled_harness_i18n::AUTO);
-        pled_harness_app::language::apply(&paths, language);
+        if !matches!(cli.command, Some(Command::Serve { .. })) {
+            let table = std::fs::read_to_string(&paths.config_file)
+                .ok()
+                .and_then(|text| text.parse::<pled_harness_config::toml::Table>().ok());
+            let language = table
+                .as_ref()
+                .and_then(|table| table.get("ui")?.get("language")?.as_str())
+                .unwrap_or(pled_harness_i18n::AUTO);
+            pled_harness_app::language::apply(&paths, language);
+        }
         t!("cli-config-load-failed")
     })?;
 
@@ -161,28 +168,6 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
     );
 
     match cli.command {
-        Some(Command::Serve {
-            detach,
-            socket: serve_socket,
-            local_listen,
-            embedded_shell,
-        }) => {
-            let socket = serve_socket
-                .or(cli.socket)
-                .or_else(|| config.daemon.socket.clone())
-                .unwrap_or_else(|| paths.socket_path());
-            serve::run(
-                serve::ServeArgs {
-                    detach,
-                    socket,
-                    local_listen,
-                    embedded_shell,
-                },
-                paths,
-                config,
-                log_level,
-            )
-        }
         Some(Command::Run {
             prompt,
             session,
@@ -192,12 +177,27 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
             effort,
             mode,
             dir,
+            max_turns,
+            max_budget_usd,
+            timeout,
+            attach: attach_paths,
+            output_schema,
+            profile,
+            freehand,
         }) => {
             if let Some(ref d) = dir {
                 let d_display = d.display().to_string();
                 std::env::set_current_dir(d)
                     .with_context(|| t!("cli-interactive-chdir-failed", dir = d_display))?;
             }
+            if timeout == Some(0) {
+                anyhow::bail!("--timeout must be at least 1");
+            }
+            let parsed_schema = output_schema
+                .as_deref()
+                .map(run::load_output_schema)
+                .transpose()?;
+            let files = resolve_attachments(&attach_paths)?;
             pled_harness_config::logging::init_file_logger(&paths.client_log(), log_level)
                 .context(t!("cli-client-logger-failed"))?;
             log::info!(
@@ -212,7 +212,8 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
             let model_route = parse_model_override(model.as_deref(), &config)?;
             let effort_level = parse_effort_override(effort.as_deref())?;
             let mode_val = parse_mode_override(mode.as_deref())?;
-            let attach = build_attach(
+            let profile_val = parse_profile_override(profile.as_deref(), freehand)?;
+            let mut attach = build_attach(
                 session,
                 continue_latest,
                 cwd,
@@ -220,6 +221,7 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
                 effort_level,
                 mode_val,
             );
+            apply_attach_options(&mut attach, profile_val, max_turns, max_budget_usd)?;
             let overrides = override_requests(&attach, model_route, effort_level, mode_val);
             let run_opts = run::RunOptions {
                 prompt,
@@ -229,36 +231,60 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
                 socket: Some(socket),
                 paths,
             };
-            run::run(run_opts)
+            let extras = run::RunExtras {
+                files,
+                timeout: timeout.map(std::time::Duration::from_secs),
+                output_schema: parsed_schema,
+            };
+            run::run_with_extras(run_opts, extras)
         }
-        Some(Command::Measurements) => {
-            pled_harness_store::measurements::export(&paths.db_file(), std::io::stdout().lock())?;
-            Ok(())
-        }
-        Some(Command::Stats { json }) => stats_cmd::run(Some(socket), paths, json),
-        Some(Command::Calibrate {
-            route,
-            ttl,
-            quality,
-            out,
-            tokens,
-            window,
-            seeds,
-            max_output,
-        }) => calibrate_cmd::run(
-            calibrate_cmd::CalibrateArgs {
-                route,
-                ttl,
-                quality,
-                out,
-                tokens,
-                window,
-                seeds,
-                max_output,
+        Some(Command::Image {
+            prompt,
+            model,
+            size,
+            aspect_ratio,
+            count,
+            reference_images,
+            output_path,
+            json,
+        }) => image_cmd::run(
+            image_cmd::ImageArgs {
+                prompt,
+                model,
+                size,
+                aspect_ratio,
+                count,
+                reference_images,
+                output_path,
+                json,
             },
-            &paths,
-            &config,
+            Some(socket),
+            paths,
         ),
+        Some(Command::Video {
+            prompt,
+            model,
+            size,
+            aspect_ratio,
+            duration_secs,
+            reference_images,
+            output_path,
+            json,
+        }) => video_cmd::run(
+            video_cmd::VideoArgs {
+                prompt,
+                model,
+                size,
+                aspect_ratio,
+                duration_secs,
+                reference_images,
+                output_path,
+                json,
+            },
+            Some(socket),
+            paths,
+        ),
+        Some(Command::Stats { json }) => stats_cmd::run(Some(socket), paths, json),
         Some(Command::Sessions { action }) => {
             pled_harness_config::logging::init_file_logger(&paths.client_log(), log_level)
                 .context(t!("cli-client-logger-failed"))?;
@@ -306,26 +332,10 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
             &config,
         ),
         Some(Command::Service { action }) => service_cmd::run(action, socket, paths),
+        Some(Command::Completions { shell }) => completions_cmd::run(shell),
         Some(Command::I18n { action }) => i18n_cmd::run(action, &config.ui.language, &paths),
         Some(Command::Doc { action }) => doc_cmd::run(action),
-        Some(Command::Mcp { action }) => mcp_cmd::run(action, &paths),
-        Some(Command::Plugins { action }) => plugins_cmd::run(action, &config),
-        Some(Command::Import {
-            from,
-            mcp,
-            skills,
-            apply,
-            force,
-        }) => {
-            let args = import_cmd::ImportArgs {
-                from,
-                mcp,
-                skills,
-                apply,
-                force,
-            };
-            import_cmd::run(args, &paths)
-        }
+        Some(Command::Mcp { action }) => mcp_cmd::run(action, Some(socket), &paths),
         Some(Command::Login { provider, list }) => {
             pled_harness_config::logging::init_file_logger(&paths.client_log(), log_level)
                 .context(t!("cli-client-logger-failed"))?;
@@ -354,19 +364,17 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
             );
             daemon::run(action, socket)
         }
-        #[cfg(feature = "acp")]
-        Some(Command::Acp) => {
-            pled_harness_config::logging::init_file_logger(&paths.acp_log(), log_level)
-                .context(t!("cli-client-logger-failed"))?;
-            let mut client_opts =
-                ClientOptions::new(paths.clone(), pled_harness_config::APP_VERSION);
-            client_opts.socket = Some(socket);
-            client_opts.frontend = Some(pled_harness_types::ClientFrontend::Acp);
-            pled_harness_acp::run(client_opts, config).context("ACP agent failed")
-        }
         Some(Command::McpBridge { socket }) => mcp_bridge::run(&socket),
-        Some(Command::ShellWorker { command }) => crate::shell_worker::run(&command),
-        Some(Command::DocWorker) => std::process::exit(pled_harness_docworker::run_stdio_worker()),
+        Some(
+            Command::Serve { .. }
+            | Command::Measurements
+            | Command::Plugins { .. }
+            | Command::Calibrate { .. }
+            | Command::Import { .. }
+            | Command::Acp
+            | Command::ShellWorker { .. }
+            | Command::DocWorker,
+        ) => unreachable!("delegated in main()"),
         #[cfg(windows)]
         Some(Command::WindowsIntegration { action }) => win_integration::run(&action),
         Some(Command::OpenUrl { .. }) | None => {

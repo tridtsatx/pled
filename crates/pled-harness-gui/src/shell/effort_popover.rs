@@ -113,6 +113,7 @@ pub fn render_effort_popover(
     .preferred_side(PopoverSide::Top)
     .preferred_align(PopoverAlign::End)
     .offset(px(8.0))
+    .ignore_anchor_mouse_down_out(true)
     .on_close(move |window, cx| on_close(window, cx))
     .into_any_element()
 }

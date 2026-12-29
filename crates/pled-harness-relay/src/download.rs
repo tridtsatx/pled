@@ -30,7 +30,7 @@ use crate::proxy::{forwarded_for, rate_limit_key};
 use crate::server::App;
 
 /// Entries the listing keeps (sorted by name; the rest are not advertised, still downloadable).
-const MAX_ENTRIES: usize = 64;
+const MAX_ENTRIES: usize = 256;
 /// Directory entries one scan looks at, so a huge directory cannot stall a refresh.
 const MAX_SCAN: usize = 1024;
 /// A `.sha256` file is `<hex>  <name>`; never read more than this.

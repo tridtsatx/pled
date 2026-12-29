@@ -196,7 +196,7 @@ function sendBinary(ws: WebSocket, bytes: Uint8Array): void {
 /**
  * Browser Noise transport client over `WebSocket` using `pled_harness_remote_wasm`.
  * Handles XXpsk3 pairing, KK resume with `Kind::Ready` replay protection, periodic rekeying,
- * NDJSON request/reply/event framing (protocol v36), and exponential-backoff reconnect with
+ * NDJSON request/reply/event framing (protocol v39), and exponential-backoff reconnect with
  * automatic session re-attach + snapshot resync.
  */
 export class WasmNoiseClient {
@@ -713,7 +713,13 @@ export class WasmNoiseClient {
       throw new Error(`File "${file.name}" exceeds the 100 MB upload limit.`);
     }
     const buffer = new Uint8Array(await file.arrayBuffer());
+    if (signal?.aborted) {
+      throw new Error(`Upload cancelled for "${file.name}".`);
+    }
     const sha256 = await sha256Hex(buffer);
+    if (signal?.aborted) {
+      throw new Error(`Upload cancelled for "${file.name}".`);
+    }
     const total = buffer.byteLength;
     let offset = 0;
     let uploadId: string | undefined;

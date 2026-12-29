@@ -62,13 +62,14 @@ impl Session {
             .collect())
     }
 
-    /// Store prompt images given as a path or raw bytes (see `attach::store_sources`)
+    /// Store prompt images given as a path, raw bytes, or upload (see `attach::store_sources`)
     /// so the persisted message holds `ImageSource::Stored` blocks. A model without
     /// vision never fails the message over an image: it gets the text placeholder
     /// the providers render for any image it cannot take.
     pub async fn prepare_images(
         &self,
         images: Vec<pled_harness_types::ImageSource>,
+        uploads: Option<crate::uploads::UploadStore>,
     ) -> Result<Vec<pled_harness_types::ImageSource>, CoreError> {
         if images.iter().all(|source| source.image_ref().is_some()) {
             return Ok(images);
@@ -78,7 +79,7 @@ impl Session {
             Ok(provider) => provider.model_info(&route.model).supports_vision,
             Err(_) => false,
         };
-        crate::attach::store_sources(images, vision).await
+        crate::attach::store_sources(images, vision, uploads).await
     }
 
     /// [`submit_user_message`](Self::submit_user_message) plus image attachments:
@@ -130,6 +131,19 @@ impl Session {
         admission: Option<(String, u64)>,
         caller: crate::path_read::Caller,
     ) -> Result<(), CoreError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(CoreError::Invalid("session is closed".into()));
+        }
+        // Run `user_prompt_submit` BEFORE acquiring `submit_lock` so slow or
+        // blocking hooks never stall concurrent agent/stop/clear operations.
+        let hook_context = match crate::hooks::user_prompt_submit(self, &text).await {
+            crate::hooks::UserPromptDecision::Allow { context } => context,
+            crate::hooks::UserPromptDecision::Block(reason) => {
+                return Err(CoreError::Invalid(format!(
+                    "user_prompt_submit hook blocked submission: {reason}"
+                )));
+            }
+        };
         let _submit_guard = self.submit_lock.lock().await;
         // A message without an id of its own gets one nobody can retry, so what its
         // fingerprint says about the files does not matter.
@@ -172,6 +186,10 @@ impl Session {
             return Ok(());
         }
 
+        if let Some(limit_msg) = self.check_limits() {
+            return Err(CoreError::Invalid(limit_msg));
+        }
+
         // Hard isolation: while ZDR is active the chat endpoint must be a
         // `zdr_capable` route. Normally the enable flow picks one first; this
         // guards resumes and flag removals.
@@ -206,6 +224,10 @@ impl Session {
         };
 
         let expanded_text = pled_harness_types::with_reference_block(expanded_text, &files);
+        let expanded_text = match hook_context {
+            Some(ctx) => format!("{expanded_text}\n\n<system-reminder>{ctx}</system-reminder>"),
+            None => expanded_text,
+        };
         let mut content = vec![pled_harness_types::ContentBlock::Text {
             text: expanded_text,
         }];

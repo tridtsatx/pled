@@ -76,6 +76,9 @@ async fn open(core: &Core, tmp: &tempfile::TempDir) -> SessionId {
         model: None,
         effort: None,
         mode: None,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     })
     .await
     .expect("open")

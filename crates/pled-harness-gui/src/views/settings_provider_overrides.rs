@@ -20,10 +20,10 @@ mod tests;
 
 #[derive(Default)]
 pub(super) struct ProviderOverridesState {
-    open: Option<Editor>,
+    pub(super) open: Option<Editor>,
 }
 
-struct Editor {
+pub(super) struct Editor {
     draft: ProviderOverridesDraft,
     model_input: Entity<InlineInput>,
     submitting: bool,
@@ -47,7 +47,7 @@ impl ProviderOverridesState {
 }
 
 impl SettingsView {
-    fn open_provider_overrides(
+    pub(super) fn open_provider_overrides(
         &mut self,
         provider: String,
         window: &mut Window,
@@ -57,6 +57,7 @@ impl SettingsView {
             return;
         }
         self.close_provider_auth_form(window, cx);
+        self.close_proxy_editor(cx);
         let weak = cx.weak_entity();
         let submit = weak.clone();
         let cancel = weak.clone();
@@ -75,11 +76,12 @@ impl SettingsView {
                     view.update(cx, |this, cx| this.save_provider_overrides(cx));
                 }
             })
-            .on_cancel(move |_window, cx| {
+            .on_cancel(move |window, cx| {
                 if let Some(view) = cancel.upgrade() {
                     view.update(cx, |this, cx| {
                         if !this.provider_overrides.is_submitting() {
                             this.provider_overrides.close();
+                            this.restore_focus(window, cx);
                             cx.notify();
                         }
                     });
@@ -175,22 +177,19 @@ fn zdr_options() -> Vec<SegmentedOption<Option<bool>>> {
     ]
 }
 
-pub(super) fn render_provider_overrides(
+/// Renders the compact `"Model & privacy…"` trigger button for the card header action bar.
+pub(super) fn render_provider_overrides_button(
     view: &SettingsView,
     ix: usize,
     provider: &str,
-    manual_zdr: bool,
-    theme: &Theme,
     cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let editor = view
-        .provider_overrides
-        .open
-        .as_ref()
-        .filter(|e| e.draft.provider == provider);
-    let Some(editor) = editor else {
-        let provider = provider.to_owned();
-        return Button::new(
+) -> Option<AnyElement> {
+    if view.provider_overrides.is_open_for(provider) {
+        return None;
+    }
+    let provider = provider.to_owned();
+    Some(
+        Button::new(
             ("settings-overrides-open", ix),
             t!("settings-provider-overrides-open"),
         )
@@ -202,8 +201,24 @@ pub(super) fn render_provider_overrides(
         .on_click(cx.listener(move |this, _, window, cx| {
             this.open_provider_overrides(provider.clone(), window, cx);
         }))
-        .into_any_element();
-    };
+        .into_any_element(),
+    )
+}
+
+/// Renders the expanded inline model/privacy overrides editor when open for `provider`.
+pub(super) fn render_provider_overrides_editor(
+    view: &SettingsView,
+    ix: usize,
+    provider: &str,
+    manual_zdr: bool,
+    theme: &Theme,
+    cx: &mut Context<SettingsView>,
+) -> Option<AnyElement> {
+    let editor = view
+        .provider_overrides
+        .open
+        .as_ref()
+        .filter(|e| e.draft.provider == provider)?;
     let disabled = editor.submitting;
     let suggestions = model_suggestions(
         &view.config,
@@ -247,160 +262,175 @@ pub(super) fn render_provider_overrides(
         };
         SegmentedOption::new(Some(tier), label)
     }));
-    div()
-        .flex()
-        .flex_col()
-        .gap(theme.spacing.s6)
-        .pt(theme.spacing.s6)
-        .border_t(theme.borders.thin)
-        .border_color(theme.line)
-        .when(manual_zdr, |el| {
-            el.child(
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.spacing.s6)
+            .pt(theme.spacing.s6)
+            .border_t(theme.borders.thin)
+            .border_color(theme.line)
+            .when(manual_zdr, |el| {
+                el.child(
+                    div()
+                        .text_size(theme.font_sizes.fs_11)
+                        .text_color(theme.fg_dim)
+                        .child(t!("settings-provider-overrides-provider-zdr")),
+                )
+                .child(
+                    SegmentedControl::new(
+                        ("settings-overrides-provider-zdr", ix),
+                        zdr_options(),
+                        editor.draft.zdr,
+                    )
+                    .disabled(disabled)
+                    .on_change(cx.listener(
+                        |this, value: &Option<bool>, _, cx| {
+                            if let Some(editor) = &mut this.provider_overrides.open {
+                                editor.draft.zdr = *value;
+                            }
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
+            .child(
                 div()
                     .text_size(theme.font_sizes.fs_11)
                     .text_color(theme.fg_dim)
-                    .child(t!("settings-provider-overrides-provider-zdr")),
+                    .child(t!("settings-provider-overrides-model")),
+            )
+            .child(editor.model_input.clone())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(theme.spacing.s4)
+                    .children(suggestions),
             )
             .child(
-                SegmentedControl::new(
-                    ("settings-overrides-provider-zdr", ix),
-                    zdr_options(),
-                    editor.draft.zdr,
-                )
-                .disabled(disabled)
-                .on_change(cx.listener(|this, value: &Option<bool>, _, cx| {
-                    if let Some(editor) = &mut this.provider_overrides.open {
-                        editor.draft.zdr = *value;
-                    }
-                    cx.notify();
-                })),
-            )
-        })
-        .child(
-            div()
-                .text_size(theme.font_sizes.fs_11)
-                .text_color(theme.fg_dim)
-                .child(t!("settings-provider-overrides-model")),
-        )
-        .child(editor.model_input.clone())
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(theme.spacing.s4)
-                .children(suggestions),
-        )
-        .child(
-            div()
-                .text_size(theme.font_sizes.fs_11)
-                .text_color(theme.fg_dim)
-                .child(t!("settings-provider-overrides-tier")),
-        )
-        .child(
-            SegmentedControl::new(
-                ("settings-overrides-tier", ix),
-                tier_options,
-                editor.draft.tier,
-            )
-            .disabled(disabled || editor.draft.model.is_empty())
-            .on_change(cx.listener(|this, tier: &Option<ModelTier>, _, cx| {
-                if let Some(editor) = &mut this.provider_overrides.open {
-                    editor.draft.tier = *tier;
-                }
-                cx.notify();
-            })),
-        )
-        .when(manual_zdr, |el| {
-            el.child(
                 div()
                     .text_size(theme.font_sizes.fs_11)
                     .text_color(theme.fg_dim)
-                    .child(t!("settings-provider-overrides-model-zdr")),
+                    .child(t!("settings-provider-overrides-tier")),
             )
             .child(
-                SegmentedControl::new(
-                    ("settings-overrides-model-zdr", ix),
-                    zdr_options(),
-                    editor.draft.model_zdr,
-                )
-                .disabled(disabled || editor.draft.model.is_empty())
-                .on_change(cx.listener(|this, value: &Option<bool>, _, cx| {
-                    if let Some(editor) = &mut this.provider_overrides.open {
-                        editor.draft.model_zdr = *value;
-                    }
-                    cx.notify();
-                })),
+                div()
+                    .id(("settings-overrides-tier-scroll", ix))
+                    .w_full()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .child(
+                        SegmentedControl::new(
+                            ("settings-overrides-tier", ix),
+                            tier_options,
+                            editor.draft.tier,
+                        )
+                        .disabled(disabled || editor.draft.model.is_empty())
+                        .on_change(cx.listener(
+                            |this, tier: &Option<ModelTier>, _, cx| {
+                                if let Some(editor) = &mut this.provider_overrides.open {
+                                    editor.draft.tier = *tier;
+                                }
+                                cx.notify();
+                            },
+                        )),
+                    ),
             )
-        })
-        .when(!manual_zdr, |el| {
-            el.child(
+            .when(manual_zdr, |el| {
+                el.child(
+                    div()
+                        .text_size(theme.font_sizes.fs_11)
+                        .text_color(theme.fg_dim)
+                        .child(t!("settings-provider-overrides-model-zdr")),
+                )
+                .child(
+                    SegmentedControl::new(
+                        ("settings-overrides-model-zdr", ix),
+                        zdr_options(),
+                        editor.draft.model_zdr,
+                    )
+                    .disabled(disabled || editor.draft.model.is_empty())
+                    .on_change(cx.listener(
+                        |this, value: &Option<bool>, _, cx| {
+                            if let Some(editor) = &mut this.provider_overrides.open {
+                                editor.draft.model_zdr = *value;
+                            }
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
+            .when(!manual_zdr, |el| {
+                el.child(
+                    div()
+                        .text_size(theme.font_sizes.fs_11)
+                        .text_color(theme.fg_dim)
+                        .child(t!("settings-provider-overrides-fixed-policy")),
+                )
+            })
+            .child(
                 div()
                     .text_size(theme.font_sizes.fs_11)
                     .text_color(theme.fg_dim)
-                    .child(t!("settings-provider-overrides-fixed-policy")),
+                    .child(t!("settings-provider-overrides-policy-hint")),
             )
-        })
-        .child(
-            div()
-                .text_size(theme.font_sizes.fs_11)
-                .text_color(theme.fg_dim)
-                .child(t!("settings-provider-overrides-policy-hint")),
-        )
-        .child(
-            div()
-                .text_size(theme.font_sizes.fs_11)
-                .text_color(theme.fg_dim)
-                .child(t!("settings-provider-overrides-save-hint")),
-        )
-        .when_some(editor.error.clone(), |el, error| {
-            el.child(
-                ErrorText::new(("settings-overrides-error", ix), &error)
-                    .color(theme.red)
-                    .text_size(theme.font_sizes.fs_11),
+            .child(
+                div()
+                    .text_size(theme.font_sizes.fs_11)
+                    .text_color(theme.fg_dim)
+                    .child(t!("settings-provider-overrides-save-hint")),
             )
-        })
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(theme.spacing.s6)
-                .child(
-                    Button::new(
-                        ("settings-overrides-save", ix),
-                        t!("settings-provider-auth-button-save"),
-                    )
-                    .primary()
-                    .small()
-                    .disabled(disabled)
-                    .on_click(cx.listener(|this, _, _, cx| this.save_provider_overrides(cx))),
+            .when_some(editor.error.clone(), |el, error| {
+                el.child(
+                    ErrorText::new(("settings-overrides-error", ix), &error)
+                        .color(theme.red)
+                        .text_size(theme.font_sizes.fs_11),
                 )
-                .child(
-                    Button::new(
-                        ("settings-overrides-reset", ix),
-                        t!("settings-provider-overrides-reset"),
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(theme.spacing.s6)
+                    .child(
+                        Button::new(
+                            ("settings-overrides-save", ix),
+                            t!("settings-provider-auth-button-save"),
+                        )
+                        .primary()
+                        .small()
+                        .disabled(disabled)
+                        .on_click(cx.listener(|this, _, _, cx| this.save_provider_overrides(cx))),
                     )
-                    .ghost()
-                    .small()
-                    .disabled(disabled)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.reset_provider_overrides(manual_zdr, cx);
-                    })),
-                )
-                .child(
-                    Button::new(
-                        ("settings-overrides-cancel", ix),
-                        t!("settings-provider-auth-button-cancel"),
+                    .child(
+                        Button::new(
+                            ("settings-overrides-reset", ix),
+                            t!("settings-provider-overrides-reset"),
+                        )
+                        .ghost()
+                        .small()
+                        .disabled(disabled)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.reset_provider_overrides(manual_zdr, cx);
+                        })),
                     )
-                    .ghost()
-                    .small()
-                    .disabled(disabled)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.provider_overrides.close();
-                        cx.notify();
-                    })),
-                ),
-        )
-        .into_any_element()
+                    .child(
+                        Button::new(
+                            ("settings-overrides-cancel", ix),
+                            t!("settings-provider-auth-button-cancel"),
+                        )
+                        .ghost()
+                        .small()
+                        .disabled(disabled)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.provider_overrides.close();
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .into_any_element(),
+    )
 }

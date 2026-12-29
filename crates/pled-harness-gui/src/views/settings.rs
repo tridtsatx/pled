@@ -24,6 +24,7 @@ use super::settings_logic::{
     SelectOptionItem, SettingsAction, SettingsEvent, SettingsInput, TextCommitResult,
     prepare_text_commit, resolve_setting_lock,
 };
+use super::settings_memory::MemorySettingsView;
 use super::settings_network::NetworkPageState;
 use super::settings_privacy::PrivacyPageState;
 use super::settings_provider_auth::ProviderAuthInputs;
@@ -34,6 +35,7 @@ use super::settings_row::render_select_popover;
 use super::settings_search::{
     RankedSettingHit, RankedSettingsSearch, SettingsFocusTarget, rank_settings_search_with_input,
 };
+use super::settings_sections::RulesDraftState;
 use super::settings_share_setup::ShareSetupState;
 use super::settings_update::UpdatePageState;
 
@@ -66,6 +68,9 @@ pub struct SettingsView {
     pub(super) privacy: PrivacyPageState,
     pub(super) disk: DiskPageState,
     pub(super) cli: CliPageState,
+    pub(super) rules_draft: RulesDraftState,
+    pub(super) memory_view: Entity<MemorySettingsView>,
+    pub(super) memory_nav_active: bool,
     /// Themes listed in the Appearance picker; empty while another tab is showing.
     pub(super) themes: Vec<crate::theme::ThemeListing>,
     /// The armed one-shot timer of a theme row's hover preview; dropping it cancels it.
@@ -82,6 +87,7 @@ pub struct SettingsView {
     pub(super) select_bounds: Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>,
     pub(super) nav_scroll: ScrollHandle,
     pub(super) main_scroll: ScrollHandle,
+    pub(super) theme_scroll: ScrollHandle,
     select_pop_scroll: ScrollHandle,
     focus_handle: FocusHandle,
 }
@@ -120,11 +126,7 @@ impl SettingsView {
                     .on_cancel(move |window, cx| {
                         if let Some(view) = weak_cancel.upgrade() {
                             view.update(cx, |this, cx| {
-                                if this.is_searching() {
-                                    this.clear_search(window, cx);
-                                } else {
-                                    this.emit_action(SettingsAction::Close, cx);
-                                }
+                                let _ = this.handle_escape(window, cx);
                             });
                         }
                     });
@@ -137,6 +139,8 @@ impl SettingsView {
         search_input.focus_handle(cx).focus(window, cx);
 
         let search_results = rank_settings_search_with_input(&input, &initial_query);
+        let default_memory_scope = config.memory.default_scope;
+        let memory_view = cx.new(|cx| MemorySettingsView::new(default_memory_scope, window, cx));
         let mut remote = RemotePageState::default();
         remote.sync(input.remote_pairing.as_deref());
         Self {
@@ -158,6 +162,9 @@ impl SettingsView {
             privacy: PrivacyPageState::default(),
             disk: DiskPageState::default(),
             cli: CliPageState::default(),
+            rules_draft: RulesDraftState::default(),
+            memory_view,
+            memory_nav_active: false,
             themes,
             theme_dwell: None,
             proxy_editor: ProxyEditorState::default(),
@@ -170,6 +177,7 @@ impl SettingsView {
             select_bounds: Rc::new(RefCell::new(HashMap::new())),
             nav_scroll: ScrollHandle::new(),
             main_scroll: ScrollHandle::new(),
+            theme_scroll: ScrollHandle::new(),
             select_pop_scroll: ScrollHandle::new(),
             focus_handle,
         }
@@ -184,6 +192,9 @@ impl SettingsView {
             input.disk_usage.as_deref(),
         );
         self.input = input;
+        let default_scope = self.config.memory.default_scope;
+        self.memory_view
+            .update(cx, |m, cx| m.set_default_scope(default_scope, cx));
         if self.config.ui.beginner_mode
             && !super::beginner_gate::settings_tab_shown(self.active_tab, true)
         {
@@ -201,10 +212,38 @@ impl SettingsView {
     pub fn set_config(&mut self, config: Config, window: &Window, cx: &mut Context<Self>) {
         self.config = config.clone();
         self.input.config = config;
+        let default_scope = self.config.memory.default_scope;
+        self.memory_view
+            .update(cx, |m, cx| m.set_default_scope(default_scope, cx));
         if self.is_searching() {
             self.search_results = rank_settings_search_with_input(&self.input, &self.query);
         }
         self.sync_cached_inputs(window, cx);
+        cx.notify();
+    }
+
+    /// Returns the embedded [`MemorySettingsView`] entity hosted under the Memory nav section.
+    pub fn memory_view(&self) -> &Entity<MemorySettingsView> {
+        &self.memory_view
+    }
+
+    /// Activates the Memory nav section, clears any search query, and refreshes memories.
+    pub fn open_memory_section(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.memory_nav_active = true;
+        self.open_select_key = None;
+        self.close_provider_auth_form(window, cx);
+        self.close_proxy_editor(cx);
+        if self.share_setup.open {
+            self.close_share_setup(window, cx);
+        }
+        if !self.query.is_empty() {
+            self.query.clear();
+            self.search_results = RankedSettingsSearch::default();
+            self.search_input
+                .update(cx, |input, cx| input.clear(window, cx));
+        }
+        self.main_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.memory_view.update(cx, |m, cx| m.emit_refresh(cx));
         cx.notify();
     }
 
@@ -228,6 +267,69 @@ impl SettingsView {
         &self.search_results.hits
     }
 
+    /// Restores keyboard focus to the Settings view root after closing a sub-form.
+    pub(super) fn restore_focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
+    }
+
+    /// Unified Escape handling shared by `SettingsView::handle_key_down` and `search_input.on_cancel`.
+    /// Closes the innermost open sub-form/popover before clearing search or closing Settings.
+    pub(super) fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.share_setup.open {
+            self.close_share_setup(window, cx);
+            self.restore_focus(window, cx);
+            return true;
+        }
+        if self.provider_auth.state.is_open() {
+            self.close_provider_auth_form(window, cx);
+            self.restore_focus(window, cx);
+            return true;
+        }
+        if self.proxy_editor.open.is_some() {
+            self.close_proxy_editor(cx);
+            self.restore_focus(window, cx);
+            return true;
+        }
+        if self.provider_overrides.open.is_some() {
+            if !self.provider_overrides.is_submitting() {
+                self.provider_overrides.close();
+                self.restore_focus(window, cx);
+                cx.notify();
+            }
+            return true;
+        }
+        if self.close_custom_dns_form(cx) {
+            self.restore_focus(window, cx);
+            return true;
+        }
+        if self.remote.rename.take().is_some() {
+            self.restore_focus(window, cx);
+            cx.notify();
+            return true;
+        }
+        if self.rules_draft.open {
+            self.rules_draft.close_form(window, cx);
+            self.restore_focus(window, cx);
+            return true;
+        }
+        if self.editing_profile.is_some() {
+            self.close_profile_editor(cx);
+            self.restore_focus(window, cx);
+            return true;
+        }
+        if self.open_select_key.is_some() {
+            self.close_select_popover(cx);
+            self.restore_focus(window, cx);
+            return true;
+        }
+        if self.is_searching() {
+            self.clear_search(window, cx);
+            return true;
+        }
+        self.emit_action(SettingsAction::Close, cx);
+        true
+    }
+
     /// Focuses the header search field.
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         self.search_input.focus_handle(cx).focus(window, cx);
@@ -235,13 +337,18 @@ impl SettingsView {
 
     /// Switches to `tab`, clearing any active search query and scrolling to top.
     pub fn select_tab(&mut self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) {
-        let changed_tab = self.active_tab != tab;
+        let changed_tab = self.active_tab != tab || self.memory_nav_active;
         let had_query = !self.query.is_empty();
         let previous_tab = self.active_tab;
         self.active_tab = tab;
+        self.memory_nav_active = false;
         self.track_theme_page(previous_tab, cx);
         self.open_select_key = None;
         self.close_provider_auth_form(window, cx);
+        self.close_proxy_editor(cx);
+        if self.share_setup.open {
+            self.close_share_setup(window, cx);
+        }
         if !self.provider_overrides.is_submitting() {
             self.provider_overrides.close();
         }
@@ -283,6 +390,14 @@ impl SettingsView {
         self.search_input
             .update(cx, |input, cx| input.set_text(&query, window, cx));
         self.apply_query(&query, cx);
+    }
+
+    /// Highlights and schedules scrolling to a specific dotted registry key on the active tab.
+    pub fn jump_to_key(&mut self, dotted_key: &'static str, cx: &mut Context<Self>) {
+        let target = SettingsFocusTarget::Static(dotted_key);
+        self.highlighted_target = Some(target.clone());
+        self.pending_scroll_target = Some(target);
+        cx.notify();
     }
 
     /// Clears the active search query and returns to the active tab.
@@ -542,6 +657,7 @@ impl Render for SettingsView {
         let theme = cx.theme().clone();
         let entity_id = cx.entity_id();
         let viewport_w = f32::from(crate::frame::size(window, cx).width);
+        let narrow = viewport_w < 680.0;
         let nav_width = if viewport_w < 920.0 {
             px(188.0)
         } else {
@@ -549,9 +665,9 @@ impl Render for SettingsView {
         };
         let grid_cols = if viewport_w >= 960.0 { 2 } else { 1 };
 
-        let header = render_header(self, &theme, cx);
-        let nav = render_nav(self, nav_width, &theme, cx);
-        let main_pane = render_main_pane(self, grid_cols, window, &theme, cx);
+        let header = render_header(self, narrow, &theme, cx);
+        let nav = render_nav(self, nav_width, narrow, &theme, cx);
+        let main_pane = render_main_pane(self, grid_cols, narrow, window, &theme, cx);
 
         let select_popover = self.open_select_key.and_then(|key| {
             let anchor = self.select_bounds.borrow().get(key).copied()?;
@@ -565,8 +681,10 @@ impl Render for SettingsView {
 
         let body = div()
             .flex()
-            .flex_row()
+            .when(narrow, |d| d.flex_col())
+            .when(!narrow, |d| d.flex_row())
             .flex_1()
+            .min_w_0()
             .min_h(px(0.0))
             .child(nav)
             .child(main_pane);

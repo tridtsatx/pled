@@ -233,7 +233,7 @@ export function HostModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4">
-      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-line2 bg-raised shadow-[var(--shadow-modal)]">
+      <div className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-line2 bg-raised shadow-[var(--shadow-modal)]">
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <div>
             <h2 className="m-0 text-[14px] font-semibold text-strong">Hosts &amp; Pairing</h2>
@@ -260,7 +260,7 @@ export function HostModal({
           {hostError && (
             <div className="flex items-start gap-2 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-[12px] text-danger">
               <WarningCircle size={15} className="mt-0.5 shrink-0" />
-              <span>{hostError}</span>
+              <span className="min-w-0 flex-1 break-words">{hostError}</span>
             </div>
           )}
 
@@ -312,7 +312,7 @@ export function HostModal({
                           onConnectHost(h.id);
                           onClose();
                         }}
-                        className="tap h-7 rounded-md border border-line2 bg-transparent px-2.5 text-[11.5px] text-fg hover:border-faint hover:bg-hover hover:text-strong"
+                        className="tap h-7 shrink-0 rounded-md border border-line2 bg-transparent px-2.5 text-[11.5px] text-fg hover:border-faint hover:bg-hover hover:text-strong"
                       >
                         {isActive && connectionState === "connected" ? "Active" : "Connect"}
                       </button>
@@ -321,7 +321,7 @@ export function HostModal({
                         title="Export non-secret host metadata JSON"
                         aria-label={`Export metadata for ${hostDisplayName(h)}`}
                         onClick={() => downloadExport(h)}
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong"
                       >
                         <DownloadSimple size={14} />
                       </button>
@@ -330,7 +330,7 @@ export function HostModal({
                         title="Remove host"
                         aria-label={`Remove ${hostDisplayName(h)}`}
                         onClick={() => onRemoveHost(h.id)}
-                        className="flex h-7 w-7 items-center justify-center rounded-md text-dim hover:bg-danger-soft hover:text-danger"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim hover:bg-danger-soft hover:text-danger"
                       >
                         <Trash size={14} />
                       </button>
@@ -407,7 +407,7 @@ export function HostModal({
                 </label>
 
                 {pairError && (
-                  <p className="m-0 rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-1.5 text-[12px] text-danger">
+                  <p className="m-0 rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-1.5 break-words text-[12px] text-danger">
                     {pairError}
                   </p>
                 )}
@@ -462,11 +462,11 @@ export function HostModal({
                 )}
 
                 {scanMessage && (
-                  <p className="m-0 text-[11.5px] text-warn">{scanMessage}</p>
+                  <p className="m-0 break-words text-[11.5px] text-warn">{scanMessage}</p>
                 )}
 
                 {pairError && (
-                  <p className="m-0 rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-1.5 text-[12px] text-danger">
+                  <p className="m-0 rounded-sm border border-danger/40 bg-danger-soft px-2.5 py-1.5 break-words text-[12px] text-danger">
                     {pairError}
                   </p>
                 )}

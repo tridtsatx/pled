@@ -1,0 +1,31 @@
+[package]
+name = "pled-doc-worker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Sandboxed standalone worker binary for untrusted PDF and Office parsing/building"
+
+[[bin]]
+name = "pled-doc-worker"
+path = "src/main.rs"
+
+[dependencies]
+base64 = { workspace = true }
+pled-harness-doc-types = { workspace = true }
+pled-harness-docworker = { workspace = true }
+pled-harness-office = { workspace = true }
+pled-harness-pdf = { workspace = true }
+pled-harness-sys = { workspace = true }
+serde_json = { workspace = true }
+mimalloc = { version = "0.1", optional = true, default-features = false }
+libmimalloc-sys = { workspace = true, optional = true }
+pled-harness-workspace-hack.workspace = true
+
+[features]
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]

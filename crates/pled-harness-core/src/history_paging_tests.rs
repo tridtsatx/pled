@@ -443,3 +443,183 @@ async fn snapshot_window_chunks_tail_and_serves_contiguous_delta() {
     assert_eq!(too_wide.transcript[0].seq, full.transcript[4].seq);
     assert!(too_wide.has_more_history);
 }
+
+#[tokio::test]
+async fn history_before_filters_cancelled_and_avoids_false_has_more() {
+    let (core, _mock, _tmp, id) = setup_test_session().await;
+    let session = core.session(&id).unwrap();
+    let main_id = AgentId::main();
+    let main = session.main_agent().unwrap();
+
+    let mut hidden = Message::user("hidden-old");
+    hidden.meta.hidden = true;
+    session
+        .store
+        .append_message(&id, &main_id, 0, &hidden)
+        .await
+        .unwrap();
+    session
+        .store
+        .append_user_message(
+            &id,
+            &main_id,
+            1,
+            "m-cancel-old",
+            11,
+            &Message::user("cancelled-old"),
+        )
+        .await
+        .unwrap();
+    session
+        .store
+        .mark_message_admission_terminal(&id, "m-cancel-old", Some("cancelled"), None)
+        .await
+        .unwrap();
+    session
+        .store
+        .append_message(&id, &main_id, 2, &Message::user("visible-only"))
+        .await
+        .unwrap();
+    session
+        .store
+        .append_user_message(
+            &id,
+            &main_id,
+            3,
+            "m-cancel-mid",
+            22,
+            &Message::user("cancelled-mid"),
+        )
+        .await
+        .unwrap();
+    session
+        .store
+        .mark_message_admission_terminal(&id, "m-cancel-mid", Some("interrupted"), None)
+        .await
+        .unwrap();
+    session
+        .store
+        .append_message(&id, &main_id, 4, &Message::user("visible-new"))
+        .await
+        .unwrap();
+
+    let (items, has_more) = main.history_before(&session.store, &id, None, 1, 5).await;
+    assert_eq!(items.len(), 1);
+    assert!(matches!(&items[0].kind, TranscriptKind::User { text } if text == "visible-new"));
+    assert!(has_more);
+
+    let (older, older_more) = main
+        .history_before(&session.store, &id, Some(items[0].seq), 1, 5)
+        .await;
+    assert_eq!(older.len(), 1);
+    assert!(matches!(&older[0].kind, TranscriptKind::User { text } if text == "visible-only"));
+    assert!(!older_more, "only hidden and cancelled rows remain older");
+
+    let (zero, zero_more) = main
+        .history_before(&session.store, &id, Some(older[0].seq), 0, 5)
+        .await;
+    assert!(zero.is_empty());
+    assert!(!zero_more);
+}
+
+#[tokio::test]
+async fn load_messages_before_keeps_tool_use_and_tool_results_together() {
+    let (core, _mock, _tmp, id) = setup_test_session().await;
+    let session = core.session(&id).unwrap();
+    let main_id = AgentId::main();
+    let main = session.main_agent().unwrap();
+
+    let c1 = CallId::new("call_1");
+    let c2 = CallId::new("call_2");
+    for (seq, msg) in [
+        (0, Message::user("start")),
+        (
+            1,
+            Message::new(
+                Role::Assistant,
+                vec![
+                    ContentBlock::ToolUse {
+                        id: c1.clone(),
+                        name: "read".into(),
+                        input: serde_json::json!({"path": "a"}),
+                    },
+                    ContentBlock::ToolUse {
+                        id: c2.clone(),
+                        name: "read".into(),
+                        input: serde_json::json!({"path": "b"}),
+                    },
+                ],
+            ),
+        ),
+        (2, Message::tool_result(c1, "alpha", false)),
+        (3, Message::tool_result(c2, "beta", true)),
+        (4, Message::assistant_text("done")),
+    ] {
+        session
+            .store
+            .append_message(&id, &main_id, seq, &msg)
+            .await
+            .unwrap();
+    }
+
+    // Limit 2 lands on seqs [3, 4]; backward extension must pull seqs 1 and 2 too.
+    let raw = session
+        .store
+        .load_messages_before(&id, &main_id, Some(5), 2)
+        .await
+        .unwrap();
+    let seqs: Vec<u64> = raw.iter().map(|r| r.seq).collect();
+    assert_eq!(seqs, vec![1, 2, 3, 4]);
+
+    let (items, has_more) = main.history_before(&session.store, &id, None, 2, 5).await;
+    assert!(has_more);
+    assert!(items.iter().any(|item| matches!(
+        &item.kind,
+        TranscriptKind::ToolCall { status: pled_harness_types::ToolStatus::Ok, preview, .. }
+            if preview == "alpha"
+    )));
+    assert!(items.iter().any(|item| matches!(
+        &item.kind,
+        TranscriptKind::ToolCall { status: pled_harness_types::ToolStatus::Error, preview, .. }
+            if preview == "beta"
+    )));
+}
+
+#[tokio::test]
+async fn record_usage_populates_route_for_regular_turns() {
+    let (core, _mock, _tmp, id) = setup_test_session().await;
+    let session = core.session(&id).unwrap();
+    let main = session.main_agent().unwrap();
+    let route = ModelRoute::new("mock", "custom-turn-route");
+    main.info.write().unwrap().model = route.clone();
+
+    let usage = pled_harness_types::Usage {
+        input_tokens: 42,
+        output_tokens: 8,
+        ..Default::default()
+    };
+    session
+        .record_usage(&main.id(), &TurnId::generate(), 1, usage, 42)
+        .await
+        .unwrap();
+
+    // Even after changing the agent's model, the persisted `usage.route` keeps the turn's route.
+    main.info.write().unwrap().model = ModelRoute::new("mock", "later-model");
+    let breakdown = session
+        .store
+        .usage_breakdown(
+            pled_harness_types::UsagePeriod::AllTime,
+            pled_harness_types::now_ms(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        breakdown
+            .models
+            .iter()
+            .any(|m| m.route == route.to_string()),
+        "expected {} in {:?}",
+        route,
+        breakdown.models
+    );
+}

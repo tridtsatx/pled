@@ -24,6 +24,36 @@ fn note_stream_activity(session: &Arc<Session>, agent: &Arc<Agent>, activity: &s
     }
 }
 
+/// Update the live transcript item and broadcast the matching delta atomically
+/// under `agent.transcript` so `optimistic_snapshot` never drops or duplicates chunks.
+pub(crate) fn emit_stream_delta(
+    session: &Session,
+    agent: &Agent,
+    item_seq: u64,
+    text: String,
+    reasoning: bool,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let mut transcript = agent.transcript.lock().unwrap_or_else(|p| p.into_inner());
+    transcript.append_delta(item_seq, &text, reasoning);
+    let event = if reasoning {
+        Event::ReasoningDelta {
+            agent: agent.id(),
+            item_seq,
+            text,
+        }
+    } else {
+        Event::TextDelta {
+            agent: agent.id(),
+            item_seq,
+            text,
+        }
+    };
+    session.events.emit(event);
+}
+
 /// Raw argument bytes kept per in-flight call — a provider emitting unbounded
 /// args must not grow memory without bound. Past it the buffer stops growing
 /// and the cell preview carries a truncation note.
@@ -290,20 +320,12 @@ pub(crate) async fn consume_stream(
                         if let Some(flush) = text_coalescer.take_if_due(now)
                             && let Some(seq) = assistant_item_seq
                         {
-                            session.events.emit(Event::TextDelta {
-                                agent: agent.id(),
-                                item_seq: seq,
-                                text: flush,
-                            });
+                            emit_stream_delta(session, agent, seq, flush, false);
                         }
                         if let Some(flush) = reasoning_coalescer.take_if_due(now)
                             && let Some(seq) = reasoning_item_seq
                         {
-                            session.events.emit(Event::ReasoningDelta {
-                                agent: agent.id(),
-                                item_seq: seq,
-                                text: flush,
-                            });
+                            emit_stream_delta(session, agent, seq, flush, true);
                         }
                         for building in tool_calls_building.values_mut() {
                             if building.coalescer.take_if_due(now).is_some() {
@@ -350,22 +372,20 @@ pub(crate) async fn consume_stream(
                                             complete: false,
                                         },
                                     };
-                                    agent
-                                        .transcript
-                                        .lock()
-                                        .unwrap_or_else(|p| p.into_inner())
-                                        .upsert(item.clone());
-                                    session.events.emit(Event::ItemAdded(item));
+                                    {
+                                        let mut transcript = agent
+                                            .transcript
+                                            .lock()
+                                            .unwrap_or_else(|p| p.into_inner());
+                                        transcript.upsert(item.clone());
+                                        session.events.emit(Event::ItemAdded(item));
+                                    }
                                 }
                                 text_acc.push_str(&text);
                                 if let Some(flush) = text_coalescer.push(&text, now)
                                     && let Some(seq) = assistant_item_seq
                                 {
-                                    session.events.emit(Event::TextDelta {
-                                        agent: agent.id(),
-                                        item_seq: seq,
-                                        text: flush,
-                                    });
+                                    emit_stream_delta(session, agent, seq, flush, false);
                                 }
                             }
                             Ok(StreamEvent::ReasoningDelta { text }) => {
@@ -385,22 +405,20 @@ pub(crate) async fn consume_stream(
                                             complete: false,
                                         },
                                     };
-                                    agent
-                                        .transcript
-                                        .lock()
-                                        .unwrap_or_else(|p| p.into_inner())
-                                        .upsert(item.clone());
-                                    session.events.emit(Event::ItemAdded(item));
+                                    {
+                                        let mut transcript = agent
+                                            .transcript
+                                            .lock()
+                                            .unwrap_or_else(|p| p.into_inner());
+                                        transcript.upsert(item.clone());
+                                        session.events.emit(Event::ItemAdded(item));
+                                    }
                                 }
                                 reasoning_acc.push_str(&text);
                                 if let Some(flush) = reasoning_coalescer.push(&text, now)
                                     && let Some(seq) = reasoning_item_seq
                                 {
-                                    session.events.emit(Event::ReasoningDelta {
-                                        agent: agent.id(),
-                                        item_seq: seq,
-                                        text: flush,
-                                    });
+                                    emit_stream_delta(session, agent, seq, flush, true);
                                 }
                             }
                             Ok(StreamEvent::ReasoningSignature { signature, kind: _ }) => {
@@ -527,20 +545,12 @@ pub(crate) async fn consume_stream(
     if let Some(flush) = text_coalescer.take()
         && let Some(seq) = assistant_item_seq
     {
-        session.events.emit(Event::TextDelta {
-            agent: agent.id(),
-            item_seq: seq,
-            text: flush,
-        });
+        emit_stream_delta(session, agent, seq, flush, false);
     }
     if let Some(flush) = reasoning_coalescer.take()
         && let Some(seq) = reasoning_item_seq
     {
-        session.events.emit(Event::ReasoningDelta {
-            agent: agent.id(),
-            item_seq: seq,
-            text: flush,
-        });
+        emit_stream_delta(session, agent, seq, flush, true);
     }
 
     if let Some(seq) = reasoning_item_seq {
@@ -553,11 +563,8 @@ pub(crate) async fn consume_stream(
                 complete: true,
             },
         };
-        agent
-            .transcript
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .upsert(item.clone());
+        let mut transcript = agent.transcript.lock().unwrap_or_else(|p| p.into_inner());
+        transcript.upsert(item.clone());
         session.events.emit(Event::ItemUpdated(item));
     }
 
@@ -571,11 +578,8 @@ pub(crate) async fn consume_stream(
                 complete: true,
             },
         };
-        agent
-            .transcript
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .upsert(item.clone());
+        let mut transcript = agent.transcript.lock().unwrap_or_else(|p| p.into_inner());
+        transcript.upsert(item.clone());
         session.events.emit(Event::ItemUpdated(item));
     }
 

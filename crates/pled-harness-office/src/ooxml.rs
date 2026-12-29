@@ -9,7 +9,7 @@ use quick_xml::events::{BytesStart, Event};
 use crate::error::OfficeError;
 
 /// Maximum input file size accepted by Office readers (20 MiB).
-pub const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
+pub use pled_harness_doc_types::office::MAX_FILE_BYTES;
 
 /// Decompressed cap per XML part (64 MiB).
 pub const MAX_XML_BYTES: u64 = 64 * 1024 * 1024;

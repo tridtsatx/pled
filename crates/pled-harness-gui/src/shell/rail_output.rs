@@ -8,7 +8,7 @@ use pled_harness_i18n::{key, t};
 use crate::app::{OutputViewer, PageNav, Pager};
 use crate::theme::ActiveTheme as _;
 use crate::widgets::Button;
-use crate::widgets::log_view::{log_elements, split_json_blocks};
+use crate::widgets::log_view::{log_elements_with_find, split_json_blocks};
 
 use super::UiArgCallback;
 use super::rail::rail_scroll_view;
@@ -50,6 +50,7 @@ pub(super) fn render_output_detail(
     };
     let lines: &[String] = viewer.page().map_or(&[], |loaded| loaded.lines.as_slice());
     let segments = split_json_blocks(lines);
+    let find_hl = model.find.as_ref().and_then(|f| f.state.to_highlight());
     let copy_text = viewer.page().map(|loaded| loaded.page.text.clone());
     let status = status_text(viewer);
 
@@ -125,7 +126,20 @@ pub(super) fn render_output_detail(
                             .child(t!("shell-rail-output-empty")),
                     )
                 })
-                .children(log_elements(&"rail-output".into(), lines, segments, cx)),
+                .children(log_elements_with_find(
+                    &gpui::ElementId::Name(
+                        format!(
+                            "rail-output-{}-{}",
+                            viewer.call_id,
+                            viewer.page().map_or(0, |p| p.page.offset)
+                        )
+                        .into(),
+                    ),
+                    lines,
+                    segments,
+                    find_hl.as_ref(),
+                    cx,
+                )),
         ))
         .into_any_element()
 }

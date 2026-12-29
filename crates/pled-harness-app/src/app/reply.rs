@@ -262,6 +262,18 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::VoiceChunk { .. }
         | Request::VoiceFinish { .. }
         | Request::VoiceCancel { .. }
+        | Request::GetUsageOverview { .. }
+        | Request::GenerateMedia { .. }
+        | Request::ListMemories { .. }
+        | Request::SaveMemory { .. }
+        | Request::DeleteMemory { .. }
+        | Request::SetMemoryPinned { .. }
+        | Request::ListPermissionRules { .. }
+        | Request::MutatePermissionRule { .. }
+        | Request::McpAuth { .. }
+        | Request::CancelMcpAuth { .. }
+        | Request::McpLogout { .. }
+        | Request::ReloadPlugins
         | Request::DebugStats => false,
         Request::ContextBreakdown
         | Request::UserMessage { .. }
@@ -301,7 +313,9 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::SetCronEnabled { .. }
         | Request::RunCronJobNow { .. }
         | Request::ListMonitors
-        | Request::StopMonitor { .. } => true,
+        | Request::StopMonitor { .. }
+        | Request::ClearSessionPermissionGrants
+        | Request::SetProfile { .. } => true,
     }
 }
 
@@ -446,9 +460,9 @@ pub fn handle_reply<T: TranscriptRender, D>(
         Ok(Reply::SessionCloned { meta }) => {
             let target = meta.id.clone();
             let notice = if meta.branched_from_seq.is_some() {
-                format!("branched to \"{}\"", meta.title())
+                t!("app-session-branched", title = meta.title())
             } else {
-                format!("cloned to \"{}\"", meta.title())
+                t!("app-session-cloned", title = meta.title())
             };
             state.bind_branch_prefill_session(&target);
             state.sessions.retain(|row| row.id != meta.id);

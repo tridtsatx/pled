@@ -750,6 +750,7 @@ async fn a_subagents_restore_state_outlives_its_info_upserts() {
     let ext = crate::ExternalSessionRef {
         transport: "claude-sub".into(),
         external_id: "claude-sess-1".into(),
+        pending_fork: None,
     };
     store
         .set_agent_external_session(&meta.id, &info.id, Some(&ext))

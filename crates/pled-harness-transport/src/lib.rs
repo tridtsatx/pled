@@ -18,7 +18,7 @@ use std::pin::Pin;
 
 use async_trait::async_trait;
 use futures::Stream;
-use pled_harness_types::{Effort, StopReason, StreamEvent, Usage};
+use pled_harness_types::{CallId, Effort, StopReason, StreamEvent, Usage};
 
 pub mod antigravity;
 pub mod claude;
@@ -73,8 +73,16 @@ pub struct SystemPrompt {
     pub dynamic: String,
 }
 
+/// Optional in-process Streamable HTTP MCP endpoint serving Pled's tools directly
+/// (avoids spawning `pled mcp-bridge` per session on transports that support HTTP MCP).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct McpHttpEndpoint {
+    pub url: String,
+    pub bearer_token: String,
+}
+
 /// How the CLI starts Pled Harness's MCP server: a stdio command (normally
-/// `pled mcp-bridge --socket <per-agent socket>`).
+/// `pled mcp-bridge --socket <per-agent socket>`) and optional Streamable HTTP endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct McpServerSpec {
     pub command: PathBuf,
@@ -82,6 +90,8 @@ pub struct McpServerSpec {
     /// Tool names exactly as the MCP server lists them (unprefixed). The
     /// transport allow-lists them in the CLI; nothing else may run.
     pub tools: Vec<String>,
+    /// Optional loopback Streamable HTTP endpoint registered on `Core::http_mcp_hub()`.
+    pub http: Option<McpHttpEndpoint>,
 }
 
 /// Everything needed to open (or resume) one external session.
@@ -92,9 +102,15 @@ pub struct SessionSpec {
     pub effort: Option<Effort>,
     pub system: SystemPrompt,
     pub mcp: McpServerSpec,
+    /// When `true`, the CLI keeps only its own built-in web search tool enabled
+    /// alongside Pled Harness's MCP server (`p`); all other built-in CLI tools
+    /// stay disabled.
+    pub native_web_search: bool,
     /// External session id to resume (persisted by Pled Harness from
     /// [`TransportEvent::ExternalSessionId`]).
     pub resume: Option<String>,
+    /// Parent external session id to fork natively (`session/fork`), mutually exclusive with `resume`.
+    pub fork_from: Option<String>,
     /// Text that opens a fresh external session after Pled Harness compacted or the
     /// user switched model: Pled Harness's summary of the conversation so far. Sent
     /// as the first user message, before the next real one.
@@ -138,8 +154,17 @@ pub enum TransportEvent {
     RateLimit(Vec<RateWindow>),
     /// Context occupancy, not a model request or a billable token count.
     ContextTokens(u64),
+    /// Authoritative context window capacity reported live by the CLI (e.g. ACP `usage_update.size`).
+    ContextWindow(u32),
     /// A loop total reported before an error instead of a successful `TurnEnd`.
     TurnUsage(Usage),
+    /// Result of a tool executed natively by the CLI itself (never routed
+    /// through Pled's MCP server), e.g. `WebSearch` or `search_web`.
+    NativeToolResult {
+        call_id: CallId,
+        output: String,
+        is_error: bool,
+    },
     /// The external loop finished the turn. `usage` sums every model request
     /// of the turn.
     TurnEnd {
@@ -171,6 +196,11 @@ pub trait LoopTransport: Send + Sync {
     /// Is the CLI installed and signed in. Cheap; never spends a model request.
     async fn status(&self) -> TransportStatus;
 
+    /// Subscription usage windows reported out-of-band by the CLI (e.g. `agy usage --json`).
+    async fn fetch_rate_limits(&self) -> Result<Option<Vec<RateWindow>>, TransportError> {
+        Ok(None)
+    }
+
     /// Models the CLI offers (may start the CLI once and cache the answer).
     async fn models(&self) -> Result<Vec<TransportModel>, TransportError>;
 
@@ -179,6 +209,12 @@ pub trait LoopTransport: Send + Sync {
     /// only the CLI itself can tell (Antigravity).
     fn static_models(&self) -> Vec<TransportModel> {
         Vec::new()
+    }
+
+    /// Name of the CLI's own built-in web search tool when kept enabled via
+    /// [`SessionSpec::native_web_search`], or `None` if unsupported.
+    fn native_web_search_tool(&self) -> Option<&'static str> {
+        None
     }
 
     /// Open a session. Lazy: may defer spawning until the first `send`.
@@ -204,4 +240,17 @@ pub trait TransportSession: Send + Sync {
 
     /// End the session and release its process.
     async fn close(&self);
+
+    /// Whether this transport accepts a new user message while a turn is active.
+    fn supports_mid_turn_steer(&self) -> bool {
+        false
+    }
+
+    /// Inject a steering message into the currently running turn. Returning `Err`
+    /// means it was not delivered and the caller must keep it for post-turn delivery.
+    async fn steer(&self, _input: UserInput) -> Result<(), TransportError> {
+        Err(TransportError::Unsupported(
+            "mid-turn steering is not supported by this transport",
+        ))
+    }
 }

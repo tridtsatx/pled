@@ -22,6 +22,7 @@ pub(super) async fn compact_if_due(
     agent: &Arc<Agent>,
     provider_id: &str,
     model: &str,
+    cancel: &tokio_util::sync::CancellationToken,
 ) {
-    crate::economy::after_step(session, agent, &ModelRoute::new(provider_id, model)).await;
+    crate::economy::after_step(session, agent, &ModelRoute::new(provider_id, model), cancel).await;
 }

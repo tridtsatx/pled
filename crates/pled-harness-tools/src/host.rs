@@ -6,9 +6,9 @@ mod types;
 
 pub use agent_kinds::{AgentKindDef, AgentKindWarning, discover_agent_kinds};
 pub use types::{
-    AgentSpec, ContextHint, LedgerPass, ParentReply, PermissionDraft, PermissionOutcome,
-    PermissionSubject, SendOutcome, SpawnedTask, ToolCtx, UserStop, WaitOutcome, WriteIntent,
-    WriteLock,
+    AgentSpec, BorrowMode, ContextHint, DeltaRead, LedgerPass, ParentReply, PermissionDraft,
+    PermissionOutcome, PermissionSubject, SendOutcome, SpawnedTask, ToolCtx, ToolMediaRequest,
+    UserStop, WaitOutcome, WriteIntent, WriteLock,
 };
 
 use std::ops::Range;
@@ -271,8 +271,60 @@ pub trait ToolHost: Send + Sync {
     ) {
     }
 
+    /// Generate an image or video using the host's configured media providers.
+    async fn generate_media(
+        &self,
+        _req: ToolMediaRequest,
+    ) -> Result<pled_harness_types::media::MediaGenResult, String> {
+        Err("media generation is not enabled in this host".to_string())
+    }
+
+    /// Default scope for `memory` tool writes when the caller omits or empties `scope`.
+    fn default_memory_scope(&self) -> pled_harness_types::MemoryDefaultScope {
+        pled_harness_types::MemoryDefaultScope::Project
+    }
+
     /// `agent` wrote `content` to `path` (after a passing [`Self::ledger_check`]).
     async fn ledger_record_write(&self, _agent: &AgentId, _path: &Path, _content: &str) {}
+
+    /// Acquire a scoped file borrow (`&` shared / `&mut` exclusive) until the returned
+    /// guard drops. `Err` carries an actionable conflict hint naming the holder.
+    #[allow(clippy::too_many_arguments)]
+    async fn ledger_acquire_borrow(
+        &self,
+        _agent: &AgentId,
+        _path: &Path,
+        _mode: BorrowMode,
+        _glob: Option<&str>,
+        _symbol: Option<&str>,
+        _current: Option<&str>,
+        _proposed: Option<&str>,
+    ) -> Result<WriteLock, ToolError> {
+        Ok(WriteLock::unlocked())
+    }
+
+    /// Check whether a `bash` command's static write targets conflict with active
+    /// `&mut` borrows held by other agents.
+    async fn ledger_check_bash(
+        &self,
+        _agent: &AgentId,
+        _command: &str,
+        _cwd: &Path,
+    ) -> Result<(), ToolError> {
+        Ok(())
+    }
+
+    /// Return a compact delta when `agent` already read `path` cleanly and `text`
+    /// changed by a small edit relative to its base snapshot.
+    async fn ledger_delta_read(
+        &self,
+        _agent: &AgentId,
+        _path: &Path,
+        _text: &str,
+        _anchors: bool,
+    ) -> Option<DeltaRead> {
+        None
+    }
 }
 
 #[cfg(test)]

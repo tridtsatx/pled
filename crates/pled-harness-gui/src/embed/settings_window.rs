@@ -36,11 +36,18 @@ impl SettingsWindow {
     fn new(
         app: Entity<AppModel>,
         tab: SettingsTab,
+        focus_key: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let app_id = app.entity_id();
-        let pane = cx.new(|cx| SettingsPane::new(app, tab, window, cx));
+        let pane = cx.new(|cx| {
+            let mut pane = SettingsPane::new(app, tab, window, cx);
+            if let Some(key) = focus_key {
+                pane.jump_to_key(tab, key, window, cx);
+            }
+            pane
+        });
         let subscriptions = vec![
             cx.subscribe_in(
                 &pane,
@@ -88,15 +95,31 @@ impl Render for SettingsWindow {
 
 /// Opens the settings window of `app` on `tab`; one already open for that app is brought to the
 /// front and switched to `tab`.
+#[allow(dead_code)]
 pub(crate) fn open(app: Entity<AppModel>, tab: SettingsTab, cx: &mut App) {
+    open_at(app, tab, None, cx);
+}
+
+/// Opens the settings window of `app` on `tab`, optionally jumping straight to `focus_key`.
+pub(crate) fn open_at(
+    app: Entity<AppModel>,
+    tab: SettingsTab,
+    focus_key: Option<&'static str>,
+    cx: &mut App,
+) {
     let key = app.entity_id();
     let existing = cx
         .try_global::<OpenWindows>()
         .and_then(|windows| windows.open.get(&key).copied());
     if let Some(handle) = existing {
         let shown = handle.update(cx, |root, window, cx| {
-            root.pane
-                .update(cx, |pane, cx| pane.select_tab(tab, window, cx));
+            root.pane.update(cx, |pane, cx| {
+                if let Some(fk) = focus_key {
+                    pane.jump_to_key(tab, fk, window, cx);
+                } else {
+                    pane.select_tab(tab, window, cx);
+                }
+            });
             window.activate_window();
         });
         if shown.is_ok() {
@@ -124,7 +147,7 @@ pub(crate) fn open(app: Entity<AppModel>, tab: SettingsTab, cx: &mut App) {
             }),
             ..WindowOptions::default()
         },
-        move |window, cx| cx.new(|cx| SettingsWindow::new(app, tab, window, cx)),
+        move |window, cx| cx.new(|cx| SettingsWindow::new(app, tab, focus_key, window, cx)),
         move |opened, cx| {
             let windows = cx.default_global::<OpenWindows>();
             windows.opening.remove(&key);

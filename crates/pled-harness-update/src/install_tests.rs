@@ -344,3 +344,77 @@ async fn a_stalled_download_times_out_per_chunk() {
         "stalled download must fail at chunk timeout, took {elapsed:?}"
     );
 }
+
+#[tokio::test]
+async fn a_three_binary_tarball_bundle_is_verified_and_swapped() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
+    let mut archive_bytes = Vec::new();
+    {
+        let enc = GzEncoder::new(&mut archive_bytes, Compression::default());
+        let mut tar = tar::Builder::new(enc);
+        let binaries = [
+            ("pled", b"#!/bin/sh\necho 'pled 1.3.0'\n".as_slice()),
+            (
+                "pled-daemon",
+                b"#!/bin/sh\necho 'pled-daemon 1.3.0'\n".as_slice(),
+            ),
+            (
+                "pled-doc-worker",
+                b"#!/bin/sh\necho 'pled-doc-worker 1.3.0'\n".as_slice(),
+            ),
+        ];
+        for (name, body) in binaries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            tar.append_data(&mut header, name, body).expect("append");
+        }
+        tar.into_inner()
+            .expect("finish tar")
+            .finish()
+            .expect("gzip");
+    }
+
+    let bundle_name = "pled-harness-1.3.0-x86_64-linux-v3.tar.gz";
+    let sha = sha256_hex(&archive_bytes);
+    let server = Server::start(HashMap::from([(
+        format!("/download/{bundle_name}"),
+        archive_bytes.clone(),
+    )]))
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let exe = installed_exe(dir.path());
+    let rel = Release {
+        name: bundle_name.into(),
+        version: "1.3.0".into(),
+        variant: "v3".into(),
+        size: Some(archive_bytes.len() as u64),
+        sha256: Some(sha),
+    };
+
+    let done = install(&client(), &server.base, &rel, &exe)
+        .await
+        .expect("bundle install");
+    assert_eq!(done.version, "1.3.0");
+    assert_eq!(
+        String::from_utf8(installed_text(&exe)).expect("utf8"),
+        "#!/bin/sh\necho 'pled 1.3.0'\n"
+    );
+    assert_eq!(
+        String::from_utf8(installed_text(&dir.path().join("pled-daemon"))).expect("utf8"),
+        "#!/bin/sh\necho 'pled-daemon 1.3.0'\n"
+    );
+    assert_eq!(
+        String::from_utf8(installed_text(&dir.path().join("pled-doc-worker"))).expect("utf8"),
+        "#!/bin/sh\necho 'pled-doc-worker 1.3.0'\n"
+    );
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("read dir")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["pled", "pled-daemon", "pled-doc-worker"]);
+}

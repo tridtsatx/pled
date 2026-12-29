@@ -111,6 +111,9 @@ impl McpPool {
         let (client, guard) = self.acquire_client(server).await?;
         let tools_res = client.list_tools().await;
         drop(guard);
+        if let Err(ref err @ McpError::AuthRequired { .. }) = tools_res {
+            self.record_auth_required(server, err);
+        }
         let tools = tools_res?;
         let (resources, prompts) = {
             let mem = self.schema_cache.lock().unwrap_or_else(|p| p.into_inner());
@@ -181,6 +184,9 @@ impl McpPool {
         let (client, guard) = self.acquire_client(server).await?;
         let res_result = client.list_resources().await;
         drop(guard);
+        if let Err(ref err @ McpError::AuthRequired { .. }) = res_result {
+            self.record_auth_required(server, err);
+        }
         let resources = res_result?;
         let (tools, prompts) = {
             let mem = self.schema_cache.lock().unwrap_or_else(|p| p.into_inner());
@@ -246,6 +252,9 @@ impl McpPool {
         let (client, guard) = self.acquire_client(server).await?;
         let prompts_res = client.list_prompts().await;
         drop(guard);
+        if let Err(ref err @ McpError::AuthRequired { .. }) = prompts_res {
+            self.record_auth_required(server, err);
+        }
         let prompts = prompts_res?;
         let (tools, resources) = {
             let mem = self.schema_cache.lock().unwrap_or_else(|p| p.into_inner());

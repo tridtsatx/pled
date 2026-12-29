@@ -81,6 +81,29 @@ pub fn append(path: &Path, cwd: &Path, ts: u64, texts: &[String]) -> io::Result<
 /// fallback. Compacts the file when it is past its caps. A missing or
 /// unreadable file is an empty history.
 pub fn load(path: &Path, cwd: &Path, cap: usize) -> Vec<String> {
+    let kept = read_entries_newest_first(path, true);
+    let cwd = cwd.to_string_lossy();
+    let (project, global) = select_entries(&kept, &cwd, cap);
+    global
+        .into_iter()
+        .rev()
+        .chain(project.into_iter().rev())
+        .map(|e| e.text.clone())
+        .collect()
+}
+
+/// Recent prompt history entries for fuzzy search, newest first, bounded by
+/// `cap` and deduplicated by text (keeping the newest occurrence, prioritizing
+/// entries from `cwd` before other projects). Read-only: does not compact on
+/// disk. A missing or unreadable file returns an empty list.
+pub fn load_entries(path: &Path, cwd: &Path, cap: usize) -> Vec<Entry> {
+    let kept = read_entries_newest_first(path, false);
+    let cwd = cwd.to_string_lossy();
+    let (project, global) = select_entries(&kept, &cwd, cap);
+    project.into_iter().chain(global).cloned().collect()
+}
+
+fn read_entries_newest_first(path: &Path, compact: bool) -> Vec<Entry> {
     let (entries, oversized) = match read_tail(path) {
         Ok(read) => read,
         Err(err) => {
@@ -91,38 +114,45 @@ pub fn load(path: &Path, cwd: &Path, cap: usize) -> Vec<String> {
         }
     };
     let kept = newest_unique(entries.iter().rev());
-    if (oversized || entries.len() > FILE_MAX_ENTRIES)
+    if compact
+        && (oversized || entries.len() > FILE_MAX_ENTRIES)
         && let Err(err) = rewrite(path, kept.iter().rev())
     {
         log::warn!("history: compaction of {} failed: {err}", path.display());
     }
+    kept
+}
 
-    let cwd = cwd.to_string_lossy();
+/// Partition newest-first unique entries into `(project, global)` lists,
+/// deduplicated by `text` and bounded together by `cap`.
+fn select_entries<'e>(
+    kept: &'e [Entry],
+    cwd: &str,
+    cap: usize,
+) -> (Vec<&'e Entry>, Vec<&'e Entry>) {
+    if cap == 0 {
+        return (Vec::new(), Vec::new());
+    }
     let mut seen: HashSet<&str> = HashSet::new();
-    let mut project: Vec<&str> = Vec::new();
+    let mut project: Vec<&'e Entry> = Vec::new();
     for entry in kept.iter().filter(|e| e.cwd == cwd) {
         if project.len() == cap {
             break;
         }
         if seen.insert(entry.text.as_str()) {
-            project.push(&entry.text);
+            project.push(entry);
         }
     }
-    let mut global: Vec<&str> = Vec::new();
+    let mut global: Vec<&'e Entry> = Vec::new();
     for entry in kept.iter().filter(|e| e.cwd != cwd) {
         if project.len() + global.len() == cap {
             break;
         }
         if seen.insert(entry.text.as_str()) {
-            global.push(&entry.text);
+            global.push(entry);
         }
     }
-    global
-        .into_iter()
-        .rev()
-        .chain(project.into_iter().rev())
-        .map(str::to_string)
-        .collect()
+    (project, global)
 }
 
 /// Parse the file's last `2 × FILE_MAX_BYTES` (oldest first). The flag is

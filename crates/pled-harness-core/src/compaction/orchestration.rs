@@ -19,12 +19,30 @@ use crate::session::Session;
 /// Manual compaction (`/compact`): runs the pipeline without the threshold gates.
 /// Returns false when there was nothing to do.
 pub async fn compact(session: &Arc<Session>, agent: &Arc<Agent>) -> Result<bool, CoreError> {
+    compact_cancellable(session, agent, None).await
+}
+
+/// Manual compaction with an optional cancellation token so `session.interrupt()` can abort
+/// the summary call cleanly without holding `submit_lock`.
+pub(crate) async fn compact_cancellable(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    cancel: Option<&tokio_util::sync::CancellationToken>,
+) -> Result<bool, CoreError> {
+    if cancel.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+        return Err(CoreError::Provider(
+            pled_harness_provider::ProviderError::Cancelled,
+        ));
+    }
     // Nothing runs: the last request's prefix is still what the provider caches.
     let cached = cached_prefix(session, agent, &agent.info().model).await;
     run_compaction(
         session,
         agent,
-        Trigger::Manual(cached.as_ref().map(CachedPrefix::as_cached)),
+        Trigger::Manual {
+            cached: cached.as_ref().map(CachedPrefix::as_cached),
+            cancel,
+        },
         None,
     )
     .await
@@ -36,12 +54,21 @@ pub async fn compact(session: &Arc<Session>, agent: &Arc<Agent>) -> Result<bool,
 pub(crate) async fn compact_requested(
     session: &Arc<Session>,
     agent: &Arc<Agent>,
+    cancel: Option<&tokio_util::sync::CancellationToken>,
 ) -> Result<bool, CoreError> {
+    if cancel.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+        return Err(CoreError::Provider(
+            pled_harness_provider::ProviderError::Cancelled,
+        ));
+    }
     let cached = cached_prefix(session, agent, &agent.info().model).await;
     run_compaction(
         session,
         agent,
-        Trigger::Requested(cached.as_ref().map(CachedPrefix::as_cached)),
+        Trigger::Requested {
+            cached: cached.as_ref().map(CachedPrefix::as_cached),
+            cancel,
+        },
         None,
     )
     .await
@@ -81,12 +108,14 @@ pub(crate) async fn compact_decided(
     cached: Option<Cached<'_>>,
     force: bool,
     threshold: f32,
+    cancel: Option<&tokio_util::sync::CancellationToken>,
 ) -> Result<Compacted, CoreError> {
     let trigger = Trigger::Auto {
         tokens: observed_tokens,
         cached,
         force,
         threshold,
+        cancel,
     };
     run_compaction(session, agent, trigger, None).await
 }
@@ -99,12 +128,14 @@ pub(crate) async fn compact_priced(
     cached: Option<Cached<'_>>,
     threshold: f32,
     expected: &Choice,
+    cancel: Option<&tokio_util::sync::CancellationToken>,
 ) -> Result<Compacted, CoreError> {
     let trigger = Trigger::Auto {
         tokens,
         cached,
         force: true,
         threshold,
+        cancel,
     };
     run_compaction(session, agent, trigger, Some(expected)).await
 }
@@ -128,10 +159,12 @@ pub(crate) async fn compact_idle(
     context_tokens: u32,
     prefix: &pled_harness_provider::CompletionRequest,
     route: &ModelRoute,
+    cancel: Option<&tokio_util::sync::CancellationToken>,
 ) -> Result<Compacted, CoreError> {
     let trigger = Trigger::Idle {
         context_tokens,
         cached: Cached { prefix, route },
+        cancel,
     };
     run_compaction(session, agent, trigger, None).await
 }
@@ -171,6 +204,12 @@ async fn run_compaction(
     trigger: Trigger<'_>,
     expected: Option<&Choice>,
 ) -> Result<Compacted, CoreError> {
+    let cancel = trigger.cancel();
+    if cancel.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+        return Err(CoreError::Provider(
+            pled_harness_provider::ProviderError::Cancelled,
+        ));
+    }
     let observed_tokens = trigger.observed_tokens();
     let agent_info = agent.info();
     let near = if let Trigger::Overflow { route, .. } = trigger {
@@ -222,7 +261,7 @@ async fn run_compaction(
     // The economy's own compactions and the model's never pay for a summary of a span too
     // small to shrink. `/compact`, the idle floor the user set and an overflow retry are
     // asked for.
-    cfg.require_gain = matches!(trigger, Trigger::Auto { .. } | Trigger::Requested(_));
+    cfg.require_gain = matches!(trigger, Trigger::Auto { .. } | Trigger::Requested { .. });
     let tokens_before = density.prompt(overhead_tokens, history_estimate, 0);
     let transport_should_summarize = agent_is_transport
         && (trigger.force() || needs_compaction(tokens_before, cfg.context_window, cfg.threshold));
@@ -288,6 +327,38 @@ async fn run_compaction(
 
     let active_request = preview.active.clone();
 
+    let trigger_name = match trigger {
+        Trigger::Manual { .. } => "manual",
+        Trigger::Requested { .. } => "requested",
+        Trigger::Overflow { .. } => "overflow",
+        Trigger::Auto { .. } => "auto",
+        Trigger::Idle { .. } => "idle",
+    };
+    let hook_pinned = match crate::hooks::pre_compact(session, agent, trigger_name, overflow).await
+    {
+        crate::hooks::PreCompactDecision::Proceed { pinned } => pinned,
+        crate::hooks::PreCompactDecision::Block(reason) => {
+            if overflow {
+                Vec::new()
+            } else {
+                session.emit_notice(
+                    agent,
+                    pled_harness_types::ToastLevel::Info,
+                    format!("Compaction skipped by pre_compact hook: {reason}"),
+                );
+                return Ok(Compacted {
+                    changed: false,
+                    summary_requests: 0,
+                });
+            }
+        }
+    };
+    if cancel.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+        return Err(CoreError::Provider(
+            pled_harness_provider::ProviderError::Cancelled,
+        ));
+    }
+
     log::info!(
         "compaction starting: session={} agent={} messages={snapshot_len} forced={}",
         session.id,
@@ -295,10 +366,12 @@ async fn run_compaction(
         trigger.force()
     );
 
+    let mut pinned = collect_pinned(session, &agent.id());
+    pinned.extend(hook_pinned);
     let input = PipelineInput {
         messages,
         previous_summary: prev_summary,
-        pinned: collect_pinned(session, &agent.id()),
+        pinned,
     };
     let cache_key = crate::turn::thread_cache_key(&session.id, &agent.id());
     let transport_summarizer = route_is_transport.then(|| {
@@ -341,12 +414,12 @@ async fn run_compaction(
     // an explicit /compact without a ZDR-capable route still works entirely locally.
     let allow_digest = match trigger {
         Trigger::Auto { force, .. } => !force,
-        Trigger::Manual(_) | Trigger::Requested(_) => refusal.is_some(),
+        Trigger::Manual { .. } | Trigger::Requested { .. } => refusal.is_some(),
         Trigger::Idle { .. } | Trigger::Overflow { .. } => false,
     };
     let pipeline = pipeline::run_prepared(input, &cfg, summarizer, preview, allow_digest);
     // Cancellation may drop the model call, never a partly committed rewrite.
-    let out = if let Trigger::Overflow { cancel, .. } = trigger {
+    let out = if let Some(cancel) = cancel {
         tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(CoreError::Provider(pled_harness_provider::ProviderError::Cancelled)),
@@ -467,8 +540,8 @@ async fn run_compaction(
             pled_harness_types::time::format_tokens(u64::from(out.tokens_before)),
             pled_harness_types::time::format_tokens(u64::from(out.tokens_after))
         ),
-        Trigger::Manual(_)
-        | Trigger::Requested(_)
+        Trigger::Manual { .. }
+        | Trigger::Requested { .. }
         | Trigger::Auto { .. }
         | Trigger::Overflow { .. } => format!(
             "Context compacted ({}): ~{} -> ~{} tokens",

@@ -257,6 +257,7 @@ fn attachment_chip_list_ops_cap_and_submit_composition() {
         mime: "image/png".to_owned(),
         name: None,
         path: None,
+        uploaded: None,
     };
     let id1 = list.push_image(img.clone()).expect("first image fits");
     let chip1 = list.get(id1).expect("chip present");
@@ -356,6 +357,7 @@ fn a_remote_window_sends_files_of_bounded_size_and_no_folders() {
             mime: "image/png".to_owned(),
             name: Some("p.png".to_owned()),
             path: None,
+            uploaded: None,
         })
         .unwrap();
 
@@ -565,6 +567,7 @@ fn composer_public_contract_signatures_typecheck() {
                 mime: String::new(),
                 name: None,
                 path: None,
+                uploaded: None,
             }],
             files: Vec::new(),
             steer: false,
@@ -799,4 +802,152 @@ fn the_fusion_tooltip_names_both_routes_and_their_jobs() {
     assert_eq!(tip.len(), 2);
     assert!(tip[0].starts_with("Lead: devin/gpt") && tip[0].contains("reviews"));
     assert!(tip[1].starts_with("Sidekick: devin/swe") && tip[1].contains("implements"));
+}
+
+#[gpui::test]
+fn narrow_composer_footer_keeps_action_button_inside_card(cx: &mut gpui::TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{
+        AppContext as _, Bounds, Context, IntoElement, ParentElement, Pixels, Render, SharedString,
+        Styled, TestAppContext, Window, div, px,
+    };
+
+    use super::Composer;
+    use super::action_state::FooterAction;
+    use super::footer::{FooterState, render_footer_div};
+    use super::model_chip::ModelBadge;
+    use crate::theme::{ActiveTheme as _, Theme, ThemeMode};
+    use crate::voice::VoiceUiState;
+
+    struct NarrowFooterHost {
+        composer: gpui::Entity<Composer>,
+        action: FooterAction,
+        children_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+        card_width: Pixels,
+    }
+
+    impl Render for NarrowFooterHost {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let theme = cx.theme().clone();
+            let bounds_ref = self.children_bounds.clone();
+            let action = self.action;
+            let footer_el = self.composer.update(cx, |_, cx| {
+                let mode = SharedString::new_static("Bypass");
+                let model = SharedString::new_static("Claude Sonnet 5.6");
+                let effort = SharedString::new_static("High");
+                let mut badge = ModelBadge::default();
+                badge.icon = Some("claude");
+                render_footer_div(
+                    FooterState {
+                        mode_label: &mode,
+                        model_label: &model,
+                        model_badge: &badge,
+                        effort_label: &effort,
+                        action,
+                        shell_mode: false,
+                        voice_state: &VoiceUiState::Idle,
+                        voice_live_enabled: true,
+                        beginner_mode: false,
+                    },
+                    &theme,
+                    cx,
+                )
+                .on_children_prepainted(move |children, _, _| {
+                    *bounds_ref.borrow_mut() = children.to_vec();
+                })
+                .into_any_element()
+            });
+
+            // CENTER_MIN_W_PX (360) minus composer outer px(24) on each side = 312px card width.
+            div().w(self.card_width).child(footer_el)
+        }
+    }
+
+    let check = |cx: &mut TestAppContext, action: FooterAction, card_width: f32| {
+        cx.update(|cx| Theme::init(ThemeMode::Dark, cx));
+        let measured = Rc::new(RefCell::new(Vec::new()));
+        let measured_for_view = measured.clone();
+        let window = cx.add_window(move |window, cx| {
+            let composer = cx.new(|cx| Composer::new(window, cx));
+            NarrowFooterHost {
+                composer,
+                action,
+                children_bounds: measured_for_view,
+                card_width: px(card_width),
+            }
+        });
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .expect("draw narrow footer");
+        let children = measured.borrow();
+        assert!(
+            children.len() >= 5,
+            "expected all footer controls, got {}",
+            children.len()
+        );
+        let action_bounds = children.last().copied().expect("action button bounds");
+        let mode_bounds = children.first().copied().expect("mode chip bounds");
+        assert!(
+            mode_bounds.left() >= px(-0.5),
+            "mode chip left escaped card: {:?}",
+            mode_bounds
+        );
+        assert!(
+            action_bounds.right() <= px(card_width + 0.5),
+            "action button overflowed {card_width}px card (action={:?})",
+            action_bounds
+        );
+        assert!(
+            action_bounds.size.width >= px(27.5),
+            "action button was crushed: {:?}",
+            action_bounds
+        );
+    };
+
+    check(cx, FooterAction::Send { enabled: false }, 312.0);
+    check(cx, FooterAction::Queue, 312.0);
+}
+
+#[gpui::test]
+fn restore_draft_payload_rebuilds_attachments_and_merges_text(cx: &mut gpui::TestAppContext) {
+    use crate::composer::Composer;
+    use crate::theme::{Theme, ThemeMode};
+
+    cx.update(|cx| Theme::init(ThemeMode::Dark, cx));
+    let png = synthetic_png(40, 20);
+    let window = cx.add_window(move |window, cx| {
+        let mut composer = Composer::new(window, cx);
+        composer.set_text("new typing", cx);
+        composer.restore_draft_payload(
+            "failed prompt",
+            vec![ComposerImage {
+                bytes: Arc::from(png.as_slice()),
+                mime: "image/png".to_owned(),
+                name: Some("shot.png".to_owned()),
+                path: None,
+                uploaded: None,
+            }],
+            vec![super::types::ComposerFile {
+                path: None,
+                name: "paste-1.txt".to_owned(),
+                size_bytes: Some(5),
+                is_dir: false,
+                uploaded: None,
+                inline_bytes: Some(Arc::from(&b"hello"[..])),
+            }],
+            cx,
+        );
+        composer
+    });
+    window
+        .update(cx, |composer, _window, _cx| {
+            assert!(composer.text().contains("failed prompt"));
+            assert!(composer.text().contains("new typing"));
+            assert_eq!(composer.attachments.len(), 2);
+            assert_eq!(composer.image_preview_count(), 1);
+        })
+        .unwrap();
 }

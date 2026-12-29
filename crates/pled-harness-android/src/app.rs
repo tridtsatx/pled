@@ -566,7 +566,7 @@ impl Root {
                 self.chat.banner = Some(format!("The session did not come back: {reason}"));
             }
             ClientEvent::Snapshot { context, snapshot } => {
-                if self.chat.session == context.session && self.chat.refresh(snapshot) {
+                if self.chat.session == context.session && self.chat.refresh(*snapshot) {
                     self.resync();
                 }
             }

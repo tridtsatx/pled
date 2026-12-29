@@ -75,6 +75,18 @@ impl Agent {
             .swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// The running turn is ending because it kept repeating no-op or identical calls.
+    pub(crate) fn mark_spin_stopped(&self) {
+        self.spin_stopped
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether the turn that just ended was stopped for spinning; clears it.
+    pub(crate) fn take_spin_stopped(&self) -> bool {
+        self.spin_stopped
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// An explicit re-drive (resume, `continue`) starts a fresh step budget.
     pub(crate) fn reset_steps(&self) {
         self.steps.store(0, std::sync::atomic::Ordering::Relaxed);

@@ -156,10 +156,12 @@ impl RenderOnce for Card {
             })
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.fg_strong)
-                    .text_ellipsis()
                     .child(self.title),
             )
             .when_some(self.count, |this, count| {

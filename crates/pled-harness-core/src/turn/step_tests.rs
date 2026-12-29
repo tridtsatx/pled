@@ -216,7 +216,7 @@ fn over_the_ceiling(mock: &pled_harness_provider::mock::MockProvider) {
 /// A ceiling the first turn stays under and the later replies cross, and three kept
 /// messages so the second turn has something to fold.
 fn eager_compaction(config: &mut pled_harness_types::Config) {
-    config.context.compaction_threshold = Some(0.085);
+    config.context.compaction_threshold = Some(0.080);
     // The first turn's user message, its environment update and the answer.
     config.context.keep_recent_messages = 3;
 }
@@ -475,4 +475,291 @@ async fn a_stream_that_just_stops_mid_arguments_is_reported_as_cut() {
             .unwrap()
             .starts_with(CUT_OFF_PREFIX)
     );
+}
+
+fn register_bash(session: &Arc<Session>, agent: &Arc<crate::agent::Agent>) {
+    let tool = Arc::new(pled_harness_tools::builtin::bash::BashTool::default());
+    session.tools.write().unwrap().register(tool.clone());
+    agent.tools.write().unwrap().register(tool);
+}
+
+fn echo_call(cmd: &str) -> MockResponse {
+    MockResponse::ToolCalls {
+        text: None,
+        calls: vec![("bash".into(), serde_json::json!({"command": cmd}))],
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn echo_fillers_with_running_task_force_sleep_after_two_refusals() {
+    let (core, mock, temp, id) = setup_test_session_with(|_| {}).await;
+    let session = core.session(&id).unwrap();
+    let agent = session.main_agent().unwrap();
+    register_bash(&session, &agent);
+    let mut rx = core.subscribe(&id).unwrap();
+
+    let mut spec = pled_harness_exec::TaskSpec::new(
+        session.id.clone(),
+        agent.id(),
+        "sleep 300",
+        temp.path().to_path_buf(),
+    );
+    spec.background = true;
+    let task = session.tasks.spawn(spec).await.unwrap();
+    assert!(session.has_running_tasks_for(&agent.id()));
+
+    mock.push(echo_call("echo waittestprov"));
+    mock.push(echo_call("echo w"));
+    mock.push(echo_call("echo w2"));
+
+    turn(&session, &mut rx, "wait for build").await;
+
+    assert_eq!(mock.requests().len(), 2, "echo w2 must never be sent");
+    let _ = session.tasks.kill(&task.id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn echo_fillers_with_live_subagent_force_sleep_after_two_refusals() {
+    let (core, mock, _temp, id) = setup_test_session_with(|_| {}).await;
+    let session = core.session(&id).unwrap();
+    let main = session.main_agent().unwrap();
+    register_bash(&session, &main);
+    let mut rx = core.subscribe(&id).unwrap();
+
+    let sub_id = pled_harness_types::AgentId::new("agt-live-helper");
+    let sub = Arc::new(crate::agent::Agent::new(
+        sub_id.clone(),
+        pled_harness_types::AgentInfo {
+            id: sub_id.clone(),
+            name: "helper".into(),
+            kind: pled_harness_types::AgentKind::Sub,
+            status: pled_harness_types::AgentStatus::Thinking,
+            activity: None,
+            started_at_ms: pled_harness_types::now_ms(),
+            finished_at_ms: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            model: main.info().model,
+            effort: pled_harness_types::Effort::Medium,
+            parent: Some(main.id()),
+            summary: None,
+            error: None,
+        },
+        crate::agent::History::default(),
+        pled_harness_tools::ToolRegistry::new(),
+        200,
+        Some("work".into()),
+    ));
+    session.agents.write().unwrap().insert(sub_id, sub);
+    assert!(!session.has_running_tasks_for(&main.id()));
+    assert!(session.has_wake_source_for(&main));
+
+    mock.push(echo_call("echo w"));
+    mock.push(echo_call("echo w2"));
+    mock.push(echo_call("echo w3"));
+
+    turn(&session, &mut rx, "wait for helper").await;
+
+    assert_eq!(mock.requests().len(), 2, "echo w3 must never be sent");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn idle_echo_spin_stops_with_warning_notice() {
+    let (core, mock, _temp, id) = setup_test_session_with(|_| {}).await;
+    let session = core.session(&id).unwrap();
+    let agent = session.main_agent().unwrap();
+    register_bash(&session, &agent);
+    let mut rx = core.subscribe(&id).unwrap();
+
+    for idx in 1..=5 {
+        mock.push(echo_call(&format!("echo w{idx}")));
+    }
+
+    turn(&session, &mut rx, "do something").await;
+
+    assert_eq!(
+        mock.requests().len(),
+        4,
+        "step 1 runs, steps 2..4 refused, step 5 never sent"
+    );
+    let warned = agent.transcript.lock().unwrap().tail.iter().any(|item| {
+        matches!(
+            &item.kind,
+            pled_harness_types::TranscriptKind::Notice {
+                level: pled_harness_types::ToastLevel::Warn,
+                text,
+            } if text.contains("repeated no-op or identical tool calls")
+        )
+    });
+    assert!(warned, "expected a warning notice for the spin stop");
+}
+
+struct GatedDeltaProvider {
+    gate: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl pled_harness_provider::Provider for GatedDeltaProvider {
+    fn id(&self) -> &str {
+        "mock"
+    }
+
+    async fn complete(
+        &self,
+        _req: pled_harness_provider::CompletionRequest,
+    ) -> Result<EventStream, pled_harness_provider::ProviderError> {
+        let gate = self.gate.clone();
+        let stream = futures::stream::unfold(0u8, move |step| {
+            let gate = gate.clone();
+            async move {
+                match step {
+                    0 => Some((
+                        Ok(StreamEvent::ReasoningDelta {
+                            text: "plan ".into(),
+                        }),
+                        1,
+                    )),
+                    1 => Some((
+                        Ok(StreamEvent::ReasoningDelta {
+                            text: "steps".into(),
+                        }),
+                        2,
+                    )),
+                    2 => Some((
+                        Ok(StreamEvent::TextDelta {
+                            text: "Всё собрано. **RouterOS 7.21 сильно у".into(),
+                        }),
+                        3,
+                    )),
+                    3 => {
+                        gate.notified().await;
+                        Some((
+                            Ok(StreamEvent::TextDelta {
+                                text: "старела** (у вас декабрьская)".into(),
+                            }),
+                            4,
+                        ))
+                    }
+                    4 => Some((
+                        Ok(StreamEvent::MessageEnd {
+                            stop: StopReason::EndTurn,
+                        }),
+                        5,
+                    )),
+                    _ => None,
+                }
+            }
+        });
+        Ok(Box::pin(stream))
+    }
+
+    async fn list_models(
+        &self,
+    ) -> Result<Vec<pled_harness_types::ModelInfo>, pled_harness_provider::ProviderError> {
+        Ok(vec![self.model_info("mock-model")])
+    }
+
+    fn model_info(&self, model: &str) -> pled_harness_types::ModelInfo {
+        pled_harness_provider::mock::MockProvider::new(self.id()).model_info(model)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mid_stream_snapshot_preserves_streamed_reasoning_and_assistant_text() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let provider = Arc::new(GatedDeltaProvider { gate: gate.clone() });
+    let tmp = tempfile::tempdir().unwrap();
+    let core = crate::session::session_tests::build_test_core_with(
+        pled_harness_store::Store::open_in_memory().unwrap(),
+        &tmp,
+        provider,
+        |_| {},
+    )
+    .await;
+    let id = core
+        .open_session(pled_harness_types::Attach::New {
+            cwd: tmp.path().to_path_buf(),
+            model: Some(pled_harness_types::ModelRoute::new("mock", "mock-model")),
+            effort: None,
+            mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
+        })
+        .await
+        .unwrap();
+    let session = core.session(&id).unwrap();
+    let mut rx = core.subscribe(&id).unwrap();
+
+    session.submit_user_message("audit".into()).await.unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok((_, Event::TextDelta { .. })) = rx.recv().await {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("first text delta emitted");
+
+    let snap = session.snapshot();
+    let reasoning = snap.transcript.iter().find_map(|item| match &item.kind {
+        pled_harness_types::TranscriptKind::Reasoning { text, complete } => {
+            Some((text.clone(), *complete))
+        }
+        _ => None,
+    });
+    assert_eq!(
+        reasoning,
+        Some(("plan steps".into(), false)),
+        "snapshot must preserve already emitted reasoning"
+    );
+    let (assistant_seq, mut assembled) = snap
+        .transcript
+        .iter()
+        .find_map(|item| match &item.kind {
+            pled_harness_types::TranscriptKind::Assistant {
+                text,
+                complete: false,
+            } => Some((item.seq, text.clone())),
+            _ => None,
+        })
+        .expect("snapshot must contain live assistant item");
+    assert_eq!(assembled, "Всё собрано. **RouterOS 7.21 сильно у");
+
+    gate.notify_one();
+
+    let mut final_item_text = None;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match rx.recv().await {
+                Ok((seq, Event::TextDelta { item_seq, text, .. }))
+                    if seq > snap.seq && item_seq == assistant_seq =>
+                {
+                    assembled.push_str(&text);
+                }
+                Ok((seq, Event::ItemUpdated(item)))
+                    if seq > snap.seq && item.seq == assistant_seq =>
+                {
+                    if let pled_harness_types::TranscriptKind::Assistant {
+                        text,
+                        complete: true,
+                    } = item.kind
+                    {
+                        final_item_text = Some(text);
+                    }
+                }
+                Ok((_, Event::TurnEnded { agent, .. })) if agent.is_main() => break,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    })
+    .await
+    .expect("turn finishes after releasing gate");
+
+    let expected = "Всё собрано. **RouterOS 7.21 сильно устарела** (у вас декабрьская)";
+    assert_eq!(assembled, expected);
+    assert_eq!(final_item_text.as_deref(), Some(expected));
 }

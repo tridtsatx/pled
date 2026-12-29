@@ -203,7 +203,7 @@ pub(super) fn superseded(
                 None
             }
         }
-        "webfetch" | "websearch" | "batch" => {
+        "webfetch" | "websearch" | "WebSearch" | "search_web" | "web_search" | "batch" => {
             old(OLD_OUTPUT_MIN_CHARS, OLD_OUTPUT_REPLIES, OLD_OUTPUT_STEPS)
                 .then_some("Old tool output: later replies or steps have used it")
         }

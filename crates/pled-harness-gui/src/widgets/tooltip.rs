@@ -39,11 +39,12 @@ impl Render for Tooltip {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let style = &theme.components.popover;
+        // Block outer container so Taffy clamps `max_w(320px)` BEFORE computing wrapped child
+        // height under `AvailableSpace::min_size()` (a `flex_col` root freezes height at 1 line
+        // before cross-axis clamping, clipping wrapped paths).
         div()
             .max_w(px(320.0))
-            .flex()
-            .flex_col()
-            .gap(theme.spacing.s2)
+            .overflow_hidden()
             .px(theme.spacing.s8)
             .py(theme.spacing.s6)
             .bg(style.bg)
@@ -56,17 +57,28 @@ impl Render for Tooltip {
             .text_color(theme.fg_strong)
             .child(
                 div()
+                    .w_full()
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(theme.spacing.s8)
-                    .child(self.title.clone())
-                    .children(self.shortcut.clone().map(Kbd::new)),
-            )
-            .children(
-                self.details
-                    .iter()
-                    .map(|line| div().text_color(theme.fg_dim).child(line.clone())),
+                    .flex_col()
+                    .gap(theme.spacing.s2)
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_start()
+                            .gap(theme.spacing.s8)
+                            .child(div().min_w_0().flex_shrink_1().child(self.title.clone()))
+                            .children(self.shortcut.clone().map(Kbd::new)),
+                    )
+                    .children(self.details.iter().map(|line| {
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_color(theme.fg_dim)
+                            .child(line.clone())
+                    })),
             )
     }
 }
@@ -75,3 +87,7 @@ impl Render for Tooltip {
 pub fn text_tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     Tooltip::build(text, Vec::new(), None)
 }
+
+#[cfg(test)]
+#[path = "tooltip_tests.rs"]
+mod tooltip_tests;

@@ -6,9 +6,8 @@ use std::sync::Arc;
 use pled_harness_auth::store::AuthStore;
 use pled_harness_types::{Config, ProviderConfig, ProviderDialect, ProviderKind};
 
-use super::{
-    ProviderRegistry, ResolvedCredential, resolve_default_route, resolve_provider_credential,
-};
+use super::routing::resolve_default_route_with;
+use super::{ProviderRegistry, ResolvedCredential, resolve_provider_credential};
 use crate::ProviderError;
 use crate::catalog_cache::{CatalogCache, DEFAULT_MAX_MODELS_PER_PROVIDER};
 use crate::dialect::{DialectContext, base_url_optional, build_transport};
@@ -88,7 +87,13 @@ impl ProviderRegistry {
         cfg: &Config,
         api_keys: &BTreeMap<String, Option<String>>,
     ) -> Result<Self, ProviderError> {
-        let store = AuthStore::load().ok();
+        let store = match AuthStore::load() {
+            Ok(store) => Some(store),
+            Err(err) => {
+                log::warn!("failed to load auth store: {err}");
+                None
+            }
+        };
         Self::from_config_with_store(cfg, api_keys, store.as_ref())
     }
 
@@ -109,7 +114,16 @@ impl ProviderRegistry {
         api_keys: &BTreeMap<String, Option<String>>,
         paths: &pled_harness_config::Paths,
     ) -> Result<Self, ProviderError> {
-        let store = AuthStore::load_from(paths.auth_file()).ok();
+        let store = match AuthStore::load_from(paths.auth_file()) {
+            Ok(store) => Some(store),
+            Err(err) => {
+                log::warn!(
+                    "failed to load auth store at {}: {err}",
+                    paths.auth_file().display()
+                );
+                None
+            }
+        };
         Self::from_config_with_paths(cfg, api_keys, store.as_ref(), paths)
     }
 
@@ -210,6 +224,7 @@ impl ProviderRegistry {
         registry.insert_unpinned(crate::registry_transports::build_antigravity_provider(
             &cfg.transports.antigravity,
             paths.data_dir.clone(),
+            Arc::clone(&registry.transport_evicted),
         ));
         *registry
             .transports_config
@@ -224,7 +239,11 @@ impl ProviderRegistry {
         *registry.defaults.write().unwrap_or_else(|p| p.into_inner()) = cfg.provider.clone();
         registry.set_zdr_only(cfg.privacy.zdr_only);
         *registry.pricing.write().unwrap_or_else(|p| p.into_inner()) = cfg.pricing.clone();
-        registry.set_default_route(resolve_default_route(cfg));
+        let live_ids = registry.ids();
+        registry.set_default_route(resolve_default_route_with(
+            cfg,
+            live_ids.iter().map(String::as_str),
+        ));
         Ok(registry)
     }
 

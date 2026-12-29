@@ -156,15 +156,17 @@ overlay-models-profile-heading-estimated = Профиль { $name } · оцен�
 # { $summary } — краткое описание класса модели.
 overlay-models-profile-summary-estimated = { $summary } · каталоги не оценивают эту модель; класс определён по цене, названию и размеру контекстного окна
 overlay-models-profile-edit = Изменить
+overlay-models-detail-back = К моделям
+overlay-models-details-btn = Подробнее
 
 ## Панель подробностей: карточка бенчмарков
 overlay-models-bench-title = Бенчмарки
 overlay-models-bench-coding = Coding Index
 overlay-models-bench-intelligence = Intelligence Index
 overlay-models-bench-agentic = Agentic Index
-overlay-models-bench-output-speed = Скорость вывода
-overlay-models-bench-first-token = До первого token
-overlay-models-bench-blended-price = Средняя цена / 1M tokens
+overlay-models-bench-output-speed = Скорость
+overlay-models-bench-first-token = Первый токен
+overlay-models-bench-blended-price = Цена / 1M
 
 ## Палитра команд
 
@@ -478,3 +480,24 @@ overlay-palette-action-report-bug = Сообщить о баге
 overlay-palette-action-report-bug-desc = Отправить анонимный баг-репорт с проверкой приватности
 overlay-palette-action-send-feedback = Отправить отзыв
 overlay-palette-action-send-feedback-desc = Анонимно предложить функцию или улучшение
+
+## Редактор вставки, история запросов и роли медиа-моделей
+overlay-paste-editor-placeholder = Вставленный текст…
+overlay-paste-editor-title = Вставка: { $name }
+overlay-paste-editor-remove = Удалить
+overlay-paste-editor-unwrap = Вставить в текст
+overlay-paste-editor-cancel = Отмена
+overlay-paste-editor-save = Сохранить
+
+overlay-history-search-placeholder = Поиск по истории запросов…
+overlay-history-empty = История запросов пока пуста
+overlay-history-no-match = Совпадений не найдено
+overlay-history-preview-heading = Предпросмотр
+overlay-history-kbd-move = выбор
+overlay-history-kbd-insert = вставить
+overlay-history-kbd-close = закрыть
+
+overlay-models-use-for-image = Изображения
+overlay-models-use-for-image-hint = По умолчанию для генерации изображений
+overlay-models-use-for-video = Видео
+overlay-models-use-for-video-hint = По умолчанию для генерации видео

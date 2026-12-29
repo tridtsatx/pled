@@ -183,6 +183,7 @@ fn render_diagnostic_item(
                         .child(Chip::new(level_label).tone(tone))
                         .child(
                             div()
+                                .min_w_0()
                                 .text_size(theme.font_sizes.fs_13)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.fg_strong)
@@ -192,6 +193,7 @@ fn render_diagnostic_item(
                 .when_some(d.code.clone(), |this, code| {
                     this.child(
                         div()
+                            .flex_shrink_0()
                             .font_family(theme.fonts.mono.clone())
                             .text_size(theme.font_sizes.fs_11)
                             .text_color(theme.fg_faint)
@@ -202,6 +204,8 @@ fn render_diagnostic_item(
         .when_some(loc, |this, loc_str| {
             this.child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .font_family(theme.fonts.mono.clone())
                     .text_size(theme.font_sizes.fs_12)
                     .text_color(theme.cyan)
@@ -213,16 +217,20 @@ fn render_diagnostic_item(
             div()
                 .flex()
                 .flex_row()
-                .items_center()
+                .items_start()
+                .w_full()
+                .min_w_0()
                 .gap(theme.spacing.s6)
                 .pt(theme.spacing.s2)
                 .text_size(theme.font_sizes.fs_12)
                 .text_color(theme.fg)
-                .child(bulb_icon(theme.cyan, px(13.0)))
-                .child(help.clone())
+                .child(div().flex_shrink_0().child(bulb_icon(theme.cyan, px(13.0))))
+                .child(div().flex_1().min_w_0().child(help.clone()))
         }))
         .children(d.notes.iter().map(|note| {
             div()
+                .w_full()
+                .min_w_0()
                 .font_family(theme.fonts.mono.clone())
                 .text_size(theme.font_sizes.fs_11)
                 .text_color(theme.fg_dim)
@@ -330,14 +338,20 @@ fn render_diagnostic_snippet(
         .child(
             div()
                 .id((parent_id.clone(), format!("snip-scroll-{ix}")))
+                .flex()
+                .flex_row()
                 .w_full()
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
                 .track_scroll(&x_scroll)
+                .on_scroll(crate::widgets::scrollbar::contain_scroll_x(
+                    x_scroll.clone(),
+                ))
                 .child(
                     div()
                         .flex()
                         .flex_col()
+                        .flex_shrink_0()
                         .min_w_full()
                         .py(theme.spacing.s6)
                         .pr(theme.spacing.s12)

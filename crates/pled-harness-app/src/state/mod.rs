@@ -57,7 +57,7 @@ pub use input::{InputState, QueuedPrompt};
 pub use instructions::{INSTRUCTION_HINTS_CAP, found_notice, instructions_status, large_notice};
 pub use new_session::{inherited_attach, resolve_new_session_cwd};
 pub use notices::{
-    AlertKind, BACKGROUND_NOTICE_MIN_MS, TOAST_MAX, TOAST_TTL_SECS, Toast,
+    AlertKind, BACKGROUND_NOTICE_MIN_MS, TOAST_ERROR_TTL_SECS, TOAST_MAX, TOAST_TTL_SECS, Toast,
     background_worth_reporting, turn_alert,
 };
 pub use onboarding::{ConfigCheck, config_check_notice, config_notice, is_no_model};
@@ -151,6 +151,7 @@ pub struct ClientState<T: TranscriptRender = (), D = ()> {
     global_refresh_context: Option<UiContext>,
     pub session: SessionState<T, D>,
     pub toasts: VecDeque<Toast>,
+    next_toast_id: u64,
     /// Models for the picker (filled by `ListModels`).
     pub models: Vec<ModelInfo>,
     /// MCP servers for the picker (filled by `ListMcpServers`, seeded from the
@@ -299,6 +300,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
             global_refresh_context: None,
             session: SessionState::new(cells),
             toasts: VecDeque::new(),
+            next_toast_id: 1,
             models: Vec::new(),
             model_flags,
             recent_models,

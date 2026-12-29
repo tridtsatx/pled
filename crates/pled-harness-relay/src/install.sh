@@ -14,7 +14,7 @@
 set -eu
 
 BASE=${PLED_INSTALL_BASE:-https://pled.sh}
-TMP='' FLAGS='' LISTING='' LIBC='' PROG='' BDIR='' MNT='' MAC=0 ANDROID=0
+TMP='' FLAGS='' LISTING='' LIBC='' PROG='' BDIR='' STAGE='' MNT='' MAC=0 ANDROID=0
 APPNAME='Pled Harness.app'
 CMD=install BUILD=0 PEEK=0 YES=0 PURGE=0 REMOVED=0
 # Fancy output (colour, step lines, progress bar) only when stderr is a terminal; everything else
@@ -57,6 +57,7 @@ cleanup() {
         hdiutil detach -quiet "$MNT" >/dev/null 2>&1 || hdiutil detach -quiet -force "$MNT" >/dev/null 2>&1 || true
         rmdir "$MNT" 2>/dev/null || true
     fi
+    if [ -n "$STAGE" ]; then rm -rf "$STAGE"; fi
     if [ -n "$TMP" ]; then rm -f "$TMP"; fi
 }
 
@@ -240,12 +241,21 @@ newest_version() {
         android) pre='pled-harness-' post='-aarch64-android' ;;
         *) pre='pled-harness-' post="-x86_64-linux-$1" ;;
     esac
-    printf '%s\n' "$LISTING" |
-        grep -o "\"name\" *: *\"$pre[0-9][0-9.]*$post\"" |
-        sed "s/.*\"$pre\([0-9][0-9.]*\)$post\".*/\1/" |
-        awk "$AWK_GT"'
-            best == "" || gt($0, best) { best = $0 }
-            END { print best }'
+    {
+        printf '%s\n' "$LISTING" |
+            grep -o "\"name\" *: *\"$pre[0-9][0-9.]*$post\"" |
+            sed "s/.*\"$pre\([0-9][0-9.]*\)$post\".*/\1/"
+        case $1 in
+            src | macos | android) ;;
+            *)
+                printf '%s\n' "$LISTING" |
+                    grep -o "\"name\" *: *\"$pre[0-9][0-9.]*$post\\.tar\\.gz\"" |
+                    sed "s/.*\"$pre\([0-9][0-9.]*\)$post\\.tar\\.gz\".*/\1/"
+                ;;
+        esac
+    } | awk "$AWK_GT"'
+        best == "" || gt($0, best) { best = $0 }
+        END { print best }'
 }
 
 # True when dotted version $1 is newer than $2.
@@ -605,19 +615,51 @@ build_from_source() {
     if [ -n "$need" ] && [ -n "$have" ] && is_newer "$need" "$have"; then
         die "rustc $have is older than the $need this source needs; run: rustup update stable"
     fi
-    feat=''
-    [ "$variant" != musl ] || feat='--no-default-features --features acp,mimalloc'
-    hint "building $name (this takes a while): cargo build --release -p pled-harness --locked $feat"
-    # RUSTFLAGS replaces the flags from any cargo config, as in scripts/release.sh. No
-    # PLED_BUILD_VARIANT: a source build is `dev` and never replaces itself with a download.
-    (
-        cd "$BDIR/pled-harness" || exit 1
-        unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
-        CARGO_TARGET_DIR=$BDIR/pled-harness/target RUSTFLAGS='-C target-cpu=native' \
-            exec cargo build --release -p pled-harness --locked $feat
-    ) </dev/null >&2 || die "the build failed; the build tree stays in $BDIR, run again to resume"
-    built=$BDIR/pled-harness/target/release/pled
-    [ -f "$built" ] || die "the build left no $built"
+    if [ -f "$BDIR/pled-harness/crates/pled-daemon/Cargo.toml" ]; then
+        built_split=1
+    else
+        built_split=0
+    fi
+    if [ "$built_split" = 0 ]; then
+        feat=''
+        [ "$variant" != musl ] || feat='--no-default-features --features acp,mimalloc'
+        hint "building $name (this takes a while): cargo build --release -p pled-harness --locked $feat"
+        (
+            cd "$BDIR/pled-harness" || exit 1
+            unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
+            CARGO_TARGET_DIR=$BDIR/pled-harness/target RUSTFLAGS='-C target-cpu=native' \
+                exec cargo build --release -p pled-harness --locked $feat
+        ) </dev/null >&2 || die "the build failed; the build tree stays in $BDIR, run again to resume"
+    elif [ "$variant" = musl ]; then
+        hint "building $name (this takes a while): pled-harness, pled-daemon, pled-doc-worker (musl)"
+        (
+            cd "$BDIR/pled-harness" || exit 1
+            unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
+            CARGO_TARGET_DIR=$BDIR/pled-harness/target RUSTFLAGS='-C target-cpu=native' \
+                cargo build --release --locked -p pled-harness -p pled-daemon --no-default-features --features acp,mimalloc &&
+            CARGO_TARGET_DIR=$BDIR/pled-harness/target RUSTFLAGS='-C target-cpu=native' \
+                cargo build --release --locked -p pled-doc-worker --no-default-features --features mimalloc
+        ) </dev/null >&2 || die "the build failed; the build tree stays in $BDIR, run again to resume"
+    else
+        hint "building $name (this takes a while): cargo build --release --locked -p pled-harness -p pled-daemon -p pled-doc-worker"
+        # RUSTFLAGS replaces the flags from any cargo config, as in scripts/release.sh. No
+        # PLED_BUILD_VARIANT: a source build is `dev` and never replaces itself with a download.
+        (
+            cd "$BDIR/pled-harness" || exit 1
+            unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
+            CARGO_TARGET_DIR=$BDIR/pled-harness/target RUSTFLAGS='-C target-cpu=native' \
+                exec cargo build --release --locked -p pled-harness -p pled-daemon -p pled-doc-worker
+        ) </dev/null >&2 || die "the build failed; the build tree stays in $BDIR, run again to resume"
+    fi
+    built_dir=$BDIR/pled-harness/target/release
+    if [ "$built_split" = 1 ]; then
+        for b in pled pled-daemon pled-doc-worker; do
+            [ -f "$built_dir/$b" ] || die "the build left no $built_dir/$b"
+        done
+    else
+        [ -f "$built_dir/pled" ] || die "the build left no $built_dir/pled"
+    fi
+    built=$built_dir/pled
     ok Compiled "$name $DOT target-cpu=native"
 }
 
@@ -759,10 +801,23 @@ do_install() {
         '') die "no pled $( [ "$BUILD" = 1 ] && echo source || echo "build for $variant") is published at $BASE" ;;
         *[!0-9A-Za-z._-]*) die "bad version: $version" ;;
     esac
+    is_bundle=0
     if [ "$BUILD" = 1 ]; then name=pled-harness-$version-src
     elif [ "$MAC" = 1 ]; then name=pled-harness-$version-aarch64-macos.dmg
     elif [ "$ANDROID" = 1 ]; then name=pled-harness-$version-aarch64-android
-    else name=pled-harness-$version-x86_64-linux-$variant; fi
+    else
+        bare=pled-harness-$version-x86_64-linux-$variant
+        bundle=$bare.tar.gz
+        if printf '%s\n' "$LISTING" | grep -q "\"name\" *: *\"$bundle\""; then
+            name=$bundle
+            is_bundle=1
+        elif [ -z "$LISTING" ] && ! is_newer 1.3.0 "$version"; then
+            name=$bundle
+            is_bundle=1
+        else
+            name=$bare
+        fi
+    fi
     ok Version "$version ($found_by)"
 
     verb=Installed
@@ -804,18 +859,58 @@ do_install() {
     trap 'exit 1' HUP INT TERM
     if [ "$MAC" = 1 ]; then
         install_mac
-    else
+    elif [ "$BUILD" = 1 ] || [ "$is_bundle" = 1 ]; then
+        STAGE=$(mktemp -d "$dir/.pled-bundle.XXXXXX") ||
+            die "cannot write to $dir (set PLED_INSTALL_DIR, or run as root)"
         if [ "$BUILD" = 1 ]; then
             build_from_source
-            TMP=$(mktemp "$dir/.pled-install.XXXXXX") ||
-                die "cannot write to $dir (set PLED_INSTALL_DIR, or run as root)"
-            cp "$built" "$TMP" || die "cannot copy the build to $dir"
+            if [ "$built_split" = 1 ]; then
+                bins="pled pled-daemon pled-doc-worker"
+            else
+                bins="pled"
+            fi
+            for b in $bins; do
+                cp "$built_dir/$b" "$STAGE/$b" || die "cannot copy $b to $dir"
+            done
         else
+            bins="pled pled-daemon pled-doc-worker"
+            command -v tar >/dev/null 2>&1 || die "need tar to unpack $name"
             TMP=$(mktemp "$dir/.pled-install.XXXXXX") ||
                 die "cannot write to $dir (set PLED_INSTALL_DIR, or run as root)"
             info "installing $name"
             get_file "$name"
+            tar -xzf "$TMP" -C "$STAGE" || die "cannot unpack $name"
+            rm -f "$TMP"; TMP=''
         fi
+        for b in $bins; do
+            [ -f "$STAGE/$b" ] && [ ! -L "$STAGE/$b" ] || die "$name is missing $b"
+            chmod 755 "$STAGE/$b"
+        done
+        installed=$("$STAGE/pled" --version </dev/null 2>&1) ||
+            die "the new $name does not run on this machine$([ "$BUILD" = 1 ] || [ "$ANDROID" = 1 ] || echo "; try PLED_VARIANT=musl")"
+        installed=$(printf '%s\n' "$installed" | head -n 1)
+        if [ "$bins" != pled ]; then
+            "$STAGE/pled-daemon" --version </dev/null >/dev/null 2>&1 ||
+                die "the new pled-daemon in $name does not run on this machine"
+            "$STAGE/pled-doc-worker" --version </dev/null >/dev/null 2>&1 ||
+                die "the new pled-doc-worker in $name does not run on this machine"
+        fi
+        ok Check "$installed runs on this machine"
+
+        check_destination "$dest"
+        if [ "$bins" != pled ]; then
+            mv -f "$STAGE/pled-daemon" "$dir/pled-daemon" || die "cannot install pled-daemon to $dir"
+            mv -f "$STAGE/pled-doc-worker" "$dir/pled-doc-worker" || die "cannot install pled-doc-worker to $dir"
+        fi
+        mv -f "$STAGE/pled" "$dest" || die "cannot install to $dest"
+        rm -rf "$STAGE"; STAGE=''
+        ok Install "$dir"
+        info "installed $installed at $dest"
+    else
+        TMP=$(mktemp "$dir/.pled-install.XXXXXX") ||
+            die "cannot write to $dir (set PLED_INSTALL_DIR, or run as root)"
+        info "installing $name"
+        get_file "$name"
 
         chmod 755 "$TMP"
         # Catches an illegal-instruction build, or a noexec mount, before anything is replaced.
@@ -1023,6 +1118,12 @@ do_uninstall() {
         app=$(app_of "$dest")
         if ! ours "$dest"; then die "$dest changed during uninstall; left it alone"; fi
         remove_path "$dest" fatal
+        for companion in pled-daemon pled-doc-worker; do
+            cpath=$dir/$companion
+            if [ -f "$cpath" ] && [ ! -L "$cpath" ]; then
+                remove_path "$cpath" fatal
+            fi
+        done
         link=$dir/pled-harness
         if [ -L "$link" ]; then
             target=$(readlink "$link" 2>/dev/null || true)

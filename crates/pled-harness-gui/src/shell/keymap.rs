@@ -33,6 +33,7 @@ actions!(
         OpenFolder,
         OpenSettings,
         OpenContextView,
+        OpenUsage,
         OpenShortcuts,
         ToggleSidebar,
         ToggleRail,
@@ -45,6 +46,7 @@ actions!(
         ClearChat,
         FindInTranscript,
         GoToMessage,
+        OpenPromptHistory,
         RetryTurn,
         NextSession,
         PrevSession,
@@ -180,6 +182,7 @@ fn scoped_bindings(cx: &App) -> Vec<KeyBinding> {
         bind(cx, "secondary-l", ClearChat, shell_ctx),
         bind(cx, "secondary-f", FindInTranscript, shell_ctx),
         bind(cx, "secondary-g", GoToMessage, shell_ctx),
+        bind(cx, "secondary-shift-r", OpenPromptHistory, shell_ctx),
         bind(cx, "secondary-r", RetryTurn, shell_ctx),
         bind(cx, "secondary-tab", NextSession, shell_ctx),
         bind(cx, "secondary-shift-tab", PrevSession, shell_ctx),
@@ -452,6 +455,11 @@ pub fn default_shortcuts() -> Vec<ShortcutEntry> {
             ["Up"],
         )
         .note(t!("shell-shortcut-note-recall-history")),
+        ShortcutEntry::new(
+            composer.clone(),
+            t!("shell-palette-prompt-history"),
+            ["Ctrl", "Shift", "R"],
+        ),
         ShortcutEntry::new(composer.clone(), t!("shell-shortcut-undo"), ["Ctrl", "Z"]),
         ShortcutEntry::new(composer.clone(), t!("shell-shortcut-redo"), ["Ctrl", "Y"])
             .alt_chord(["Ctrl", "Shift", "Z"]),

@@ -82,7 +82,7 @@ impl ProgressThrottle {
 pub(crate) const OUTPUT_EMIT_INTERVAL: Duration = Duration::from_millis(200);
 /// Held live text at or beyond this size is sent at once, whatever the interval, so a
 /// fast producer holds about this much per task in RAM.
-pub(crate) const OUTPUT_EMIT_MAX_BYTES: usize = 64 * 1024;
+pub(crate) const OUTPUT_EMIT_MAX_BYTES: usize = 16 * 1024;
 
 /// Per-task coalescing of `TaskEvent::Output` text: the first batch goes out at once,
 /// later ones at most every [`OUTPUT_EMIT_INTERVAL`], with a trailing flush when output
@@ -144,10 +144,21 @@ impl OutputCoalescer {
         self.gate.mark_emitted(Instant::now());
         Some(std::mem::take(&mut self.held))
     }
+
+    /// Discard held live text (no subscriber is listening).
+    pub(crate) fn clear(&mut self) {
+        if !self.held.is_empty() {
+            self.held.clear();
+            self.held.shrink_to_fit();
+        }
+    }
 }
 
 /// Broadcast live output text of a task, if it still exists.
 fn emit_output(id: &TaskId, state: &Arc<SharedState>, text: String) {
+    if state.events.receiver_count() == 0 {
+        return;
+    }
     let entry = state
         .tasks
         .lock()
@@ -710,8 +721,12 @@ async fn handle_chunk(
                     progress_to_emit = Some(entry.info.clone());
                 }
             }
-            if let Some(text) = output.push(&live_text, Instant::now()) {
-                output_to_emit = Some((entry.info.clone(), entry.call.clone(), text));
+            if state.events.receiver_count() > 0 {
+                if let Some(text) = output.push(&live_text, Instant::now()) {
+                    output_to_emit = Some((entry.info.clone(), entry.call.clone(), text));
+                }
+            } else {
+                output.clear();
             }
         }
     }

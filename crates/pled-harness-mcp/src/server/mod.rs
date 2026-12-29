@@ -1,4 +1,4 @@
-//! Minimal MCP (Model Context Protocol) server over newline-delimited JSON-RPC 2.0.
+//! Minimal MCP (Model Context Protocol) server over stdio JSON-RPC 2.0 and Streamable HTTP/1.1.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -8,53 +8,33 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWrite
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use crate::protocol::{
-    JsonRpcNotification, JsonRpcResponse, MCP_PROTOCOL_VERSION, PROTOCOL_VERSION_2024_11_05,
-    PROTOCOL_VERSION_2025_06_18,
-};
+use crate::protocol::{JsonRpcNotification, JsonRpcResponse};
 
+mod dispatch;
+pub mod http;
+mod http_handler;
+mod http_wire;
 mod types;
 
 #[cfg(test)]
+mod http_tests;
+#[cfg(test)]
 mod server_tests;
 
+use dispatch::{
+    ParsedMessage, RequestKey, SyncDispatch, encode_tool_outcome, extract_cancelled_request_id,
+    handle_sync_request, parse_jsonrpc_message, parse_tools_call_params,
+};
+
+pub use http::{
+    HttpMcpHub, HttpMcpRouteGuard, MAX_HTTP_CONNS, MAX_ROUTES, MAX_SESSIONS_PER_ROUTE,
+    SSE_KEEPALIVE_INTERVAL,
+};
+pub use http_wire::{MAX_HTTP_BODY_BYTES, MAX_HTTP_HEADER_BYTES, MAX_HTTP_HEADERS};
 pub use types::{
     CancelSignal, Content, MAX_INFLIGHT_CALLS, MAX_LINE_BYTES, McpServerError, ServedTool,
     ServerInfo, ToolCallOutcome, ToolServer,
 };
-
-const PROTOCOL_VERSION_2025_03_26: &str = "2025-03-26";
-const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[
-    PROTOCOL_VERSION_2025_06_18,
-    PROTOCOL_VERSION_2025_03_26,
-    PROTOCOL_VERSION_2024_11_05,
-];
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum RequestKey {
-    Str(String),
-    Int(i64),
-    Uint(u64),
-    Other(String),
-}
-
-impl RequestKey {
-    fn from_value(id: &Value) -> Self {
-        match id {
-            Value::String(s) => Self::Str(s.clone()),
-            Value::Number(n) => {
-                if let Some(i) = n.as_i64() {
-                    Self::Int(i)
-                } else if let Some(u) = n.as_u64() {
-                    Self::Uint(u)
-                } else {
-                    Self::Other(n.to_string())
-                }
-            }
-            other => Self::Other(other.to_string()),
-        }
-    }
-}
 
 enum LineReadError {
     Closed,
@@ -177,83 +157,23 @@ fn handle_line(
     inflight: &mut HashMap<RequestKey, CancellationToken>,
     done_tx: &mpsc::Sender<(RequestKey, JsonRpcResponse)>,
 ) -> Option<JsonRpcResponse> {
-    let val: Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(err) => {
-            return Some(JsonRpcResponse::error(
-                Value::Null,
-                -32700,
-                format!("Parse error: {err}"),
-            ));
-        }
-    };
-
-    let Some(obj) = val.as_object() else {
-        return Some(JsonRpcResponse::error(
-            Value::Null,
-            -32600,
-            "Invalid Request: expected JSON object",
-        ));
-    };
-
-    let raw_id = obj.get("id");
-    let valid_id = raw_id.and_then(|v| {
-        if v.is_string() || v.is_number() {
-            Some(v.clone())
-        } else {
+    match parse_jsonrpc_message(line) {
+        ParsedMessage::ErrorResponse(resp) => Some(resp),
+        ParsedMessage::Notification(notif) => {
+            handle_notification(&notif, inflight);
             None
         }
-    });
-
-    if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Some(JsonRpcResponse::error(
-            valid_id.unwrap_or(Value::Null),
-            -32600,
-            "Invalid Request: jsonrpc must be \"2.0\"",
-        ));
-    }
-
-    let Some(method) = obj.get("method").and_then(Value::as_str) else {
-        return Some(JsonRpcResponse::error(
-            valid_id.unwrap_or(Value::Null),
-            -32600,
-            "Invalid Request: missing method",
-        ));
-    };
-
-    match raw_id {
-        None => {
-            if let Ok(notif) = serde_json::from_value::<JsonRpcNotification>(val.clone()) {
-                handle_notification(&notif, inflight);
-            }
-            None
-        }
-        Some(Value::Null) if method.starts_with("notifications/") => {
-            if let Ok(notif) = serde_json::from_value::<JsonRpcNotification>(val.clone()) {
-                handle_notification(&notif, inflight);
-            }
-            None
-        }
-        Some(_) => {
-            let Some(req_id) = valid_id else {
-                return Some(JsonRpcResponse::error(
-                    Value::Null,
-                    -32600,
-                    "Invalid Request: id must be a string or number",
-                ));
-            };
-            handle_request(
-                req_id,
-                method,
-                obj.get("params"),
-                server,
-                info,
-                root_cancel,
-                inflight_sem,
-                inflight,
-                done_tx,
-            )
-        }
+        ParsedMessage::Request { id, method, params } => handle_request(
+            id,
+            &method,
+            params.as_ref(),
+            server,
+            info,
+            root_cancel,
+            inflight_sem,
+            inflight,
+            done_tx,
+        ),
     }
 }
 
@@ -264,16 +184,10 @@ fn handle_notification(
     match notif.method.as_str() {
         "notifications/initialized" => {}
         "notifications/cancelled" => {
-            let req_id = notif
-                .params
-                .as_ref()
-                .and_then(|p| p.get("requestId"))
-                .filter(|v| !v.is_null());
-            if let Some(id_val) = req_id {
-                let key = RequestKey::from_value(id_val);
-                if let Some(token) = inflight.get(&key) {
-                    token.cancel();
-                }
+            if let Some(key) = extract_cancelled_request_id(notif)
+                && let Some(token) = inflight.get(&key)
+            {
+                token.cancel();
             }
         }
         other => {
@@ -294,70 +208,18 @@ fn handle_request(
     inflight: &mut HashMap<RequestKey, CancellationToken>,
     done_tx: &mpsc::Sender<(RequestKey, JsonRpcResponse)>,
 ) -> Option<JsonRpcResponse> {
-    match method {
-        "initialize" => {
-            if let Err(err) = validate_optional_object_params(params) {
-                return Some(JsonRpcResponse::error(req_id, -32602, err));
-            }
-            let client_version = params
-                .and_then(|p| p.get("protocolVersion"))
-                .and_then(Value::as_str);
-            let negotiated = match client_version {
-                Some(v) if SUPPORTED_PROTOCOL_VERSIONS.contains(&v) => v,
-                _ => MCP_PROTOCOL_VERSION,
+    match handle_sync_request(&req_id, method, params, server.as_ref(), info) {
+        SyncDispatch::Responded(resp) => Some(*resp),
+        SyncDispatch::UnknownMethod => Some(JsonRpcResponse::error(
+            req_id,
+            -32601,
+            format!("Method not found: {method}"),
+        )),
+        SyncDispatch::ToolsCall => {
+            let parsed = match parse_tools_call_params(params) {
+                Ok(parsed) => parsed,
+                Err(err) => return Some(JsonRpcResponse::error(req_id, -32602, err)),
             };
-            Some(JsonRpcResponse::success(
-                req_id,
-                serde_json::json!({
-                    "protocolVersion": negotiated,
-                    "capabilities": {
-                        "tools": {
-                            "listChanged": false
-                        }
-                    },
-                    "serverInfo": {
-                        "name": info.name,
-                        "version": info.version,
-                    }
-                }),
-            ))
-        }
-        "ping" => {
-            if let Err(err) = validate_optional_object_params(params) {
-                return Some(JsonRpcResponse::error(req_id, -32602, err));
-            }
-            Some(JsonRpcResponse::success(req_id, serde_json::json!({})))
-        }
-        "tools/list" => {
-            if let Err(err) = validate_optional_object_params(params) {
-                return Some(JsonRpcResponse::error(req_id, -32602, err));
-            }
-            let tools = server.tools();
-            Some(JsonRpcResponse::success(
-                req_id,
-                serde_json::json!({ "tools": tools }),
-            ))
-        }
-        "tools/call" => {
-            let Some(obj) = params.and_then(Value::as_object) else {
-                return Some(JsonRpcResponse::error(
-                    req_id,
-                    -32602,
-                    "Invalid params: expected object",
-                ));
-            };
-            let Some(name) = obj.get("name").and_then(Value::as_str) else {
-                return Some(JsonRpcResponse::error(
-                    req_id,
-                    -32602,
-                    "Invalid params: missing tool name",
-                ));
-            };
-            let arguments = obj
-                .get("arguments")
-                .cloned()
-                .filter(|v| !v.is_null())
-                .unwrap_or_else(|| serde_json::json!({}));
 
             let key = RequestKey::from_value(&req_id);
             if inflight.contains_key(&key) {
@@ -380,7 +242,6 @@ fn handle_request(
             inflight.insert(key.clone(), call_cancel.clone());
 
             let server = Arc::clone(server);
-            let tool_name = name.to_string();
             let done_tx = done_tx.clone();
             tokio::spawn(async move {
                 let mut guard = CallGuard {
@@ -390,32 +251,15 @@ fn handle_request(
                     completed: false,
                     _permit: permit,
                 };
-                let outcome = server.call(&tool_name, arguments, call_cancel).await;
-                let resp = match serde_json::to_value(outcome) {
-                    Ok(val) => JsonRpcResponse::success(req_id, val),
-                    Err(err) => JsonRpcResponse::error(
-                        req_id,
-                        -32603,
-                        format!("serialization error: {err}"),
-                    ),
-                };
+                let outcome = server
+                    .call(&parsed.name, parsed.arguments, call_cancel)
+                    .await;
+                let resp = encode_tool_outcome(req_id, outcome);
                 guard.completed = true;
                 let _ = done_tx.send((key, resp)).await;
             });
             None
         }
-        _ => Some(JsonRpcResponse::error(
-            req_id,
-            -32601,
-            format!("Method not found: {method}"),
-        )),
-    }
-}
-
-fn validate_optional_object_params(params: Option<&Value>) -> Result<(), &'static str> {
-    match params {
-        None | Some(Value::Null) | Some(Value::Object(_)) => Ok(()),
-        Some(_) => Err("Invalid params: expected object"),
     }
 }
 

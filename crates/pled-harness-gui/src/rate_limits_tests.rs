@@ -4,15 +4,25 @@ use pled_harness_types::{AuthState, ProviderAuthInfo, RateWindowInfo};
 use super::{
     format_compact_window, format_rate_utilization_pct, format_rate_window_id,
     format_rate_window_summary_with_tz, format_rate_window_value_with_tz, is_transport_provider,
-    rate_utilization_fraction, tightest_window,
+    order_windows_for_model, rate_utilization_fraction, tightest_window, tightest_window_for_model,
+    window_matches_model,
 };
 
 #[test]
 fn rate_window_id_maps_known_windows_and_unknown_labels() {
     assert_eq!(format_rate_window_id("five_hour"), "5h");
     assert_eq!(format_rate_window_id("5h"), "5h");
+    assert_eq!(format_rate_window_id("daily"), "1d");
+    assert_eq!(format_rate_window_id("1d"), "1d");
+    assert_eq!(format_rate_window_id("24h"), "1d");
     assert_eq!(format_rate_window_id("seven_day"), "7d");
     assert_eq!(format_rate_window_id("7d"), "7d");
+    assert_eq!(format_rate_window_id("monthly"), "monthly");
+    assert_eq!(format_rate_window_id("five_hour_gemini"), "5h gemini");
+    assert_eq!(
+        format_rate_window_id("seven_day_claude/gpt"),
+        "7d claude/gpt"
+    );
     assert_eq!(format_rate_window_id("seven_day_opus"), "7d opus");
     assert_eq!(format_rate_window_id("custom_window"), "custom window");
 }
@@ -95,4 +105,163 @@ fn the_compact_meter_shows_the_tightest_window() {
     assert_eq!(format_compact_window(tight), "monthly 72%");
     assert_eq!(format_compact_window(&windows[2]), "7d 4%");
     assert!(tightest_window(&[]).is_none());
+}
+
+fn win(id: &str, utilization: f64) -> RateWindowInfo {
+    RateWindowInfo {
+        id: id.to_owned(),
+        utilization,
+        resets_at: None,
+    }
+}
+
+#[test]
+fn quota_family_matching_separates_gemini_claude_gpt_and_global_windows() {
+    // Global windows apply to every model, including unknown families like Argon.
+    for global in ["five_hour", "seven_day", "daily", "monthly"] {
+        assert!(window_matches_model(global, "gemini-4-neon"));
+        assert!(window_matches_model(global, "claude-opus-5-5"));
+        assert!(window_matches_model(global, "gpt-5"));
+        assert!(window_matches_model(global, "argon-1"));
+    }
+
+    // Gemini and orchestrator/imagen/veo map to Gemini.
+    assert!(window_matches_model("seven_day_gemini", "gemini-4-neon"));
+    assert!(window_matches_model(
+        "five_hour_gemini",
+        "gemini-pro-orchestrator-neon"
+    ));
+    assert!(window_matches_model("seven_day_gemini", "imagen-4"));
+    assert!(window_matches_model("seven_day_gemini", "veo-3"));
+    assert!(!window_matches_model(
+        "seven_day_claude/gpt",
+        "gemini-4-neon"
+    ));
+
+    // Claude general and sub-tier windows.
+    assert!(window_matches_model(
+        "seven_day_claude/gpt",
+        "claude-opus-5-5"
+    ));
+    assert!(window_matches_model("seven_day_opus", "claude-opus-5-5"));
+    assert!(!window_matches_model("seven_day_opus", "claude-sonnet-5-5"));
+    assert!(window_matches_model(
+        "seven_day_sonnet",
+        "claude-sonnet-5-5"
+    ));
+    assert!(window_matches_model("seven_day_haiku", "claude-haiku-4-5"));
+    assert!(!window_matches_model("seven_day_gemini", "claude-opus-5-5"));
+
+    // GPT / o1 / o3 / o4 / codex.
+    assert!(window_matches_model("seven_day_claude/gpt", "gpt-5"));
+    assert!(window_matches_model("seven_day_codex", "o3-pro"));
+    assert!(window_matches_model("seven_day_gpt", "o4-mini"));
+    assert!(!window_matches_model("seven_day_gemini", "gpt-5"));
+
+    // Unknown family (Argon) does not match family-tagged windows.
+    assert!(!window_matches_model("seven_day_gemini", "argon-1"));
+    assert!(!window_matches_model("seven_day_claude/gpt", "argon-1"));
+}
+
+#[test]
+fn tightest_window_for_model_prefers_active_family_and_falls_back() {
+    let windows = vec![
+        win("five_hour_gemini", 0.10),
+        win("seven_day_claude/gpt", 0.92),
+    ];
+    assert_eq!(
+        tightest_window_for_model(&windows, Some("gemini-4-neon")).map(|w| w.id.as_str()),
+        Some("five_hour_gemini")
+    );
+    assert_eq!(
+        tightest_window_for_model(&windows, Some("gemini-pro-orchestrator-neon"))
+            .map(|w| w.id.as_str()),
+        Some("five_hour_gemini")
+    );
+    assert_eq!(
+        tightest_window_for_model(&windows, Some("claude-opus-5-5")).map(|w| w.id.as_str()),
+        Some("seven_day_claude/gpt")
+    );
+
+    // Unknown model with no matching window falls back to global tightest.
+    assert_eq!(
+        tightest_window_for_model(&windows, Some("argon-1")).map(|w| w.id.as_str()),
+        Some("seven_day_claude/gpt")
+    );
+    // Unknown model with a global window uses the global window instead of another family.
+    let with_global = vec![
+        win("five_hour", 0.30),
+        win("seven_day_claude/gpt", 0.92),
+        win("five_hour_gemini", 0.10),
+    ];
+    assert_eq!(
+        tightest_window_for_model(&with_global, Some("argon-1")).map(|w| w.id.as_str()),
+        Some("five_hour")
+    );
+    // None or blank model id falls back to overall tightest.
+    assert_eq!(
+        tightest_window_for_model(&windows, None).map(|w| w.id.as_str()),
+        Some("seven_day_claude/gpt")
+    );
+    assert_eq!(
+        tightest_window_for_model(&windows, Some("   ")).map(|w| w.id.as_str()),
+        Some("seven_day_claude/gpt")
+    );
+    assert!(tightest_window_for_model(&[], Some("gemini-4-neon")).is_none());
+
+    // Tie-breaking matches `tightest_window` (last equal maximum wins).
+    let tied = vec![win("five_hour_gemini", 0.50), win("seven_day_gemini", 0.50)];
+    assert_eq!(
+        tightest_window_for_model(&tied, Some("gemini-4-neon")).map(|w| w.id.as_str()),
+        tightest_window(&tied).map(|w| w.id.as_str())
+    );
+}
+
+#[test]
+fn order_windows_for_model_puts_matching_first_stably() {
+    let windows = vec![
+        win("seven_day_claude/gpt", 0.92),
+        win("five_hour_gemini", 0.10),
+        win("seven_day_opus", 0.80),
+        win("five_hour", 0.25),
+        win("seven_day_gemini", 0.40),
+    ];
+    let gemini = order_windows_for_model(&windows, Some("gemini-4-neon"));
+    let gemini_ids: Vec<&str> = gemini.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(
+        gemini_ids,
+        [
+            "five_hour_gemini",
+            "five_hour",
+            "seven_day_gemini",
+            "seven_day_claude/gpt",
+            "seven_day_opus",
+        ]
+    );
+
+    let sonnet = order_windows_for_model(&windows, Some("claude-sonnet-5-5"));
+    let sonnet_ids: Vec<&str> = sonnet.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(
+        sonnet_ids,
+        [
+            "seven_day_claude/gpt",
+            "five_hour",
+            "five_hour_gemini",
+            "seven_day_opus",
+            "seven_day_gemini",
+        ]
+    );
+
+    let unchanged_windows = order_windows_for_model(&windows, None);
+    let unchanged: Vec<&str> = unchanged_windows.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(
+        unchanged,
+        [
+            "seven_day_claude/gpt",
+            "five_hour_gemini",
+            "seven_day_opus",
+            "five_hour",
+            "seven_day_gemini",
+        ]
+    );
 }

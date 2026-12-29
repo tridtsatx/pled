@@ -4,7 +4,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ElementId, Entity, IntoElement, RenderOnce, Window, div, px};
+use gpui::{
+    AnyElement, App, ElementId, Entity, IntoElement, RenderOnce, ScrollHandle, Window, div, px,
+};
 use pled_harness_i18n::t;
 
 use crate::icons::{ban_icon, check_icon, chevron_icon, x_icon};
@@ -13,7 +15,9 @@ use crate::widgets::activity::{spinner, spinner_if};
 use crate::widgets::{Chip, ChipTone, path_label};
 
 use super::bash_view::{bash_text, render_bash_text};
-use super::model::{ToolCallRow, ToolKind, ToolRowStatus, format_duration_ms, short_cwd};
+use super::model::{
+    ToolCallRow, ToolKind, ToolRowStatus, format_duration_ms, is_media_tool, short_cwd,
+};
 use super::tool_row_background::background_chip;
 use super::tool_row_body::{render_diff_skeleton, render_expanded_body};
 use super::tool_row_extras::ToolExtras;
@@ -27,6 +31,7 @@ pub(super) struct ToolRowState {
     pub(super) open: bool,
     pub(super) raw: bool,
     pub(super) copied_cmd_hash: Option<u64>,
+    pub(super) bg_output_scroll: ScrollHandle,
 }
 
 /// Collapsible transcript row for a single tool invocation.
@@ -147,6 +152,7 @@ impl RenderOnce for ToolRow {
                 open: default_open,
                 raw: default_raw,
                 copied_cmd_hash: None,
+                bg_output_scroll: ScrollHandle::new(),
             });
 
         let (state_open, state_raw, copied_cmd_hash) = {
@@ -157,9 +163,24 @@ impl RenderOnce for ToolRow {
         let is_raw = self.raw.unwrap_or(state_raw);
 
         let header = render_header(&self, is_open, state.clone(), cx);
+        let media_preview = (is_media_tool(&self.row.name)
+            && matches!(self.row.status, ToolRowStatus::Running | ToolRowStatus::Ok))
+        .then(|| {
+            crate::transcript::media_card::render_media_card(
+                &self.id,
+                &self.row,
+                self.live,
+                self.nested,
+                self.extras.as_ref(),
+                cx,
+            )
+        })
+        .flatten();
         // Zed's edit card: a live edit with no diff yet shows what has streamed so far
         // inside the card, or the loading skeleton before the first line arrives.
-        let body = if self.row.awaits_diff(self.live) {
+        let body = if media_preview.is_some() && !is_open {
+            media_preview
+        } else if self.row.awaits_diff(self.live) {
             Some(if self.row.output.is_empty() {
                 render_diff_skeleton(&self, cx)
             } else {
@@ -174,6 +195,7 @@ impl RenderOnce for ToolRow {
             .flex()
             .flex_col()
             .w_full()
+            .min_w_0()
             .child(header)
             .children(body)
     }

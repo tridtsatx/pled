@@ -75,5 +75,16 @@ describe("Markdown rich AST rendering", () => {
     expect(html).toContain("<table");
     expect(html).toContain("rust");
     expect(html).toContain("&lt;ok&gt;");
+    expect(html).toContain("tok-keyword");
+    expect(html).toContain("tok-function");
+  });
+
+  it("highlights JSON keys, strings, numbers, and booleans safely as spans", () => {
+    const html = render('```json\n{"ok": true, "n": 42, "msg": "<hi>"}\n```');
+    expect(html).toContain("tok-property");
+    expect(html).toContain("tok-keyword");
+    expect(html).toContain("tok-number");
+    expect(html).toContain("tok-string");
+    expect(html).toContain("&lt;hi&gt;");
   });
 });

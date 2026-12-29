@@ -200,19 +200,20 @@ fn doc_check_and_build_commands_work_and_reject_bad_inputs() {
     assert!(out_docx.is_file());
     assert!(std::fs::read(&out_docx).unwrap().starts_with(b"PK"));
 
-    // Reject .pdf and root/format mismatch.
+    // Export .pdf (Latin + Cyrillic offline renderer) and reject root/format mismatch.
+    let out_pdf = tmp.path().join("report.pdf");
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert!(
-        run_with_io(
-            DocAction::Build {
-                input: valid_xml.clone(),
-                output: tmp.path().join("report.pdf"),
-            },
-            &mut out,
-            &mut err,
-        )
-        .is_err()
-    );
+    run_with_io(
+        DocAction::Build {
+            input: valid_xml.clone(),
+            output: out_pdf.clone(),
+        },
+        &mut out,
+        &mut err,
+    )
+    .unwrap();
+    assert!(out_pdf.is_file());
+    assert!(std::fs::read(&out_pdf).unwrap().starts_with(b"%PDF-"));
     assert!(
         run_with_io(
             DocAction::Build {

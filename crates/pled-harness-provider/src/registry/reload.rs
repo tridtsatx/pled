@@ -6,8 +6,9 @@ use std::sync::Arc;
 use pled_harness_auth::store::AuthStore;
 use pled_harness_types::{Config, ModelRoute, ProviderDialect};
 
+use super::routing::resolve_default_route_with;
 use super::{
-    ProviderRegistry, ResolvedCredential, resolve_default_route, resolve_provider_credential,
+    ProviderRegistry, ResolvedCredential, resolve_provider_credential,
     synthesize_builtin_providers, synthesize_opencode,
 };
 use crate::ProviderError;
@@ -257,7 +258,11 @@ impl ProviderRegistry {
         {
             self.set_default_route(None);
         }
-        self.apply_default_route(resolve_default_route(cfg));
+        let live_ids = self.ids();
+        self.apply_default_route(resolve_default_route_with(
+            cfg,
+            live_ids.iter().map(String::as_str),
+        ));
         Ok(report)
     }
 

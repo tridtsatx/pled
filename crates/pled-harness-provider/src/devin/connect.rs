@@ -159,6 +159,71 @@ impl ConnectClient {
         Ok(bytes.to_vec())
     }
 
+    /// Perform a unary Connect-RPC call sending and receiving JSON payloads.
+    pub async fn unary_json(
+        &self,
+        method: &str,
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<Value, ProviderError> {
+        let url = self.build_url(method);
+        let payload = serde_json::to_vec(body)
+            .map_err(|e| ProviderError::Malformed(format!("connect json request {method}: {e}")))?;
+        let req_builder = self
+            .prepare_request(&url, "application/json")
+            .header("accept", "application/json");
+        let secs = timeout.as_secs().max(1);
+
+        let mut response =
+            match tokio::time::timeout(timeout, req_builder.body(payload).send()).await {
+                Ok(Ok(resp)) => resp,
+                Ok(Err(e)) => {
+                    crate::post::note_transport_error(&e);
+                    return Err(ProviderError::Transport(e.to_string()));
+                }
+                Err(_) => {
+                    log::warn!("connect json {method}: no response headers within {secs}s");
+                    return Err(ProviderError::NoResponse {
+                        provider: String::new(),
+                        stage: ResponseStage::Headers,
+                        secs,
+                    });
+                }
+            };
+
+        let status = response.status();
+        if !status.is_success() {
+            let status_u16 = status.as_u16();
+            return Err(read_connect_error(&mut response, status_u16, Some(timeout))
+                .await
+                .error);
+        }
+
+        let bytes = match tokio::time::timeout(
+            timeout,
+            pled_harness_net::read_body_capped(
+                &mut response,
+                pled_harness_net::MAX_JSON_BODY_BYTES,
+            ),
+        )
+        .await
+        {
+            Ok(Ok(bytes)) => bytes,
+            Ok(Err(e)) => return Err(ProviderError::Malformed(format!("{method} body: {e}"))),
+            Err(_) => {
+                log::warn!("connect json {method}: no response body within {secs}s");
+                return Err(ProviderError::NoResponse {
+                    provider: String::new(),
+                    stage: ResponseStage::FirstByte,
+                    secs,
+                });
+            }
+        };
+
+        serde_json::from_slice(&bytes)
+            .map_err(|e| ProviderError::Malformed(format!("{method} body: {e}")))
+    }
+
     /// Perform a server-streaming Connect-RPC call with optional idle timeout.
     pub async fn server_stream_with_idle_timeout(
         &self,

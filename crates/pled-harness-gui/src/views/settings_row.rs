@@ -34,6 +34,42 @@ pub(super) struct SettingRowOpts<'a> {
     pub(super) hit: Option<&'a RankedSettingHit>,
 }
 
+/// Renders text containing `` `code` `` spans using monospace styling and
+/// subtle surface highlight without literal markdown backticks.
+pub(super) fn render_inline_code_text(text: &str, theme: &Theme) -> gpui::AnyElement {
+    if !text.contains('`') {
+        return text.to_owned().into_any_element();
+    }
+    let mut rendered = String::with_capacity(text.len());
+    let mut highlights: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = Vec::new();
+    let code_style = gpui::HighlightStyle {
+        color: Some(theme.fg),
+        background_color: Some(theme.surface_2),
+        ..Default::default()
+    };
+    let mut rest = text;
+    while let Some(open) = rest.find('`') {
+        rendered.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        if let Some(close) = after_open.find('`') {
+            let start = rendered.len();
+            rendered.push_str(&after_open[..close]);
+            let end = rendered.len();
+            if end > start {
+                highlights.push((start..end, code_style));
+            }
+            rest = &after_open[close + 1..];
+        } else {
+            rendered.push('`');
+            rest = after_open;
+        }
+    }
+    rendered.push_str(rest);
+    gpui::StyledText::new(rendered)
+        .with_highlights(highlights)
+        .into_any_element()
+}
+
 pub(super) fn render_setting_row(
     view: &mut SettingsView,
     row: Row,
@@ -135,14 +171,16 @@ pub(super) fn render_setting_row(
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
-                .gap(row_style.gap)
+                .gap_x(row_style.gap)
+                .gap_y(theme.spacing.s8)
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(220.0))
                         .gap(theme.spacing.s2)
                         .child(
                             div()
@@ -170,14 +208,17 @@ pub(super) fn render_setting_row(
                             div()
                                 .text_size(theme.font_sizes.fs_12)
                                 .text_color(theme.fg_dim)
-                                .child(settings_catalog::entry_summary(entry)),
+                                .child(render_inline_code_text(
+                                    &settings_catalog::entry_summary(entry),
+                                    theme,
+                                )),
                         )
                         .when_some(settings_catalog::entry_detail(entry), |this, detail| {
                             this.child(
                                 div()
                                     .text_size(theme.font_sizes.fs_11)
                                     .text_color(theme.fg_faint)
-                                    .child(detail),
+                                    .child(render_inline_code_text(&detail, theme)),
                             )
                         })
                         .when(!hide_key || show_tab, |this| {
@@ -502,6 +543,7 @@ pub(super) fn render_select_popover(
     .offset(px(4.0))
     .padding(theme.spacing.s4)
     .priority(12)
+    .ignore_anchor_mouse_down_out(true)
     .on_close(move |_window, cx| {
         if let Some(view) = weak.upgrade() {
             view.update(cx, |this, cx| this.close_select_popover(cx));

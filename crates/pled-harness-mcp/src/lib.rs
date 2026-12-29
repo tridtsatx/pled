@@ -7,7 +7,7 @@
 //! - [`McpPool`]: server registry, lazy start on first use, schema cache on disk
 //!   (`cache_dir/<server>.json`, keyed by fingerprint and version) for tools, resources,
 //!   and prompts.
-//! - Server status: `ServerStatus` enum (`Stopped`, `Starting`, `Ready`, `Failed`).
+//! - Server status: `ServerStatus` enum (`Stopped`, `Starting`, `Ready`, `AuthRequired`, `Failed`).
 
 // Links the cargo-hakari feature-unification crate (.config/hakari.toml); nothing is imported.
 use pled_harness_workspace_hack as _;
@@ -18,6 +18,7 @@ pub mod cli_describe;
 pub mod cli_index;
 pub mod client;
 pub mod mode;
+pub mod oauth;
 pub mod pool;
 pub mod protocol;
 pub mod server;
@@ -27,6 +28,7 @@ use std::path::PathBuf;
 
 pub use cache::fingerprint;
 pub use client::McpClient;
+pub use oauth::{BrowserOpener, McpOAuthManager, OAuthProgress};
 pub use pool::McpPool;
 pub use server::{
     CancelSignal, Content, McpServerError, ServedTool, ServerInfo, ToolCallOutcome, ToolServer,
@@ -46,6 +48,11 @@ pub enum ServerStatus {
         tools: usize,
         resources: usize,
         prompts: usize,
+    },
+    AuthRequired {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resource_metadata: Option<String>,
     },
     Failed(String),
 }
@@ -181,6 +188,12 @@ pub enum McpError {
     UnknownServer(String),
     #[error("server '{0}' is disabled")]
     ServerDisabled(String),
+    #[error("authentication required for server '{server}': {message}")]
+    AuthRequired {
+        server: String,
+        message: String,
+        resource_metadata: Option<String>,
+    },
     #[error("failed to start '{server}': {source}")]
     Spawn {
         server: String,

@@ -29,43 +29,54 @@ pub(super) fn patch_diff_texts(patch: &ToolPatch) -> (&str, &str) {
 
 pub(super) fn render_patches_view(id: &ElementId, patches: &[ToolPatch], cx: &App) -> AnyElement {
     let theme = cx.theme();
-    let patch_els = patches.iter().enumerate().map(|(ix, patch)| {
-        if patch.binary {
-            return div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px(theme.spacing.s12)
-                .py(theme.spacing.s8)
-                .rounded(theme.radii.md)
-                .border(theme.borders.thin)
-                .border_color(theme.line)
-                .bg(theme.bg_side)
-                .child(
-                    div()
-                        .font_family(theme.fonts.mono.clone())
-                        .text_size(theme.font_sizes.fs_12)
-                        .text_color(theme.fg_strong)
-                        .child(patch.path.clone()),
-                )
-                .child(Chip::new(t!("transcript-tool-binary-file")).tone(ChipTone::Neutral))
-                .into_any_element();
-        }
-        let (before, after) = patch_diff_texts(patch);
-        Diff::from_texts(
-            (id.clone(), format!("patch-{ix}")),
-            before.to_owned(),
-            after.to_owned(),
-        )
-        .file_path(patch.path.clone())
-        .max_height(px(320.0))
-        .into_any_element()
-    });
+    let patch_els =
+        patches.iter().enumerate().map(|(ix, patch)| {
+            if patch.binary {
+                return div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .min_w_0()
+                    .gap(theme.spacing.s8)
+                    .px(theme.spacing.s12)
+                    .py(theme.spacing.s8)
+                    .rounded(theme.radii.md)
+                    .border(theme.borders.thin)
+                    .border_color(theme.line)
+                    .bg(theme.bg_side)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(theme.fonts.mono.clone())
+                            .text_size(theme.font_sizes.fs_12)
+                            .text_color(theme.fg_strong)
+                            .child(patch.path.clone()),
+                    )
+                    .child(div().flex_shrink_0().child(
+                        Chip::new(t!("transcript-tool-binary-file")).tone(ChipTone::Neutral),
+                    ))
+                    .into_any_element();
+            }
+            let (before, after) = patch_diff_texts(patch);
+            Diff::from_texts(
+                (id.clone(), format!("patch-{ix}")),
+                before.to_owned(),
+                after.to_owned(),
+            )
+            .file_path(patch.path.clone())
+            .max_height(px(320.0))
+            .into_any_element()
+        });
 
     div()
         .flex()
         .flex_col()
+        .w_full()
+        .min_w_0()
         .gap(theme.spacing.s8)
         .p(theme.spacing.s8)
         .children(patch_els)
@@ -144,9 +155,14 @@ pub(super) fn render_search_groups(results: SearchResults, cx: &App) -> AnyEleme
             div()
                 .flex()
                 .flex_col()
+                .w_full()
+                .min_w_0()
                 .gap(theme.spacing.s2)
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
                         .font_family(theme.fonts.mono.clone())
                         .text_size(theme.font_sizes.fs_12)
                         .text_color(theme.fg)
@@ -160,6 +176,8 @@ pub(super) fn render_search_groups(results: SearchResults, cx: &App) -> AnyEleme
         div()
             .flex()
             .flex_col()
+            .w_full()
+            .min_w_0()
             .font_family(theme.fonts.mono.clone())
             .text_size(theme.font_sizes.fs_11)
             .text_color(theme.fg_faint)
@@ -169,6 +187,8 @@ pub(super) fn render_search_groups(results: SearchResults, cx: &App) -> AnyEleme
     div()
         .flex()
         .flex_col()
+        .w_full()
+        .min_w_0()
         .gap(theme.spacing.s8)
         .px(theme.spacing.s12)
         .py(theme.spacing.s8)
@@ -194,7 +214,7 @@ pub(super) fn render_list_grid(entries: Vec<String>, cx: &App) -> AnyElement {
             entries
                 .into_iter()
                 .take(MAX_EXPANDED_LINES)
-                .map(|name| div().min_w(px(140.0)).child(name)),
+                .map(|name| div().min_w_0().max_w_full().truncate().child(name)),
         )
         .into_any_element()
 }

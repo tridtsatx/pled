@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div};
+use gpui::{AnyElement, ClipboardItem, Context, div};
+use pled_harness_i18n::t;
 use pled_harness_types::time::now_ms;
 use pled_harness_types::{CallId, TaskId};
 
@@ -13,7 +14,7 @@ use crate::widgets::format_error_text;
 
 use super::cells::{
     can_branch_assistant, can_branch_user, render_background_result_cell, render_branch_button,
-    render_notice_cell, render_user_cell, render_warn_block_cell,
+    render_copy_button, render_notice_cell, render_user_cell, render_warn_block_cell,
 };
 use super::cells_extra::{
     WorkingRow, render_agent_message_cell, render_answered_question_cell, render_history_banner,
@@ -25,18 +26,34 @@ use super::thinking::{ThinkingCell, instant_of, render_thinking_cell};
 use super::tools::{GroupRow, ToolRow, ToolRowStatus};
 use super::view::{CachedMarkdown, TranscriptView, TranscriptViewEvent};
 
+/// Returns `true` when a non-error notice contains raw HTTP/JSON/HTML/chain text
+/// that benefits from [`format_error_text`] sanitization and truncation.
+fn is_raw_error_notice(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.len() > 600
+        || trimmed.contains("turn failed:")
+        || trimmed.contains("request failed")
+        || trimmed.contains("<!DOCTYPE")
+        || trimmed.contains("<html")
+        || (trimmed.starts_with('{') && trimmed.ends_with('}'))
+}
+
 /// Returns `true` when the answer's caret turned on or off, which changes the row's height.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sync_assistant_view(
     map: &mut HashMap<u64, CachedMarkdown>,
     cell_id: u64,
     version: u64,
     text: &str,
     streaming: bool,
+    create_if_missing: bool,
+    tick: u64,
     cx: &mut Context<TranscriptView>,
 ) -> bool {
     if let Some(cached) = map.get_mut(&cell_id) {
         let changed = cached.version != version;
         cached.version = version;
+        cached.last_used = tick;
         // Streaming also ends with the turn, without a new version: re-check every sync
         // so a cancelled answer's caret stops pulsing (`set_streaming` is a no-op if same).
         return cached.entity.update(cx, |mv, cx| {
@@ -46,6 +63,9 @@ pub(super) fn sync_assistant_view(
             mv.set_streaming(streaming, cx)
         });
     }
+    if !create_if_missing {
+        return false;
+    }
 
     let entity = cx.new(|cx| {
         let mut mv = MarkdownView::new(("transcript-md", cell_id), text, cx);
@@ -53,7 +73,7 @@ pub(super) fn sync_assistant_view(
         mv
     });
     let sub = subscribe_markdown_events(&entity, cx);
-    map.insert(cell_id, CachedMarkdown::new(version, entity, sub));
+    map.insert(cell_id, CachedMarkdown::new(version, tick, entity, sub));
     false
 }
 
@@ -65,6 +85,7 @@ pub(super) struct PlainStyle {
     pub line_height: gpui::Pixels,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sync_plain_view(
     map: &mut HashMap<u64, CachedMarkdown>,
     elem_id: (&'static str, u64),
@@ -72,6 +93,8 @@ pub(super) fn sync_plain_view(
     version: u64,
     text: &str,
     style: PlainStyle,
+    create_if_missing: bool,
+    tick: u64,
     cx: &mut Context<TranscriptView>,
 ) {
     let PlainStyle {
@@ -82,12 +105,16 @@ pub(super) fn sync_plain_view(
     if let Some(cached) = map.get_mut(&cell_id) {
         let needs_update = cached.version != version;
         cached.version = version;
+        cached.last_used = tick;
         cached.entity.update(cx, |mv, cx| {
             mv.set_text_color(Some(color), cx);
             if needs_update {
                 mv.set_markdown(text, cx);
             }
         });
+        return;
+    }
+    if !create_if_missing {
         return;
     }
 
@@ -98,7 +125,7 @@ pub(super) fn sync_plain_view(
             .with_line_height(line_height)
     });
     let sub = subscribe_markdown_events(&entity, cx);
-    map.insert(cell_id, CachedMarkdown::new(version, entity, sub));
+    map.insert(cell_id, CachedMarkdown::new(version, tick, entity, sub));
 }
 
 fn subscribe_markdown_events(
@@ -117,7 +144,224 @@ fn subscribe_markdown_events(
 }
 
 impl TranscriptView {
-    pub(super) fn render_entry(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn ensure_rendered_markdown(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let streaming_id = super::thinking::streaming_answer(&self.entries, self.turn_active);
+        enum Needed {
+            Assistant {
+                cell_id: u64,
+                version: u64,
+                text: String,
+            },
+            User {
+                cell_id: u64,
+                version: u64,
+                text: String,
+            },
+            Notice {
+                cell_id: u64,
+                version: u64,
+                level: pled_harness_types::ToastLevel,
+                text: String,
+            },
+        }
+        let needed = match self.entries.get(ix) {
+            Some(entry) => match &entry.kind {
+                TimelineEntryKind::Assistant { cell_id, text, .. } => {
+                    if let Some(cached) = self.markdown_views.get_mut(cell_id) {
+                        let tick = self.view_lru_clock.wrapping_add(1);
+                        self.view_lru_clock = tick;
+                        cached.last_used = tick;
+                        if cached.version == entry.version {
+                            return;
+                        }
+                    }
+                    Needed::Assistant {
+                        cell_id: *cell_id,
+                        version: entry.version,
+                        text: text.clone(),
+                    }
+                }
+                TimelineEntryKind::User { cell_id, text, .. } if !text.is_empty() => {
+                    if let Some(cached) = self.user_views.get_mut(cell_id) {
+                        let tick = self.view_lru_clock.wrapping_add(1);
+                        self.view_lru_clock = tick;
+                        cached.last_used = tick;
+                        if cached.version == entry.version {
+                            return;
+                        }
+                    }
+                    Needed::User {
+                        cell_id: *cell_id,
+                        version: entry.version,
+                        text: text.clone(),
+                    }
+                }
+                TimelineEntryKind::Notice {
+                    cell_id,
+                    level,
+                    text,
+                } => {
+                    if let Some(cached) = self.notice_views.get_mut(cell_id) {
+                        let tick = self.view_lru_clock.wrapping_add(1);
+                        self.view_lru_clock = tick;
+                        cached.last_used = tick;
+                        if cached.version == entry.version {
+                            return;
+                        }
+                    }
+                    Needed::Notice {
+                        cell_id: *cell_id,
+                        version: entry.version,
+                        level: *level,
+                        text: text.clone(),
+                    }
+                }
+                _ => return,
+            },
+            None => return,
+        };
+        let tick = self.next_view_tick();
+        match needed {
+            Needed::Assistant {
+                cell_id,
+                version,
+                text,
+            } => {
+                let was_cached = self.markdown_views.contains_key(&cell_id);
+                let streaming = streaming_id == Some(cell_id);
+                sync_assistant_view(
+                    &mut self.markdown_views,
+                    cell_id,
+                    version,
+                    &text,
+                    streaming,
+                    true,
+                    tick,
+                    cx,
+                );
+                if !was_cached {
+                    if !streaming {
+                        if let Some(links) = self.file_links.get_mut(&cell_id) {
+                            links.generation = None;
+                        }
+                        if !self.pending_file_link_sync {
+                            self.pending_file_link_sync = true;
+                            cx.emit(TranscriptViewEvent::SyncFileLinks);
+                        }
+                    }
+                    Self::evict_lru_views(
+                        &mut self.markdown_views,
+                        &self.entries,
+                        &self.last_visible_range,
+                        streaming_id,
+                        cell_id,
+                        |k| match k {
+                            TimelineEntryKind::Assistant { cell_id, .. } => Some(*cell_id),
+                            _ => None,
+                        },
+                    );
+                }
+            }
+            Needed::User {
+                cell_id,
+                version,
+                text,
+            } => {
+                let theme = cx.theme().clone();
+                let was_cached = self.user_views.contains_key(&cell_id);
+                sync_plain_view(
+                    &mut self.user_views,
+                    ("transcript-user-md", cell_id),
+                    cell_id,
+                    version,
+                    &text,
+                    PlainStyle {
+                        color: theme.fg_strong,
+                        text_size: theme.font_sizes.fs_14,
+                        line_height: gpui::px(22.0),
+                    },
+                    true,
+                    tick,
+                    cx,
+                );
+                if !was_cached {
+                    Self::evict_lru_views(
+                        &mut self.user_views,
+                        &self.entries,
+                        &self.last_visible_range,
+                        streaming_id,
+                        cell_id,
+                        |k| match k {
+                            TimelineEntryKind::User { cell_id, .. } => Some(*cell_id),
+                            _ => None,
+                        },
+                    );
+                }
+            }
+            Needed::Notice {
+                cell_id,
+                version,
+                level,
+                text,
+            } => {
+                let theme = cx.theme().clone();
+                let was_cached = self.notice_views.contains_key(&cell_id);
+                let formatted = if level == pled_harness_types::ToastLevel::Error
+                    || is_raw_error_notice(&text)
+                {
+                    format_error_text(&text)
+                } else {
+                    crate::widgets::error_text::FormattedError {
+                        summary: text.clone(),
+                        hint: None,
+                        details: None,
+                        kind: crate::widgets::error_text::ErrorKind::Other,
+                    }
+                };
+                let fg = match level {
+                    pled_harness_types::ToastLevel::Info => theme.fg_dim,
+                    pled_harness_types::ToastLevel::Success => theme.green,
+                    pled_harness_types::ToastLevel::Warn => theme.yellow,
+                    pled_harness_types::ToastLevel::Error => theme.red,
+                };
+                let display_text = match &formatted.hint {
+                    Some(hint) => format!("{}\n{hint}", formatted.summary),
+                    None => formatted.summary,
+                };
+                sync_plain_view(
+                    &mut self.notice_views,
+                    ("transcript-notice-md", cell_id),
+                    cell_id,
+                    version,
+                    &display_text,
+                    PlainStyle {
+                        color: fg,
+                        text_size: theme.font_sizes.fs_12,
+                        line_height: gpui::px(18.0),
+                    },
+                    true,
+                    tick,
+                    cx,
+                );
+                if !was_cached {
+                    Self::evict_lru_views(
+                        &mut self.notice_views,
+                        &self.entries,
+                        &self.last_visible_range,
+                        streaming_id,
+                        cell_id,
+                        |k| match k {
+                            TimelineEntryKind::Notice { cell_id, .. } => Some(*cell_id),
+                            _ => None,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn render_entry(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        self.ensure_rendered_markdown(ix, cx);
         let Some(entry) = self.entries.get(ix) else {
             return div().into_any_element();
         };
@@ -206,11 +450,13 @@ impl TranscriptView {
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
+                        .min_w_0()
                         .gap(theme.spacing.s4)
                         .child(render_branch_button(
                             ("transcript-user-branch", id),
-                            "Branch from here",
+                            t!("transcript-branch-from-here"),
                             move |_, cx| {
                                 if let Some(view) = weak_here.upgrade() {
                                     view.update(cx, |_, cx| {
@@ -226,7 +472,7 @@ impl TranscriptView {
                         ))
                         .child(render_branch_button(
                             ("transcript-user-branch-edit", id),
-                            "Branch before & edit",
+                            t!("transcript-branch-before-edit"),
                             move |_, cx| {
                                 if let Some(view) = weak_edit.upgrade() {
                                     let prefill = Some(original_text.clone());
@@ -257,20 +503,43 @@ impl TranscriptView {
                 )
             }
             TimelineEntryKind::Assistant {
-                cell_id, complete, ..
+                cell_id,
+                text,
+                complete,
+                ..
             } => {
                 if let Some(cached) = self.markdown_views.get(cell_id) {
-                    let branch_footer = can_branch_assistant(*cell_id, *complete).then(|| {
-                        let id = *cell_id;
-                        let weak_branch = weak.clone();
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .pt(theme.spacing.s2)
-                            .child(render_branch_button(
+                    let id = *cell_id;
+                    let version = entry.version;
+                    let show_copy = *complete && !text.trim().is_empty();
+                    let show_branch = can_branch_assistant(id, *complete);
+                    let footer = (show_copy || show_branch).then(|| {
+                        let copied = self.copied_assistant == Some((id, version));
+                        let copy_btn = show_copy.then(|| {
+                            let weak_copy = weak.clone();
+                            let raw_text = text.clone();
+                            render_copy_button(
+                                ("transcript-assistant-copy", id),
+                                copied,
+                                move |_, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        raw_text.clone(),
+                                    ));
+                                    if let Some(view) = weak_copy.upgrade() {
+                                        view.update(cx, |this, cx| {
+                                            this.copied_assistant = Some((id, version));
+                                            cx.notify();
+                                        });
+                                    }
+                                },
+                                cx,
+                            )
+                        });
+                        let branch_btn = show_branch.then(|| {
+                            let weak_branch = weak.clone();
+                            render_branch_button(
                                 ("transcript-assistant-branch", id),
-                                "Branch from here",
+                                t!("transcript-branch-from-here"),
                                 move |_, cx| {
                                     if let Some(view) = weak_branch.upgrade() {
                                         view.update(cx, |_, cx| {
@@ -283,15 +552,27 @@ impl TranscriptView {
                                     }
                                 },
                                 cx,
-                            ))
+                            )
+                        });
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .min_w_0()
+                            .gap(theme.spacing.s4)
+                            .pt(theme.spacing.s2)
+                            .children(copy_btn)
+                            .children(branch_btn)
                     });
                     div()
-                        .id(("transcript-assistant", *cell_id))
+                        .id(("transcript-assistant", id))
                         .w_full()
+                        .min_w_0()
                         .py(theme.spacing.s4)
                         .child(cached.entity.clone())
                         .children(link_strip)
-                        .children(branch_footer)
+                        .children(footer)
                         .into_any_element()
                 } else {
                     div().into_any_element()
@@ -300,13 +581,13 @@ impl TranscriptView {
             TimelineEntryKind::Thinking {
                 cell_id,
                 text,
-                complete,
+                complete: _,
                 duration_label,
                 wait_label,
                 ts_ms,
             } => {
                 let id = *cell_id;
-                let live = !*complete && self.turn_active;
+                let live = self.thinking.is_streaming(id);
                 let preview = self.thinking.is_preview(id);
                 if preview {
                     self.thinking_scroll.scroll_to_bottom();
@@ -466,7 +747,18 @@ impl TranscriptView {
                 text,
             } => {
                 let id = *cell_id;
-                let formatted = format_error_text(text);
+                let formatted = if *level == pled_harness_types::ToastLevel::Error
+                    || is_raw_error_notice(text)
+                {
+                    format_error_text(text)
+                } else {
+                    crate::widgets::error_text::FormattedError {
+                        summary: text.clone(),
+                        hint: None,
+                        details: None,
+                        kind: crate::widgets::error_text::ErrorKind::Other,
+                    }
+                };
                 let details_expanded = self.expanded_notices.contains(&id);
                 let body = self
                     .notice_views
@@ -565,7 +857,13 @@ impl TranscriptView {
                     theme.hover
                 })
             })
-            .child(div().w_full().max_w(theme.layout.read_w).child(inner))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .max_w(theme.layout.read_w)
+                    .child(inner),
+            )
             .into_any_element()
     }
 

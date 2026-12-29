@@ -179,6 +179,10 @@ impl TextInput {
         if !self.is_selecting {
             return false;
         }
+        if event.pressed_button != Some(gpui::MouseButton::Left) {
+            self.is_selecting = false;
+            return false;
+        }
         let target = self.index_for_mouse_position(event.position);
         self.step_cursor(target, true, true, window);
         true
@@ -360,11 +364,12 @@ impl TextInput {
         if self.buffer.is_multiline() {
             return TextInputKeyOutcome::default();
         }
-        if let Some(handler) = self.on_cancel.clone() {
-            window.defer(cx, move |window, cx| {
-                handler(window, cx);
-            });
-        }
+        let Some(handler) = self.on_cancel.clone() else {
+            return TextInputKeyOutcome::default();
+        };
+        window.defer(cx, move |window, cx| {
+            handler(window, cx);
+        });
         TextInputKeyOutcome::consumed_only()
     }
 

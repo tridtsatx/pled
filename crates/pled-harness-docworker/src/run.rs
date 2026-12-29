@@ -19,16 +19,19 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pled_harness_pdf::{PdfError, PdfRequest, PdfResponse};
+use pled_harness_doc_types::pdf::{PdfError, PdfRequest, PdfResponse};
 
 use crate::error::DocError;
 use crate::gate::Gate;
 use crate::limits::{
     MAX_CONCURRENT_WORKERS, MAX_REQUEST_BYTES, MAX_WORKER_STDERR_BYTES, WorkerLimits,
 };
-use crate::protocol::{DocRequest, DocResponse, OfficeRequest, OfficeResult};
+use crate::protocol::{
+    DocRequest, DocResponse, OfficeBuildRequest, OfficeBuildResult, OfficeCheckRequest,
+    OfficeCheckResult, OfficeRequest, OfficeResult,
+};
 use crate::worker_proc::WorkerProc;
-use crate::{TEST_HOOK_ENV, WORKER_SUBCOMMAND, memwatch, validate, worker_exe};
+use crate::{TEST_HOOK_ENV, memwatch, validate, worker_exe};
 
 #[cfg(test)]
 #[path = "run_tests.rs"]
@@ -75,11 +78,47 @@ pub fn run_office(req: OfficeRequest, limits: WorkerLimits) -> Result<OfficeResu
     }
 }
 
+/// Build an Office or PDF document from an XML DSL file in an isolated child process.
+pub fn run_office_build(
+    req: OfficeBuildRequest,
+    limits: WorkerLimits,
+) -> Result<(Vec<u8>, Vec<pled_harness_doc_types::ParseDiagnostic>), DocError> {
+    use base64::Engine as _;
+    let mut doc = DocRequest::office_build(req);
+    doc.limits = limits;
+    let OfficeBuildResult {
+        bytes_base64,
+        diagnostics,
+    } = match run_worker(&doc)? {
+        DocResponse::OfficeBuild(res) => res,
+        other => return Err(wrong_kind(&other)),
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(bytes_base64)
+        .map_err(|e| DocError::Protocol(format!("invalid base64 in office build response: {e}")))?;
+    Ok((bytes, diagnostics))
+}
+
+/// Parse and validate an XML DSL file in an isolated child process.
+pub fn run_office_check(
+    req: OfficeCheckRequest,
+    limits: WorkerLimits,
+) -> Result<OfficeCheckResult, DocError> {
+    let mut doc = DocRequest::office_check(req);
+    doc.limits = limits;
+    match run_worker(&doc)? {
+        DocResponse::OfficeCheck(res) => Ok(res),
+        other => Err(wrong_kind(&other)),
+    }
+}
+
 fn wrong_kind(response: &DocResponse) -> DocError {
     // `validate::check` already refuses this; kept as an error rather than a panic.
     let kind = match response {
         DocResponse::Pdf(_) => "pdf",
         DocResponse::Office(_) => "office",
+        DocResponse::OfficeBuild(_) => "office_build",
+        DocResponse::OfficeCheck(_) => "office_check",
         DocResponse::PdfFailed(_) | DocResponse::OfficeFailed { .. } => "error",
     };
     DocError::Protocol(format!("unexpected {kind} response"))
@@ -128,7 +167,10 @@ pub(crate) fn run_gated(
     match response {
         DocResponse::PdfFailed(wire) => Err(DocError::Pdf(PdfError::from_wire(wire))),
         DocResponse::OfficeFailed { message } => Err(DocError::Office(message)),
-        ok @ (DocResponse::Pdf(_) | DocResponse::Office(_)) => Ok(ok),
+        ok @ (DocResponse::Pdf(_)
+        | DocResponse::Office(_)
+        | DocResponse::OfficeBuild(_)
+        | DocResponse::OfficeCheck(_)) => Ok(ok),
     }
 }
 
@@ -162,8 +204,7 @@ fn supervise(
     inject_fault: bool,
 ) -> Result<DocResponse, DocError> {
     let mut cmd = Command::new(exe);
-    cmd.arg(WORKER_SUBCOMMAND)
-        .env_clear()
+    cmd.env_clear()
         .envs(worker_env())
         .env("RAYON_NUM_THREADS", "1")
         .stdin(Stdio::piped())

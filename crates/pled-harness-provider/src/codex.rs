@@ -136,8 +136,6 @@ impl Codex {
             account_id: auth.account_id(),
         })
     }
-
-    /// `true` if configured with a ChatGPT OAuth credential.
     pub fn is_oauth(&self) -> bool {
         self.auth.as_ref().is_some_and(CodexAuth::is_oauth)
     }
@@ -414,6 +412,18 @@ impl Provider for Codex {
 
     fn has_reset_credits(&self) -> bool {
         self.reset_auth().is_some()
+    }
+
+    async fn fetch_rate_limits(
+        &self,
+    ) -> Result<Option<Vec<pled_harness_types::RateWindowInfo>>, ProviderError> {
+        let Some(auth) = self.reset_auth() else {
+            return Ok(None);
+        };
+        let now = i64::try_from(pled_harness_types::now_ms() / 1000).unwrap_or(i64::MAX);
+        crate::limits::codex::fetch_usage(&self.client, &self.resets_base, &auth, now)
+            .await
+            .map(Some)
     }
 
     async fn reset_credits(

@@ -271,6 +271,7 @@ impl Render for ShortcutsSheet {
             .child(keyboard_icon(theme.accent_text, px(16.0)))
             .child(
                 div()
+                    .flex_shrink_0()
                     .text_size(theme.font_sizes.fs_14)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.fg_strong)
@@ -279,6 +280,8 @@ impl Render for ShortcutsSheet {
             .child(div().flex_1())
             .child(
                 div()
+                    .min_w_0()
+                    .truncate()
                     .text_size(theme.font_sizes.fs_12)
                     .text_color(theme.fg_faint)
                     .child(t!("overlay-shortcuts-rebind-hint")),

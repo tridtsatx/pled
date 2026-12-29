@@ -297,6 +297,13 @@ fn image_placeholder(n: usize, source: &ImageSource) -> Option<String> {
             Some(format!("[Image {n}: {path}]"))
         }
         ImageSource::Path(path) => Some(format!("[Image {n}: {}]", path.display())),
+        ImageSource::Upload { name, .. } => {
+            if name.trim().is_empty() {
+                Some(format!("[Image {n}]"))
+            } else {
+                Some(format!("[Image {n}: {name}]"))
+            }
+        }
         ImageSource::Bytes { .. } => None,
     }
 }

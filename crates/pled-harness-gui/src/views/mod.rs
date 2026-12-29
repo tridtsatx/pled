@@ -27,6 +27,7 @@ mod settings_disk;
 pub mod settings_disk_logic;
 pub mod settings_dynamic;
 pub mod settings_logic;
+pub mod settings_memory;
 mod settings_network;
 mod settings_picker_view;
 mod settings_privacy;
@@ -48,7 +49,11 @@ mod settings_theme;
 mod settings_theme_picker;
 mod settings_update;
 pub mod settings_update_logic;
+pub mod usage;
+mod usage_render;
 
+#[cfg(test)]
+mod audit_hooks;
 #[cfg(test)]
 mod context_tests;
 #[cfg(test)]
@@ -105,6 +110,7 @@ pub use settings_logic::{
     SelectOptionItem, SettingControlKind, SettingsAction, SettingsEvent, SettingsInput,
     ThemeAction, classify_provider_row,
 };
+pub use settings_memory::*;
 pub use settings_profiles::{
     ProfileSectionItem, ProfileSectionRow, profile_select_options, route_tier,
 };
@@ -112,3 +118,5 @@ pub use settings_search::{
     DynamicRow, DynamicRowTarget, RankedSettingHit, RankedSettingsSearch, SearchableRow,
     SettingsFocusTarget, rank_settings_search, rank_settings_search_with_input,
 };
+pub use settings_sections::{RulesDraftOp, RulesDraftState, render_rules_section_interactive};
+pub use usage::*;

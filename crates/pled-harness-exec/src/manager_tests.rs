@@ -603,6 +603,48 @@ async fn a_finished_task_survives_more_ends_than_max_tasks() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn terminal_ram_buffers_are_bounded_while_spools_keep_tail() {
+    use crate::state::{MAX_TERMINAL_BUFFERS, MAX_TERMINAL_TASKS};
+
+    let (mgr, _tmp) = test_manager(ExecConfig::default());
+    let total = MAX_TERMINAL_BUFFERS + 2;
+    let mut infos = Vec::with_capacity(total);
+    for idx in 0..total {
+        let info = mgr
+            .spawn(test_spec(&format!("printf 'line-{idx}'")))
+            .await
+            .unwrap();
+        let ended = mgr.wait(&info.id, Duration::from_secs(5), false).await;
+        assert!(
+            matches!(ended, WaitResult::Ended(ref info) if info.status == TaskStatus::Completed)
+        );
+        infos.push(info);
+    }
+
+    assert_eq!(mgr.list(None).len(), total);
+    assert!(total <= MAX_TERMINAL_TASKS);
+    {
+        let tasks = mgr.state.tasks.lock().unwrap();
+        for old in &infos[..2] {
+            assert!(
+                tasks[&old.id].buffer.is_none(),
+                "old terminal task {} should drop its RAM buffer",
+                old.id
+            );
+        }
+        for recent in &infos[2..] {
+            assert!(
+                tasks[&recent.id].buffer.is_some(),
+                "recent terminal task {} should keep its RAM buffer",
+                recent.id
+            );
+        }
+    }
+    assert_eq!(mgr.tail(&infos[0].id, 5).await.unwrap(), vec!["line-0"]);
+    mgr.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn running_tasks_are_never_evicted() {
     use crate::state::MAX_TERMINAL_TASKS;
 

@@ -87,6 +87,18 @@ fn requires_session(req: &Request) -> bool {
             | Request::SetApiKey { .. }
             | Request::Logout { .. }
             | Request::SetAuthAccount { .. }
+            | Request::GetUsageOverview { .. }
+            | Request::GenerateMedia { .. }
+            | Request::ListMemories { .. }
+            | Request::SaveMemory { .. }
+            | Request::DeleteMemory { .. }
+            | Request::SetMemoryPinned { .. }
+            | Request::ListPermissionRules { .. }
+            | Request::MutatePermissionRule { .. }
+            | Request::McpAuth { .. }
+            | Request::CancelMcpAuth { .. }
+            | Request::McpLogout { .. }
+            | Request::ReloadPlugins
     )
 }
 
@@ -428,6 +440,13 @@ impl Client {
             Ok(line) => line,
             Err(error) => return Err(ClientError::Json(error)),
         };
+        if line.len() > super::reconnect::MAX_NDJSON_LINE {
+            return Err(ClientError::Daemon(format!(
+                "request {req_name} is {} bytes, over the {} byte wire limit",
+                line.len(),
+                super::reconnect::MAX_NDJSON_LINE,
+            )));
+        }
         line.push('\n');
         let writer = lock(&self.writer_tx).clone();
         let Some(writer) = writer else {

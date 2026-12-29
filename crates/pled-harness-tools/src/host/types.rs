@@ -319,6 +319,44 @@ pub enum ParentReply {
     NotAnswering,
 }
 
+/// Parameters passed from media tools to [`ToolHost::generate_media`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolMediaRequest {
+    pub kind: pled_harness_types::media::MediaKind,
+    pub prompt: String,
+    pub model: Option<String>,
+    pub size: Option<String>,
+    pub aspect_ratio: Option<String>,
+    pub duration_secs: Option<u32>,
+    pub count: Option<u32>,
+    pub reference_images: Vec<String>,
+    pub output_path: Option<String>,
+}
+
+/// Borrow mode requested by a tool against the session's file ledger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorrowMode {
+    /// Shared read borrow (`&`): compatible with other shared borrows and disjoint scopes.
+    Shared,
+    /// Exclusive write borrow (`&mut`): conflicts with overlapping borrows from other agents.
+    Exclusive,
+}
+
+/// Compact delta returned by [`ToolHost::ledger_delta_read`] when a file changed
+/// slightly since the agent's last clean full read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeltaRead {
+    pub old_short: String,
+    pub new_short: String,
+    pub total_lines: usize,
+    pub old_line_count: usize,
+    pub changed_lines: usize,
+    /// 0-based, sorted, non-overlapping line ranges (including context) to render.
+    pub ranges: Vec<std::ops::Range<usize>>,
+    /// Estimated tokens saved versus sending the full file again.
+    pub saved_tokens: u64,
+}
+
 /// What kind of change a tool is about to make, passed to [`ToolHost::ledger_check`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteIntent {

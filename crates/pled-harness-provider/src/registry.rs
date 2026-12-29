@@ -19,6 +19,7 @@ pub use crate::dialect::{DialectFactory, known_dialects};
 pub use credentials::{
     CredentialsSaved, ResolvedCredential, TokenRefresher, resolve_provider_credential,
 };
+pub use media_routing::MediaRouteTarget;
 pub use reload::ReloadReport;
 pub use routing::resolve_default_route;
 pub(crate) use setup::opencode_config;
@@ -27,6 +28,7 @@ pub use stt_routing::SttRoute;
 
 mod catalog;
 mod credentials;
+mod media_routing;
 mod mock_script;
 mod reload;
 mod routing;

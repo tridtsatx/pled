@@ -903,3 +903,32 @@ async fn freehand_never_arms_a_timer_or_pings() {
     assert_eq!(mock.requests().len(), 1, "only the real request");
     assert_eq!(warm_pings(&session), 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn interrupt_cancels_in_flight_idle_compaction() {
+    let (core, mock, _tmp, id) = setup_test_session_with(|config| {
+        idle(IdleCacheMode::Compact, "5m", "30m")(config);
+        config.context.idle.compact_min_tokens = 1;
+    })
+    .await;
+    let session = core.session(&id).unwrap();
+    let main = session.main_agent().unwrap();
+    let start = Instant::now();
+    seed_history(&main);
+    mock.push(MockResponse::Text("answer".into()));
+    turn(&session, &main, "hi").await;
+    mock.push(MockResponse::Slow {
+        text: SUMMARY.into(),
+        delay: secs(30),
+    });
+    at(start, FIRST + secs(1)).await;
+    settle(|| mock.requests().len() == 2).await;
+    assert!(main.is_running(), "idle compaction holds the turn lock");
+
+    session.interrupt();
+    settle(|| !main.is_running()).await;
+    assert!(
+        !summarized(&main),
+        "interrupted idle compaction must not commit"
+    );
+}

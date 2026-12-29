@@ -34,7 +34,13 @@ pub(crate) static GATEWAY_PROVIDERS: &[BuiltinProvider] = &[
             model("grok-4.3", "Grok 4.3", Some(1_000_000)),
         ],
         Compat::DEFAULT,
-    ),
+    )
+    .image_models(&[model(
+        "grok-imagine-image-2.0",
+        "Grok Imagine Image 2.0",
+        None,
+    )])
+    .video_models(&[model("grok-imagine-video", "Grok Imagine Video", None)]),
     BuiltinProvider::api(
         "groq",
         "Groq",

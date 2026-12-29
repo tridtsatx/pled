@@ -449,10 +449,47 @@ impl<V: TextInputHost> TextInputElement<V> {
         bounds: Bounds<Pixels>,
         window: &Window,
     ) -> TextInputPrepaint {
-        let runs = build_text_runs(&display_text, is_empty, marked_range, font, text_color);
-        let line = window
-            .text_system()
-            .shape_line(display_text, font_size, &runs, None);
+        let mut display_text = display_text;
+        let runs = build_text_runs(
+            &display_text,
+            is_empty,
+            marked_range,
+            font.clone(),
+            text_color,
+        );
+        let mut line =
+            window
+                .text_system()
+                .shape_line(display_text.clone(), font_size, &runs, None);
+        if is_empty && line.width > bounds.size.width && bounds.size.width > px(8.0) {
+            let chars: Vec<char> = display_text.chars().collect();
+            let mut lo = 0usize;
+            let mut hi = chars.len();
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                let mut candidate: String = chars[..mid].iter().collect();
+                candidate.push('…');
+                let c_runs = build_text_runs(&candidate, true, None, font.clone(), text_color);
+                let shaped = window.text_system().shape_line(
+                    SharedString::from(candidate),
+                    font_size,
+                    &c_runs,
+                    None,
+                );
+                if shaped.width <= bounds.size.width {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            let mut final_text: String = chars[..lo].iter().collect();
+            final_text.push('…');
+            display_text = SharedString::from(final_text);
+            let f_runs = build_text_runs(&display_text, true, None, font, text_color);
+            line = window
+                .text_system()
+                .shape_line(display_text, font_size, &f_runs, None);
+        }
         let cursor_pos = if is_empty {
             px(0.0)
         } else {

@@ -24,6 +24,43 @@ impl std::fmt::Display for PluginKind {
     }
 }
 
+/// Least-privilege permissions declared by a plugin in `[permissions]`.
+///
+/// Defaults to denying all filesystem, configuration, command execution,
+/// network, and environment access.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PluginPermissions {
+    /// Allow `pled.read_file(path)` within bounded paths.
+    pub read_file: bool,
+    /// Allow `pled.glob(pattern)` within bounded paths.
+    pub glob: bool,
+    /// Allow `pled.config(key)` with sensitive keys redacted.
+    pub config: bool,
+    /// Allow `pled.exec(cmd, args?)` with bounded output and timeout.
+    pub exec: bool,
+    /// Declared network permission (reserved; no Lua network API is exposed).
+    pub network: bool,
+    /// Declared environment permission (reserved; no raw env API is exposed).
+    pub env: bool,
+    /// Optional allowlist of command names for `pled.exec`.
+    /// Empty allows any command when `exec` is `true`.
+    pub allowed_commands: Vec<String>,
+    /// Optional path prefixes (relative to cwd or absolute) restricting `read_file` and `glob`.
+    /// Empty restricts access to the active `cwd`.
+    pub allowed_paths: Vec<String>,
+    /// Optional allowlist of config key prefixes for `pled.config`.
+    /// Empty allows any non-secret config key when `config` is `true`.
+    pub allowed_config_keys: Vec<String>,
+}
+
+impl PluginPermissions {
+    /// Whether any privileged capability flag is enabled.
+    pub fn allows_any_privileged(&self) -> bool {
+        self.read_file || self.glob || self.config || self.exec || self.network || self.env
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginManifest {
     pub name: String,
@@ -33,6 +70,8 @@ pub struct PluginManifest {
     pub entry: Option<PathBuf>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub permissions: PluginPermissions,
 }
 
 impl PluginManifest {
@@ -187,40 +226,72 @@ impl<'de> Deserialize<'de> for HookResult {
             },
             Value::Object(map) => {
                 if let Some(deny_val) = map.get("deny").or_else(|| map.get("Deny")) {
-                    let reason = match deny_val {
-                        Value::String(r) => r.clone(),
-                        Value::Object(sub) => sub
-                            .get("reason")
-                            .and_then(Value::as_str)
-                            .unwrap_or("denied")
-                            .to_string(),
-                        _ => deny_val.to_string(),
-                    };
-                    return Ok(Self::Deny { reason });
+                    match deny_val {
+                        Value::Bool(false) | Value::Null => {}
+                        Value::Bool(true) => {
+                            let reason = map
+                                .get("reason")
+                                .or_else(|| map.get("message"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("denied")
+                                .to_string();
+                            return Ok(Self::Deny { reason });
+                        }
+                        Value::String(r) => return Ok(Self::Deny { reason: r.clone() }),
+                        Value::Object(sub) => {
+                            let reason = sub
+                                .get("reason")
+                                .or_else(|| sub.get("message"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("denied")
+                                .to_string();
+                            return Ok(Self::Deny { reason });
+                        }
+                        other => {
+                            return Ok(Self::Deny {
+                                reason: other.to_string(),
+                            });
+                        }
+                    }
                 }
                 if let Some(input_val) = map.get("modify_input").or_else(|| map.get("ModifyInput"))
+                    && !input_val.is_null()
                 {
                     return Ok(Self::ModifyInput(input_val.clone()));
                 }
-                if let Some(Value::String(typ)) = map.get("type") {
+                if let Some(Value::String(typ)) = map.get("type").or_else(|| map.get("action")) {
                     match typ.to_ascii_lowercase().as_str() {
-                        "continue" => return Ok(Self::Continue),
-                        "deny" => {
+                        "continue" | "allow" => return Ok(Self::Continue),
+                        "deny" | "block" => {
                             let reason = map
                                 .get("reason")
+                                .or_else(|| map.get("message"))
                                 .and_then(Value::as_str)
                                 .unwrap_or("denied")
                                 .to_string();
                             return Ok(Self::Deny { reason });
                         }
                         "modify_input" | "modify" => {
-                            let input = map.get("input").cloned().unwrap_or(Value::Null);
+                            let input = map
+                                .get("input")
+                                .or_else(|| map.get("modify_input"))
+                                .cloned()
+                                .unwrap_or(Value::Null);
                             return Ok(Self::ModifyInput(input));
                         }
                         _ => {}
                     }
                 }
-                if map.contains_key("continue") {
+                if let Some(cont) = map.get("continue") {
+                    if cont.as_bool() == Some(false) {
+                        let reason = map
+                            .get("reason")
+                            .or_else(|| map.get("message"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("denied")
+                            .to_string();
+                        return Ok(Self::Deny { reason });
+                    }
                     return Ok(Self::Continue);
                 }
                 Ok(Self::Continue)

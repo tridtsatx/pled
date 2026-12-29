@@ -39,10 +39,10 @@ export function PermissionCard({
             {request.risk}
           </span>
         )}
-        <span className="ml-auto font-mono text-[11px] text-dim">{request.agent_name}</span>
+        <span className="ml-auto max-w-full truncate font-mono text-[11px] text-dim">{request.agent_name}</span>
       </div>
 
-      <div className="mt-2 font-mono text-[12.5px] text-strong">{request.title}</div>
+      <div className="mt-2 font-mono text-[12.5px] break-words text-strong">{request.title}</div>
       {request.detail && (
         <div className="mt-2 max-h-60 overflow-auto rounded-md border border-line">
           {isDiff ? (
@@ -62,7 +62,7 @@ export function PermissionCard({
             <span>Explanation</span>
             {explanation.level && <span className="uppercase text-dim">({explanation.level})</span>}
           </div>
-          <p className="m-0 leading-relaxed whitespace-pre-wrap">{explanation.text}</p>
+          <p className="m-0 leading-relaxed whitespace-pre-wrap break-words">{explanation.text}</p>
         </div>
       )}
 
@@ -73,7 +73,7 @@ export function PermissionCard({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Optional denial reason sent to the model…"
-            className="h-7 flex-1 rounded-sm border border-line2 bg-surface2 px-2 text-[12px] text-strong placeholder:text-faint"
+            className="h-7 min-w-0 flex-1 rounded-sm border border-line2 bg-surface2 px-2 text-[12px] text-strong placeholder:text-faint"
           />
           <button
             type="button"

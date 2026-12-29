@@ -42,8 +42,11 @@ fn base_spec(cwd: &Path) -> SessionSpec {
                 "/tmp/test.sock".to_string(),
             ],
             tools: vec!["echo_x".to_string(), "read_file".to_string()],
+            http: None,
         },
+        native_web_search: false,
         resume: None,
+        fork_from: None,
         seed: None,
     }
 }
@@ -1323,6 +1326,7 @@ async fn compaction_only_session_with_empty_mcp_command_omits_p_and_allowed_tool
         command: PathBuf::new(),
         args: Vec::new(),
         tools: vec!["echo_x".to_string()],
+        http: None,
     };
     let session = transport.open(spec).await.expect("open");
     let mut st = session

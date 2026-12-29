@@ -1,13 +1,14 @@
 //! Pure data models, control classification, locking, and validation helpers
 //! for [`super::SettingsView`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use gpui::SharedString;
 use pled_harness_config::registry::{self, Origin, SettingEntry, SettingKind, SettingsTab};
 use pled_harness_config::toml;
 use pled_harness_types::{
-    AuthState, Config, McpServerInfo, NetworkStatus, ProviderAuthInfo, RemotePairing, RemoteStatus,
+    AuthState, Config, McpServerInfo, NetworkStatus, PermissionRuleKindWire,
+    PermissionRuleScopeWire, PermissionRuleWire, ProviderAuthInfo, RemotePairing, RemoteStatus,
     UpdateStatus,
 };
 
@@ -72,6 +73,21 @@ pub enum SettingsAction {
         pattern: String,
         scope: RuleScope,
     },
+    /// Add or remove a live permission rule (`Request::MutatePermissionRule`).
+    MutatePermissionRule {
+        scope: PermissionRuleScopeWire,
+        kind: PermissionRuleKindWire,
+        rule: String,
+        remove: bool,
+    },
+    /// Clear all runtime `AllowSession` grants (`Request::ClearSessionPermissionGrants`).
+    ClearSessionPermissionGrants,
+    /// Start OAuth login for an HTTP MCP server (`Request::McpAuth`).
+    McpAuth(String),
+    /// Cancel an in-progress MCP OAuth login (`Request::CancelMcpAuth`).
+    CancelMcpAuth(String),
+    /// Clear stored OAuth tokens for an MCP server (`Request::McpLogout`).
+    McpLogout(String),
     /// Ask the daemon for the network status (`Request::NetworkStatus`).
     NetworkRefresh,
     /// Measure the resolvers again (`Request::NetworkRetest`).
@@ -240,6 +256,10 @@ pub struct SettingsInput {
     pub shortcuts: Vec<ShortcutEntry>,
     pub daemon: Option<DaemonSectionInfo>,
     pub extra_rules: Vec<PermissionRuleItem>,
+    /// Live permission rules from `Reply::PermissionRules`; `None` falls back to `config` + `extra_rules`.
+    pub permission_rules: Option<Vec<PermissionRuleWire>>,
+    /// MCP server names currently running an OAuth login flow (`mcp:<server>`).
+    pub mcp_auth_in_progress: BTreeSet<String>,
     /// Where `auth.json` and `prefs.toml` live (Share setup reads them).
     pub paths: pled_harness_config::Paths,
     /// The daemon's network autotune (Settings › Network); `None` until it answers.
@@ -277,6 +297,8 @@ impl Default for SettingsInput {
             shortcuts: Vec::new(),
             daemon: None,
             extra_rules: Vec::new(),
+            permission_rules: None,
+            mcp_auth_in_progress: BTreeSet::new(),
             paths: pled_harness_config::Paths::discover(),
             network_status: None,
             remote_status: None,
@@ -533,4 +555,102 @@ pub fn collect_permission_rules(
         });
     }
     out
+}
+
+/// OAuth status badge displayed on an MCP server row in Settings › Tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum McpAuthBadge {
+    None,
+    AuthRequired,
+    Authorizing,
+    SignedIn,
+}
+
+/// Classifies the OAuth badge and actions for an MCP server row.
+pub fn classify_mcp_auth_state(
+    info: Option<&McpServerInfo>,
+    auth_in_progress: bool,
+) -> McpAuthBadge {
+    if auth_in_progress {
+        McpAuthBadge::Authorizing
+    } else if let Some(rt) = info {
+        if rt.oauth_signed_in {
+            McpAuthBadge::SignedIn
+        } else if rt.auth_required {
+            McpAuthBadge::AuthRequired
+        } else {
+            McpAuthBadge::None
+        }
+    } else {
+        McpAuthBadge::None
+    }
+}
+
+/// Maps UI [`RuleScope`] to the wire [`PermissionRuleScopeWire`].
+pub const fn rule_scope_to_wire(scope: RuleScope) -> PermissionRuleScopeWire {
+    match scope {
+        RuleScope::Everywhere => PermissionRuleScopeWire::Global,
+        RuleScope::Project => PermissionRuleScopeWire::Project,
+        RuleScope::Session => PermissionRuleScopeWire::Session,
+    }
+}
+
+/// Maps wire [`PermissionRuleScopeWire`] to UI [`RuleScope`].
+pub const fn rule_scope_from_wire(scope: PermissionRuleScopeWire) -> RuleScope {
+    match scope {
+        PermissionRuleScopeWire::Global => RuleScope::Everywhere,
+        PermissionRuleScopeWire::Project => RuleScope::Project,
+        PermissionRuleScopeWire::Session => RuleScope::Session,
+    }
+}
+
+/// Maps UI [`RuleDecisionKind`] to wire [`PermissionRuleKindWire`] (`Ask` has no wire counterpart).
+pub const fn rule_kind_to_wire(kind: RuleDecisionKind) -> Option<PermissionRuleKindWire> {
+    match kind {
+        RuleDecisionKind::Allow => Some(PermissionRuleKindWire::Allow),
+        RuleDecisionKind::Deny => Some(PermissionRuleKindWire::Deny),
+        RuleDecisionKind::Ask => None,
+    }
+}
+
+/// Maps wire [`PermissionRuleKindWire`] to UI [`RuleDecisionKind`].
+pub const fn rule_kind_from_wire(kind: PermissionRuleKindWire) -> RuleDecisionKind {
+    match kind {
+        PermissionRuleKindWire::Allow => RuleDecisionKind::Allow,
+        PermissionRuleKindWire::Deny => RuleDecisionKind::Deny,
+    }
+}
+
+/// Builds the live permission rule list from `Reply::PermissionRules` when loaded, falling back
+/// to config `[permissions].allow`/`deny` plus `extra` before the daemon answers.
+pub fn collect_permission_rules_snapshot(
+    config: &Config,
+    live_rules: Option<&[PermissionRuleWire]>,
+    extra: &[PermissionRuleItem],
+) -> Vec<PermissionRuleItem> {
+    if let Some(rules) = live_rules {
+        let mut seen = HashSet::new();
+        let mut out = Vec::with_capacity(rules.len());
+        for item in rules {
+            let entry = PermissionRuleItem {
+                kind: rule_kind_from_wire(item.kind),
+                pattern: item.rule.clone(),
+                scope: rule_scope_from_wire(item.scope),
+            };
+            let key = (item.scope, item.kind, item.rule.as_str());
+            if seen.insert(key) {
+                out.push(entry);
+            }
+        }
+        return out;
+    }
+    collect_permission_rules(config, extra)
+}
+
+/// Counts active session-scoped permission grants in `rules`.
+pub fn count_session_grants(rules: &[PermissionRuleItem]) -> usize {
+    rules
+        .iter()
+        .filter(|r| r.scope == RuleScope::Session)
+        .count()
 }

@@ -95,6 +95,14 @@ impl RunState {
         output
     }
 
+    pub(super) fn final_assistant_text(&self) -> String {
+        self.items
+            .iter()
+            .max_by_key(|(seq, _)| *seq)
+            .map(|(_, item)| item.text.clone())
+            .unwrap_or_default()
+    }
+
     pub(super) fn observe_tool(&mut self, item: &TranscriptItem) -> Option<(String, ToolStatus)> {
         let TranscriptKind::ToolCall {
             call_id,

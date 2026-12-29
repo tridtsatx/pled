@@ -32,7 +32,7 @@ const QR_SIDE: f32 = 232.0;
 pub(super) struct RemotePageState {
     /// `Request::RemoteStatus` was sent by this view (once per view).
     status_requested: bool,
-    rename: Option<RenameForm>,
+    pub(super) rename: Option<RenameForm>,
     /// The device whose Revoke button was pressed once: the next press confirms.
     revoke_armed: Option<String>,
     /// The QR of the open offer, encoded once per code (`None` inside: it does not fit).
@@ -44,7 +44,7 @@ pub(super) struct RemotePageState {
     pair_error: Option<String>,
 }
 
-struct RenameForm {
+pub(super) struct RenameForm {
     device: String,
     input: Entity<InlineInput>,
 }
@@ -143,10 +143,11 @@ impl SettingsView {
                     view.update(cx, |this, cx| this.submit_rename(cx));
                 }
             })
-            .on_cancel(move |_window, cx| {
+            .on_cancel(move |window, cx| {
                 if let Some(view) = weak_cancel.upgrade() {
                     view.update(cx, |this, cx| {
                         this.remote.rename = None;
+                        this.restore_focus(window, cx);
                         cx.notify();
                     });
                 }

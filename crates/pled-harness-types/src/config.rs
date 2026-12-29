@@ -14,6 +14,7 @@ mod context;
 mod economy;
 mod idle;
 mod mcp_mode;
+mod media;
 mod network;
 mod profiles;
 mod provider;
@@ -31,6 +32,7 @@ pub use context::*;
 pub use economy::{DEFAULT_ECONOMY_QUOTA_WEIGHT, DEFAULT_ECONOMY_TIME_WEIGHT, EconomyConfig};
 pub use idle::{DEFAULT_IDLE_WARM_FOR_SECS, IdleCacheConfig, IdleCacheMode, MIN_IDLE_TTL_SECS};
 pub use mcp_mode::{DEFAULT_MCP_CLI_THRESHOLD_TOKENS, McpMode};
+pub use media::{DEFAULT_VIDEO_DURATION_SECS, MediaConfig};
 pub use network::*;
 pub use profiles::{
     DEFAULT_KEEP_TURNS, DEFAULT_WHOLE_FILE_LINES, EditKind, ProfileOverride, ProfilesConfig,
@@ -85,6 +87,8 @@ pub struct Config {
     pub update: UpdateConfig,
     /// `[voice]`: voice input capture and speech-to-text preferences.
     pub voice: VoiceConfig,
+    /// `[media]`: image and video generation preferences.
+    pub media: MediaConfig,
     /// Zero-data-retention routing (`zdr = "always" | "session" | "off"`).
     pub zdr: ZdrMode,
     /// `[privacy]`: the global ZDR-only switch.
@@ -100,13 +104,86 @@ pub struct Config {
     pub tools: BTreeMap<String, ToolToggle>,
 }
 
+/// Canonical builtin provider IDs recognized by [`Config::default_route`],
+/// including synthesized/external-CLI providers that require no `[providers.<id>]`
+/// table in `config.toml`. Kept in 1:1 parity with `pled-harness-provider` by test.
+pub const BUILTIN_PROVIDER_IDS: &[&str] = &[
+    "alibaba",
+    "alibaba-cn",
+    "alibaba-coding-plan",
+    "alibaba-coding-plan-cn",
+    "alibaba-token-plan",
+    "alibaba-token-plan-cn",
+    "anthropic",
+    "antigravity",
+    "cerebras",
+    "chutes",
+    "claude-sub",
+    "deepgram",
+    "deepinfra",
+    "deepseek",
+    "devin",
+    "elevenlabs",
+    "fireworks-ai",
+    "gemini",
+    "groq",
+    "huggingface",
+    "kimi-code",
+    "kimi-code-global",
+    "lmstudio",
+    "minimax",
+    "minimax-cn",
+    "minimax-coding-plan",
+    "minimax-coding-plan-cn",
+    "mistral",
+    "moonshot",
+    "nebius",
+    "nvidia",
+    "ollama",
+    "ollama-cloud",
+    "openai",
+    "openai-api",
+    "opencode",
+    "opencode-go",
+    "opencode-zen",
+    "openrouter",
+    "siliconflow",
+    "siliconflow-cn",
+    "stepfun-step-plan",
+    "synthetic",
+    "tencent-token-plan",
+    "tencent-token-plan-intl",
+    "togetherai",
+    "volcengine-coding-plan",
+    "xai",
+    "zai",
+    "zai-coding",
+    "zhipuai",
+    "zhipuai-coding-plan",
+];
+
 impl Config {
-    /// Default route from `[provider].default`, parsed against configured providers.
+    /// Default route from `[provider].default`, parsed against configured and
+    /// canonical builtin providers (so providers authenticated via `auth.json`
+    /// or external CLIs resolve without requiring a `[providers.<id>]` section).
     pub fn default_route(&self) -> Option<ModelRoute> {
+        self.default_route_with(BUILTIN_PROVIDER_IDS.iter().copied())
+    }
+
+    /// Default route from `[provider].default`, parsed against configured providers
+    /// plus `extra_known`.
+    pub fn default_route_with<'a>(
+        &self,
+        extra_known: impl IntoIterator<Item = &'a str>,
+    ) -> Option<ModelRoute> {
         let raw = self.provider.default.as_deref()?;
-        let known = self.providers.keys().map(String::as_str);
         let fallback = self.default_provider();
-        ModelRoute::parse(raw, known, fallback)
+        if let Some((prefix, _)) = raw.trim().split_once('/')
+            && self.providers.contains_key(prefix)
+        {
+            return ModelRoute::parse(raw, self.providers.keys().map(String::as_str), fallback);
+        }
+        ModelRoute::parse(raw, extra_known, fallback)
     }
 
     /// Provider ids in the order a bare model name should try them: highest

@@ -28,6 +28,9 @@ pub fn setting_shown(key: &str, beginner: bool) -> bool {
                 | "voice.input_mode"
                 | "voice.auto_send"
                 | "voice.device"
+                | "voice.noise_suppression"
+                | "voice.live_mode"
+                | "voice.silence_timeout_ms"
                 | "update.check"
                 | "update.auto"
         )

@@ -18,6 +18,7 @@ use crate::theme::Theme;
 use crate::widgets::{Button, ErrorText, Switch};
 
 use super::settings::SettingsView;
+use super::settings_dynamic::{DynamicRowTarget, SettingsFocusTarget, decorate_focus_target_flush};
 
 #[cfg(test)]
 #[path = "settings_share_setup_tests.rs"]
@@ -26,7 +27,7 @@ mod settings_share_setup_tests;
 /// The dialog's state; closed by default.
 #[derive(Default)]
 pub(super) struct ShareSetupState {
-    open: bool,
+    pub(super) open: bool,
     selected: BTreeSet<String>,
     /// Current default route/effort, read when the dialog opened (`None`: no route set).
     defaults: Option<Defaults>,
@@ -117,7 +118,10 @@ impl SettingsView {
             })
             .on_cancel(move |window, cx| {
                 if let Some(view) = weak_cancel.upgrade() {
-                    view.update(cx, |this, cx| this.close_share_setup(window, cx));
+                    view.update(cx, |this, cx| {
+                        this.close_share_setup(window, cx);
+                        this.restore_focus(window, cx);
+                    });
                 }
             })
         });
@@ -133,6 +137,8 @@ impl SettingsView {
             passphrase: Some(passphrase),
             ..ShareSetupState::default()
         };
+        self.pending_scroll_target =
+            Some(SettingsFocusTarget::Dynamic(DynamicRowTarget::ShareSetup));
         cx.notify();
     }
 
@@ -343,98 +349,113 @@ pub(super) fn render_share_setup_dialog(
             .child(text)
     };
 
-    Some(
-        div()
-            .w_full()
-            .mt(theme.spacing.s6)
-            .p(theme.spacing.s12)
-            .border(theme.borders.thin)
-            .border_color(theme.line_strong)
-            .rounded(theme.radii.sm)
-            .bg(theme.surface)
-            .flex()
-            .flex_col()
-            .gap(theme.spacing.s8)
-            .child(
-                div()
-                    .text_size(theme.font_sizes.fs_12)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.fg_strong)
-                    .child(t!("settings-share-title")),
-            )
-            .child(small_text(t!("settings-share-intro"), theme.fg_dim))
-            .when(no_providers, |this| {
-                this.child(small_text(t!("settings-share-no-providers"), theme.fg_dim))
-            })
-            .children(provider_switches)
-            .children(defaults_switch)
-            .child(beginner_switch)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.0))
-                    .child(small_text(
-                        t!("settings-share-passphrase-label"),
-                        theme.fg_dim,
-                    ))
-                    .child(passphrase),
-            )
-            .child(small_text(hint, hint_color))
-            .when_some(state.status.clone(), |this, status| match status {
-                Ok(message) => this.child(small_text(message, theme.fg_dim)),
-                Err(message) => this.child(
-                    ErrorText::new("settings-share-setup-err", &message)
-                        .color(theme.red)
-                        .text_size(theme.font_sizes.fs_11),
+    let card = div()
+        .w_full()
+        .mt(theme.spacing.s6)
+        .p(theme.spacing.s12)
+        .border(theme.borders.thin)
+        .border_color(theme.line_strong)
+        .rounded(theme.radii.md)
+        .bg(theme.surface)
+        .flex()
+        .flex_col()
+        .gap(theme.spacing.s8)
+        .child(
+            div()
+                .text_size(theme.font_sizes.fs_12)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.fg_strong)
+                .child(t!("settings-share-title")),
+        )
+        .child(
+            div()
+                .text_size(theme.font_sizes.fs_12)
+                .text_color(theme.fg_dim)
+                .child(super::settings_row::render_inline_code_text(
+                    &t!("settings-share-intro"),
+                    theme,
+                )),
+        )
+        .when(no_providers, |this| {
+            this.child(small_text(t!("settings-share-no-providers"), theme.fg_dim))
+        })
+        .children(provider_switches)
+        .children(defaults_switch)
+        .child(beginner_switch)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(small_text(
+                    t!("settings-share-passphrase-label"),
+                    theme.fg_dim,
+                ))
+                .child(passphrase),
+        )
+        .child(small_text(hint, hint_color))
+        .when_some(state.status.clone(), |this, status| match status {
+            Ok(message) => this.child(small_text(message, theme.fg_dim)),
+            Err(message) => this.child(
+                ErrorText::new("settings-share-setup-err", &message)
+                    .color(theme.red)
+                    .text_size(theme.font_sizes.fs_11),
+            ),
+        })
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme.spacing.s6)
+                .pt(theme.spacing.s4)
+                .child(
+                    Button::new(
+                        "settings-share-setup-save",
+                        if busy {
+                            t!("settings-share-button-working")
+                        } else {
+                            t!("settings-share-button-save")
+                        },
+                    )
+                    .primary()
+                    .small()
+                    .disabled(busy || nothing_chosen)
+                    .on_click(cx.listener(|this, _, _window, cx| {
+                        this.export_share_setup(ShareTarget::File, cx);
+                    })),
+                )
+                .child(
+                    Button::new(
+                        "settings-share-setup-copy",
+                        t!("settings-share-button-copy"),
+                    )
+                    .small()
+                    .disabled(busy || nothing_chosen)
+                    .on_click(cx.listener(|this, _, _window, cx| {
+                        this.export_share_setup(ShareTarget::Clipboard, cx);
+                    })),
+                )
+                .child(
+                    Button::new(
+                        "settings-share-setup-cancel",
+                        t!("settings-share-button-close"),
+                    )
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_share_setup(window, cx);
+                        this.restore_focus(window, cx);
+                    })),
                 ),
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(theme.spacing.s6)
-                    .pt(theme.spacing.s4)
-                    .child(
-                        Button::new(
-                            "settings-share-setup-save",
-                            if busy {
-                                t!("settings-share-button-working")
-                            } else {
-                                t!("settings-share-button-save")
-                            },
-                        )
-                        .primary()
-                        .small()
-                        .disabled(busy || nothing_chosen)
-                        .on_click(cx.listener(|this, _, _window, cx| {
-                            this.export_share_setup(ShareTarget::File, cx);
-                        })),
-                    )
-                    .child(
-                        Button::new(
-                            "settings-share-setup-copy",
-                            t!("settings-share-button-copy"),
-                        )
-                        .small()
-                        .disabled(busy || nothing_chosen)
-                        .on_click(cx.listener(|this, _, _window, cx| {
-                            this.export_share_setup(ShareTarget::Clipboard, cx);
-                        })),
-                    )
-                    .child(
-                        Button::new(
-                            "settings-share-setup-cancel",
-                            t!("settings-share-button-close"),
-                        )
-                        .ghost()
-                        .small()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_share_setup(window, cx);
-                        })),
-                    ),
-            )
-            .into_any_element(),
-    )
+        )
+        .into_any_element();
+
+    Some(decorate_focus_target_flush(
+        card,
+        SettingsFocusTarget::Dynamic(DynamicRowTarget::ShareSetup),
+        view,
+        theme,
+        cx,
+    ))
 }

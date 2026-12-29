@@ -31,6 +31,7 @@ async fn test_wasm_plugin_guest_component_execution() {
         kind: PluginKind::Wasm,
         entry: None,
         description: Some("WASM test component".to_string()),
+        permissions: Default::default(),
     };
 
     // A pre-compiled component binary would be loaded here:

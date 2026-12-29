@@ -42,11 +42,14 @@ pled-harness-plugin = { workspace = true }
 pled-harness-store = { workspace = true }
 pled-harness-rules = { workspace = true }
 pled-harness-memory = { workspace = true }
+pled-harness-outline = { workspace = true }
+pled-harness-docworker = { workspace = true }
 pled-harness-import = { workspace = true }
 pled-harness-vcs = { workspace = true }
 pled-harness-update = { workspace = true }
 pled-harness-disk = { workspace = true }
 pled-harness-telemetry = { workspace = true }
+arc-swap = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "fs", "process", "io-util", "net"] }
 tokio-util = { workspace = true }

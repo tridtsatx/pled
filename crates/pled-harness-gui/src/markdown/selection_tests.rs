@@ -268,3 +268,36 @@ fn rebalanced_markdown_snaps_utf8_and_delimiters_safely() {
         "**bold**"
     );
 }
+
+#[test]
+fn code_document_triple_click_selects_single_line_and_drags_across_lines() {
+    let src = "fn one() {}\r\nfn two() {}\nfn three() {}\n";
+    let doc = MarkdownDocument::new_code(src, Some("main.rs".into()), true, 1);
+    assert!(doc.is_code());
+    assert!(!doc.is_plain_text());
+
+    let mut sel = Selection::default();
+    sel.start_line_or_paragraph(DocPosition::new(0, 16), &doc);
+    assert_eq!(
+        extract_plain_text(&doc, sel.range().unwrap()),
+        "fn two() {}"
+    );
+
+    // Drag down onto line 3 extends line-wise.
+    sel.update_drag(DocPosition::new(0, 28), &doc);
+    assert_eq!(
+        extract_plain_text(&doc, sel.range().unwrap()),
+        "fn two() {}\nfn three() {}"
+    );
+    // Drag up onto line 1 extends backward line-wise.
+    sel.update_drag(DocPosition::new(0, 2), &doc);
+    assert_eq!(
+        extract_plain_text(&doc, sel.range().unwrap()),
+        "fn one() {}\r\nfn two() {}"
+    );
+    sel.finish_drag();
+
+    // Quad-click / select_all covers the whole file.
+    sel.select_all(&doc);
+    assert_eq!(extract_plain_text(&doc, sel.range().unwrap()), src);
+}

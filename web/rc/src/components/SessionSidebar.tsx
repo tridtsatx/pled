@@ -385,7 +385,7 @@ export function SessionSidebar({
         </div>
 
         <div className="flex items-center gap-1.5 px-2 pt-2">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <MagnifyingGlass
               size={13}
               className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-faint"

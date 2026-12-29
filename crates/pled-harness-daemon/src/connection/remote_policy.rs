@@ -43,12 +43,20 @@ pub(super) fn allowed_for_origin(request: &Request, origin: &ConnectionOrigin) -
         | Request::SubmitFeedback { .. }
         | Request::DiskClearCache
         | Request::DiskDeleteOldLogs
+        | Request::MutatePermissionRule { .. }
+        | Request::SaveMemory { .. }
+        | Request::DeleteMemory { .. }
+        | Request::SetMemoryPinned { .. }
+        | Request::ReloadPlugins
         | Request::Shutdown { .. }
         | Request::ShutdownIfIdle => false,
 
         // Onboarding/auth RPCs: allowed from paired local loopback app, blocked over external relay.
         Request::Login { .. }
         | Request::CancelLogin { .. }
+        | Request::McpAuth { .. }
+        | Request::CancelMcpAuth { .. }
+        | Request::McpLogout { .. }
         | Request::SetApiKey { .. }
         | Request::Logout { .. }
         | Request::SetAuthAccount { .. } => is_local_tcp,
@@ -123,7 +131,13 @@ pub(super) fn allowed_for_origin(request: &Request, origin: &ConnectionOrigin) -
         | Request::VoiceStart { .. }
         | Request::VoiceChunk { .. }
         | Request::VoiceFinish { .. }
-        | Request::VoiceCancel { .. } => true,
+        | Request::VoiceCancel { .. }
+        | Request::GetUsageOverview { .. }
+        | Request::GenerateMedia { .. }
+        | Request::ListMemories { .. }
+        | Request::ListPermissionRules { .. }
+        | Request::ClearSessionPermissionGrants
+        | Request::SetProfile { .. } => true,
     }
 }
 

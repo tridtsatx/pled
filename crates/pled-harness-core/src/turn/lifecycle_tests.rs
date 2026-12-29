@@ -976,9 +976,13 @@ fn retire_agent_caps_tail_and_keeps_what_a_resume_needs() {
         }
         assert_eq!(t.tail.len(), 40);
     }
+    *agent.history_before_turn.lock().unwrap() = Some(History::default());
     let before = agent.info();
 
     super::retire_agent(&agent);
+
+    assert!(agent.frozen_prompt.lock().unwrap().is_none());
+    assert!(agent.history_before_turn.lock().unwrap().is_none());
 
     let t = agent.transcript.lock().unwrap();
     assert_eq!(t.tail.len(), 16);

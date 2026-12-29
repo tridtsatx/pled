@@ -160,6 +160,31 @@ fn age_formatting() {
 }
 
 #[test]
+fn write_defaults_empty_scope_and_accepts_local_alias() {
+    let (_d, s) = store();
+    let out = write(&s, json!({"text": "defaulted project note"})).unwrap();
+    assert!(out.contains("(project)"), "got: {out}");
+
+    let out = write(&s, json!({"scope": "  ", "text": "whitespace scope"})).unwrap();
+    assert!(out.contains("(project)"), "got: {out}");
+
+    let out = write(&s, json!({"scope": "local", "text": "local alias note"})).unwrap();
+    assert!(out.contains("(project)"), "got: {out}");
+
+    let recalled = recall(&s, json!({"scope": "local", "query": "local alias"}));
+    assert!(recalled.contains("local alias note"), "got: {recalled}");
+
+    assert_eq!(
+        resolve_write_scope("", pled_harness_types::MemoryDefaultScope::Global).unwrap(),
+        Scope::Global
+    );
+    assert_eq!(
+        resolve_write_scope("  ", pled_harness_types::MemoryDefaultScope::Project).unwrap(),
+        Scope::Project
+    );
+}
+
+#[test]
 fn store_cache_returns_same_instance_per_key() {
     let dir = tempfile::tempdir().unwrap();
     let a = store_for_dirs(&dir.path().join("g"), &dir.path().join("p"));

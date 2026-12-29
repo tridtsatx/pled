@@ -16,6 +16,9 @@ pub enum PluginError {
     #[error("plugin manifest error: {0}")]
     Manifest(String),
 
+    #[error("permission denied: {0}")]
+    PermissionDenied(String),
+
     #[error("plugin execution timed out")]
     Timeout,
 

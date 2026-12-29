@@ -60,6 +60,13 @@ pub(crate) enum Block {
         end: &'static str,
         inner: Box<Lexer>,
     },
+    /// A fenced code block inside Markdown (` ```lang ` or ` ~~~lang `): body lines are
+    /// delegated to `inner` (if the language is recognized) until a matching closing fence.
+    MarkdownFence {
+        fence_char: u8,
+        fence_len: usize,
+        inner: Option<Box<Lexer>>,
+    },
 }
 
 /// Stateful per-line lexer. Build once per file/diff section, feed lines in
@@ -89,6 +96,7 @@ impl Lexer {
             | Lang::Yaml
             | Lang::Bash
             | Lang::Markdown
+            | Lang::Http
             | Lang::Java
             | Lang::Kotlin
             | Lang::C
@@ -159,6 +167,7 @@ impl Lexer {
             Lang::Yaml => misc::lex_yaml(lx, &mut self.block),
             Lang::Bash => misc::lex_bash(lx, &mut self.block),
             Lang::Markdown => misc::lex_markdown(lx, &mut self.block),
+            Lang::Http => misc::lex_http(lx, &mut self.block),
             Lang::Java => clike::lex(&cl::JAVA, lx, &mut self.block),
             Lang::Kotlin => clike::lex(&cl::KOTLIN, lx, &mut self.block),
             Lang::C => clike::lex(&cl::C, lx, &mut self.block),
@@ -210,6 +219,41 @@ impl Lexer {
                 }
                 // The closing tag is HTML again.
                 true
+            }
+            Some(Block::MarkdownFence {
+                fence_char,
+                fence_len,
+                mut inner,
+            }) => {
+                let line = lx.line;
+                let ws_len = line
+                    .bytes()
+                    .take_while(|b| matches!(b, b' ' | b'\t'))
+                    .count();
+                let after_ws = &line[ws_len..];
+                let run_len = after_ws.bytes().take_while(|b| *b == fence_char).count();
+                if run_len >= fence_len && after_ws[run_len..].trim().is_empty() {
+                    lx.bump(ws_len);
+                    lx.skip();
+                    lx.bump(run_len);
+                    lx.fill(TokenKind::Operator);
+                    lx.pos = line.len();
+                    lx.skip();
+                    return false;
+                }
+                if let Some(ref mut inner_lex) = inner {
+                    let tokens = inner_lex.lex_line(line);
+                    lx.append(&tokens, line.len());
+                } else {
+                    lx.pos = line.len();
+                    lx.skip();
+                }
+                self.block = Some(Block::MarkdownFence {
+                    fence_char,
+                    fence_len,
+                    inner,
+                });
+                false
             }
             Some(Block::YamlScalar { indent }) => {
                 let line = lx.line;

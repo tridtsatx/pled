@@ -73,6 +73,9 @@ async fn remote_attach_is_confined_to_existing_workspaces_and_blocks_bypass() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             Caller::Remote,
         )
@@ -99,6 +102,9 @@ async fn remote_attach_is_confined_to_existing_workspaces_and_blocks_bypass() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             Caller::Local,
         )
@@ -114,6 +120,9 @@ async fn remote_attach_is_confined_to_existing_workspaces_and_blocks_bypass() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             Caller::Remote,
         )
@@ -127,6 +136,9 @@ async fn remote_attach_is_confined_to_existing_workspaces_and_blocks_bypass() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             Caller::Remote,
         )
@@ -140,6 +152,9 @@ async fn remote_attach_is_confined_to_existing_workspaces_and_blocks_bypass() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             Caller::Remote,
         )
@@ -154,6 +169,9 @@ async fn remote_attach_is_confined_to_existing_workspaces_and_blocks_bypass() {
                 model: None,
                 effort: None,
                 mode: Some(Mode::Bypass),
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             Caller::Remote,
         )

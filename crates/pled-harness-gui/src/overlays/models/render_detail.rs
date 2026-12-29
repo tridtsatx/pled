@@ -6,7 +6,7 @@ use pled_harness_app::model_catalog::strip_efforts;
 use pled_harness_i18n::t;
 use pled_harness_types::{Effort, ModelKind, RateWindowInfo};
 
-use crate::icons::{brand_icon, star_icon};
+use crate::icons::{arrow_left_icon, brand_icon, star_icon};
 use crate::rate_limits::render_rate_limit_rows_with_theme;
 use crate::theme::Theme;
 use crate::widgets::{Button, EffortSlider, Scrollbar, SegmentedControl, SegmentedOption};
@@ -35,20 +35,25 @@ pub(super) fn render_detail_pane(
     context_tokens: u32,
     detail_scroll: &ScrollHandle,
     detail_width: gpui::Pixels,
+    narrow_back: bool,
     theme: &Theme,
     cx: &mut gpui::Context<ModelPicker>,
 ) -> AnyElement {
     let Some(row) = row else {
-        return div()
-            .w(detail_width)
-            .flex_shrink_0()
+        let empty = div()
+            .when(narrow_back, |d| d.flex_1().w_full())
+            .when(!narrow_back, |d| {
+                d.w(detail_width)
+                    .flex_shrink_0()
+                    .border_l(theme.borders.thin)
+                    .border_color(theme.line)
+            });
+        return empty
             .flex()
             .items_center()
             .justify_center()
             .p(theme.spacing.s16)
             .bg(theme.bg_side)
-            .border_l(theme.borders.thin)
-            .border_color(theme.line)
             .text_size(theme.font_sizes.fs_13)
             .text_color(theme.fg_dim)
             .child(t!("overlay-models-detail-empty"))
@@ -68,7 +73,10 @@ pub(super) fn render_detail_pane(
     let fusion = fusion_panel.is_some();
     let sections: Vec<AnyElement> = if fusion {
         Vec::new()
-    } else if row.model.kind == ModelKind::Stt {
+    } else if matches!(
+        row.model.kind,
+        ModelKind::Stt | ModelKind::Image | ModelKind::Video
+    ) {
         vec![
             render_use_for_section(row, use_for, theme, cx),
             render_capabilities_section(row, theme),
@@ -85,21 +93,56 @@ pub(super) fn render_detail_pane(
     let pretty_name = &row.pretty_name;
     let use_label = t!("overlay-models-detail-use-model", model = pretty_name);
 
+    let back_bar = narrow_back.then(|| {
+        div()
+            .flex_shrink_0()
+            .px(theme.spacing.s12)
+            .py(theme.spacing.s8)
+            .border_b(theme.borders.thin)
+            .border_color(theme.line)
+            .child(
+                div()
+                    .id("mpx-detail-back-btn")
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(theme.spacing.s6)
+                    .px(theme.spacing.s8)
+                    .py(theme.spacing.s4)
+                    .rounded(theme.radii.sm)
+                    .text_size(theme.font_sizes.fs_12)
+                    .text_color(theme.fg_dim)
+                    .hover(|s| s.bg(theme.hover).text_color(theme.fg_strong))
+                    .on_click(cx.listener(|this, _, _window, cx| {
+                        this.detail_open_narrow = false;
+                        cx.notify();
+                    }))
+                    .child(arrow_left_icon(theme.fg_dim, px(13.0)))
+                    .child(t!("overlay-models-detail-back")),
+            )
+    });
+
     div()
-        .w(detail_width)
-        .flex_shrink_0()
+        .when(narrow_back, |d| d.flex_1().w_full())
+        .when(!narrow_back, |d| {
+            d.w(detail_width)
+                .flex_shrink_0()
+                .border_l(theme.borders.thin)
+                .border_color(theme.line)
+        })
         .flex()
         .flex_col()
         .min_h_0()
         .overflow_hidden()
         .bg(theme.bg_side)
-        .border_l(theme.borders.thin)
-        .border_color(theme.line)
+        .children(back_bar)
         .child(
             div()
                 .relative()
                 .flex_1()
                 .min_h_0()
+                .overflow_hidden()
                 .child(
                     div()
                         .id("mpx-detail-scroll")
@@ -112,10 +155,11 @@ pub(super) fn render_detail_pane(
                         // neighbours) instead of letting the pane scroll.
                         .child(
                             div()
-                                .p(theme.spacing.s16)
+                                .p(theme.spacing.s12)
+                                .pb(theme.spacing.s12)
                                 .flex()
                                 .flex_col()
-                                .gap(theme.spacing.s12)
+                                .gap(theme.spacing.s8)
                                 .child(header)
                                 .children(rate_limits_card)
                                 .children(benchmarks_card)
@@ -210,6 +254,7 @@ fn render_detail_header(
         .child(
             div()
                 .id("mpx-detail-fav-btn")
+                .flex_shrink_0()
                 .cursor_pointer()
                 .flex()
                 .items_center()

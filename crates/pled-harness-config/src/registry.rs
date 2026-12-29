@@ -48,7 +48,7 @@ pub use validation::{
 };
 pub use values::{Origin, is_modified, read_value, value_origin};
 
-use pled_harness_types::{IdleCacheMode, McpMode};
+use pled_harness_types::{IdleCacheMode, McpMode, MemoryDefaultScope};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApplyMode {
@@ -119,6 +119,10 @@ pub const SKIP_LIST: &[&str] = &[
     "hooks.session_start",
     "hooks.session_end",
     "hooks.notification",
+    "hooks.stop",
+    "hooks.user_prompt_submit",
+    "hooks.pre_compact",
+    "hooks.subagent_stop",
     // `[rules]` is edited in config.toml / .pled/rules (not yet in /config).
     "rules.enabled",
     "rules.builtin",
@@ -226,8 +230,15 @@ pub static SETTINGS: &[SettingEntry] = &[
     // transports
     SettingEntry { dotted_key: "transports.claude.command", label: "Claude CLI Command", description: "Executable name or path for the Claude Code subscription CLI", section: "transports", default_value: "claude", kind: SettingKind::String, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "transports.claude.max_live", label: "Claude Max Live Processes", description: "Maximum live Claude Code CLI subprocesses kept warm; opening another evicts the oldest idle process", section: "transports", default_value: "2", kind: SettingKind::Integer { min: 1, max: 32 }, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "transports.claude.native_web_search", label: "Claude Native Web Search", description: "Keep Claude Code's built-in WebSearch tool enabled instead of Pled's websearch", section: "transports", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "transports.antigravity.command", label: "Antigravity CLI Command", description: "Executable name or path for the Antigravity CLI", section: "transports", default_value: "agy", kind: SettingKind::String, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "transports.antigravity.args", label: "Antigravity CLI Args", description: "Space-separated arguments passed to the Antigravity CLI (default: acp)", section: "transports", default_value: "acp", kind: SettingKind::String, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "transports.antigravity.native_web_search", label: "Antigravity Native Web Search", description: "Keep Antigravity's built-in search_web tool enabled instead of Pled's websearch", section: "transports", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "transports.antigravity.max_live", label: "Antigravity Max Live Processes", description: "Maximum warm Antigravity CLI workers (per-session) or process slots (single-process)", section: "transports", default_value: "2", kind: SettingKind::Integer { min: 1, max: 32 }, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "transports.antigravity.process_mode", label: "Antigravity Process Mode", description: "Process mode for agy acp: auto (single-process on 1.5.26+ with HTTP MCP), single, or per-session", section: "transports", default_value: "auto", kind: SettingKind::Enum { options: pled_harness_types::AntigravityProcessMode::OPTIONS }, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "transports.antigravity.mcp_transport", label: "Antigravity MCP Transport", description: "MCP transport for Pled's tool server inside agy acp: auto (prefer HTTP), http, or stdio", section: "transports", default_value: "auto", kind: SettingKind::Enum { options: pled_harness_types::AntigravityMcpTransport::OPTIONS }, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "transports.antigravity.cli_dir_name", label: "Antigravity CLI Dir Name", description: "Subdirectory under ~/.gemini/antigravity-cli/ isolating settings.json and logs (empty disables isolation)", section: "transports", default_value: "pled", kind: SettingKind::String, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "transports.antigravity.mcp_tool_timeout_secs", label: "Antigravity MCP Tool Timeout", description: "Timeout in seconds for MCP tool calls in Antigravity", section: "transports", default_value: "3600", kind: SettingKind::Integer { min: 30, max: 86400 }, apply: ApplyMode::NextTurn },
 
     // ui
     SettingEntry { dotted_key: "ui.language", label: "Language", description: "Interface language: auto (the system's), en, ru, or <code> of ~/.config/pled/locales/<code>.ftl", section: "ui", default_value: "auto", kind: SettingKind::String, apply: ApplyMode::Immediate },
@@ -246,6 +257,15 @@ pub static SETTINGS: &[SettingEntry] = &[
     SettingEntry { dotted_key: "ui.beginner_mode", label: "Beginner Mode", description: "Simplified interface: hides technical panels, meters and advanced settings, and locks reasoning effort to xhigh (fallback high).", section: "ui", default_value: "false", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "ui.easter_eggs", label: "Easter eggs", description: "Rare little surprises in the window; off keeps it plain", section: "ui", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
     SettingEntry { dotted_key: "ui.notify_after_secs", label: "Notify After Seconds", description: "A finished turn notifies only when it ran at least this long", section: "ui", default_value: "10", kind: SettingKind::Integer { min: 0, max: 86400 }, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "ui.desktop_notifications", label: "Desktop Notifications", description: "Show native OS notifications when the window is unfocused", section: "ui", default_value: "false", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "ui.live_window_title", label: "Live Window Title", description: "Show the active session name and status in the window title bar", section: "ui", default_value: "false", kind: SettingKind::Bool, apply: ApplyMode::Immediate },
+
+    // media
+    SettingEntry { dotted_key: "media.image_model", label: "Image Generation Model", description: "Default provider/model route for image generation (empty picks automatically)", section: "media", default_value: "", kind: SettingKind::String, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "media.video_model", label: "Video Generation Model", description: "Default provider/model route for video generation (empty picks automatically)", section: "media", default_value: "", kind: SettingKind::String, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "media.output_dir", label: "Media Output Folder", description: "Optional folder where generated images and videos are saved", section: "media", default_value: "", kind: SettingKind::String, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "media.default_image_size", label: "Default Image Size", description: "Optional default image size (e.g. 1024x1024)", section: "media", default_value: "", kind: SettingKind::String, apply: ApplyMode::Immediate },
+    SettingEntry { dotted_key: "media.default_video_duration_secs", label: "Default Video Duration", description: "Default duration in seconds for generated videos", section: "media", default_value: "5", kind: SettingKind::Integer { min: 1, max: 60 }, apply: ApplyMode::Immediate },
 
     // exec
     SettingEntry { dotted_key: "exec.yield_after_secs", label: "Yield After Seconds", description: "Foreground wait in seconds before backgrounding command", section: "exec", default_value: "5", kind: SettingKind::Integer { min: 1, max: 3600 }, apply: ApplyMode::NextTurn },
@@ -371,6 +391,8 @@ pub static SETTINGS: &[SettingEntry] = &[
     tool_toggle!("memory"),
     tool_toggle!("skill"),
     tool_toggle!("skill_search"),
+    tool_toggle!("generate_image"),
+    tool_toggle!("generate_video"),
 
     // web
     SettingEntry { dotted_key: "web.search_backend", label: "Search Backend", description: "Backend used by websearch: auto (duckduckgo -> parallel -> exa fallback), duckduckgo, parallel, exa, searxng (self-hosted JSON API), brave, or tavily", section: "web", default_value: "auto", kind: SettingKind::Enum { options: WEB_SEARCH_BACKEND_OPTIONS }, apply: ApplyMode::Restart },
@@ -380,6 +402,7 @@ pub static SETTINGS: &[SettingEntry] = &[
 
     // memory
     SettingEntry { dotted_key: "memory.enabled", label: "Memory Injection", description: "Inject pinned memories and a recent-memory index into the system prompt", section: "memory", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "memory.default_scope", label: "Default Memory Scope", description: "Scope used by memory write when the model omits scope: project (local repo) or global", section: "memory", default_value: "project", kind: SettingKind::Enum { options: MemoryDefaultScope::OPTIONS }, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "memory.embeddings", label: "Memory Embeddings", description: "Hybrid semantic recall (requires an embedder; none ships yet)", section: "memory", default_value: "false", kind: SettingKind::Bool, apply: ApplyMode::Restart },
 
     // update
@@ -401,7 +424,8 @@ pub static SETTINGS: &[SettingEntry] = &[
 
     // voice input (registry_voice.rs)
     voice::ENTRIES[0], voice::ENTRIES[1], voice::ENTRIES[2], voice::ENTRIES[3],
-    voice::ENTRIES[4], voice::ENTRIES[5], voice::ENTRIES[6],
+    voice::ENTRIES[4], voice::ENTRIES[5], voice::ENTRIES[6], voice::ENTRIES[7],
+    voice::ENTRIES[8], voice::ENTRIES[9],
 
     // roles, privacy, gui (registry_models.rs)
     models::ENTRIES[0], models::ENTRIES[1], models::ENTRIES[2], models::ENTRIES[3], models::ENTRIES[4],

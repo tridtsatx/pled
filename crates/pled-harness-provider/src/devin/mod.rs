@@ -254,7 +254,10 @@ impl Devin {
 
     async fn fetch_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
         if !self.cfg.catalog {
-            let configured_models = self.configured_models();
+            let mut configured_models = self.configured_models();
+            if !configured_models.is_empty() {
+                configured_models.push(self.fusion_entry());
+            }
             if let Ok(mut guard) = self.catalog_cache.lock() {
                 *guard = Some(configured_models.clone());
             }
@@ -370,7 +373,9 @@ impl Devin {
 
         // The composite uids are hidden above; Fusion is one entry whose halves
         // the user picks (spec 2026-12-09, F3).
-        all_models.push(self.fusion_entry());
+        if !all_models.is_empty() {
+            all_models.push(self.fusion_entry());
+        }
 
         if let Ok(mut guard) = self.catalog_cache.lock() {
             *guard = Some(all_models.clone());
@@ -384,6 +389,22 @@ impl Devin {
 impl Provider for Devin {
     async fn prewarm(&self) {
         self.connect_client.prewarm().await;
+    }
+
+    async fn fetch_rate_limits(
+        &self,
+    ) -> Result<Option<Vec<pled_harness_types::RateWindowInfo>>, ProviderError> {
+        let token = if !self.session_token.trim().is_empty() {
+            self.session_token.as_str()
+        } else {
+            self.api_key.as_str()
+        };
+        if token.trim().is_empty() {
+            return Ok(None);
+        }
+        crate::limits::devin::fetch(&self.connect_client, token)
+            .await
+            .map_err(|err| err.named(&self.label()))
     }
 
     fn id(&self) -> &str {
@@ -518,7 +539,11 @@ impl Provider for Devin {
     }
 
     fn fallback_models(&self) -> Vec<ModelInfo> {
-        self.configured_models()
+        let mut models = self.configured_models();
+        if !models.is_empty() {
+            models.push(self.fusion_entry());
+        }
+        models
     }
 
     fn model_info(&self, model: &str) -> ModelInfo {

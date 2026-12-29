@@ -73,7 +73,7 @@ impl Shell {
             return;
         }
         self.rail_pref = true;
-        self.open_rail_detail(RailDetail::File(path), cx);
+        self.open_rail_detail(RailDetail::File(path), window, cx);
     }
 
     /// Opens a local file path requested by the transcript (a sent file chip or PDF/Office

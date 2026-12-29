@@ -205,30 +205,7 @@ pub(crate) fn contains_user_path(text: &str) -> bool {
 }
 
 pub(crate) fn contains_email(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    for (i, &b) in bytes.iter().enumerate() {
-        if b != b'@' {
-            continue;
-        }
-        let mut l = i;
-        while l > 0 && is_email_local(bytes[l - 1]) {
-            l -= 1;
-        }
-        let mut r = i + 1;
-        while r < bytes.len() && is_email_domain(bytes[r]) {
-            r += 1;
-        }
-        if l < i && r > i + 3 {
-            let domain = &text[i + 1..r];
-            if let Some((_, tld)) = domain.rsplit_once('.')
-                && tld.len() >= 2
-                && tld.bytes().all(|c| c.is_ascii_alphabetic())
-            {
-                return true;
-            }
-        }
-    }
-    false
+    find_email_span(text, 0).is_some()
 }
 
 fn is_email_local(b: u8) -> bool {
@@ -527,6 +504,42 @@ fn scrub_emails(input: &str) -> String {
     out
 }
 
+const NON_EMAIL_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "svg", "gif", "rs", "ts", "tsx", "js", "jsx", "py", "go", "toml",
+    "yaml", "yml", "json", "md", "lock",
+];
+
+fn is_valid_email_candidate(local: &str, domain: &str) -> bool {
+    if local.is_empty()
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+        || !local.bytes().any(|b| b.is_ascii_alphanumeric())
+    {
+        return false;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    if labels
+        .iter()
+        .any(|lbl| lbl.is_empty() || lbl.starts_with('-') || lbl.ends_with('-'))
+    {
+        return false;
+    }
+    let tld = labels[labels.len() - 1];
+    if !(2..=24).contains(&tld.len()) || !tld.bytes().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    if NON_EMAIL_EXTENSIONS.contains(&tld.to_ascii_lowercase().as_str()) {
+        return false;
+    }
+    labels[..labels.len() - 1]
+        .iter()
+        .any(|lbl| lbl.bytes().any(|c| c.is_ascii_alphabetic()))
+}
+
 fn find_email_span(text: &str, from: usize) -> Option<(usize, usize)> {
     let bytes = text.as_bytes();
     for (rel, &b) in bytes[from..].iter().enumerate() {
@@ -542,14 +555,8 @@ fn find_email_span(text: &str, from: usize) -> Option<(usize, usize)> {
         while r < bytes.len() && is_email_domain(bytes[r]) {
             r += 1;
         }
-        if l < at && r > at + 3 {
-            let domain = &text[at + 1..r];
-            if let Some((_, tld)) = domain.rsplit_once('.')
-                && tld.len() >= 2
-                && tld.bytes().all(|c| c.is_ascii_alphabetic())
-            {
-                return Some((l, r));
-            }
+        if l < at && r > at + 3 && is_valid_email_candidate(&text[l..at], &text[at + 1..r]) {
+            return Some((l, r));
         }
     }
     None

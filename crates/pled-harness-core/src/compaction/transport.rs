@@ -138,8 +138,11 @@ impl Summarizer for TransportSummarizer<'_> {
                 command: PathBuf::new(),
                 args: Vec::new(),
                 tools: Vec::new(),
+                http: None,
             },
+            native_web_search: false,
             resume: None,
+            fork_from: None,
             seed: None,
         };
         let temp_session: Arc<dyn TransportSession> =
@@ -224,8 +227,10 @@ impl TransportSummarizer<'_> {
                         | StreamEvent::ToolCallArgsDelta { .. },
                     )
                     | TransportEvent::ContextTokens(_)
+                    | TransportEvent::ContextWindow(_)
                     | TransportEvent::ExternalSessionId(_)
-                    | TransportEvent::RateLimit(_),
+                    | TransportEvent::RateLimit(_)
+                    | TransportEvent::NativeToolResult { .. },
                 )) => {}
                 Some(Err(err)) => {
                     break Err(CoreError::Invalid(format!(

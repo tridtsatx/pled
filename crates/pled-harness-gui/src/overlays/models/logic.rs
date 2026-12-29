@@ -153,12 +153,13 @@ pub fn matches_filters(
     if zdr_only && !is_zdr {
         return false;
     }
+    let is_fusion = pled_harness_types::is_fusion_route(&model.route);
     for filter in filters {
         let passes = match filter {
             ModelFilter::Frontier
             | ModelFilter::Standard
             | ModelFilter::Flash
-            | ModelFilter::Nano => model.tier == filter.tier(),
+            | ModelFilter::Nano => is_fusion || model.tier == filter.tier(),
             ModelFilter::Zdr => is_zdr,
             ModelFilter::Vision => model.supports_vision,
             ModelFilter::FitsContext => fits_context(model, context_tokens),

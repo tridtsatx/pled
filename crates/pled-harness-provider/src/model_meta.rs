@@ -59,6 +59,9 @@ pub fn kind_from_id(model: &str) -> ModelKind {
     } else if has(&[
         "dall-e",
         "gpt-image",
+        "qwen-image",
+        "wan2.7-image",
+        "grok-imagine-image",
         "imagen",
         "stable-diffusion",
         "flux",
@@ -68,12 +71,29 @@ pub fn kind_from_id(model: &str) -> ModelKind {
     {
         ModelKind::Image
     } else if has(&[
+        "wan3",
+        "happywan",
+        "happyhorse",
+        "grok-imagine-video",
+        "-video",
+        "video-",
+        "sora",
+        "veo",
+        "kling",
+        "hailuo",
+        "-t2v",
+        "-i2v",
+        "-r2v",
+    ]) {
+        ModelKind::Video
+    } else if has(&[
         "whisper",
         "transcribe",
         "voxtral",
         "sensevoice",
         "glm-asr",
         "qwen3-asr",
+        "-asr",
         "paraformer",
         "scribe_",
         "nova-2",
@@ -84,7 +104,7 @@ pub fn kind_from_id(model: &str) -> ModelKind {
         ModelKind::Tts
     } else if has(&["rerank"]) {
         ModelKind::Rerank
-    } else if has(&["moderation"]) {
+    } else if has(&["moderation", "realtime"]) {
         ModelKind::Other
     } else {
         ModelKind::Chat
@@ -144,6 +164,9 @@ fn kind_from_catalog(item: &Value) -> Option<ModelKind> {
             if out.iter().any(|m| m == "image") {
                 return Some(ModelKind::Image);
             }
+            if out.iter().any(|m| m == "video") {
+                return Some(ModelKind::Video);
+            }
             if !out.is_empty() {
                 return Some(ModelKind::Other);
             }
@@ -156,6 +179,8 @@ fn kind_from_catalog(item: &Value) -> Option<ModelKind> {
                 return Some(ModelKind::Chat);
             } else if output.contains("image") {
                 return Some(ModelKind::Image);
+            } else if output.contains("video") {
+                return Some(ModelKind::Video);
             }
         }
     }
@@ -177,9 +202,13 @@ fn kind_from_catalog(item: &Value) -> Option<ModelKind> {
         || tag.contains("whisper")
     {
         Some(ModelKind::Stt)
-    } else if tag.contains("text-to-image") {
+    } else if tag.contains("text-to-image") || tag.contains("image-generation") {
         Some(ModelKind::Image)
-    } else if tag.contains("text-to-video") {
+    } else if tag.contains("text-to-video")
+        || tag.contains("image-to-video")
+        || tag.contains("reference-to-video")
+        || tag.contains("video-generation")
+    {
         Some(ModelKind::Video)
     } else {
         None
@@ -222,7 +251,9 @@ pub fn apply_catalog_item(
         info.max_output = Some(out);
     }
     apply_pricing(info, item);
-    if let Some(kind) = kind_from_catalog(item) {
+    if let Some(kind) = kind_from_catalog(item)
+        && !(info.kind == ModelKind::Stt && kind == ModelKind::Chat)
+    {
         info.kind = kind;
     }
     if catalog_audio_input(item) {
@@ -314,8 +345,15 @@ fn catalog_audio_input(item: &Value) -> bool {
 /// Derive the fields that follow from the others: no reasoning for models that are
 /// not chat models, and dedicated STT models always accept audio.
 pub fn finish(info: &mut ModelInfo) {
-    if info.kind == ModelKind::Stt {
-        info.supports_audio = true;
+    match info.kind {
+        ModelKind::Stt => info.supports_audio = true,
+        ModelKind::Chat => {}
+        ModelKind::Tts
+        | ModelKind::Image
+        | ModelKind::Video
+        | ModelKind::Embedding
+        | ModelKind::Rerank
+        | ModelKind::Other => info.supports_audio = false,
     }
     if info.kind != ModelKind::Chat {
         info.supports_reasoning = false;

@@ -46,13 +46,12 @@ pub(super) fn render_theme_row(
     // The active theme's own appearance (a file theme can be light whatever its name says).
     let mode = theme.mode;
     let modified = view.config.gui.theme_name() != DARK_THEME_NAME;
+    let title = t!("settings-appearance-theme-title");
     let label_el = match hit {
         Some(h) if !h.label_highlights.is_empty() => {
-            highlighted_text("Theme", &h.label_highlights, theme)
+            highlighted_text(&title, &h.label_highlights, theme)
         }
-        _ => div()
-            .child(t!("settings-appearance-theme-title"))
-            .into_any_element(),
+        _ => div().child(title).into_any_element(),
     };
     let key_el = match hit {
         Some(h) if !h.key_highlights.is_empty() => {
@@ -95,8 +94,10 @@ pub(super) fn render_theme_row(
     let row = div()
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
-        .gap(theme.spacing.s24)
+        .gap_x(theme.spacing.s24)
+        .gap_y(theme.spacing.s8)
         .py(theme.spacing.s12)
         .border_b(theme.borders.thin)
         .border_color(theme.line)
@@ -105,7 +106,7 @@ pub(super) fn render_theme_row(
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(220.0))
                 .gap(theme.spacing.s2)
                 .child(
                     div()

@@ -337,4 +337,18 @@ pub enum Reply {
         text: String,
         model: String,
     },
+    /// Answer to `Request::GetUsageOverview`.
+    UsageOverview(Box<crate::usage_overview::UsageOverview>),
+    /// Answer to `Request::GenerateMedia`.
+    MediaGenerated(Box<crate::media::MediaGenResult>),
+    /// Answer to `Request::ListMemories`.
+    Memories {
+        entries: Vec<crate::admin::MemoryEntryWire>,
+    },
+    /// Answer to `Request::SaveMemory` and `Request::SetMemoryPinned`.
+    MemorySaved(Box<crate::admin::MemoryEntryWire>),
+    /// Answer to `Request::ListPermissionRules` and `Request::MutatePermissionRule`.
+    PermissionRules {
+        rules: Vec<crate::admin::PermissionRuleWire>,
+    },
 }

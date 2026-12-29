@@ -37,7 +37,7 @@ struct ActiveVoice {
 }
 
 impl ActiveVoice {
-    fn abort(mut self) {
+    fn shutdown(&mut self) {
         if let Some(tx) = self.stream_tx.take() {
             let _ = tx.try_send(SttStreamInput::Cancel);
         }
@@ -46,16 +46,77 @@ impl ActiveVoice {
         }
         self.audio.clear();
     }
+
+    fn abort(mut self) {
+        self.shutdown();
+    }
+}
+
+impl Drop for ActiveVoice {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[derive(Default)]
+enum VoiceSlot {
+    #[default]
+    Idle,
+    Starting,
+    Active(ActiveVoice),
+}
+
+impl VoiceSlot {
+    fn active_ref(&self) -> Option<&ActiveVoice> {
+        match self {
+            Self::Active(active) => Some(active),
+            _ => None,
+        }
+    }
+
+    fn active_mut(&mut self) -> Option<&mut ActiveVoice> {
+        match self {
+            Self::Active(active) => Some(active),
+            _ => None,
+        }
+    }
+
+    fn take_active(&mut self) -> Option<ActiveVoice> {
+        if matches!(self, Self::Active(_))
+            && let Self::Active(active) = std::mem::replace(self, Self::Idle)
+        {
+            Some(active)
+        } else {
+            None
+        }
+    }
+}
+
+/// Reverts `VoiceSlot::Starting` back to `Idle` if `voice_start` returns early or is cancelled.
+struct StartingGuard {
+    scope: Arc<VoiceScope>,
+    disarmed: bool,
+}
+
+impl Drop for StartingGuard {
+    fn drop(&mut self) {
+        if !self.disarmed {
+            let mut guard = self.scope.lock();
+            if matches!(*guard, VoiceSlot::Starting) {
+                *guard = VoiceSlot::Idle;
+            }
+        }
+    }
 }
 
 /// Per-connection voice session holder (cap: 1 active stream).
 #[derive(Default)]
 pub struct VoiceScope {
-    active: Mutex<Option<ActiveVoice>>,
+    active: Mutex<VoiceSlot>,
 }
 
 impl VoiceScope {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<ActiveVoice>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, VoiceSlot> {
         self.active.lock().unwrap_or_else(|p| p.into_inner())
     }
 }
@@ -66,7 +127,7 @@ impl Drop for VoiceScope {
             .active
             .get_mut()
             .unwrap_or_else(|p| p.into_inner())
-            .take()
+            .take_active()
         {
             active.abort();
         }
@@ -107,8 +168,8 @@ impl Core {
             Request::VoiceCancel { stream_id } => {
                 let removed = {
                     let mut guard = scope.lock();
-                    if guard.as_ref().is_some_and(|a| a.stream_id == stream_id) {
-                        guard.take()
+                    if guard.active_ref().is_some_and(|a| a.stream_id == stream_id) {
+                        guard.take_active()
                     } else {
                         None
                     }
@@ -133,10 +194,19 @@ impl Core {
         requested_mode: VoiceStreamMode,
         emit: VoiceEventSink,
     ) -> Reply {
-        // Drop any stale stream owned by this connection first.
-        if let Some(prev) = scope.lock().take() {
-            prev.abort();
+        {
+            let mut guard = scope.lock();
+            if !matches!(*guard, VoiceSlot::Idle) {
+                return Reply::Error {
+                    message: "a voice stream is already active on this connection".to_owned(),
+                };
+            }
+            *guard = VoiceSlot::Starting;
         }
+        let mut starting_guard = StartingGuard {
+            scope: Arc::clone(scope),
+            disarmed: false,
+        };
 
         let cfg = self.config();
         let configured_model = cfg.voice.model.clone();
@@ -258,7 +328,7 @@ impl Core {
                 Err(err) => {
                     if requested_mode == VoiceStreamMode::Streaming {
                         return Reply::Error {
-                            message: err.to_string(),
+                            message: format!("{model_route}: {err}"),
                         };
                     }
                     log::warn!(
@@ -281,7 +351,8 @@ impl Core {
             audio: Vec::new(),
             total_bytes: 0,
         };
-        *scope.lock() = Some(active);
+        *scope.lock() = VoiceSlot::Active(active);
+        starting_guard.disarmed = true;
 
         Reply::VoiceStarted {
             stream_id,
@@ -324,7 +395,7 @@ impl Core {
 
         let forward_tx = {
             let mut guard = scope.lock();
-            let Some(active) = guard.as_mut().filter(|a| a.stream_id == stream_id) else {
+            let Some(active) = guard.active_mut().filter(|a| a.stream_id == stream_id) else {
                 return Reply::Error {
                     message: format!("unknown voice stream '{stream_id}'"),
                 };
@@ -356,8 +427,8 @@ impl Core {
     async fn voice_finish(&self, scope: &Arc<VoiceScope>, stream_id: &str) -> Reply {
         let active = {
             let mut guard = scope.lock();
-            if guard.as_ref().is_some_and(|a| a.stream_id == stream_id) {
-                guard.take()
+            if guard.active_ref().is_some_and(|a| a.stream_id == stream_id) {
+                guard.take_active()
             } else {
                 None
             }
@@ -387,9 +458,9 @@ impl Core {
             }
             return match result {
                 Ok(text) => Reply::VoiceFinished {
-                    stream_id: active.stream_id,
+                    stream_id: std::mem::take(&mut active.stream_id),
                     text: text.trim().to_string(),
-                    model: active.model_route,
+                    model: std::mem::take(&mut active.model_route),
                 },
                 Err(message) => Reply::Error { message },
             };
@@ -397,31 +468,33 @@ impl Core {
 
         if active.audio.is_empty() {
             return Reply::VoiceFinished {
-                stream_id: active.stream_id,
+                stream_id: std::mem::take(&mut active.stream_id),
                 text: String::new(),
-                model: active.model_route,
+                model: std::mem::take(&mut active.model_route),
             };
         }
 
+        let stream_id = std::mem::take(&mut active.stream_id);
+        let model_route = std::mem::take(&mut active.model_route);
         let req = SttRequest {
-            model: active.model_id,
-            pcm16: active.audio,
+            model: std::mem::take(&mut active.model_id),
+            pcm16: std::mem::take(&mut active.audio),
             sample_rate: VOICE_SAMPLE_RATE,
-            language: active.language,
-            prompt: active.prompt,
+            language: active.language.take(),
+            prompt: active.prompt.take(),
         };
         match tokio::time::timeout(BATCH_TRANSCRIBE_WAIT, active.provider.transcribe(req)).await {
             Ok(Ok(text)) => Reply::VoiceFinished {
-                stream_id: active.stream_id,
+                stream_id,
                 text: text.trim().to_string(),
-                model: active.model_route,
+                model: model_route,
             },
             Ok(Err(err)) => Reply::Error {
-                message: err.to_string(),
+                message: format!("{model_route}: {err}"),
             },
             Err(_) => Reply::Error {
                 message: format!(
-                    "STT transcription timed out after {}s",
+                    "{model_route}: STT transcription timed out after {}s",
                     BATCH_TRANSCRIBE_WAIT.as_secs()
                 ),
             },

@@ -69,6 +69,7 @@ impl MessageJump {
                     }
                 })
         });
+        let previous_focus = window.focused(cx);
         input.focus_handle(cx).focus(window, cx);
         Self {
             rows: filter_rows(&messages, ""),
@@ -77,7 +78,7 @@ impl MessageJump {
             input,
             scroll: ScrollHandle::new(),
             focus_handle: cx.focus_handle(),
-            previous_focus: window.focused(cx),
+            previous_focus,
         }
     }
 
@@ -112,10 +113,16 @@ impl MessageJump {
         cx.emit(MessageJumpEvent::Closed);
     }
 
-    fn handle_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event.keystroke.key.as_str() {
             "up" => self.step(-1, cx),
             "down" => self.step(1, cx),
+            "escape" if !event.keystroke.modifiers.modified() => self.close(window, cx),
             _ => return,
         }
         cx.stop_propagation();

@@ -26,7 +26,7 @@ pub(super) struct CellLinks {
     /// The answer's version the scan is of.
     version: u64,
     /// `PathStats` generation the links and cards were built from.
-    generation: Option<u64>,
+    pub(super) generation: Option<u64>,
     /// Paths named (as written): at most `MAX_STAT_PATHS`, plus the handed-over ones.
     paths: Vec<String>,
     /// `pled://` paths, in order: the files handed over.

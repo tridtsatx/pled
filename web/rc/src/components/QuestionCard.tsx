@@ -37,10 +37,10 @@ export function QuestionCard({
           </span>
         )}
         <span className="text-[13px] font-semibold text-strong">Model question</span>
-        <span className="ml-auto font-mono text-[11px] text-dim">{question.agent_name}</span>
+        <span className="ml-auto max-w-full truncate font-mono text-[11px] text-dim">{question.agent_name}</span>
       </div>
 
-      <p className="mt-2 text-[13.5px] leading-relaxed text-strong">{question.question}</p>
+      <p className="mt-2 text-[13.5px] leading-relaxed break-words text-strong">{question.question}</p>
 
       <div className="mt-2.5 space-y-1.5">
         {question.options.map((opt, idx) => {
@@ -56,16 +56,16 @@ export function QuestionCard({
                   : "border-line bg-surface text-fg hover:border-line2 hover:bg-hover"
               }`}
             >
-              <div className="flex w-full items-center gap-2">
-                <span className="text-[13px] font-medium text-strong">{opt.label}</span>
+              <div className="flex w-full flex-wrap items-center gap-2">
+                <span className="min-w-0 break-words text-[13px] font-medium text-strong">{opt.label}</span>
                 {opt.recommended && (
-                  <span className="rounded-sm border border-accent-line bg-accent-soft px-1.5 font-mono text-[10px] text-accent-text">
+                  <span className="shrink-0 rounded-sm border border-accent-line bg-accent-soft px-1.5 font-mono text-[10px] text-accent-text">
                     recommended
                   </span>
                 )}
               </div>
               {opt.description && (
-                <span className="mt-0.5 text-[12px] text-dim">{opt.description}</span>
+                <span className="mt-0.5 w-full min-w-0 break-words text-[12px] text-dim">{opt.description}</span>
               )}
             </button>
           );
@@ -80,7 +80,7 @@ export function QuestionCard({
         className="mt-2.5 h-7 w-full rounded-sm border border-line2 bg-surface2 px-2 text-[12px] text-strong placeholder:text-faint"
       />
 
-      <div className="mt-3 flex items-center gap-1.5">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           disabled={!canSubmit}

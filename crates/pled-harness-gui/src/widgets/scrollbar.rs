@@ -422,6 +422,11 @@ fn install_scrollbar_listeners(
             return;
         }
         if let Some(session) = move_shared.borrow().dragging {
+            if event.pressed_button != Some(MouseButton::Left) {
+                move_shared.borrow_mut().dragging = None;
+                window.refresh();
+                return;
+            }
             let pointer = axis_coord(event.position, session.axis);
             let scroll_pos = compute_scroll_offset_from_pointer(
                 pointer,

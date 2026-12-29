@@ -37,6 +37,12 @@ impl NetworkMode {
                     | Request::Logout { .. }
                     | Request::SubmitBugReport { .. }
                     | Request::SubmitFeedback { .. }
+                    | Request::GetUsageOverview {
+                        refresh_quotas: true,
+                        ..
+                    }
+                    | Request::GenerateMedia { .. }
+                    | Request::McpAuth { .. }
             )
     }
 

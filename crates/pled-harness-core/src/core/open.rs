@@ -243,9 +243,7 @@ impl Core {
         self.idempotent_sessions
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .entry(identity.clone())
-            .or_insert(session)
-            .clone()
+            .bind(identity, session)
     }
 }
 
@@ -290,6 +288,9 @@ async fn open_latest_with_id(
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             },
             Some(identity.clone()),
             OpenFor::Client,
@@ -345,6 +346,9 @@ async fn open_session_unlocked(
                         model: None,
                         effort: None,
                         mode: None,
+                        profile: None,
+                        max_turns: None,
+                        max_budget_usd: None,
                     },
                 ))
                 .await
@@ -355,6 +359,9 @@ async fn open_session_unlocked(
             model,
             effort,
             mode,
+            profile,
+            max_turns,
+            max_budget_usd,
         } => {
             if let Some(id) = preallocated_id.as_ref()
                 && (core.session(id).is_some() || core.deps.store.get_session(id).await?.is_some())
@@ -368,6 +375,16 @@ async fn open_session_unlocked(
                     purpose,
                 ))
                 .await;
+            }
+            if max_turns == Some(0) {
+                return Err(CoreError::Invalid("max_turns must be at least 1".into()));
+            }
+            if let Some(budget) = max_budget_usd
+                && (!budget.is_finite() || budget <= 0.0)
+            {
+                return Err(CoreError::Invalid(
+                    "max_budget_usd must be a positive finite number".into(),
+                ));
             }
             let model_route = model
                 .or_else(|| core.providers().default_route())
@@ -401,6 +418,7 @@ async fn open_session_unlocked(
                 parent_session: None,
                 branched_from_seq: None,
             };
+            let session_model = meta.model.clone();
             core.deps.store.upsert_session(&meta).await?;
 
             // Attach must not wait on MCP servers starting: the session opens
@@ -421,7 +439,7 @@ async fn open_session_unlocked(
                 finished_at_ms: None,
                 tokens_in: 0,
                 tokens_out: 0,
-                model: model_route,
+                model: model_route.clone(),
                 effort,
                 parent: None,
                 summary: None,
@@ -475,7 +493,7 @@ async fn open_session_unlocked(
                 providers: core.providers(),
                 tools: RwLock::new(session_tools),
                 mcp: core.deps.mcp.clone(),
-                plugins: core.deps.plugins.clone(),
+                plugins: core.plugins(),
                 app_version: core.deps.app_version.clone(),
                 skills,
                 scheduler: crate::schedule::Scheduler::new(),
@@ -495,6 +513,28 @@ async fn open_session_unlocked(
             if let Ok(mut sessions) = core.sessions.write() {
                 if let Some(existing) = sessions.get(&id) {
                     return Ok(existing.id.clone());
+                }
+                crate::profile::set_session_controls(&id, profile, max_turns, max_budget_usd);
+                if max_budget_usd.is_some()
+                    && session.billing_pricing(&session_model).is_none()
+                    && let Some(main_agent) = session.main_agent()
+                {
+                    let model_route = &session_model;
+                    let reason = if matches!(
+                        session.route_pricing(model_route).map(|(kind, _)| kind),
+                        Some(pled_harness_types::PriceKind::PlanReference)
+                    ) {
+                        "subscription plan has no metered USD rate"
+                    } else {
+                        "model has no metered USD pricing"
+                    };
+                    session.emit_notice(
+                        &main_agent,
+                        pled_harness_types::ToastLevel::Warn,
+                        format!(
+                            "--max-budget-usd has no effect on '{model_route}': {reason} (set [pricing] in config to meter it)"
+                        ),
+                    );
                 }
                 sessions.insert(id.clone(), session);
             }

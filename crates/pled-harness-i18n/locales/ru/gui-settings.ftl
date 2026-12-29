@@ -136,8 +136,15 @@ settings-privacy-id-none = Пока нет: появится, когда вы в
 settings-privacy-last-sent = Последний отчёт: { $when }
 settings-privacy-no-report-yet = Отчётов ещё не было; первый отправится через сутки
 settings-privacy-nothing-sent = Ничего не собирается и не отправляется
-settings-privacy-button-copy = Копировать
-settings-privacy-button-copied = Скопировано
+settings-privacy-button-copy-id = Копировать ID
+settings-privacy-button-copied-id = ID скопирован
+settings-privacy-button-copy-page = Копировать ссылку
+settings-privacy-button-copied-page = Ссылка скопирована
+settings-cli-err-bad-utf8 = путь к приложению не является корректным UTF-8
+settings-cli-err-no-home = домашний каталог не найден
+settings-cli-err-links-unsupported = символические ссылки здесь не поддерживаются
+settings-cli-err-macos-only = права администратора запрашиваются только на macOS
+settings-cli-err-admin-required = Системная установка требует пароль администратора; используйте установку для пользователя ниже.
 settings-privacy-button-open-page = Открыть страницу
 settings-privacy-danger-hint = Кнопка «Удалить мои данные» удаляет все отчёты с этим ID. После смены ID статистика начинается заново, но старые отчёты остаются на сервере. Чтобы удалить их, сначала нажмите «Удалить мои данные», а затем смените ID.
 settings-privacy-button-delete = Удалить мои данные
@@ -469,7 +476,7 @@ settings-sections-provider-configured = настроен
 settings-sections-provider-needs-attention = требует внимания
 
 settings-sections-mcp-heading = Настроенные MCP-серверы
-settings-sections-mcp-hint = Для MCP-серверов в режиме CLI агент использует `pled mcp call <server> <tool>` в bash: схемы инструментов не попадают в prompt, пока не понадобятся. Инструменты остальных серверов доступны напрямую.
+settings-sections-mcp-hint = Для MCP-серверов в режиме CLI агент использует `pled mcp call <server> <tool>` в bash: схемы инструментов не попадают в промпт, пока не понадобятся. Инструменты остальных серверов доступны напрямую.
 settings-sections-mcp-configured-server = настроенный сервер
 settings-sections-mcp-tools = { $count ->
     [one] { $count } инструмент
@@ -484,7 +491,7 @@ settings-sections-mcp-state-stopped = остановлен
 settings-sections-mcp-button-add = Добавить сервер
 settings-sections-mcp-button-import = Импортировать из Claude Code
 
-settings-sections-profiles-hint = Профиль задаёт размер prompt, формат правок и очистку истории для класса моделей. Daemon определяет класс каждой модели автоматически. Чтобы задать его вручную, укажите `tier = "…"` в записи модели `[[providers.<id>.models]]`.
+settings-sections-profiles-hint = Профиль задаёт размер промпта, формат правок и очистку истории для класса моделей. Демон определяет класс каждой модели автоматически. Чтобы задать его вручную, укажите `tier = "…"` в записи модели `[[providers.<id>.models]]`.
 settings-sections-profiles-applies-to = применяется к { $pattern }
 
 settings-sections-keys-heading = Горячие клавиши
@@ -506,7 +513,7 @@ settings-sections-daemon-button-log = Открыть лог
 
 ## Настройки: диалог «Поделиться настройками»
 settings-share-title = Поделиться настройками
-settings-share-intro = С файлом pled-setup.toml и этими API keys можно сразу начать работу: получателю достаточно выполнить `pled setup <файл или https-ссылка>`. Данные входа через OAuth и CLI не передаются.
+settings-share-intro = С файлом pled-setup.toml и этими API-ключами можно сразу начать работу: получателю достаточно выполнить `pled setup <файл или https-ссылка>`. Данные входа через OAuth и CLI не передаются.
 settings-share-no-providers = Нет провайдеров с API key; сначала добавьте ключ выше.
 settings-share-include-defaults = Добавить модель по умолчанию · { $model }
 settings-share-include-defaults-effort = Добавить модель по умолчанию · { $model } · { $effort }
@@ -600,11 +607,11 @@ settings-context-button-allow-pruning = Разрешить очистку
 settings-context-button-keep = Оставить
 
 ## Команда для терминала (только приложение macOS: команда pled для Terminal)
-settings-cli-heading = Команда pled для Terminal
+settings-cli-heading = Команда pled для терминала
 settings-cli-checking = Проверяем…
 # { $path } — где лежит ссылка pled.
 settings-cli-state-installed = Установлена: { $path }
-settings-cli-state-missing = Не установлена. После установки команда pled заработает в Terminal.
+settings-cli-state-missing = Не установлена. После установки команда pled заработает в терминале.
 # { $path } — другая pled, которая уже есть.
 settings-cli-state-other = Другая pled уже лежит в { $path }, её не трогаем.
 settings-cli-button-install = Установить
@@ -622,3 +629,47 @@ settings-first-run-setup-hint = Есть файл настройки .toml? Пе
 settings-first-run-setup-import-button = Импорт настройки…
 settings-sections-providers-button-import = Импорт настройки…
 settings-share-include-beginner = Включить режим новичка
+
+## Навигация, OAuth для MCP, память агента и правила разрешений
+settings-nav-memory = Память
+
+settings-mcp-auth-in-progress = Выполняется вход…
+settings-mcp-auth-required = Требуется вход
+settings-mcp-auth-signed-in = Вход выполнен
+
+settings-memory-button-delete-confirm = Удалить?
+settings-memory-button-new = Новая заметка
+settings-memory-button-pin = Закрепить
+settings-memory-button-unpin = Открепить
+settings-memory-empty = Заметки по текущему фильтру не найдены.
+settings-memory-error-empty = Введите заголовок или текст заметки.
+settings-memory-filter-all = Все
+settings-memory-heading = Память агента
+settings-memory-hint = Закреплённые заметки добавляются в каждый запрос; остальные подтягиваются по мере необходимости. Область новых заметок берётся из настроек.
+settings-memory-kind-decision = Решение
+settings-memory-kind-fact = Факт
+settings-memory-kind-gotcha = Подвох
+settings-memory-kind-lesson = Вывод
+settings-memory-kind-preference = Предпочтение
+settings-memory-label-pinned = Закреплено
+settings-memory-loading = Загрузка заметок…
+settings-memory-meta = вызовов: { $recalls } · обновлено { $updated }
+settings-memory-scope-global = Глобальная
+settings-memory-scope-project = Проект
+settings-memory-search-placeholder = Поиск по заметкам…
+settings-memory-tags-placeholder = Теги (через запятую)
+settings-memory-text-placeholder = Текст заметки
+settings-memory-title-placeholder = Заголовок
+settings-memory-untitled = Без заголовка
+
+settings-rules-button-add = Добавить правило
+settings-rules-clear-session = Сбросить права сессии
+settings-rules-clear-session-count = Сбросить права сессии ({ $count })
+settings-rules-error-empty = Введите шаблон правила (например, bash:cargo test *).
+settings-rules-group-global-allow = Глобальные: разрешить
+settings-rules-group-global-deny = Глобальные: запретить
+settings-rules-group-other = Прочие правила
+settings-rules-group-project-allow = Проект: разрешить
+settings-rules-group-project-deny = Проект: запретить
+settings-rules-group-session-allow = Выдано на сессию
+settings-rules-pattern-placeholder = инструмент или инструмент:шаблон

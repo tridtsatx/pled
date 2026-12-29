@@ -108,6 +108,14 @@ impl AppModel {
         true
     }
 
+    /// What a window opening a session from this window starts from, preserving `remote` so a
+    /// remote window opens the chosen session against the same paired host.
+    pub fn session_window_options(&self) -> GuiOptions {
+        let mut opts = self.remote_window_options();
+        opts.remote = self.remote.clone();
+        opts
+    }
+
     /// What a window for another host starts from (its `remote` is set once one is chosen):
     /// this computer's client paths and configuration, the host's newest session (see
     /// [`Self::find_remote_start`]).
@@ -148,8 +156,8 @@ pub(super) fn window_paths(local: &Paths, remote: Option<&RemoteHost>) -> Paths 
 }
 
 /// The images of a message for the daemon that will read them: a remote host cannot open a
-/// path on this computer, so its images go as bytes (every composer image holds its bytes; one
-/// without is dropped with a warning by `convert_composer_images`).
+/// path on this computer, so its images go via upload (every composer image holds its bytes;
+/// one without is dropped with a warning by `plan_images`).
 pub fn images_for_host(images: Vec<ComposerImage>, remote: bool) -> Vec<ComposerImage> {
     if !remote {
         return images;

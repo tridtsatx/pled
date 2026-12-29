@@ -306,7 +306,7 @@ pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> 
     tasks.set_daemon_socket(opts.socket.clone());
     // `pled doc build ...` and friends work where `pled` is not on `PATH`.
     if let Ok(exe) = std::env::current_exe() {
-        tasks.set_pled_exe(exe);
+        tasks.set_pled_exe(pled_harness_exec::resolve_pled_exe(&exe));
     }
     // MCP servers declared by installed plugins join the configured ones under a
     // `<plugin>/<server>` name, so two plugins cannot collide on `github`.
@@ -327,11 +327,13 @@ pub async fn build_core(opts: &DaemonOptions) -> Result<Arc<Core>, DaemonError> 
                     timeout_secs: pled_harness_types::McpServerConfig::default().timeout_secs,
                     mode: None,
                     description: None,
+                    oauth: None,
                 });
         }
     }
 
     let mcp = McpPool::new(mcp_servers, Some(opts.paths.mcp_cache_dir()), None);
+    mcp.set_auth_store_path(Some(opts.paths.auth_file()));
     mcp.set_idle_timeout_secs(opts.config.mcp.idle_timeout_secs);
     mcp.set_cli_policy(opts.config.mcp.mode, opts.config.mcp.cli_threshold_tokens);
     let store = shared_store(&opts.paths.db_file()).map_err(DaemonError::Store)?;

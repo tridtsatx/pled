@@ -18,6 +18,7 @@ const EVENT_QUEUE_LIMIT: usize = EVENT_QUEUE_CAPACITY - 2;
 const EVENT_QUEUE_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 const EVENT_QUEUE_ADMISSION_LIMIT: usize = EVENT_QUEUE_BYTE_LIMIT - 64 * 1024;
 const MAX_RESYNC_CONTEXTS: usize = 8;
+const EVENT_QUEUE_SHRINK_CAPACITY: usize = 64;
 
 #[derive(Debug)]
 struct QueuedEvent {
@@ -41,52 +42,119 @@ enum EventPushResult {
     Closed,
 }
 
+struct ByteCountWriter(usize);
+
+impl std::io::Write for ByteCountWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn serialized_len<T: serde::Serialize + ?Sized>(value: &T) -> Option<usize> {
+    let mut counter = ByteCountWriter(0);
+    serde_json::to_writer(&mut counter, value).ok()?;
+    Some(counter.0)
+}
+
 fn client_event_bytes(event: &ClientEvent) -> usize {
     let context = event_context(event);
-    let context_bytes = serde_json::to_vec(&(
-        context.connection_epoch,
-        context.session_epoch,
-        context.session.as_ref().map(SessionId::as_str),
-    ))
-    .map_or(EVENT_QUEUE_BYTE_LIMIT, |bytes| bytes.len());
+    // Conservative serialized size of (connection_epoch, session_epoch, session_id) without allocating.
+    let context_bytes = 32usize.saturating_add(
+        context
+            .session
+            .as_ref()
+            .map_or(4, |s| s.as_str().len().saturating_add(2)),
+    );
     let overhead = std::mem::size_of::<ClientEvent>()
         .saturating_add(std::mem::size_of::<ClientEventContext>());
     let payload_bytes = match event {
         ClientEvent::Connected {
             daemon_version,
-            pid,
             version_change,
             ..
-        } => serde_json::to_vec(&(
-            daemon_version,
-            pid,
-            version_change
-                .as_ref()
-                .map(|change| (&change.daemon_version, &change.client_version)),
-        )),
-        ClientEvent::Disconnected { reason, .. } => serde_json::to_vec(reason),
-        ClientEvent::Reconnecting { attempt, .. } => serde_json::to_vec(attempt),
-        ClientEvent::AttachFailed { attach, reason, .. } => serde_json::to_vec(&(attach, reason)),
-        ClientEvent::Snapshot { snapshot, .. } => serde_json::to_vec(snapshot),
+        } => {
+            let change_bytes = version_change.as_ref().map_or(4, |c| {
+                c.daemon_version
+                    .len()
+                    .saturating_add(c.client_version.len())
+                    .saturating_add(8)
+            });
+            Some(
+                daemon_version
+                    .len()
+                    .saturating_add(16)
+                    .saturating_add(change_bytes),
+            )
+        }
+        ClientEvent::Disconnected { reason, .. } => Some(reason.len().saturating_add(2)),
+        ClientEvent::Reconnecting { .. } => Some(16),
+        ClientEvent::AttachFailed { attach, reason, .. } => {
+            serialized_len(attach).map(|n| n.saturating_add(reason.len()).saturating_add(4))
+        }
+        ClientEvent::Snapshot { snapshot, .. } => serialized_len(snapshot.as_ref()),
         ClientEvent::ResyncNeeded { .. } => return context_bytes.saturating_add(overhead),
-        ClientEvent::Event { seq, event, .. } => serde_json::to_vec(&(seq, event)),
+        ClientEvent::Event { event, .. } => match event {
+            pled_harness_types::Event::TextDelta { agent, text, .. }
+            | pled_harness_types::Event::ReasoningDelta { agent, text, .. }
+            | pled_harness_types::Event::ToolOutput { agent, text, .. } => Some(
+                agent
+                    .as_str()
+                    .len()
+                    .saturating_add(text.len())
+                    .saturating_add(64),
+            ),
+            pled_harness_types::Event::Toast { title, detail, .. } => Some(
+                title
+                    .len()
+                    .saturating_add(detail.as_deref().map_or(4, str::len))
+                    .saturating_add(48),
+            ),
+            pled_harness_types::Event::PluginToast { plugin, text }
+            | pled_harness_types::Event::PluginStatus { plugin, text } => {
+                Some(plugin.len().saturating_add(text.len()).saturating_add(40))
+            }
+            pled_harness_types::Event::VoiceTranscript {
+                stream_id, text, ..
+            } => Some(
+                stream_id
+                    .len()
+                    .saturating_add(text.len())
+                    .saturating_add(56),
+            ),
+            pled_harness_types::Event::VoiceError { stream_id, message } => Some(
+                stream_id
+                    .len()
+                    .saturating_add(message.len())
+                    .saturating_add(48),
+            ),
+            pled_harness_types::Event::Resync { reason } => Some(reason.len().saturating_add(32)),
+            other => serialized_len(other).map(|n| n.saturating_add(24)),
+        },
     };
-    payload_bytes.map_or(EVENT_QUEUE_BYTE_LIMIT, |bytes| {
-        bytes
-            .len()
-            .saturating_add(context_bytes)
-            .saturating_add(overhead)
+    payload_bytes.map_or(EVENT_QUEUE_BYTE_LIMIT, |len| {
+        len.saturating_add(context_bytes).saturating_add(overhead)
     })
 }
 
 impl EventQueue {
     fn new() -> Self {
         Self {
-            events: VecDeque::with_capacity(EVENT_QUEUE_LIMIT),
+            events: VecDeque::new(),
             queued_bytes: 0,
             resync_contexts: Vec::new(),
             closed: false,
             terminal: false,
+        }
+    }
+
+    fn maybe_shrink(&mut self) {
+        if self.events.is_empty() && self.events.capacity() > EVENT_QUEUE_SHRINK_CAPACITY {
+            self.events = VecDeque::new();
         }
     }
 
@@ -214,6 +282,7 @@ impl EventQueue {
     fn remove_at(&mut self, index: usize) -> Option<QueuedEvent> {
         let removed = self.events.remove(index)?;
         self.queued_bytes = self.queued_bytes.saturating_sub(removed.bytes);
+        self.maybe_shrink();
         Some(removed)
     }
 
@@ -228,6 +297,7 @@ impl EventQueue {
             }
         });
         self.queued_bytes = queued_bytes;
+        self.maybe_shrink();
     }
 
     fn mark_resync(&mut self, context: ClientEventContext, seq: u64) -> bool {
@@ -422,6 +492,7 @@ impl EventReceiver {
                 match queue.events.pop_front() {
                     Some(queued) => {
                         queue.queued_bytes = queue.queued_bytes.saturating_sub(queued.bytes);
+                        queue.maybe_shrink();
                         Some(Some(queued.event))
                     }
                     None if queue.closed => Some(None),
@@ -442,6 +513,7 @@ impl EventReceiver {
         let mut queue = lock(&self.queue);
         let queued = queue.events.pop_front()?;
         queue.queued_bytes = queue.queued_bytes.saturating_sub(queued.bytes);
+        queue.maybe_shrink();
         Some(queued.event)
     }
 }

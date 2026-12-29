@@ -4,10 +4,10 @@
 //! its word: counts, sizes, dimensions and MIME types are checked here before anything is
 //! stored or shown (the MIME type becomes a file extension in the image store).
 
-use pled_harness_pdf::limits::{
+use pled_harness_doc_types::pdf::limits::{
     MAX_IMAGE_ID_CHARS, MAX_PREPARED_IMAGE_BYTES, MAX_RENDER_LONG_SIDE, PdfLimits,
 };
-use pled_harness_pdf::{
+use pled_harness_doc_types::pdf::{
     ImagesResult, MarkdownResult, PdfResponse, PreparedImagePayload, RenderResult, WorkerMode,
 };
 
@@ -53,14 +53,40 @@ pub(crate) fn check(req: &DocRequest, response: &DocResponse) -> Result<(), DocE
                 },
             },
             DocResponse::PdfFailed(wire) => failure_size(wire),
-            DocResponse::Office(_) | DocResponse::OfficeFailed { .. } => {
+            DocResponse::Office(_)
+            | DocResponse::OfficeBuild(_)
+            | DocResponse::OfficeCheck(_)
+            | DocResponse::OfficeFailed { .. } => {
                 Err(reject("answer is for a different kind of document"))
             }
         },
         DocJob::Office(office) => match response {
             DocResponse::Office(res) => office_result(office.max_markdown_chars, res),
             DocResponse::OfficeFailed { message } => failure_size(message),
-            DocResponse::Pdf(_) | DocResponse::PdfFailed(_) => {
+            DocResponse::Pdf(_)
+            | DocResponse::PdfFailed(_)
+            | DocResponse::OfficeBuild(_)
+            | DocResponse::OfficeCheck(_) => {
+                Err(reject("answer is for a different kind of document"))
+            }
+        },
+        DocJob::OfficeBuild(_) => match response {
+            DocResponse::OfficeBuild(_) => Ok(()),
+            DocResponse::OfficeFailed { message } => failure_size(message),
+            DocResponse::Pdf(_)
+            | DocResponse::PdfFailed(_)
+            | DocResponse::Office(_)
+            | DocResponse::OfficeCheck(_) => {
+                Err(reject("answer is for a different kind of document"))
+            }
+        },
+        DocJob::OfficeCheck(_) => match response {
+            DocResponse::OfficeCheck(_) => Ok(()),
+            DocResponse::OfficeFailed { message } => failure_size(message),
+            DocResponse::Pdf(_)
+            | DocResponse::PdfFailed(_)
+            | DocResponse::Office(_)
+            | DocResponse::OfficeBuild(_) => {
                 Err(reject("answer is for a different kind of document"))
             }
         },

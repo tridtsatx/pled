@@ -131,6 +131,35 @@ impl Default for RulesConfig {
     }
 }
 
+/// Default scope used by `memory` tool `write` actions when `scope` is omitted or empty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryDefaultScope {
+    #[default]
+    #[serde(alias = "local")]
+    Project,
+    Global,
+}
+
+impl MemoryDefaultScope {
+    pub const OPTIONS: &'static [&'static str] = &["project", "global"];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Global => "global",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "project" | "local" => Some(Self::Project),
+            "global" => Some(Self::Global),
+            _ => None,
+        }
+    }
+}
+
 /// `[memory]`: shared (global) and per-project agent memory (`pled-harness-memory`). The prompt
 /// injection size reuses `[context].memory_cap_chars`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -138,6 +167,8 @@ impl Default for RulesConfig {
 pub struct MemoryConfig {
     /// Inject pinned entries + a recent index into the system prompt.
     pub enabled: bool,
+    /// Scope used by `memory write` when the model leaves `scope` empty or omits it.
+    pub default_scope: MemoryDefaultScope,
     /// Hybrid semantic recall (needs an embedder; none ships yet, so this is a no-op).
     pub embeddings: bool,
 }
@@ -146,6 +177,7 @@ impl Default for MemoryConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            default_scope: MemoryDefaultScope::Project,
             embeddings: false,
         }
     }

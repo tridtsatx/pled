@@ -127,13 +127,42 @@ fn resolve_model_id_both_ways_with_and_without_catalog() {
         resolve_model_id("gemini-4-neon-low", Some(Effort::High), Some(&catalog)),
         "gemini-4-neon-high"
     );
-    // Without catalog, still folds cleanly.
+    // Cold cache (no catalog): never synthesize an unverified `-{effort}` suffix.
     assert_eq!(
         resolve_model_id("claude-opus-5-5", Some(Effort::Low), None),
-        "claude-opus-5-5-low"
+        "claude-opus-5-5"
+    );
+    assert_eq!(
+        resolve_model_id("gemini-pro-orchestrator", Some(Effort::Medium), None),
+        "gemini-pro-orchestrator"
     );
     assert_eq!(
         resolve_model_id("gemini-pro-orchestrator", None, None),
         "gemini-pro-orchestrator"
     );
+}
+
+#[test]
+fn parses_cli_models_stdout_and_folds_helium() {
+    let stdout = "\
+gemini-4-neon-high            Gemini Neon (High)
+gemini-4-neon-low             Gemini Neon (Low)
+gemini-helium-medium          Gemini Helium (Medium)
+gemini-helium-xhigh           Gemini Helium (XHigh)
+gemini-pro-orchestrator-neon  Orchestrator (Neon)
+--not-a-model                 Ignored
+";
+    let parsed = parse_cli_models_output(stdout);
+    let folded = fold_models(&parsed, None);
+    let ids: Vec<&str> = folded.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "gemini-4-neon",
+            "gemini-helium",
+            "gemini-pro-orchestrator-neon"
+        ]
+    );
+    assert_eq!(folded[1].efforts, vec![Effort::Medium, Effort::XHigh]);
+    assert!(folded[2].efforts.is_empty());
 }

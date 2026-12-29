@@ -12,13 +12,13 @@
 //!   including descendants that left the group or session ([`crate::tree`]); a kill
 //!   and a timeout leave no process of the tree behind, a natural exit none of the
 //!   group;
-//! - events on a `tokio::sync::broadcast` channel (capacity 1024, lagging receivers just
+//! - events on a `tokio::sync::broadcast` channel (capacity 256, lagging receivers just
 //!   miss events and should re-list);
 //! - `shutdown` kills, escalates to SIGKILL, waits for the supervisors, and marks
 //!   whatever is left as killed.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -102,7 +102,7 @@ pub enum ExecError {
 /// Capacity of the task-event broadcast channel (owner: exec; cap: this constant;
 /// invalidation: none, fixed at construction). Sized for bursts of task events (F6);
 /// a `Lagged` receiver is handled by the router, the capacity keeps that path rare.
-pub(crate) const TASK_EVENT_CAPACITY: usize = 1024;
+pub(crate) const TASK_EVENT_CAPACITY: usize = 256;
 
 pub struct TaskManager {
     pub(crate) state: Arc<SharedState>,
@@ -126,6 +126,40 @@ fn disabled_resources() -> ResourcesConfig {
         enabled: false,
         nice: 0,
         ..ResourcesConfig::default()
+    }
+}
+
+/// Append `dir` to the child's `PATH` if not already present so `pled image` / `video` / `doc`
+/// work in bash without shadowing system binaries.
+fn append_path_dir(env: &mut Vec<(String, String)>, dir: &std::path::Path) {
+    let existing_idx = env.iter().rposition(|(k, _)| {
+        if cfg!(windows) {
+            k.eq_ignore_ascii_case("PATH")
+        } else {
+            k == "PATH"
+        }
+    });
+    let base: std::ffi::OsString = match existing_idx {
+        Some(idx) => std::ffi::OsString::from(&env[idx].1),
+        None => std::env::var_os("PATH").unwrap_or_default(),
+    };
+    let mut entries: Vec<PathBuf> = if base.is_empty() {
+        Vec::new()
+    } else {
+        std::env::split_paths(&base).collect()
+    };
+    if entries.iter().any(|p| p == dir) {
+        return;
+    }
+    entries.push(dir.to_path_buf());
+    let Ok(joined) = std::env::join_paths(entries) else {
+        return;
+    };
+    let value = joined.to_string_lossy().into_owned();
+    if let Some(idx) = existing_idx {
+        env[idx].1 = value;
+    } else {
+        env.push(("PATH".to_string(), value));
     }
 }
 
@@ -202,11 +236,54 @@ impl TaskManager {
         let _ = self.daemon_socket.set(socket);
     }
 
-    /// Tell every later task which executable runs the daemon (first call wins).
+    /// Tell every later task which `pled` CLI executable to expose as `PLED_EXE`
+    /// (first call wins).
     pub fn set_pled_exe(&self, exe: PathBuf) {
         let _ = self.pled_exe.set(exe);
     }
+}
 
+const PLED_BIN_NAME: &str = if cfg!(windows) { "pled.exe" } else { "pled" };
+
+/// Resolve the sibling `pled` CLI binary from the running executable path.
+///
+/// Inside `pled-daemon`, `std::env::current_exe()` points to `pled-daemon` (which
+/// lacks subcommands like `mcp`, `mcp-bridge`, `doc`, `image`, `video`, etc.).
+/// Probes the binary's directory, its parent (`target/<profile>/deps`), and the
+/// Cargo 1.100 `out/` ancestor layout for a sibling `pled` / `pled.exe`.
+pub fn resolve_pled_exe(current: &Path) -> PathBuf {
+    let stem = current
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if stem == "pled" && current.is_file() {
+        return current.to_path_buf();
+    }
+    if let Some(dir) = current.parent() {
+        for candidate_dir in [
+            Some(dir),
+            dir.parent(),
+            dir.ends_with("out")
+                .then(|| dir.ancestors().nth(4))
+                .flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let candidate = candidate_dir.join(PLED_BIN_NAME);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    if stem == "pled-daemon" {
+        PathBuf::from(PLED_BIN_NAME)
+    } else {
+        current.to_path_buf()
+    }
+}
+
+impl TaskManager {
     /// The memory policy: ceilings, the live-session division, and raises.
     pub fn memory(&self) -> &MemoryLimiter {
         &self.memory
@@ -310,6 +387,9 @@ impl TaskManager {
         }
         if let Some(exe) = self.pled_exe.get() {
             env.push(("PLED_EXE".to_string(), exe.to_string_lossy().into_owned()));
+            if let Some(dir) = exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+                append_path_dir(&mut env, dir);
+            }
         }
         if let Some(ceiling) = &plan.ceiling {
             env.extend(ceiling.environment());

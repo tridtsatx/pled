@@ -1342,7 +1342,8 @@ fn legacy_usage_without_a_request_breakdown_survives_migration() {
     let session = SessionId::new("ses_usage_v19");
     queries::upsert_session(&mut conn, &sample_meta(session.as_str(), "/tmp", 1)).unwrap();
     conn.execute_batch(
-        "ALTER TABLE usage DROP COLUMN economy_route;
+        "DROP INDEX IF EXISTS idx_usage_route_created;
+         ALTER TABLE usage DROP COLUMN economy_route;
          ALTER TABLE usage DROP COLUMN economy_requests;
          ALTER TABLE usage DROP COLUMN requests;
          ALTER TABLE usage DROP COLUMN unpriced_requests;
@@ -1372,7 +1373,8 @@ fn v21_preserves_economy_samples_without_inventing_a_usage_breakdown() {
     let session = SessionId::new("ses_usage_v20");
     queries::upsert_session(&mut conn, &sample_meta(session.as_str(), "/tmp", 1)).unwrap();
     conn.execute_batch(
-        "ALTER TABLE usage DROP COLUMN requests;
+        "DROP INDEX IF EXISTS idx_usage_route_created;
+         ALTER TABLE usage DROP COLUMN requests;
          ALTER TABLE usage DROP COLUMN unpriced_requests;
          ALTER TABLE usage DROP COLUMN route;
          INSERT INTO usage(session_id, agent_id, turn, input, output, created_at, economy_route, economy_requests)

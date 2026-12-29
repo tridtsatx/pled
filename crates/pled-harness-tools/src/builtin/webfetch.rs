@@ -1,6 +1,5 @@
 //! `webfetch`: fetch a URL as text.
 
-use std::borrow::Cow;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -43,6 +42,8 @@ pub(crate) fn shared_web_client() -> Result<&'static reqwest::Client, String> {
 /// model wants more of is pulled in pieces with `max_chars`/`offset`, which costs
 /// one round trip instead of every turn re-reading a truncated 5 MiB wall.
 pub const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
+/// Minimum raw HTML size that triggers releasing freed worker-thread pages after conversion.
+const HTML_TRIM_THRESHOLD_BYTES: usize = 128 * 1024;
 /// Largest window one call returns, however large the output cap is set.
 pub const MAX_CHARS_WINDOW: usize = 200_000;
 /// Room inside the output cap for the window note and its continuation hint, so a
@@ -231,10 +232,20 @@ impl Tool for WebFetchTool {
         // What the old code did was convert *and* clone, and then measure the
         // clone.
         let is_html = content_type.to_lowercase().contains("text/html");
-        let rendered: Cow<'_, str> = if is_html {
-            Cow::Owned(extract_html_to_markdown(&body, Some(parsed_url.as_str())))
+        let rendered = if is_html {
+            let url = parsed_url.to_string();
+            tokio::task::spawn_blocking(move || {
+                let md = extract_html_to_markdown(&body, Some(&url));
+                drop(body);
+                if bytes_read >= HTML_TRIM_THRESHOLD_BYTES {
+                    crate::threads::release_freed_memory();
+                }
+                md
+            })
+            .await
+            .map_err(|err| ToolError::failed(format!("HTML extraction task failed: {err}")))?
         } else {
-            Cow::Borrowed(body.as_str())
+            body
         };
         let total_chars = rendered.chars().count();
 
@@ -245,12 +256,14 @@ impl Tool for WebFetchTool {
         let offset = args.offset.unwrap_or(0);
         let skip = offset.min(total_chars);
         let end = skip.saturating_add(window).min(total_chars);
-        // Borrowed whole when the call asked for everything there is — the
-        // common case, and the one where a copy is pure waste.
-        let text: Cow<'_, str> = if skip == 0 && end >= total_chars {
-            Cow::Borrowed(rendered.as_ref())
+        // Move the rendered buffer directly when the call asked for all of it;
+        // otherwise drop it before assembling `content` and `preview`.
+        let text = if skip == 0 && end >= total_chars {
+            rendered
         } else {
-            Cow::Owned(rendered.chars().skip(skip).take(end - skip).collect())
+            let slice = rendered.chars().skip(skip).take(end - skip).collect();
+            drop(rendered);
+            slice
         };
 
         let dropped_bytes = if transfer_capped {
@@ -345,6 +358,7 @@ pub fn extract_html_to_markdown(html: &str, url: Option<&str>) -> String {
 
     if let Ok(article) = readability_result {
         let content = article.content.to_string();
+        drop(article);
         if !content.trim().is_empty()
             && let Ok(md) = htmd::convert(&content)
         {

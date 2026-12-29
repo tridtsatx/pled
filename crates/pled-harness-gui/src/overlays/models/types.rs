@@ -218,29 +218,51 @@ pub enum ModelUseFor {
     Subagents,
     Compaction,
     Voice,
+    Image,
+    Video,
 }
 
 impl ModelUseFor {
     /// All target roles in display order.
-    pub const ALL: [ModelUseFor; 4] = [
+    pub const ALL: [ModelUseFor; 6] = [
         ModelUseFor::Session,
         ModelUseFor::Subagents,
         ModelUseFor::Compaction,
         ModelUseFor::Voice,
+        ModelUseFor::Image,
+        ModelUseFor::Video,
     ];
 
     /// Target roles applicable to `model`.
     pub fn for_model(model: &ModelInfo) -> &'static [ModelUseFor] {
-        if model.kind == ModelKind::Stt {
-            &[ModelUseFor::Voice]
-        } else if model.is_stt_capable() {
-            &Self::ALL
-        } else {
-            &[
+        match model.kind {
+            ModelKind::Stt => &[ModelUseFor::Voice],
+            ModelKind::Image => &[ModelUseFor::Image],
+            ModelKind::Video => &[ModelUseFor::Video],
+            _ if model.is_stt_capable() => &[
                 ModelUseFor::Session,
                 ModelUseFor::Subagents,
                 ModelUseFor::Compaction,
-            ]
+                ModelUseFor::Voice,
+            ],
+            _ => &[
+                ModelUseFor::Session,
+                ModelUseFor::Subagents,
+                ModelUseFor::Compaction,
+            ],
+        }
+    }
+
+    /// Config key written when saving this role via the host's setting-save callback,
+    /// or `None` for the live session model.
+    pub fn setting_key(self) -> Option<&'static str> {
+        match self {
+            ModelUseFor::Session => None,
+            ModelUseFor::Subagents => Some("agents.default_model"),
+            ModelUseFor::Compaction => Some("context.compaction_model"),
+            ModelUseFor::Voice => Some("voice.model"),
+            ModelUseFor::Image => Some("media.image_model"),
+            ModelUseFor::Video => Some("media.video_model"),
         }
     }
 
@@ -251,6 +273,8 @@ impl ModelUseFor {
             ModelUseFor::Subagents => t!("overlay-models-use-for-subagents"),
             ModelUseFor::Compaction => t!("overlay-models-use-for-compaction"),
             ModelUseFor::Voice => t!("overlay-models-use-for-voice"),
+            ModelUseFor::Image => t!("overlay-models-use-for-image"),
+            ModelUseFor::Video => t!("overlay-models-use-for-video"),
         }
     }
 
@@ -261,6 +285,8 @@ impl ModelUseFor {
             ModelUseFor::Subagents => t!("overlay-models-use-for-subagents-hint"),
             ModelUseFor::Compaction => t!("overlay-models-use-for-compaction-hint"),
             ModelUseFor::Voice => t!("overlay-models-use-for-voice-hint"),
+            ModelUseFor::Image => t!("overlay-models-use-for-image-hint"),
+            ModelUseFor::Video => t!("overlay-models-use-for-video-hint"),
         }
     }
 }

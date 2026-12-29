@@ -36,6 +36,7 @@ fn test_cached_listers_serve_disk_schema_without_spawning() {
         timeout_secs: 5,
         mode: None,
         description: None,
+        oauth: None,
     };
 
     let tools = vec![McpToolInfo {

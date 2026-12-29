@@ -23,7 +23,11 @@ pub const MAX_ENTRIES: usize = 512;
 #[derive(Debug, Default)]
 struct Measurement {
     tps: Option<f32>,
+    /// Smaller hard limit observed on rejection (only shrinks).
     window: Option<u32>,
+    /// Live context window reported by the serving transport (e.g. ACP `usage_update.size`).
+    /// Overrides missing or stale catalog metadata; still capped by `window`.
+    reported_window: Option<u32>,
 }
 
 #[derive(Debug, Default)]
@@ -62,20 +66,38 @@ impl MeasuredSpeeds {
         }
     }
 
+    pub(crate) fn report_window(&self, route: &ModelRoute, window: u32) {
+        let mut map = self.by_route.write().unwrap_or_else(|p| p.into_inner());
+        if map.len() < MAX_ENTRIES || map.contains_key(route) {
+            map.entry(route.clone()).or_default().reported_window = Some(window);
+        }
+    }
+
+    pub(crate) fn reported_window(&self, route: &ModelRoute) -> Option<u32> {
+        self.by_route
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(route)
+            .and_then(|row| row.reported_window)
+    }
+
     pub(crate) fn forget_windows(&self, provider: &str) {
         let mut map = self.by_route.write().unwrap_or_else(|p| p.into_inner());
         map.retain(|route, row| {
             if route.provider == provider {
                 row.window = None;
+                row.reported_window = None;
             }
-            row.window.is_some() || row.tps.is_some()
+            row.window.is_some() || row.reported_window.is_some() || row.tps.is_some()
         });
     }
 
     pub(crate) fn window(&self, route: &ModelRoute, catalog: Option<u32>) -> Option<u32> {
         let map = self.by_route.read().unwrap_or_else(|p| p.into_inner());
-        let limit = map.get(route).and_then(|row| row.window);
-        catalog.into_iter().chain(limit).min()
+        let row = map.get(route);
+        let base = row.and_then(|r| r.reported_window).or(catalog);
+        let limit = row.and_then(|r| r.window);
+        base.into_iter().chain(limit).min()
     }
 
     /// Apply observations after resolving the catalog, before assigning tiers.
@@ -87,7 +109,8 @@ impl MeasuredSpeeds {
         for model in models {
             if let Some(row) = map.get(&model.route) {
                 model.measured_tps = row.tps.or(model.measured_tps);
-                model.context_window = model.context_window.into_iter().chain(row.window).min();
+                let base = row.reported_window.or(model.context_window);
+                model.context_window = base.into_iter().chain(row.window).min();
             }
         }
     }

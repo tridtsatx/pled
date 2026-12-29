@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
-use clap::Subcommand;
+use clap::{Subcommand, ValueHint};
 use pled_harness_config::Paths;
 use pled_harness_i18n::t;
 use pled_harness_i18n::template::{self, CheckReport};
@@ -28,7 +28,7 @@ pub enum I18nAction {
         lang: Option<String>,
 
         /// Write to this file instead of stdout.
-        #[arg(short, long, value_name = "FILE")]
+        #[arg(short, long, value_name = "FILE", value_hint = ValueHint::FilePath)]
         output: Option<PathBuf>,
 
         /// Overwrite the output file if it exists.
@@ -39,6 +39,7 @@ pub enum I18nAction {
     /// List the messages a translation file lacks, has extra, or gives other placeables.
     Check {
         /// The `.ftl` file to check.
+        #[arg(value_hint = ValueHint::FilePath)]
         file: PathBuf,
     },
 }

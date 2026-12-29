@@ -16,7 +16,14 @@ use crate::agent::Agent;
 use crate::session::Session;
 
 /// After every model step (the history is closed: every `tool_use` answered).
-pub(crate) async fn after_step(session: &Arc<Session>, agent: &Arc<Agent>) {
+pub(crate) async fn after_step(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    if cancel.is_cancelled() {
+        return;
+    }
     let (marks, compact) = {
         let mut state = agent.economy.lock(agent.compaction_generation());
         let compact = state.phase == Phase::Requested;
@@ -34,18 +41,31 @@ pub(crate) async fn after_step(session: &Arc<Session>, agent: &Arc<Agent>) {
             stubbed.freed
         );
     }
+    if cancel.is_cancelled() {
+        return;
+    }
     if compact {
         // The model's own ask is not the user's `/compact`: a span too small to shrink the
         // prompt is not worth a summary.
-        if let Err(error) = crate::compaction::compact_requested(session, agent).await {
-            log::warn!(
-                "compaction failed: session={} agent={}: {error}",
-                session.id,
-                agent.id()
-            );
+        match crate::compaction::compact_requested(session, agent, Some(cancel)).await {
+            Ok(_) => {}
+            Err(crate::CoreError::Provider(pled_harness_provider::ProviderError::Cancelled)) => {
+                log::debug!(
+                    "compaction cancelled: session={} agent={}",
+                    session.id,
+                    agent.id()
+                );
+            }
+            Err(error) => {
+                log::warn!(
+                    "compaction failed: session={} agent={}: {error}",
+                    session.id,
+                    agent.id()
+                );
+            }
         }
     } else {
-        reply_room(session, agent).await;
+        reply_room(session, agent, cancel).await;
     }
 }
 
@@ -53,7 +73,14 @@ pub(crate) async fn after_step(session: &Arc<Session>, agent: &Arc<Agent>) {
 /// over the window does not refuse the request (so the overflow path never fires), it cuts
 /// the reply short, and the retry sends the same prompt again. Folds before that, as an
 /// overflow would, once the prompt leaves less room than the last reply took.
-async fn reply_room(session: &Arc<Session>, agent: &Arc<Agent>) {
+async fn reply_room(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    cancel: &tokio_util::sync::CancellationToken,
+) {
+    if cancel.is_cancelled() {
+        return;
+    }
     let route = agent.info().model;
     let window = crate::compaction::context_window(session, &route);
     let estimated = agent
@@ -71,16 +98,22 @@ async fn reply_room(session: &Arc<Session>, agent: &Arc<Agent>) {
     if limit == 0 || context < limit {
         return;
     }
-    // Nothing cancels it but the process: no request of ours is in flight to abort.
-    let cancel = tokio_util::sync::CancellationToken::new();
-    if let Err(error) =
-        crate::compaction::compact_overflow(session, agent, &route, context, &cancel).await
-    {
-        log::warn!(
-            "compaction for the reply's room failed: session={} agent={}: {error}",
-            session.id,
-            agent.id()
-        );
+    match crate::compaction::compact_overflow(session, agent, &route, context, cancel).await {
+        Ok(_) => {}
+        Err(crate::CoreError::Provider(pled_harness_provider::ProviderError::Cancelled)) => {
+            log::debug!(
+                "compaction for the reply's room cancelled: session={} agent={}",
+                session.id,
+                agent.id()
+            );
+        }
+        Err(error) => {
+            log::warn!(
+                "compaction for the reply's room failed: session={} agent={}: {error}",
+                session.id,
+                agent.id()
+            );
+        }
     }
 }
 

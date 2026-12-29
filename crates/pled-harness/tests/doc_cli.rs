@@ -136,7 +136,7 @@ fn doc_check_and_build_exit_codes() {
         pled_harness_office::read_to_markdown(&std::fs::read(&out_xlsx).unwrap(), "xlsx").unwrap();
     assert!(md.contains("## Budget") && md.contains("Host"), "{md}");
 
-    // Build .pdf -> exit 1 (unsupported in stage 1).
+    // Build .pdf -> exit 0 and writes valid PDF bytes.
     let out_pdf = tmp.path().join("out.pdf");
     let res = pled_bin()
         .args(["doc", "build"])
@@ -145,7 +145,14 @@ fn doc_check_and_build_exit_codes() {
         .arg(&out_pdf)
         .output()
         .unwrap();
-    assert_eq!(res.status.code(), Some(1));
+    assert_eq!(
+        res.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let pdf_bytes = std::fs::read(&out_pdf).unwrap();
+    assert!(pdf_bytes.starts_with(b"%PDF-"), "expected PDF header");
 
     // Build mismatched root/format -> exit 1.
     let res = pled_bin()

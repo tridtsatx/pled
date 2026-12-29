@@ -23,6 +23,7 @@ registry-tab-disk = Disk
 registry-tab-plugins = Plugins
 
 registry-group-language = Language
+registry-group-theme = Theme
 registry-group-transcript = Transcript
 registry-group-motion = Motion
 registry-group-notifications = Notifications
@@ -52,6 +53,7 @@ registry-group-memory-ceiling = Memory ceiling
 registry-group-resource-guard = Resource guard
 registry-group-daemon = Daemon
 registry-group-built-in-tools = Built-in tools
+registry-group-media = Media
 registry-group-permissions = Permissions
 registry-group-subagents = Subagents
 registry-group-web = Web
@@ -95,6 +97,34 @@ registry-ui-easter-eggs-desc = Rare little surprises in the window; off keeps it
 # ui.notify_after_secs
 registry-ui-notify-after-secs-label = Notify After Seconds
 registry-ui-notify-after-secs-desc = A finished turn notifies only when it ran at least this long
+
+# ui.desktop_notifications
+registry-ui-desktop-notifications-label = Desktop Notifications
+registry-ui-desktop-notifications-desc = Show native OS notifications when the window is unfocused
+
+# ui.live_window_title
+registry-ui-live-window-title-label = Live Window Title
+registry-ui-live-window-title-desc = Show the active session name and status in the window title bar
+
+# media.image_model
+registry-media-image-model-label = Image Generation Model
+registry-media-image-model-desc = Default provider/model route for image generation (empty picks automatically)
+
+# media.video_model
+registry-media-video-model-label = Video Generation Model
+registry-media-video-model-desc = Default provider/model route for video generation (empty picks automatically)
+
+# media.output_dir
+registry-media-output-dir-label = Media Output Folder
+registry-media-output-dir-desc = Optional folder where generated images and videos are saved
+
+# media.default_image_size
+registry-media-default-image-size-label = Default Image Size
+registry-media-default-image-size-desc = Optional default image size (e.g. 1024x1024)
+
+# media.default_video_duration_secs
+registry-media-default-video-duration-secs-label = Default Video Duration
+registry-media-default-video-duration-secs-desc = Default duration in seconds for generated videos
 
 ## Model
 
@@ -251,6 +281,10 @@ registry-context-instructions-cap-chars-desc = Cap for all instruction files tog
 # memory.enabled
 registry-memory-enabled-label = Memory Injection
 registry-memory-enabled-desc = Inject pinned memories and a recent-memory index into the system prompt
+
+# memory.default_scope
+registry-memory-default-scope-label = Default Memory Scope
+registry-memory-default-scope-desc = Scope used by memory write when the model omits scope: project (local repo) or global
 
 # memory.embeddings
 registry-memory-embeddings-label = Memory Embeddings
@@ -462,6 +496,14 @@ registry-tools-skill-enabled-desc = Enable the `skill` tool
 registry-tools-skill-search-enabled-label = Tool: skill_search
 registry-tools-skill-search-enabled-desc = Enable the `skill_search` tool
 
+# tools.generate_image.enabled
+registry-tools-generate-image-enabled-label = Tool: generate_image
+registry-tools-generate-image-enabled-desc = Enable the `generate_image` tool
+
+# tools.generate_video.enabled
+registry-tools-generate-video-enabled-label = Tool: generate_video
+registry-tools-generate-video-enabled-desc = Enable the `generate_video` tool
+
 # permissions.default_mode
 registry-permissions-default-mode-label = Default Permission Mode
 registry-permissions-default-mode-desc = Default mode: build, auto, plan, or bypass
@@ -532,6 +574,10 @@ registry-transports-claude-command-desc = Executable name or path for the Claude
 registry-transports-claude-max-live-label = Claude Max Live Processes
 registry-transports-claude-max-live-desc = Maximum live Claude Code CLI subprocesses kept warm; opening another evicts the oldest idle process
 
+# transports.claude.native_web_search
+registry-transports-claude-native-web-search-label = Claude Native Web Search
+registry-transports-claude-native-web-search-desc = Keep Claude Code's built-in WebSearch tool enabled instead of Pled's websearch
+
 # transports.antigravity.command
 registry-transports-antigravity-command-label = Antigravity CLI Command
 registry-transports-antigravity-command-desc = Executable name or path for the Antigravity CLI
@@ -539,6 +585,30 @@ registry-transports-antigravity-command-desc = Executable name or path for the A
 # transports.antigravity.args
 registry-transports-antigravity-args-label = Antigravity CLI Args
 registry-transports-antigravity-args-desc = Space-separated arguments passed to the Antigravity CLI (default: acp)
+
+# transports.antigravity.native_web_search
+registry-transports-antigravity-native-web-search-label = Antigravity Native Web Search
+registry-transports-antigravity-native-web-search-desc = Keep Antigravity's built-in search_web tool enabled instead of Pled's websearch
+
+# transports.antigravity.max_live
+registry-transports-antigravity-max-live-label = Antigravity Max Live Processes
+registry-transports-antigravity-max-live-desc = Maximum warm Antigravity CLI workers (per-session) or process slots (single-process)
+
+# transports.antigravity.process_mode
+registry-transports-antigravity-process-mode-label = Antigravity Process Mode
+registry-transports-antigravity-process-mode-desc = Process mode for agy acp: auto (single-process on 1.5.26+ with HTTP MCP), single, or per-session
+
+# transports.antigravity.mcp_transport
+registry-transports-antigravity-mcp-transport-label = Antigravity MCP Transport
+registry-transports-antigravity-mcp-transport-desc = MCP transport for Pled's tool server inside agy acp: auto (prefer HTTP), http, or stdio
+
+# transports.antigravity.cli_dir_name
+registry-transports-antigravity-cli-dir-name-label = Antigravity CLI Dir Name
+registry-transports-antigravity-cli-dir-name-desc = Subdirectory under ~/.gemini/antigravity-cli/ isolating settings.json and logs (empty disables isolation)
+
+# transports.antigravity.mcp_tool_timeout_secs
+registry-transports-antigravity-mcp-tool-timeout-secs-label = Antigravity MCP Tool Timeout
+registry-transports-antigravity-mcp-tool-timeout-secs-desc = Timeout in seconds for MCP tool calls in Antigravity
 
 # provider.stream_idle_secs
 registry-provider-stream-idle-secs-label = Stream Idle Timeout
@@ -932,6 +1002,18 @@ registry-voice-max-duration-secs-desc = Maximum length of a single voice recordi
 # voice.device
 registry-voice-device-label = Microphone Device
 registry-voice-device-desc = Audio input device id or name; empty uses the system default microphone
+
+# voice.noise_suppression
+registry-voice-noise-suppression-label = Noise Suppression
+registry-voice-noise-suppression-desc = Filter background hum and stationary noise from microphone audio before transcription
+
+# voice.live_mode
+registry-voice-live-mode-label = Live Voice Mode
+registry-voice-live-mode-desc = Continuous hands-free mode: automatically sends when you stop speaking and keeps listening
+
+# voice.silence_timeout_ms
+registry-voice-silence-timeout-ms-label = Live Silence Timeout (ms)
+registry-voice-silence-timeout-ms-desc = Pause length in milliseconds before Live mode finishes and sends the utterance
 
 # ui.beginner_mode
 registry-group-interface = Interface

@@ -5,6 +5,17 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_VOICE_DURATION_SECS: u32 = 120;
 pub const MIN_VOICE_DURATION_SECS: u32 = 5;
 pub const MAX_VOICE_DURATION_SECS: u32 = 300;
+pub const DEFAULT_SILENCE_TIMEOUT_MS: u32 = 1500;
+pub const MIN_SILENCE_TIMEOUT_MS: u32 = 500;
+pub const MAX_SILENCE_TIMEOUT_MS: u32 = 5000;
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_silence_timeout_ms() -> u32 {
+    DEFAULT_SILENCE_TIMEOUT_MS
+}
 
 /// How the voice hotkey/button triggers recording.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -90,6 +101,15 @@ pub struct VoiceConfig {
     pub max_duration_secs: u32,
     /// Optional OS input device identifier; `None` uses the system default.
     pub device: Option<String>,
+    /// Enable real-time high-pass + spectral noise suppression on captured PCM audio.
+    #[serde(default = "default_true")]
+    pub noise_suppression: bool,
+    /// Continuous hands-free mode: auto-sends after trailing silence and resumes listening.
+    #[serde(default)]
+    pub live_mode: bool,
+    /// Trailing silence duration in ms before Live mode finalizes and sends (`500..=5000`).
+    #[serde(default = "default_silence_timeout_ms")]
+    pub silence_timeout_ms: u32,
 }
 
 impl Default for VoiceConfig {
@@ -102,6 +122,9 @@ impl Default for VoiceConfig {
             auto_send: false,
             max_duration_secs: DEFAULT_VOICE_DURATION_SECS,
             device: None,
+            noise_suppression: true,
+            live_mode: false,
+            silence_timeout_ms: DEFAULT_SILENCE_TIMEOUT_MS,
         }
     }
 }

@@ -193,7 +193,7 @@ pub(super) fn rail_scroll_view(
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(handle)
-                .child(body.w_full()),
+                .child(body.w_full().min_w_0()),
         )
         .child(Scrollbar::vertical(bar_id, handle.clone()))
 }

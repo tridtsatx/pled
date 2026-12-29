@@ -34,6 +34,7 @@ fn ctx(tool: Option<&str>) -> HookCtx {
         cwd: std::env::temp_dir(),
         input: Some(serde_json::json!({"command": "ls"})),
         output: None,
+        extra: None,
     }
 }
 
@@ -189,7 +190,7 @@ async fn run_rule_captures_exit_code_and_stderr() {
     )
     .await
     {
-        HookRun::Exited { code, stderr } => {
+        HookRun::Exited { code, stderr, .. } => {
             assert_eq!(code, 0);
             assert_eq!(stderr, "err-line");
         }
@@ -205,7 +206,7 @@ async fn run_rule_captures_exit_code_and_stderr() {
     )
     .await
     {
-        HookRun::Exited { code, stderr } => {
+        HookRun::Exited { code, stderr, .. } => {
             assert_eq!(code, 7);
             assert_eq!(stderr, "oops");
         }
@@ -230,7 +231,7 @@ async fn run_rule_passes_env_and_stdin_json() {
     )
     .await;
     match run {
-        HookRun::Exited { code, stderr } => {
+        HookRun::Exited { code, stderr, .. } => {
             assert_eq!(code, 0);
             assert!(stderr.contains("pre_tool_use|bash|test-session"));
             assert!(stderr.contains("\"event\":\"pre_tool_use\""));
@@ -513,4 +514,235 @@ fn read_only_bash_commands_skip_the_ledger_refresh() {
     assert!(refresh_needed(&json!({"command": "sed -i s/a/b/ f.txt"})));
     assert!(refresh_needed(&json!({"command": "echo x > f.txt"})));
     assert!(refresh_needed(&json!({})));
+}
+
+#[test]
+fn hooks_config_accepts_turn_end_alias_for_stop() {
+    let cfg: pled_harness_types::HooksConfig = serde_json::from_str(
+        r#"{"turn_end":[{"matcher":"","command":"echo done","timeout_secs":5}]}"#,
+    )
+    .unwrap();
+    assert_eq!(cfg.stop.len(), 1);
+    assert_eq!(cfg.stop[0].command, "echo done");
+}
+
+#[tokio::test]
+async fn stop_hook_blocks_with_continuation_and_enforces_cap() {
+    let mut config = Config::default();
+    config.hooks.stop = vec![rule(
+        "",
+        shell("echo keep-going >&2; exit 2", "echo keep-going>&2 & exit 2"),
+        5,
+    )];
+    let (_tmp, session, agent) = test_session(config);
+    session.store.upsert_session(&session.meta()).await.unwrap();
+    session
+        .store
+        .upsert_agent(&session.id, &agent.info(), None)
+        .await
+        .unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let mut rx = session.events.subscribe();
+    let mut continuations = 0u32;
+
+    for expected in 1..=MAX_STOP_CONTINUATIONS {
+        assert!(
+            continue_after_stop(
+                &session,
+                &agent,
+                "almost done",
+                "completed",
+                &mut continuations,
+                &cancel
+            )
+            .await
+        );
+        assert_eq!(continuations, expected);
+    }
+    assert!(
+        !continue_after_stop(
+            &session,
+            &agent,
+            "still going",
+            "completed",
+            &mut continuations,
+            &cancel
+        )
+        .await
+    );
+    assert_eq!(continuations, MAX_STOP_CONTINUATIONS);
+
+    let mut saw_cap_notice = false;
+    while let Ok((_, ev)) = rx.try_recv() {
+        if let Event::ItemAdded(item) = ev
+            && let TranscriptKind::Notice { level, text } = item.kind
+            && level == pled_harness_types::ToastLevel::Warn
+            && text.contains("continuation cap reached")
+        {
+            saw_cap_notice = true;
+        }
+    }
+    assert!(saw_cap_notice, "expected cap warning notice");
+}
+
+#[tokio::test]
+async fn stop_hook_fail_open_on_nonzero_and_passes_payload() {
+    let mut config = Config::default();
+    config.hooks.stop = vec![rule(
+        "",
+        shell(
+            "cat > \"$PLED_HOOK_CWD/stop.json\"; echo warn >&2; exit 1",
+            "more>\"%PLED_HOOK_CWD%\\stop.json\" & echo warn>&2 & exit 1",
+        ),
+        5,
+    )];
+    let (_tmp, session, agent) = test_session(config);
+    let res = run_stop_hook(&session, &agent, "final answer", "completed", 1).await;
+    assert!(res.is_none());
+    let payload: serde_json::Value =
+        serde_json::from_str(&marker_text(&session.meta().cwd.join("stop.json"))).unwrap();
+    assert_eq!(payload["event"], STOP);
+    assert_eq!(payload["last_assistant_text"], "final answer");
+    assert_eq!(payload["stop_reason"], "completed");
+    assert_eq!(payload["continuation_count"], 1);
+}
+
+#[tokio::test]
+async fn user_prompt_submit_blocks_before_submit_lock() {
+    let mut config = Config::default();
+    config.hooks.user_prompt_submit = vec![rule(
+        "",
+        shell(
+            "echo policy-deny >&2; exit 2",
+            "echo policy-deny>&2 & exit 2",
+        ),
+        5,
+    )];
+    let (_tmp, session, _agent) = test_session(config);
+    // Hold `submit_lock` to prove the hook runs and rejects BEFORE acquiring it.
+    let _held = session.submit_lock.lock().await;
+    let err = tokio::time::timeout(
+        Duration::from_secs(5),
+        session.submit_user_message("secret prompt".into()),
+    )
+    .await
+    .expect("must not deadlock on submit_lock")
+    .unwrap_err();
+    assert!(err.to_string().contains("policy-deny"), "{err}");
+}
+
+#[tokio::test]
+async fn user_prompt_submit_injects_stdout_context() {
+    let mut config = Config::default();
+    config.hooks.user_prompt_submit = vec![rule(
+        "",
+        shell("echo extra-context", "echo extra-context"),
+        5,
+    )];
+    let (_tmp, session, _agent) = test_session(config);
+    match user_prompt_submit(&session, "hello").await {
+        UserPromptDecision::Allow { context } => {
+            assert_eq!(context.as_deref(), Some("extra-context"));
+        }
+        UserPromptDecision::Block(reason) => panic!("unexpected block: {reason}"),
+    }
+}
+
+#[tokio::test]
+async fn pre_compact_blocks_non_overflow_but_never_blocks_overflow() {
+    let mut config = Config::default();
+    config.hooks.pre_compact = vec![rule(
+        "",
+        shell("echo nope >&2; exit 2", "echo nope>&2 & exit 2"),
+        5,
+    )];
+    let (_tmp, session, agent) = test_session(config);
+    match pre_compact(&session, &agent, "manual", false).await {
+        PreCompactDecision::Block(reason) => assert_eq!(reason, "nope"),
+        PreCompactDecision::Proceed { .. } => panic!("expected non-overflow block"),
+    }
+    match pre_compact(&session, &agent, "overflow", true).await {
+        PreCompactDecision::Proceed { .. } => {}
+        PreCompactDecision::Block(reason) => panic!("overflow must never block: {reason}"),
+    }
+}
+
+#[tokio::test]
+async fn pre_compact_pins_stdout_on_exit_zero() {
+    let mut config = Config::default();
+    config.hooks.pre_compact = vec![rule("", shell("echo pinned-note", "echo pinned-note"), 5)];
+    let (_tmp, session, agent) = test_session(config);
+    match pre_compact(&session, &agent, "auto", false).await {
+        PreCompactDecision::Proceed { pinned } => assert_eq!(pinned, vec!["pinned-note"]),
+        PreCompactDecision::Block(reason) => panic!("unexpected block: {reason}"),
+    }
+}
+
+#[tokio::test]
+async fn subagent_stop_fires_detached_with_agent_metadata() {
+    let mut config = Config::default();
+    config.hooks.subagent_stop = vec![rule(
+        "",
+        shell(
+            "cat > \"$PLED_HOOK_CWD/sub.json\"",
+            "more>\"%PLED_HOOK_CWD%\\sub.json\"",
+        ),
+        5,
+    )];
+    let (_tmp, session, agent) = test_session(config);
+    let cwd = session.meta().cwd;
+    subagent_stop(&session, &agent, "completed");
+    wait_for_hooks(session).await;
+    let payload: serde_json::Value =
+        serde_json::from_str(&marker_text(&cwd.join("sub.json"))).unwrap();
+    assert_eq!(payload["event"], SUBAGENT_STOP);
+    assert_eq!(payload["agent_id"], AgentId::main().as_str());
+    assert_eq!(payload["stop_reason"], "completed");
+}
+
+#[tokio::test]
+async fn session_controls_enforce_limits_and_override_profile() {
+    let (_tmp, session, agent) = test_session(Config::default());
+    let route = session.meta().model;
+    crate::profile::set_session_controls(
+        &session.id,
+        Some(pled_harness_types::PromptVariant::Minimal),
+        Some(2),
+        Some(0.5),
+    );
+    assert_eq!(
+        session.model_profile(&route).prompt,
+        pled_harness_types::PromptVariant::Minimal
+    );
+    assert!(session.check_limits().is_none());
+
+    session.set_profile(Some(pled_harness_types::PromptVariant::Compact));
+    assert_eq!(
+        session.profile_pin(&agent).prompt,
+        pled_harness_types::PromptVariant::Compact
+    );
+
+    {
+        let mut u = session.usage.write().unwrap();
+        u.turns = 2;
+    }
+    assert!(
+        session
+            .check_limits()
+            .unwrap()
+            .contains("max_turns limit (2)")
+    );
+    {
+        let mut u = session.usage.write().unwrap();
+        u.turns = 1;
+        u.cost_usd = Some(0.5);
+    }
+    assert!(
+        session
+            .check_limits()
+            .unwrap()
+            .contains("max_budget_usd limit")
+    );
+    crate::profile::forget_session_controls(&session.id);
+    assert!(session.check_limits().is_none());
 }

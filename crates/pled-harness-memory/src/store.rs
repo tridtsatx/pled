@@ -179,6 +179,16 @@ impl MemoryStore {
     /// Ranked recall across the requested scopes. Bumps `last_recalled_ms` and
     /// `recall_count` of the returned entries. A blank query lists pinned + recent.
     pub fn recall(&self, req: &RecallRequest) -> Result<Vec<Hit>, MemoryError> {
+        self.search_ranked(req, true)
+    }
+
+    /// Ranked search across the requested scopes without mutating `last_recalled_ms`
+    /// or `recall_count`. A blank query lists pinned + recent.
+    pub fn search_readonly(&self, req: &RecallRequest) -> Result<Vec<Hit>, MemoryError> {
+        self.search_ranked(req, false)
+    }
+
+    fn search_ranked(&self, req: &RecallRequest, touch: bool) -> Result<Vec<Hit>, MemoryError> {
         let limit = req.limit.clamp(1, MAX_RECALL_LIMIT);
         let now = self.now();
         let fts = fts_query(&req.query);
@@ -229,17 +239,66 @@ impl MemoryStore {
                 .then_with(|| a.entry.id.cmp(&b.entry.id))
         });
         hits.truncate(limit);
-        for scope in Scope::ALL {
-            let ids: Vec<String> = hits
-                .iter()
-                .filter(|h| h.entry.scope == scope)
-                .map(|h| h.entry.id.clone())
-                .collect();
-            if !ids.is_empty() {
-                self.with_db(scope, false, |db| ops::touch(&db.conn, &ids, now))?;
+        if touch {
+            for scope in Scope::ALL {
+                let ids: Vec<String> = hits
+                    .iter()
+                    .filter(|h| h.entry.scope == scope)
+                    .map(|h| h.entry.id.clone())
+                    .collect();
+                if !ids.is_empty() {
+                    self.with_db(scope, false, |db| ops::touch(&db.conn, &ids, now))?;
+                }
             }
         }
         Ok(hits)
+    }
+
+    /// Explicitly pin or unpin a live entry across both scopes.
+    pub fn set_pinned(&self, id: &str, pinned: bool) -> Result<Entry, MemoryError> {
+        let now = self.now();
+        for scope in Scope::ALL {
+            let found = self.with_db(scope, false, |db| {
+                if ops::set_pinned(&db.conn, id, pinned, now)? {
+                    ops::get_live(&db.conn, scope, id)
+                } else {
+                    Ok(None)
+                }
+            })?;
+            if let Some(Some(entry)) = found {
+                return Ok(entry);
+            }
+        }
+        Err(MemoryError::NotFound(id.to_string()))
+    }
+
+    /// Update all editable fields of a live entry across both scopes, setting
+    /// `pinned` explicitly (unlike [`Self::write`]'s near-duplicate update, which
+    /// preserves pins with `MAX(pinned, ...)`).
+    pub fn update_entry(&self, id: &str, entry: NewEntry) -> Result<Entry, MemoryError> {
+        let n = entry.normalize()?;
+        let now = self.now();
+        for scope in Scope::ALL {
+            let found = self.with_db(scope, false, |db| {
+                let tx = db
+                    .conn
+                    .transaction_with_behavior(TransactionBehavior::Immediate)?;
+                if !ops::update_entry(&tx, id, &n, now)? {
+                    return Ok(None);
+                }
+                if let Some(old) = &n.supersedes {
+                    ops::supersede(&tx, old, id, now)?;
+                }
+                let updated = ops::get_live(&tx, scope, id)?;
+                tx.commit()?;
+                Ok(updated)
+            })?;
+            if let Some(Some(updated)) = found {
+                self.embed_entry(scope, id, &n);
+                return Ok(updated);
+            }
+        }
+        Err(MemoryError::NotFound(id.to_string()))
     }
 
     /// Soft-delete a live entry (hard-deleted after 90 days at a later store open).

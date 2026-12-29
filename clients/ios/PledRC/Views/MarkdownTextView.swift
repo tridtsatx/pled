@@ -209,9 +209,8 @@ private struct CodeBlockView: View {
 
             Divider().overlay(PledTheme.line)
 
-            let codeText = Text(code)
+            let codeText = Text(SyntaxHighlighter.highlight(code: code, language: language))
                 .font(.system(size: codeSize, design: .monospaced))
-                .foregroundStyle(PledTheme.strong)
                 .textSelection(.enabled)
                 .padding(10 * space)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -1,16 +1,6 @@
-//! Bounded JSON-RPC 2.0 client handle over a single shared `agy acp` subprocess.
-//!
-//! Uses `tokio::process` directly instead of `agent-client-protocol`'s `AcpAgent`:
-//! - `agent-client-protocol-schema` 1.23.1 removed `NewSessionResponse.models`
-//!   and `session/set_model`, both of which agy 1.5.24 uses on the wire.
-//! - `agent-client-protocol`'s `process` feature requires `shell-words` (not in
-//!   the workspace lockfile) and uses unbounded internal channels.
-//! - A direct tokio stdio client gives deterministic process-tree teardown,
-//!   a 2 KB capped stderr tail for [`TransportError::Exited`], bounded queues
-//!   everywhere, and strict FIFO ordering between `session/update` notifications
-//!   and the final `session/prompt` response on the same per-turn channel.
+//! Bounded JSON-RPC 2.0 client handle over an `agy acp` subprocess.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -23,17 +13,18 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::TransportError;
+use crate::antigravity::inbox::TurnInbox;
 use crate::antigravity::lock_unpoison;
-use crate::antigravity::rpc_io::{
-    ActiveTurnEntry, ActiveTurns, ExitInfo, PendingMap, ReaderContext, RpcError, StderrTail,
-    TurnMsg, run_stderr_reader, run_stdout_reader, run_writer,
+use crate::antigravity::protocol::AcpCapabilities;
+use crate::antigravity::rpc_io::{ReaderContext, run_stderr_reader, run_stdout_reader, run_writer};
+use crate::antigravity::rpc_types::{
+    ActiveTurnEntry, ActiveTurns, ExitInfo, PendingMap, RpcError, SessionPermissions, StderrTail,
 };
-use crate::env::AGY_STRIP_ENV;
+use crate::env::{AGY_STRIP_ENV, AGY_STRIP_PREFIXES, loopback_no_proxy_overrides};
 use crate::launcher;
 use crate::process::{ProcessTree, spawn_tree};
 
 const OUTGOING_CHANNEL_CAP: usize = 256;
-const TURN_CHANNEL_CAP: usize = 512;
 const MAX_PENDING_REQUESTS: usize = 256;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const TERM_ESCALATION_GRACE: Duration = Duration::from_millis(150);
@@ -51,11 +42,10 @@ impl Drop for PromptRegisterGuard<'_> {
     }
 }
 
-/// One live (or recently exited) `agy acp` subprocess shared across sessions.
+/// One live (or recently exited) `agy acp` subprocess.
 pub(crate) struct RpcProcess {
     pub(super) workspace: tempfile::TempDir,
     command_label: String,
-    /// The CLI's pid while it is unreaped, 0 after; the tree's group is not ours to signal then.
     pid: Arc<AtomicU32>,
     tree: ProcessTree,
     alive: Arc<AtomicBool>,
@@ -65,21 +55,36 @@ pub(crate) struct RpcProcess {
     next_id: AtomicU64,
     pending: PendingMap,
     active_turns: Arc<StdMutex<ActiveTurns>>,
-    session_permissions: Arc<StdMutex<HashMap<String, Vec<String>>>>,
+    session_permissions: Arc<StdMutex<HashMap<String, SessionPermissions>>>,
+    capabilities: StdMutex<AcpCapabilities>,
     tasks: StdMutex<Vec<JoinHandle<()>>>,
 }
 
 impl RpcProcess {
-    /// Keep the private agent workspace alive for this process's lifetime.
+    /// Spawns `agy acp` with sanitized env, prefix stripping, and optional loopback `NO_PROXY`.
     pub(super) fn spawn(
         command: &Path,
         args: &[String],
         workspace: tempfile::TempDir,
         forced_env: &[(&str, &str)],
         extra_env: &[(String, String)],
+        include_loopback_no_proxy: bool,
     ) -> Result<Arc<Self>, TransportError> {
         let command_label = command.display().to_string();
-        let mut cmd = launcher::command(command, AGY_STRIP_ENV, forced_env, extra_env);
+        let merged_extra;
+        let effective_extra = if include_loopback_no_proxy {
+            merged_extra = loopback_no_proxy_overrides(extra_env);
+            merged_extra.as_slice()
+        } else {
+            extra_env
+        };
+        let mut cmd = launcher::command_with_prefixes(
+            command,
+            AGY_STRIP_ENV,
+            AGY_STRIP_PREFIXES,
+            forced_env,
+            effective_extra,
+        );
         cmd.args(args)
             .current_dir(workspace.path())
             .stdin(Stdio::piped())
@@ -153,8 +158,17 @@ impl RpcProcess {
             pending,
             active_turns,
             session_permissions,
+            capabilities: StdMutex::new(AcpCapabilities::default()),
             tasks: StdMutex::new(vec![writer_handle, stderr_handle, reader_handle]),
         }))
+    }
+
+    pub(crate) fn set_capabilities(&self, caps: AcpCapabilities) {
+        *lock_unpoison(&self.capabilities) = caps;
+    }
+
+    pub(crate) fn capabilities(&self) -> AcpCapabilities {
+        lock_unpoison(&self.capabilities).clone()
     }
 
     /// Check whether the subprocess is still running (non-blocking `try_wait` check).
@@ -247,17 +261,14 @@ impl RpcProcess {
         self.send_json(&payload).await
     }
 
-    /// Register a per-turn FIFO stream and send `session/prompt`.
-    ///
-    /// Returns `(prompt_id, rx)`. The caller must unregister `prompt_id` when
-    /// the turn stream drops so cancelled prompts never block subsequent turns.
+    /// Register a non-blocking [`TurnInbox`] and send `session/prompt`.
     pub(crate) async fn start_prompt(
         &self,
         session_id: &str,
         prompt_blocks: Vec<Value>,
-    ) -> Result<(u64, mpsc::Receiver<TurnMsg>), RpcError> {
+    ) -> Result<(u64, Arc<TurnInbox>), RpcError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = mpsc::channel(TURN_CHANNEL_CAP);
+        let inbox = Arc::new(TurnInbox::new());
         {
             let mut turns = lock_unpoison(&self.active_turns);
             if turns.by_session.contains_key(session_id) {
@@ -265,9 +276,16 @@ impl RpcProcess {
                     "session {session_id} already has an active prompt turn"
                 )));
             }
+            let mut pending_ids = HashSet::new();
+            pending_ids.insert(id);
             turns.by_session.insert(
                 session_id.to_string(),
-                ActiveTurnEntry { prompt_id: id, tx },
+                ActiveTurnEntry {
+                    prompt_id: id,
+                    pending_ids,
+                    last_result: None,
+                    inbox: Arc::clone(&inbox),
+                },
             );
             turns.prompt_ids.insert(id, session_id.to_string());
         }
@@ -287,14 +305,51 @@ impl RpcProcess {
         });
         self.send_json(&payload).await?;
         guard.prompt_id = None;
-        Ok((id, rx))
+        Ok((id, inbox))
     }
 
-    /// Unregister one prompt turn by its JSON-RPC `prompt_id`.
+    /// Inject a mid-turn steering `session/prompt` into the active turn.
     ///
-    /// Safe against races with a newer prompt on the same session: only clears
-    /// `by_session[sid]` if it still points to `prompt_id`. Late responses for
-    /// unregistered ids are ignored by `handle_response`.
+    /// Live-verified on `agy 1.5.24`: the CLI does NOT reply early to the steer
+    /// request — instead it finishes the original prompt and streams the steered
+    /// output under the new request id, so we register `steer_id` on the active
+    /// turn's `pending_ids` and return once the frame is queued to stdin.
+    pub(crate) async fn steer_prompt(
+        &self,
+        session_id: &str,
+        prompt_blocks: Vec<Value>,
+    ) -> Result<(), RpcError> {
+        let steer_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut turns = lock_unpoison(&self.active_turns);
+            let Some(entry) = turns.by_session.get_mut(session_id) else {
+                return Err(RpcError::Protocol("no active turn to steer".to_string()));
+            };
+            entry.pending_ids.insert(steer_id);
+            turns.prompt_ids.insert(steer_id, session_id.to_string());
+        }
+
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": steer_id,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": session_id,
+                "prompt": prompt_blocks,
+            }
+        });
+        if let Err(err) = self.send_json(&payload).await {
+            let mut turns = lock_unpoison(&self.active_turns);
+            turns.prompt_ids.remove(&steer_id);
+            if let Some(entry) = turns.by_session.get_mut(session_id) {
+                entry.pending_ids.remove(&steer_id);
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Unregister one prompt turn (and any attached mid-turn steer ids).
     pub(crate) fn unregister_prompt(&self, prompt_id: u64) {
         let mut turns = lock_unpoison(&self.active_turns);
         if let Some(sid) = turns.prompt_ids.remove(&prompt_id)
@@ -302,26 +357,43 @@ impl RpcProcess {
                 .by_session
                 .get(&sid)
                 .is_some_and(|entry| entry.prompt_id == prompt_id)
+            && let Some(removed) = turns.by_session.remove(&sid)
         {
-            turns.by_session.remove(&sid);
+            for pid in removed.pending_ids {
+                turns.prompt_ids.remove(&pid);
+            }
         }
     }
 
-    /// Register allowed unprefixed MCP tool names for `session_id`.
-    pub(crate) fn set_session_allowed_tools(&self, session_id: &str, tools: Vec<String>) {
-        lock_unpoison(&self.session_permissions).insert(session_id.to_string(), tools);
+    /// Register allowed unprefixed MCP tool names (and native web search) for `session_id`.
+    pub(crate) fn set_session_allowed_tools(
+        &self,
+        session_id: &str,
+        mcp_tools: Vec<String>,
+        native_web_search: bool,
+    ) {
+        lock_unpoison(&self.session_permissions).insert(
+            session_id.to_string(),
+            SessionPermissions {
+                mcp_tools,
+                native_web_search,
+            },
+        );
     }
 
     /// Remove per-session state when a session closes.
     pub(crate) fn unregister_session(&self, session_id: &str) {
         lock_unpoison(&self.session_permissions).remove(session_id);
         let mut turns = lock_unpoison(&self.active_turns);
-        turns.by_session.remove(session_id);
+        if let Some(removed) = turns.by_session.remove(session_id) {
+            for pid in removed.pending_ids {
+                turns.prompt_ids.remove(&pid);
+            }
+        }
         turns.prompt_ids.retain(|_, sid| sid != session_id);
     }
 
-    /// Gracefully shut down the subprocess: close stdin, wait briefly, then
-    /// ask the process tree to stop and kill it so grandchildren cannot survive.
+    /// Gracefully shut down the subprocess: close stdin, wait briefly, then signal tree.
     pub(crate) async fn shutdown(&self) {
         self.alive.store(false, Ordering::Release);
         let _ = lock_unpoison(&self.outgoing_tx).take();
@@ -413,7 +485,7 @@ impl RpcProcess {
             active.by_session.drain().collect()
         };
         for (_, entry) in turns {
-            let _ = entry.tx.try_send(TurnMsg::PromptDone(Err(err.clone())));
+            entry.inbox.finish(Err(err.clone()));
         }
     }
 }

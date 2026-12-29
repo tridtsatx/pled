@@ -90,18 +90,33 @@ fn a_selection_menu_counts_what_it_acts_on_and_leaves_busy_sessions_out() {
     let items = menu_items(&target, 0, true);
     assert_eq!(
         labels(&items),
-        ["Archive 2", "Delete 2…", "Delete empty sessions"]
+        [
+            "Archive 2",
+            "Spoiler 3",
+            "Delete 2…",
+            "Delete empty sessions"
+        ]
     );
     assert!(enabled(&items, SessionMenuAction::Archive));
+    assert!(enabled(&items, SessionMenuAction::Spoiler));
     assert!(!enabled(&items, SessionMenuAction::DeleteEmpty));
-    let MenuTarget::Selection { ids } = target else {
+    let MenuTarget::Selection { ids, all_ids, .. } = target else {
         panic!("several sessions make a selection target");
     };
     assert_eq!(ids, [SessionId::new("a"), SessionId::new("b")]);
+    assert_eq!(
+        all_ids,
+        [
+            SessionId::new("a"),
+            SessionId::new("b"),
+            SessionId::new("c")
+        ]
+    );
 
     let only_busy = menu_items(&MenuTarget::selection(&[&open, &open]), 0, true);
     assert!(!enabled(&only_busy, SessionMenuAction::Archive));
     assert!(!enabled(&only_busy, SessionMenuAction::Delete));
+    assert!(enabled(&only_busy, SessionMenuAction::Spoiler));
 }
 
 #[test]
@@ -137,4 +152,88 @@ fn a_remote_window_has_no_open_folder() {
     assert!(local.iter().any(|label| label == "Open folder"));
     assert!(!remote.iter().any(|label| label == "Open folder"));
     assert_eq!(remote.len() + 1, local.len());
+}
+
+#[test]
+fn spoiler_rows_follow_session_and_global_summaries() {
+    let plain = entry("a", Some("secret"), None);
+    let hidden = entry("b", Some("secret"), None).spoilered(true);
+
+    let none_hidden = menu_items_with_options(
+        &MenuTarget::session(&plain),
+        0,
+        SpoilerSummary::from_entries(std::slice::from_ref(&plain), false),
+        true,
+        true,
+    );
+    assert!(enabled(&none_hidden, SessionMenuAction::Spoiler));
+    assert!(enabled(&none_hidden, SessionMenuAction::SpoilerAll));
+    assert!(
+        !none_hidden
+            .iter()
+            .any(|i| i.action == SessionMenuAction::Reveal)
+    );
+    assert!(
+        !none_hidden
+            .iter()
+            .any(|i| i.action == SessionMenuAction::RevealAll)
+    );
+
+    let all_hidden = menu_items_with_options(
+        &MenuTarget::session(&hidden),
+        0,
+        SpoilerSummary::from_entries(std::slice::from_ref(&hidden), true),
+        true,
+        true,
+    );
+    assert!(enabled(&all_hidden, SessionMenuAction::Reveal));
+    assert!(enabled(&all_hidden, SessionMenuAction::RevealAll));
+    assert!(
+        !all_hidden
+            .iter()
+            .any(|i| i.action == SessionMenuAction::Spoiler)
+    );
+    assert!(
+        !all_hidden
+            .iter()
+            .any(|i| i.action == SessionMenuAction::SpoilerAll)
+    );
+
+    let mixed_summary = SpoilerSummary::from_entries(&[plain.clone(), hidden.clone()], false);
+    assert!(mixed_summary.any_spoilered);
+    assert!(!mixed_summary.all_spoilered);
+    let mixed = menu_items_with_options(&MenuTarget::session(&plain), 0, mixed_summary, true, true);
+    assert!(enabled(&mixed, SessionMenuAction::Spoiler));
+    assert!(enabled(&mixed, SessionMenuAction::SpoilerAll));
+    assert!(enabled(&mixed, SessionMenuAction::RevealAll));
+
+    let mixed_sel = menu_items(&MenuTarget::selection(&[&plain, &hidden]), 0, true);
+    assert_eq!(
+        labels(&mixed_sel),
+        [
+            "Archive 2",
+            "Spoiler 2",
+            "Reveal 2",
+            "Delete 2…",
+            "Delete empty sessions"
+        ]
+    );
+    let all_sel = menu_items(&MenuTarget::selection(&[&hidden, &hidden]), 0, true);
+    assert_eq!(
+        labels(&all_sel),
+        [
+            "Archive 2",
+            "Reveal 2",
+            "Delete 2…",
+            "Delete empty sessions"
+        ]
+    );
+}
+
+#[test]
+fn delete_prompt_masks_spoilered_session_title() {
+    let secret = entry("s", Some("Top secret chat"), None).spoilered(true);
+    let (_, question) = delete_prompt(&MenuTarget::session(&secret)).expect("prompt");
+    assert!(!question.contains("Top secret chat"));
+    assert!(question.contains("Hidden session"));
 }

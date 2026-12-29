@@ -66,6 +66,9 @@ async fn usage_rows_are_written_per_turn() {
             }),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

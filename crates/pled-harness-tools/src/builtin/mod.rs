@@ -29,6 +29,8 @@ mod edit_match;
 mod edit_regex;
 mod edit_replace;
 mod edit_teach;
+pub mod generate_image;
+pub mod generate_video;
 pub mod glob;
 pub mod grep;
 pub(crate) mod helpers;
@@ -97,6 +99,8 @@ pub fn builtin_tool_list(web: &WebConfig, read: &ReadConfig) -> Vec<Arc<dyn Tool
         Arc::new(delegate::DelegateTool::default()),
         Arc::new(memory::MemoryTool::default()),
         Arc::new(batch::BatchTool::default()),
+        Arc::new(generate_image::GenerateImageTool::default()),
+        Arc::new(generate_video::GenerateVideoTool::default()),
     ]
 }
 

@@ -25,9 +25,20 @@ pub fn create_devin_event_stream(
     inner: Pin<Box<dyn Stream<Item = Result<Vec<u8>, ProviderError>> + Send>>,
     model: String,
 ) -> EventStream {
+    create_devin_event_stream_with_options(inner, model, true)
+}
+
+/// Create an [`EventStream`] with optional inline `functions.<name>:<idx>{...}` parsing.
+/// Disable inline parsing when no tools were offered so quoted tool syntax stays plain text.
+pub(crate) fn create_devin_event_stream_with_options(
+    inner: Pin<Box<dyn Stream<Item = Result<Vec<u8>, ProviderError>> + Send>>,
+    model: String,
+    parse_inline_tools: bool,
+) -> EventStream {
     struct StreamState {
         inner: Pin<Box<dyn Stream<Item = Result<Vec<u8>, ProviderError>> + Send>>,
         model: String,
+        parse_inline_tools: bool,
         tool_parser: InlineToolCallParser,
         pending_events: VecDeque<StreamEvent>,
         message_start_emitted: bool,
@@ -43,6 +54,7 @@ pub fn create_devin_event_stream(
     let initial = StreamState {
         inner,
         model,
+        parse_inline_tools,
         tool_parser: InlineToolCallParser::new(),
         pending_events: VecDeque::new(),
         message_start_emitted: false,
@@ -166,15 +178,27 @@ pub fn create_devin_event_stream(
                     if let Some(text) = resp.delta_text
                         && !text.is_empty()
                     {
-                        let parsed_events = state.tool_parser.feed(&text);
-                        for event in parsed_events {
+                        if state.parse_inline_tools {
+                            let parsed_events = state.tool_parser.feed(&text);
+                            for event in parsed_events {
+                                if !state.message_start_emitted {
+                                    state.pending_events.push_back(StreamEvent::MessageStart {
+                                        model: Some(state.model.clone()),
+                                    });
+                                    state.message_start_emitted = true;
+                                }
+                                state.pending_events.push_back(event);
+                            }
+                        } else {
                             if !state.message_start_emitted {
                                 state.pending_events.push_back(StreamEvent::MessageStart {
                                     model: Some(state.model.clone()),
                                 });
                                 state.message_start_emitted = true;
                             }
-                            state.pending_events.push_back(event);
+                            state
+                                .pending_events
+                                .push_back(StreamEvent::TextDelta { text });
                         }
                     }
 
@@ -192,15 +216,17 @@ pub fn create_devin_event_stream(
                     }
 
                     if let Some(code) = resp.stop_reason {
-                        let flushed = state.tool_parser.flush();
-                        for event in flushed {
-                            if !state.message_start_emitted {
-                                state.pending_events.push_back(StreamEvent::MessageStart {
-                                    model: Some(state.model.clone()),
-                                });
-                                state.message_start_emitted = true;
+                        if state.parse_inline_tools {
+                            let flushed = state.tool_parser.flush();
+                            for event in flushed {
+                                if !state.message_start_emitted {
+                                    state.pending_events.push_back(StreamEvent::MessageStart {
+                                        model: Some(state.model.clone()),
+                                    });
+                                    state.message_start_emitted = true;
+                                }
+                                state.pending_events.push_back(event);
                             }
-                            state.pending_events.push_back(event);
                         }
 
                         if !state.message_start_emitted {
@@ -235,15 +261,17 @@ pub fn create_devin_event_stream(
                 }
                 None => {
                     state.stream_ended = true;
-                    let flushed = state.tool_parser.flush();
-                    for event in flushed {
-                        if !state.message_start_emitted {
-                            state.pending_events.push_back(StreamEvent::MessageStart {
-                                model: Some(state.model.clone()),
-                            });
-                            state.message_start_emitted = true;
+                    if state.parse_inline_tools {
+                        let flushed = state.tool_parser.flush();
+                        for event in flushed {
+                            if !state.message_start_emitted {
+                                state.pending_events.push_back(StreamEvent::MessageStart {
+                                    model: Some(state.model.clone()),
+                                });
+                                state.message_start_emitted = true;
+                            }
+                            state.pending_events.push_back(event);
                         }
-                        state.pending_events.push_back(event);
                     }
 
                     if !state.message_end_emitted {
@@ -350,7 +378,11 @@ impl StreamTransport for DevinStreamOpener {
             {
                 Ok(inner_stream) => {
                     let retry_after = RetryAfterSignal::default();
-                    let inner = create_devin_event_stream(inner_stream, self.req.model.clone());
+                    let inner = create_devin_event_stream_with_options(
+                        inner_stream,
+                        self.req.model.clone(),
+                        !self.req.tools.is_empty(),
+                    );
                     return Ok(OpenedStream {
                         stream: hold_permit(inner, permit),
                         retry_after,

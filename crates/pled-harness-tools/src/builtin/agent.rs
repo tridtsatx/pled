@@ -191,7 +191,9 @@ impl AgentTool {
                     .name
                     .or_else(|| kind.map(|k| k.name))
                     .unwrap_or_else(|| id.to_string());
-                let mut content = format!("Spawned agent {id} ({agent_name})");
+                let mut content = format!(
+                    "Spawned agent {id} ({agent_name}). Do not poll, sleep, or run filler commands — continue independent work or end your turn (no tool calls); its finished report wakes you automatically."
+                );
                 if restricted && ctx.host.agent_has_work_tools(&id) == Some(false) {
                     content.push_str(
                         "\nThis agent has no work tools: it cannot read or write files or run \

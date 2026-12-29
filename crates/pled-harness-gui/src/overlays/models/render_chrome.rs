@@ -16,7 +16,8 @@ use super::kind_sections::localized_kind_label;
 use super::picker::ModelPicker;
 use super::types::{ModelFilter, ModelPickerView, ModelSort};
 
-/// Renders the top bar containing search input, result count, filter pills, refresh, and close.
+/// Renders the top bar: Row 1 search + count + toggle + refresh + close (never wraps),
+/// Row 2 single-line horizontally scrollable kind tabs + filter pills.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_top_bar(
     search_input: gpui::Entity<crate::prompts::InlineInput>,
@@ -26,7 +27,7 @@ pub(super) fn render_top_bar(
     kind_filter: Option<ModelKind>,
     available_kinds: &[ModelKind],
     context_tokens: u32,
-    compact: bool,
+    chip_strip_scroll: &gpui::ScrollHandle,
     theme: &Theme,
     cx: &mut gpui::Context<ModelPicker>,
 ) -> AnyElement {
@@ -60,8 +61,8 @@ pub(super) fn render_top_bar(
                 .flex_row()
                 .items_center()
                 .gap(theme.spacing.s4)
-                .h(px(26.0))
-                .px(theme.spacing.s12)
+                .h(px(24.0))
+                .px(theme.spacing.s8)
                 .rounded(theme.radii.sm)
                 .border(theme.borders.thin)
                 .border_color(border)
@@ -81,20 +82,25 @@ pub(super) fn render_top_bar(
         })
         .collect();
 
-    // Roomy: pills sit in the search row and wrap; compact: they get their own one-line
-    // strip under it that scrolls sideways.
-    let pills = chip_strip("mpx-filter-strip", compact)
+    let show_kind_tabs = available_kinds.len() > 1;
+    let kind_tabs =
+        show_kind_tabs.then(|| render_kind_tabs(kind_filter, available_kinds, theme, cx));
+
+    let strip_row = chip_strip("mpx-filter-strip", true, chip_strip_scroll)
+        .w_full()
         .items_center()
         .gap(theme.spacing.s6)
+        .when_some(kind_tabs, |this, tabs| {
+            this.children(tabs).child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(1.0))
+                    .h(px(16.0))
+                    .mx(theme.spacing.s2)
+                    .bg(theme.line_strong),
+            )
+        })
         .children(filter_pills);
-    let (inline_pills, strip_pills) = if compact {
-        (None, Some(pills))
-    } else {
-        (Some(pills), None)
-    };
-
-    let show_kind_tabs = !compact && available_kinds.len() > 1;
-    let kind_row = show_kind_tabs.then(|| render_kind_row(kind_filter, available_kinds, theme, cx));
 
     div()
         .flex_shrink_0()
@@ -109,13 +115,13 @@ pub(super) fn render_top_bar(
             div()
                 .flex()
                 .flex_row()
-                .flex_wrap()
                 .items_center()
-                .gap(theme.spacing.s12)
+                .gap(theme.spacing.s8)
+                .min_w_0()
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(260.0))
+                        .min_w(px(140.0))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -124,15 +130,16 @@ pub(super) fn render_top_bar(
                         .child(div().flex_1().min_w_0().child(search_input))
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .font_family(theme.fonts.mono.clone())
                                 .text_size(theme.font_sizes.fs_12)
                                 .text_color(theme.fg_faint)
                                 .child(match_count.to_string()),
                         ),
                 )
-                .children(inline_pills)
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -159,21 +166,28 @@ pub(super) fn render_top_bar(
                         ),
                 ),
         )
-        .children(strip_pills)
-        .children(kind_row)
+        .child(strip_row)
         .into_any_element()
 }
 
 /// A row of chips that never shrinks below its content: it wraps onto more lines when
 /// `compact` is false, and stays one line scrolled sideways (wheel included) when true.
-pub(super) fn chip_strip(id: &'static str, compact: bool) -> gpui::Stateful<gpui::Div> {
+pub(super) fn chip_strip(
+    id: &'static str,
+    compact: bool,
+    scroll: &gpui::ScrollHandle,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex_shrink_0()
         .flex()
         .flex_row()
         .when(!compact, |d| d.flex_wrap())
-        .when(compact, |d| d.overflow_x_scroll())
+        .when(compact, |d| {
+            d.overflow_x_scroll()
+                .track_scroll(scroll)
+                .on_scroll(crate::widgets::scrollbar::contain_scroll_x(scroll.clone()))
+        })
 }
 
 /// The Simple | Advanced switch of the picker header.
@@ -193,13 +207,13 @@ pub(super) fn render_view_toggle(
         .into_any_element()
 }
 
-fn render_kind_row(
+fn render_kind_tabs(
     kind_filter: Option<ModelKind>,
     available_kinds: &[ModelKind],
     theme: &Theme,
     cx: &mut gpui::Context<ModelPicker>,
-) -> AnyElement {
-    let tabs: Vec<_> = KIND_TABS
+) -> Vec<AnyElement> {
+    KIND_TABS
         .iter()
         .copied()
         .filter(|tab| {
@@ -213,11 +227,12 @@ fn render_kind_row(
             div()
                 .id(("mpx-kind", ix))
                 .cursor_pointer()
-                .h(px(22.0))
+                .flex_shrink_0()
+                .h(px(24.0))
                 .px(theme.spacing.s8)
                 .flex()
                 .items_center()
-                .rounded(theme.radii.xs)
+                .rounded(theme.radii.sm)
                 .bg(if active {
                     theme.accent
                 } else {
@@ -241,31 +256,15 @@ fn render_kind_row(
                     this.set_kind(tab, cx);
                 }))
                 .child(localized_kind_label(tab))
+                .into_any_element()
         })
-        .collect();
-
-    div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(theme.spacing.s4)
-        .w_full()
-        .pt(theme.spacing.s4)
-        .child(
-            div()
-                .text_size(theme.font_sizes.fs_11)
-                .text_color(theme.fg_faint)
-                .pr(theme.spacing.s4)
-                .child(t!("overlay-models-kind-heading")),
-        )
-        .children(tabs)
-        .into_any_element()
+        .collect()
 }
 
 /// Renders the sort segmented bar above the virtualized list.
 pub(super) fn render_sort_bar(
     sort: ModelSort,
+    scroll: &gpui::ScrollHandle,
     theme: &Theme,
     cx: &mut gpui::Context<ModelPicker>,
 ) -> AnyElement {
@@ -279,26 +278,34 @@ pub(super) fn render_sort_bar(
         .flex_shrink_0()
         .flex()
         .flex_row()
-        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap_x(theme.spacing.s8)
-        .gap_y(theme.spacing.s4)
+        .gap(theme.spacing.s8)
         .px(theme.spacing.s8)
         .pt(theme.spacing.s4)
         .pb(theme.spacing.s8)
+        .min_w_0()
         .child(
             div()
+                .flex_shrink_0()
                 .text_size(theme.font_sizes.fs_12)
                 .text_color(theme.fg_dim)
                 .child(t!("overlay-models-sort-heading")),
         )
         .child(
-            SegmentedControl::new("mpx-sort", options, sort).on_change(cx.listener(
-                |this, next: &ModelSort, _window, cx| {
-                    this.set_sort(*next, cx);
-                },
-            )),
+            div()
+                .id("mpx-sort-scroll")
+                .min_w_0()
+                .overflow_x_scroll()
+                .track_scroll(scroll)
+                .on_scroll(crate::widgets::scrollbar::contain_scroll_x(scroll.clone()))
+                .child(
+                    SegmentedControl::new("mpx-sort", options, sort).on_change(cx.listener(
+                        |this, next: &ModelSort, _window, cx| {
+                            this.set_sort(*next, cx);
+                        },
+                    )),
+                ),
         )
         .into_any_element()
 }

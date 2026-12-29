@@ -720,3 +720,32 @@ fn a_message_of_uploads_fits_the_store_with_the_uploads_in_flight() {
             <= MAX_UPLOAD_STORE_BYTES
     );
 }
+
+#[test]
+fn partial_chunk_dedups_across_different_filename_with_same_hash() {
+    let (_dir, store, scope) = store();
+    let bytes: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    let hash = put(&store, &scope, "a.bin", &bytes);
+
+    let dedup = store
+        .put_chunk(&scope, chunk(&hash, "b.bin", &bytes, 0, 200, None))
+        .unwrap();
+    assert_eq!(dedup.received, bytes.len() as u64);
+    assert!(dedup.done);
+    assert!(dedup.upload.is_none());
+    let path_b = store.path_of(&hash, "b.bin").expect("b.bin materialized");
+    assert_eq!(std::fs::read(&path_b).unwrap(), bytes);
+
+    let wrong = store.put_chunk(
+        &scope,
+        Chunk {
+            sha256: &hash,
+            name: "c.bin",
+            size: bytes.len() as u64 + 10,
+            offset: 0,
+            upload: None,
+            data: &bytes[..10],
+        },
+    );
+    assert!(matches!(wrong, Err(UploadError::SizeMismatch)));
+}

@@ -432,6 +432,9 @@ fn spawn_write<T: TranscriptRender, D, P>(state: &ClientState<T, D>, kind: ListK
 where
     P: serde::Serialize + Send + 'static,
 {
+    if state.cache.is_disabled() {
+        return;
+    }
     let cache = state.cache.clone();
     let stem = kind.stem();
     let schema = kind.schema();

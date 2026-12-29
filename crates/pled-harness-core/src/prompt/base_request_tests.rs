@@ -19,13 +19,14 @@ const TIERS: [ModelTier; 4] = [
 /// bench (2026-12-11) measured ~3.5 chars per token; oh-my-pi's base is ~7.5K tokens
 /// (~26K chars). Before the lazy tools: 38.5K / 37.4K / 34.9K / 29.1K; now
 /// 19.6K / 16.8K / 12.1K / 7.5K. A regression fuse: growing past it is a decision (raised 2026-12-24 for
-/// grep `mode` and the never-poll-background-work rules).
+/// grep `mode` and the never-poll-background-work rules; raised 2026-12-28 for `generate_image` and
+/// `generate_video` lazy lines).
 fn budget(tier: ModelTier) -> usize {
     match tier {
         ModelTier::Frontier => 20_400,
-        ModelTier::Standard => 17_700,
-        ModelTier::Flash => 12_800,
-        ModelTier::Nano => 8_100,
+        ModelTier::Standard => 18_000,
+        ModelTier::Flash => 13_100,
+        ModelTier::Nano => 8_400,
     }
 }
 

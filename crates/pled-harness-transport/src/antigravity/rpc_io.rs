@@ -1,6 +1,6 @@
 //! Stdio reader/writer tasks and JSON-RPC frame dispatch for [`super::rpc::RpcProcess`].
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -8,122 +8,20 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
-use crate::TransportError;
+use crate::antigravity::inbox::TurnInbox;
 use crate::antigravity::lock_unpoison;
 use crate::antigravity::protocol::{
-    ACP_ERR_AUTH_REQUIRED, ACP_ERR_REQUEST_CANCELLED, JSONRPC_METHOD_NOT_FOUND, PermissionOption,
-    build_permission_response, is_tool_permitted,
+    JSONRPC_METHOD_NOT_FOUND, PermissionOption, build_permission_response, is_tool_permitted,
+};
+use crate::antigravity::rpc_types::{
+    ActiveTurns, ExitInfo, PendingMap, RpcError, SessionPermissions, StderrTail,
 };
 use crate::process::ProcessTree;
 
-/// Error returned by a JSON-RPC call.
-#[derive(Clone, Debug)]
-pub(crate) enum RpcError {
-    Remote {
-        code: i64,
-        message: String,
-    },
-    Exited {
-        command: String,
-        status: String,
-        stderr_tail: String,
-    },
-    Protocol(String),
-}
-
-impl RpcError {
-    pub(crate) fn into_transport_error(self, login_hint: &str) -> TransportError {
-        match self {
-            RpcError::Remote { code, message } => match code {
-                ACP_ERR_AUTH_REQUIRED => TransportError::NotSignedIn(format!(
-                    "{message} (run `{login_hint}` to sign in)"
-                )),
-                ACP_ERR_REQUEST_CANCELLED => TransportError::Cancelled,
-                _ => TransportError::Remote(message),
-            },
-            RpcError::Exited {
-                command,
-                status,
-                stderr_tail,
-            } => TransportError::Exited {
-                command,
-                status,
-                stderr_tail,
-            },
-            RpcError::Protocol(msg) => TransportError::Protocol(msg),
-        }
-    }
-
-    pub(crate) fn is_method_not_found(&self) -> bool {
-        matches!(
-            self,
-            RpcError::Remote {
-                code: JSONRPC_METHOD_NOT_FOUND,
-                ..
-            }
-        )
-    }
-}
-
-/// Items delivered in strict stdout order to an active turn stream.
-#[derive(Debug)]
-pub(crate) enum TurnMsg {
-    Update(Value),
-    PromptDone(Result<Value, RpcError>),
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct ExitInfo {
-    pub(crate) status: String,
-    pub(crate) stderr_tail: String,
-}
-
-pub(crate) struct ActiveTurnEntry {
-    pub(crate) prompt_id: u64,
-    pub(crate) tx: mpsc::Sender<TurnMsg>,
-}
-
-#[derive(Default)]
-pub(crate) struct ActiveTurns {
-    pub(crate) by_session: HashMap<String, ActiveTurnEntry>,
-    pub(crate) prompt_ids: HashMap<u64, String>,
-}
-
-pub(crate) type PendingSender = oneshot::Sender<Result<Value, RpcError>>;
-pub(crate) type PendingMap = Arc<StdMutex<HashMap<u64, PendingSender>>>;
-
 const MAX_RPC_LINE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_STDERR_TAIL_BYTES: usize = 2048;
 const EXIT_REAP_GRACE: Duration = Duration::from_secs(1);
-
-/// Bounded tail buffer (≤ 2 KB) for child stderr output.
-#[derive(Default)]
-pub(crate) struct StderrTail {
-    bytes: VecDeque<u8>,
-}
-
-impl StderrTail {
-    pub(crate) fn push(&mut self, chunk: &[u8]) {
-        if chunk.len() >= MAX_STDERR_TAIL_BYTES {
-            self.bytes.clear();
-            let start = chunk.len() - MAX_STDERR_TAIL_BYTES;
-            self.bytes.extend(&chunk[start..]);
-            return;
-        }
-        let overflow = (self.bytes.len() + chunk.len()).saturating_sub(MAX_STDERR_TAIL_BYTES);
-        for _ in 0..overflow {
-            self.bytes.pop_front();
-        }
-        self.bytes.extend(chunk);
-    }
-
-    pub(crate) fn as_lossy_string(&self) -> String {
-        let slice: Vec<u8> = self.bytes.iter().copied().collect();
-        String::from_utf8_lossy(&slice).trim().to_string()
-    }
-}
 
 pub(crate) struct ReaderContext {
     pub(crate) command_label: String,
@@ -136,7 +34,7 @@ pub(crate) struct ReaderContext {
     pub(crate) outgoing_tx: Arc<StdMutex<Option<mpsc::Sender<String>>>>,
     pub(crate) pending: PendingMap,
     pub(crate) active_turns: Arc<StdMutex<ActiveTurns>>,
-    pub(crate) session_permissions: Arc<StdMutex<HashMap<String, Vec<String>>>>,
+    pub(crate) session_permissions: Arc<StdMutex<HashMap<String, SessionPermissions>>>,
 }
 
 pub(crate) async fn run_writer(mut stdin: ChildStdin, mut rx: mpsc::Receiver<String>) {
@@ -240,13 +138,13 @@ pub(crate) async fn run_stdout_reader(stdout: ChildStdout, ctx: ReaderContext) {
             }
         };
 
-        handle_incoming(&ctx, msg).await;
+        handle_incoming(&ctx, msg);
     }
 
     finalize_process_exit(&ctx).await;
 }
 
-async fn handle_incoming(ctx: &ReaderContext, msg: Value) {
+fn handle_incoming(ctx: &ReaderContext, msg: Value) {
     let has_method = msg.get("method").and_then(Value::as_str).is_some();
     let has_id = msg.get("id").is_some_and(|v| !v.is_null());
 
@@ -256,12 +154,12 @@ async fn handle_incoming(ctx: &ReaderContext, msg: Value) {
     }
 
     if has_method {
-        handle_notification(ctx, &msg).await;
+        handle_notification(ctx, &msg);
         return;
     }
 
     if has_id {
-        handle_response(ctx, msg).await;
+        handle_response(ctx, msg);
     }
 }
 
@@ -290,16 +188,12 @@ fn handle_server_request(ctx: &ReaderContext, msg: &Value) {
         let allow = {
             let perms = lock_unpoison(&ctx.session_permissions);
             match perms.get(session_id) {
-                Some(allowed) => is_tool_permitted(tool_name, allowed),
-                None => is_tool_permitted(tool_name, &[]),
+                Some(p) => is_tool_permitted(tool_name, &p.mcp_tools, p.native_web_search),
+                None => is_tool_permitted(tool_name, &[], false),
             }
         };
         let result = build_permission_response(&options, allow);
-        json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "result": result,
-        })
+        json!({ "jsonrpc": "2.0", "id": id, "result": result })
     } else {
         json!({
             "jsonrpc": "2.0",
@@ -314,19 +208,17 @@ fn handle_server_request(ctx: &ReaderContext, msg: &Value) {
     if let Ok(mut line) = serde_json::to_string(&reply) {
         line.push('\n');
         let tx_opt = lock_unpoison(&ctx.outgoing_tx).clone();
-        if let Some(tx) = tx_opt {
-            // Non-blocking send avoids any stdio pipe deadlock; fall back to a
-            // short spawned task only if the bounded outgoing queue is full.
-            if let Err(mpsc::error::TrySendError::Full(line)) = tx.try_send(line) {
-                tokio::spawn(async move {
-                    let _ = tx.send(line).await;
-                });
-            }
+        if let Some(tx) = tx_opt
+            && let Err(mpsc::error::TrySendError::Full(line)) = tx.try_send(line)
+        {
+            tokio::spawn(async move {
+                let _ = tx.send(line).await;
+            });
         }
     }
 }
 
-async fn handle_notification(ctx: &ReaderContext, msg: &Value) {
+fn handle_notification(ctx: &ReaderContext, msg: &Value) {
     if msg.get("method").and_then(Value::as_str) != Some("session/update") {
         return;
     }
@@ -345,24 +237,27 @@ async fn handle_notification(ctx: &ReaderContext, msg: &Value) {
         turns
             .by_session
             .get(session_id)
-            .map(|e| (e.prompt_id, e.tx.clone()))
+            .map(|e| (e.prompt_id, Arc::clone(&e.inbox)))
     };
-    if let Some((prompt_id, tx)) = target
-        && tx.send(TurnMsg::Update(update)).await.is_err()
+    // Synchronous non-blocking push into TurnInbox: never stalls stdout reader.
+    if let Some((prompt_id, inbox)) = target
+        && !inbox.push_update(update)
     {
         let mut turns = lock_unpoison(&ctx.active_turns);
-        turns.prompt_ids.remove(&prompt_id);
         if turns
             .by_session
             .get(session_id)
             .is_some_and(|e| e.prompt_id == prompt_id)
+            && let Some(removed) = turns.by_session.remove(session_id)
         {
-            turns.by_session.remove(session_id);
+            for pid in removed.pending_ids {
+                turns.prompt_ids.remove(&pid);
+            }
         }
     }
 }
 
-async fn handle_response(ctx: &ReaderContext, msg: Value) {
+fn handle_response(ctx: &ReaderContext, msg: Value) {
     let Some(id) = msg.get("id").and_then(Value::as_u64) else {
         return;
     };
@@ -378,33 +273,93 @@ async fn handle_response(ctx: &ReaderContext, msg: Value) {
         Ok(msg.get("result").cloned().unwrap_or(Value::Null))
     };
 
-    // Check active prompt turn responses first so updates and PromptDone share
-    // the exact same FIFO channel. Late responses for cancelled/unregistered
-    // prompt ids miss both maps and are silently ignored.
-    let turn_tx = {
+    // Keep the TurnInbox open while any mid-turn steer `session/prompt` ids remain
+    // in flight (live-verified on agy 1.5.24: the original prompt returns `end_turn`
+    // immediately when a steer takes over, and the steered response arrives later).
+    type FinishedTurn = (Arc<TurnInbox>, Result<Value, RpcError>);
+    let turn_match: Option<Option<FinishedTurn>> = {
         let mut turns = lock_unpoison(&ctx.active_turns);
         if let Some(sid) = turns.prompt_ids.remove(&id) {
-            if turns
-                .by_session
-                .get(&sid)
-                .is_some_and(|e| e.prompt_id == id)
-            {
-                turns.by_session.remove(&sid).map(|e| e.tx)
+            if let Some(entry) = turns.by_session.get_mut(&sid) {
+                entry.pending_ids.remove(&id);
+                if parsed.is_err() || entry.last_result.is_none() || has_stop_reason(&parsed) {
+                    entry.last_result = Some(merge_turn_results(entry.last_result.take(), parsed));
+                }
+                if entry.pending_ids.is_empty() {
+                    let removed = turns.by_session.remove(&sid);
+                    Some(removed.map(|e| {
+                        let res = e
+                            .last_result
+                            .unwrap_or_else(|| Ok(json!({ "stopReason": "end_turn" })));
+                        (e.inbox, res)
+                    }))
+                } else {
+                    Some(None)
+                }
             } else {
-                None
+                Some(None)
             }
         } else {
+            let waiter = lock_unpoison(&ctx.pending).remove(&id);
+            if let Some(tx) = waiter {
+                let _ = tx.send(parsed);
+            }
             None
         }
     };
-    if let Some(tx) = turn_tx {
-        let _ = tx.send(TurnMsg::PromptDone(parsed)).await;
-        return;
+    if let Some(Some((inbox, res))) = turn_match {
+        inbox.finish(res);
     }
+}
 
-    let waiter = lock_unpoison(&ctx.pending).remove(&id);
-    if let Some(tx) = waiter {
-        let _ = tx.send(parsed);
+fn has_stop_reason(res: &Result<Value, RpcError>) -> bool {
+    matches!(res, Ok(v) if v.get("stopReason").and_then(Value::as_str).is_some())
+}
+
+fn merge_turn_results(
+    prev: Option<Result<Value, RpcError>>,
+    next: Result<Value, RpcError>,
+) -> Result<Value, RpcError> {
+    let Some(prev) = prev else {
+        return next;
+    };
+    match (prev, next) {
+        (Ok(prev_val), Ok(mut next_val)) => {
+            if let Some(merged_usage) =
+                sum_usage_objects(prev_val.get("usage"), next_val.get("usage"))
+                && let Some(obj) = next_val.as_object_mut()
+            {
+                obj.insert("usage".to_string(), merged_usage);
+            }
+            Ok(next_val)
+        }
+        (Err(e), _) | (_, Err(e)) => Err(e),
+    }
+}
+
+fn sum_usage_objects(a: Option<&Value>, b: Option<&Value>) -> Option<Value> {
+    match (a.and_then(Value::as_object), b.and_then(Value::as_object)) {
+        (Some(ma), Some(mb)) => {
+            let mut out = serde_json::Map::new();
+            for key in [
+                "inputTokens",
+                "outputTokens",
+                "cachedReadTokens",
+                "cachedWriteTokens",
+                "thoughtTokens",
+                "totalTokens",
+            ] {
+                let va = ma.get(key).and_then(Value::as_u64).unwrap_or(0);
+                let vb = mb.get(key).and_then(Value::as_u64).unwrap_or(0);
+                if ma.contains_key(key) || mb.contains_key(key) {
+                    out.insert(key.to_string(), json!(va.saturating_add(vb)));
+                }
+            }
+            Some(Value::Object(out))
+        }
+        (Some(ma), None) => Some(Value::Object(ma.clone())),
+        (None, Some(mb)) => Some(Value::Object(mb.clone())),
+        (None, None) => None,
     }
 }
 
@@ -432,7 +387,6 @@ async fn finalize_process_exit(ctx: &ReaderContext) {
         "exited".to_string()
     };
 
-    // Yield once so the stderr reader can finish draining buffered pipe bytes.
     tokio::task::yield_now().await;
     let stderr_tail = lock_unpoison(&ctx.stderr_tail).as_lossy_string();
 
@@ -461,7 +415,7 @@ async fn finalize_process_exit(ctx: &ReaderContext) {
         active.by_session.drain().collect()
     };
     for (_, entry) in turns {
-        let _ = entry.tx.send(TurnMsg::PromptDone(Err(err.clone()))).await;
+        entry.inbox.finish(Err(err.clone()));
     }
 }
 

@@ -142,7 +142,13 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                             }
                         })
                 })
-                .child(option.label)
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .truncate()
+                        .child(option.label),
+                )
                 .when_some(option.badge, |this, badge| {
                     this.child(
                         div()

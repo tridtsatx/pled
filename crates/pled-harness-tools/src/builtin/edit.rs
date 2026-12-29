@@ -368,6 +368,18 @@ impl Tool for EditTool {
             let new_content = std::mem::take(&mut applied.content);
             (new_content, Outcome::Hashline(applied))
         };
+        let _borrow = ctx
+            .host
+            .ledger_acquire_borrow(
+                &ctx.agent,
+                &full_path,
+                crate::host::BorrowMode::Exclusive,
+                None,
+                None,
+                Some(content.as_str()),
+                Some(new_content.as_str()),
+            )
+            .await?;
         let pass = ctx
             .host
             .ledger_check(

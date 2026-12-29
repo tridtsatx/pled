@@ -37,6 +37,8 @@ notify = "8.2.0"
 pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
+image = { workspace = true }
+pled-harness-client = { workspace = true }
 # Path-only: cargo strips it from the published manifest, so the relay server is not published.
 pled-harness-relay = { path = "../pled-harness-relay", features = ["testing"] }
 tempfile = { workspace = true }

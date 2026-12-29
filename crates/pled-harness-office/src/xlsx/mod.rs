@@ -1,21 +1,22 @@
 //! OOXML `.xlsx` workbook writer.
 //!
 //! Writes typed cells (`string` as `inlineStr`, `number`, `boolean`, ISO `date`,
-//! explicit `formula`), cell styles, merges, column widths, row heights, frozen
-//! panes, `1900`/`1904` date systems, filters, and native worksheet charts.
+//! explicit `formula` with pure-Rust cached `<v>` results), cell styles, merges,
+//! column widths, row heights, frozen panes, `1900`/`1904` date systems, filters,
+//! and native worksheet charts.
 //!
-//! ## Formula recalculation (stage 1)
+//! ## Formula recalculation
 //!
-//! Formulas are written without vendoring ironcalc, so cached `<v>` results are
-//! deliberately absent on formula cells. The workbook emits
+//! Formulas are evaluated by [`formula::evaluate_workbook`] and written with
+//! cached `<v>` results (and `t="str"` / `t="b"` / `t="e"` when non-numeric)
+//! alongside `<f>`. The workbook also emits
 //! `<calcPr calcId="0" fullCalcOnLoad="1" forceFullCalc="1"/>` so Excel and
-//! LibreOffice compute all formulas on open. Values-only readers see empty
-//! uncached results until a spreadsheet application recalculates and saves the
-//! file; formula strings remain intact in `<f>`.
+//! LibreOffice recalculate formulas whenever the user edits the workbook.
 //!
 //! Ported from plexify `apps/converter/src/xlsx.rs`.
 
 mod charts;
+pub mod formula;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -28,6 +29,8 @@ use zip::{CompressionMethod, DateTime, ZipWriter};
 use crate::ast::{Doc, WorkbookCell, WorkbookDateSystem};
 use crate::dsl::workbook::validate_workbook;
 use crate::error::OfficeError;
+
+use self::formula::{FormulaValue, evaluate_workbook};
 
 const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
@@ -120,6 +123,7 @@ pub fn render(doc: &Doc) -> Result<Vec<u8>, OfficeError> {
     };
 
     validate_workbook(doc)?;
+    let formula_cache = evaluate_workbook(worksheets, *date_system);
 
     let mut style_ids: HashMap<StyleKey<'_>, usize> = HashMap::new();
     let mut styles: Vec<StyleKey<'_>> = Vec::new();
@@ -245,8 +249,49 @@ pub fn render(doc: &Doc) -> Result<Vec<u8>, OfficeError> {
                             let raw = c.value.trim();
                             let expr = raw.strip_prefix('=').unwrap_or(raw).trim();
                             let escaped = xml(expr);
-                            // No cached <v>: workbook sets fullCalcOnLoad="1" forceFullCalc="1".
-                            let _ = write!(data, "{row_num}\" s=\"{style}\"><f>{escaped}</f></c>");
+                            let cached = formula_cache.get(&(i, r, col));
+                            match cached {
+                                Some(FormulaValue::Number(n)) => {
+                                    let val = FormulaValue::format_number(*n);
+                                    let _ = write!(
+                                        data,
+                                        "{row_num}\" s=\"{style}\"><f>{escaped}</f><v>{val}</v></c>"
+                                    );
+                                }
+                                Some(FormulaValue::Text(text)) => {
+                                    let val = xml(text);
+                                    let _ = write!(
+                                        data,
+                                        "{row_num}\" s=\"{style}\" t=\"str\"><f>{escaped}</f><v>{val}</v></c>"
+                                    );
+                                }
+                                Some(FormulaValue::Bool(b)) => {
+                                    let val = if *b { "1" } else { "0" };
+                                    let _ = write!(
+                                        data,
+                                        "{row_num}\" s=\"{style}\" t=\"b\"><f>{escaped}</f><v>{val}</v></c>"
+                                    );
+                                }
+                                Some(FormulaValue::Error(err)) => {
+                                    let _ = write!(
+                                        data,
+                                        "{row_num}\" s=\"{style}\" t=\"e\"><f>{escaped}</f><v>{}</v></c>",
+                                        err.as_str()
+                                    );
+                                }
+                                Some(FormulaValue::Empty) => {
+                                    let _ = write!(
+                                        data,
+                                        "{row_num}\" s=\"{style}\"><f>{escaped}</f><v>0</v></c>"
+                                    );
+                                }
+                                None => {
+                                    let _ = write!(
+                                        data,
+                                        "{row_num}\" s=\"{style}\"><f>{escaped}</f></c>"
+                                    );
+                                }
+                            }
                         }
                         "boolean" => {
                             let val = if c.value == "true" { "1" } else { "0" };

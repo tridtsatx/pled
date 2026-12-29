@@ -99,7 +99,12 @@ impl ModelPicker {
             }
             cx.stop_propagation();
         } else if key == "escape" && !mods.modified() {
-            self.close(window, cx);
+            if self.detail_open_narrow {
+                self.detail_open_narrow = false;
+                cx.notify();
+            } else {
+                self.close(window, cx);
+            }
             cx.stop_propagation();
         } else if key == "enter" && !mods.modified() {
             self.activate(window, cx);

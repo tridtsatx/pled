@@ -15,8 +15,20 @@ use crate::{Provider, ProviderError};
 /// own model without a second edit. Ties between such providers go to the
 /// higher `priority`, then the alphabetically first id.
 pub fn resolve_default_route(cfg: &Config) -> Option<ModelRoute> {
+    resolve_default_route_with(
+        cfg,
+        pled_harness_types::BUILTIN_PROVIDER_IDS.iter().copied(),
+    )
+}
+
+/// Like [`resolve_default_route`], parsing `[provider].default` against
+/// configured providers plus `extra_known` (e.g. live registered provider IDs).
+pub fn resolve_default_route_with<'a>(
+    cfg: &Config,
+    extra_known: impl IntoIterator<Item = &'a str>,
+) -> Option<ModelRoute> {
     if let Some(route) = cfg
-        .default_route()
+        .default_route_with(extra_known)
         .filter(|r| crate::model_meta::kind_from_id(&r.model) == ModelKind::Chat)
         .filter(|r| cfg.is_model_allowed(r))
     {
@@ -39,6 +51,44 @@ pub fn resolve_default_route(cfg: &Config) -> Option<ModelRoute> {
 }
 
 impl ProviderRegistry {
+    /// Parse an explicit media or STT route without silently folding an unknown
+    /// provider prefix onto the default chat provider.
+    pub(super) fn parse_explicit_route(
+        &self,
+        raw: &str,
+        supports: impl Fn(&Arc<dyn Provider>) -> bool,
+    ) -> Option<ModelRoute> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let ids = self.ids();
+        if let Some((prefix, rest)) = raw.split_once('/') {
+            let prefix = prefix.trim();
+            let rest = rest.trim();
+            if prefix.is_empty() || rest.is_empty() {
+                return None;
+            }
+            if ids.iter().any(|id| id == prefix) {
+                return Some(ModelRoute::new(prefix, rest));
+            }
+            if crate::builtin::find_builtin(prefix).is_none() {
+                let providers = self.providers.read().unwrap_or_else(|p| p.into_inner());
+                if let Some((id, _)) = providers.iter().find(|(id, p)| {
+                    supports(p) && self.catalog_cache.stated_model(id, raw).is_some()
+                }) {
+                    return Some(ModelRoute::new(id.clone(), raw));
+                }
+            }
+            return Some(ModelRoute::new(prefix, rest));
+        }
+        let fallback = self
+            .default_route()
+            .map(|r| r.provider)
+            .or_else(|| self.ordered_ids().into_iter().next())?;
+        Some(ModelRoute::new(fallback, raw))
+    }
+
     /// Set the default route outright, including to `None`.
     /// Non-chat models (embeddings, images, audio, etc.) are never accepted as defaults.
     pub fn set_default_route(&self, route: Option<ModelRoute>) {

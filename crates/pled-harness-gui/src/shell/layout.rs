@@ -50,6 +50,7 @@ pub enum ActiveView {
     Chat,
     Context,
     Settings,
+    Usage,
 }
 
 /// Which off-canvas drawer is currently open when viewport width prevents docking.

@@ -970,3 +970,30 @@ async fn latest_redirects_to_the_newest_file_of_a_kind() {
     }
     relay.shutdown().await;
 }
+
+#[tokio::test]
+async fn latest_prefers_bundle_archives_when_newer_or_equal() {
+    let dir = tempfile::tempdir().unwrap();
+    let relay = with_downloads(dir.path()).await;
+    for name in [
+        "pled-harness-1.2.1-x86_64-linux-v4",
+        "pled-harness-1.3.0-x86_64-linux-v4",
+        "pled-harness-1.3.0-x86_64-linux-v4.tar.gz",
+        "pled-harness-1.2.1-x86_64-windows-v3.exe",
+        "pled-harness-1.3.0-x86_64-windows-v3.zip",
+    ] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    for (kind, want) in [
+        ("linux-v4", "pled-harness-1.3.0-x86_64-linux-v4.tar.gz"),
+        ("windows-v3", "pled-harness-1.3.0-x86_64-windows-v3.zip"),
+    ] {
+        let r = relay.http_get(&format!("/download/latest/{kind}")).await;
+        assert!(r.starts_with("HTTP/1.1 302"), "{kind}: {r}");
+        assert_eq!(
+            header_of(&r, "location").unwrap(),
+            format!("/download/{want}")
+        );
+    }
+    relay.shutdown().await;
+}

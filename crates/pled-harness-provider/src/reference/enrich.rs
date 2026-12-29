@@ -109,10 +109,18 @@ pub fn enrich(info: &mut ModelInfo, index: &ReferenceIndex, source: PriceSource,
     }
     crate::model_meta::finish(info);
     if info.intelligence.is_none() {
-        info.intelligence = reference.intelligence;
+        info.intelligence = reference.intelligence.or_else(|| {
+            index
+                .resolve_where(&info.route.model, |r| r.intelligence.is_some())
+                .and_then(|r| r.entry.intelligence)
+        });
     }
     if info.tokens_per_sec.is_none() {
-        info.tokens_per_sec = reference.tokens_per_sec;
+        info.tokens_per_sec = reference.tokens_per_sec.or_else(|| {
+            index
+                .resolve_where(&info.route.model, |r| r.tokens_per_sec.is_some())
+                .and_then(|r| r.entry.tokens_per_sec)
+        });
     }
     if info.pricing.is_none() {
         match source {

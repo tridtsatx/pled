@@ -15,7 +15,7 @@ use crate::widgets::{Button, CodeBlock, IconButton};
 use super::ansi::{MAX_EXPANDED_BYTES, MAX_EXPANDED_LINES, cap_output, strip_ansi};
 use super::bash_view::{bash_text, render_bash_text};
 use super::document::is_document_path;
-use super::model::{ToolKind, ToolRowStatus, short_cwd};
+use super::model::{ToolKind, ToolRowStatus, is_media_tool, short_cwd};
 use super::parsers::parse_command_output;
 use super::parsers::search::{parse_list_entries, parse_search_matches};
 use super::renderers::render_command_output;
@@ -63,10 +63,13 @@ pub(super) fn render_expanded_body(
     let has_patches = !row.patches.is_empty();
     let has_bg_note = row.status == ToolRowStatus::Backgrounded && row.background_task.is_some();
     let has_read_code = row.kind == ToolKind::Read && !capped.text.is_empty();
+    let has_media_card = is_media_tool(&row.name)
+        && matches!(row.status, ToolRowStatus::Running | ToolRowStatus::Ok);
     let has_structured = has_patches
         || has_bg_note
         || structured_cmd.is_some()
         || has_read_code
+        || has_media_card
         || search_groups.is_some()
         || !list_entries.is_empty();
 
@@ -81,16 +84,37 @@ pub(super) fn render_expanded_body(
             state.clone(),
             cx,
         )
+    } else if has_media_card {
+        div()
+            .w_full()
+            .min_w_0()
+            .p(theme.spacing.s8)
+            .children(crate::transcript::media_card::render_media_card_inner(
+                &view.id,
+                row,
+                view.live,
+                view.extras.as_ref(),
+                cx,
+            ))
+            .into_any_element()
     } else if has_patches {
         render_patches_view(&view.id, &row.patches, cx)
     } else if let Some(task) = &row.background_task
         && row.status == ToolRowStatus::Backgrounded
     {
-        render_background_body(&view.id, task, view.on_open_task.clone(), cx)
+        render_background_body(
+            &view.id,
+            task,
+            view.on_open_task.clone(),
+            state.read(cx).bg_output_scroll.clone(),
+            cx,
+        )
     } else if let Some(cmd_out) = structured_cmd.as_ref() {
         render_command_output(&view.id, cmd_out, window, cx)
     } else if has_read_code {
         div()
+            .w_full()
+            .min_w_0()
             .p(theme.spacing.s8)
             .child(
                 CodeBlock::new((view.id.clone(), "read-code"), capped.text.to_owned())
@@ -165,20 +189,27 @@ pub(super) fn render_expanded_body(
     let footer = render_footer_bar(view, has_structured, is_raw, state, cx);
 
     div()
-        .flex()
-        .flex_col()
+        .w_full()
+        .min_w_0()
         .mt(theme.spacing.s2)
         .mb(theme.spacing.s8)
-        .ml(if view.nested { px(44.0) } else { px(28.0) })
-        .rounded(theme.components.tool_card.radius)
-        .border(theme.components.tool_card.border_width)
-        .border_color(theme.components.tool_card.border_color)
-        .bg(theme.components.tool_card.bg)
-        .overflow_hidden()
-        .child(main_content)
-        .children(images)
-        .children(cap_bar)
-        .children(footer)
+        .pl(if view.nested { px(44.0) } else { px(28.0) })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .rounded(theme.components.tool_card.radius)
+                .border(theme.components.tool_card.border_width)
+                .border_color(theme.components.tool_card.border_color)
+                .bg(theme.components.tool_card.bg)
+                .overflow_hidden()
+                .child(main_content)
+                .children(images)
+                .children(cap_bar)
+                .children(footer),
+        )
         .into_any_element()
 }
 
@@ -186,19 +217,26 @@ pub(super) fn render_expanded_body(
 pub(super) fn render_diff_skeleton(view: &ToolRow, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
+        .w_full()
+        .min_w_0()
         .mt(theme.spacing.s2)
         .mb(theme.spacing.s8)
-        .ml(if view.nested { px(44.0) } else { px(28.0) })
-        .p(theme.spacing.s12)
-        .rounded(theme.components.tool_card.radius)
-        .border(theme.components.tool_card.border_width)
-        .border_color(theme.components.tool_card.border_color)
-        .bg(theme.components.tool_card.bg)
-        .child(skeleton(
-            (view.id.clone(), "skeleton"),
-            3,
-            theme.line_strong,
-        ))
+        .pl(if view.nested { px(44.0) } else { px(28.0) })
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .p(theme.spacing.s12)
+                .rounded(theme.components.tool_card.radius)
+                .border(theme.components.tool_card.border_width)
+                .border_color(theme.components.tool_card.border_color)
+                .bg(theme.components.tool_card.bg)
+                .child(skeleton(
+                    (view.id.clone(), "skeleton"),
+                    3,
+                    theme.line_strong,
+                )),
+        )
         .into_any_element()
 }
 
@@ -242,6 +280,7 @@ fn render_raw_view(
                     // cropped at a bounded height rather than pushing the output away.
                     .child(
                         div()
+                            .flex_1()
                             .min_w_0()
                             .max_h(px(168.0))
                             .overflow_hidden()
@@ -250,22 +289,24 @@ fn render_raw_view(
                     ),
             )
             .child(
-                IconButton::new(
-                    (view.id.clone(), "copy-cmd"),
-                    if is_copied {
-                        check_icon(fg, px(13.0)).into_any_element()
-                    } else {
-                        copy_icon(fg, px(13.0)).into_any_element()
-                    },
-                )
-                .small()
-                .on_click(move |_ev, _win, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(cmd_owned.clone()));
-                    state.update(cx, |st, cx| {
-                        st.copied_cmd_hash = Some(cmd_hash);
-                        cx.notify();
-                    });
-                }),
+                div().flex_shrink_0().child(
+                    IconButton::new(
+                        (view.id.clone(), "copy-cmd"),
+                        if is_copied {
+                            check_icon(fg, px(13.0)).into_any_element()
+                        } else {
+                            copy_icon(fg, px(13.0)).into_any_element()
+                        },
+                    )
+                    .small()
+                    .on_click(move |_ev, _win, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(cmd_owned.clone()));
+                        state.update(cx, |st, cx| {
+                            st.copied_cmd_hash = Some(cmd_hash);
+                            cx.notify();
+                        });
+                    }),
+                ),
             )
     });
 
@@ -283,12 +324,14 @@ fn render_raw_view(
         .flex()
         .flex_col()
         .w_full()
+        .min_w_0()
         .children(cmd_bar)
         .child(
-            div().p(theme.spacing.s8).child(
+            div().w_full().min_w_0().p(theme.spacing.s8).child(
                 CodeBlock::new((view.id.clone(), "raw-output"), display_text)
                     .title(t!("transcript-tool-output-title"))
                     .show_copy_button(true)
+                    .wrap_lines(true)
                     .max_height(px(320.0)),
             ),
         )
@@ -316,8 +359,11 @@ fn render_footer_bar(
         div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .justify_between()
+            .w_full()
+            .min_w_0()
             .gap(theme.spacing.s8)
             .min_h(px(30.0))
             .px(theme.spacing.s12)
@@ -330,6 +376,7 @@ fn render_footer_bar(
                     .flex()
                     .flex_row()
                     .items_center()
+                    .flex_1()
                     .gap(theme.spacing.s8)
                     .min_w_0()
                     .when_some(row.exit_code, |this, code| {
@@ -372,6 +419,7 @@ fn render_footer_bar(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_shrink_0()
                     .items_center()
                     .gap(theme.spacing.s4)
                     .children(open_file)

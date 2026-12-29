@@ -65,6 +65,12 @@ pub struct UiConfig {
     pub fusion: Option<FusionConfig>,
     /// A finished turn notifies only when it ran at least this many seconds.
     pub notify_after_secs: u64,
+    /// Show native OS notifications when the window is unfocused (default off).
+    #[serde(default)]
+    pub desktop_notifications: bool,
+    /// Reflect active session title and status in the OS window title (default off).
+    #[serde(default)]
+    pub live_window_title: bool,
     /// Interface language: `auto` (the system's), a built-in code (`en`, `ru`), or the code of
     /// a file in `<config dir>/locales/`. Never reaches the model.
     #[serde(default = "default_language")]
@@ -211,6 +217,8 @@ impl Default for UiConfig {
             tool_memory_split_sessions: true,
             fusion: None,
             notify_after_secs: 10,
+            desktop_notifications: false,
+            live_window_title: false,
             language: default_language(),
         }
     }

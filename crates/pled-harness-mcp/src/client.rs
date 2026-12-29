@@ -6,6 +6,7 @@ use std::time::Duration;
 use pled_harness_types::McpServerConfig;
 use serde_json::Value;
 
+use crate::oauth::McpOAuthManager;
 use crate::protocol::{PROTOCOL_VERSION_2024_11_05, PROTOCOL_VERSION_2025_06_18};
 use crate::transport::{HttpTransport, StdioTransport, Transport};
 use crate::{
@@ -39,19 +40,41 @@ impl McpClient {
         sampling_enabled: bool,
         sampling_max_tokens: u32,
     ) -> Result<Self, McpError> {
+        Self::start_with_oauth(
+            name,
+            cfg,
+            cwd,
+            sampling_handler,
+            sampling_enabled,
+            sampling_max_tokens,
+            Arc::new(McpOAuthManager::new()),
+        )
+        .await
+    }
+
+    pub async fn start_with_oauth(
+        name: &str,
+        cfg: &McpServerConfig,
+        cwd: Option<&std::path::Path>,
+        sampling_handler: Option<Arc<dyn SamplingHandler>>,
+        sampling_enabled: bool,
+        sampling_max_tokens: u32,
+        oauth: Arc<McpOAuthManager>,
+    ) -> Result<Self, McpError> {
         let is_http = cfg.url.as_ref().is_some_and(|u| !u.trim().is_empty());
 
         let transport = if is_http {
-            Transport::Http(
-                HttpTransport::start(
+            Transport::Http(Box::new(
+                HttpTransport::start_with_oauth(
                     name,
                     cfg,
                     sampling_handler,
                     sampling_enabled,
                     sampling_max_tokens,
+                    oauth,
                 )
                 .await?,
-            )
+            ))
         } else {
             Transport::Stdio(Box::new(
                 StdioTransport::start(

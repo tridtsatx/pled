@@ -21,7 +21,10 @@ members = [
     "crates/pled-harness-image",
     "crates/pled-harness-office",
     "crates/pled-harness-pdf",
+    "crates/pled-harness-doc-types",
     "crates/pled-harness-docworker",
+    "crates/pled-doc-worker",
+    "crates/pled-daemon",
     "crates/pled-harness-skills",
     "crates/pled-harness-scan",
     "crates/pled-harness-acp",
@@ -88,6 +91,7 @@ pled-harness-import = { path = "crates/pled-harness-import", version = "1.2.1" }
 pled-harness-image = { path = "crates/pled-harness-image", version = "1.2.1" }
 pled-harness-office = { path = "crates/pled-harness-office", version = "1.2.1" }
 pled-harness-pdf = { path = "crates/pled-harness-pdf", version = "1.2.1" }
+pled-harness-doc-types = { path = "crates/pled-harness-doc-types", version = "1.2.1" }
 pled-harness-docworker = { path = "crates/pled-harness-docworker", version = "1.2.1" }
 pled-harness-skills = { path = "crates/pled-harness-skills", version = "1.2.1" }
 pled-harness-scan = { path = "crates/pled-harness-scan", version = "1.2.1" }
@@ -116,6 +120,7 @@ pled-harness-sys = { path = "crates/pled-harness-sys", version = "1.2.1" }
 pled-harness-shell = { path = "crates/pled-harness-shell", version = "1.2.1" }
 pled-harness-ipc = { path = "crates/pled-harness-ipc", version = "1.2.1" }
 pled-harness-calibrate = { path = "crates/pled-harness-calibrate", version = "1.2.1" }
+libmimalloc-sys = { version = "0.1", default-features = false, features = ["extended"] }
 
 # named pipes on Windows (pled-harness-ipc)
 interprocess = { version = "2.4.11", default-features = false }
@@ -205,6 +210,7 @@ arc-swap = "1.9.5"
 
 # misc
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rand = "0.9"
 libc = "0.2"
@@ -222,6 +228,7 @@ pdf-inspector = { version = "1.27.2", default-features = false }
 lopdf = { version = "0.45.0", default-features = false }
 hayro = "0.10.0"
 pdf-writer = "0.16.0"
+ttf-parser = "0.25.1"
 
 # office documents (pure Rust, musl-safe; ported from plexify)
 calamine = { version = "0.40", default-features = false }
@@ -267,7 +274,7 @@ opt-level = 3
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 16
+codegen-units = 4
 debug = 0
 strip = "symbols"
 panic = "unwind"
@@ -323,6 +330,90 @@ opt-level = "s"
 [profile.release.package.accesskit_unix]
 opt-level = "s"
 [profile.release.package.accesskit_atspi_common]
+opt-level = "s"
+[profile.release.package.vello_cpu]
+opt-level = "s"
+[profile.release.package.peniko]
+opt-level = "s"
+[profile.release.package.fearless_simd]
+opt-level = "s"
+[profile.release.package.hayro]
+opt-level = "s"
+[profile.release.package.hayro-interpret]
+opt-level = "s"
+[profile.release.package.hayro-syntax]
+opt-level = "s"
+[profile.release.package.hayro-font]
+opt-level = "s"
+[profile.release.package.lopdf]
+opt-level = "s"
+[profile.release.package.pdf-inspector]
+opt-level = "s"
+[profile.release.package.pdf-writer]
+opt-level = "s"
+[profile.release.package.read-fonts]
+opt-level = "s"
+[profile.release.package.skrifa]
+opt-level = "s"
+[profile.release.package.harfrust]
+opt-level = "s"
+[profile.release.package.calamine]
+opt-level = "s"
+[profile.release.package.docx-rs]
+opt-level = "s"
+[profile.release.package.zip]
+opt-level = "s"
+[profile.release.package.roxmltree]
+opt-level = "s"
+[profile.release.package.quick-xml]
+opt-level = "s"
+[profile.release.package.resvg]
+opt-level = "s"
+[profile.release.package.tiny-skia]
+opt-level = "s"
+[profile.release.package.ttf-parser]
+opt-level = "s"
+[profile.release.package.rush-p-core]
+opt-level = "s"
+[profile.release.package.rush-p-builtins]
+opt-level = "s"
+[profile.release.package.rush-p-parser]
+opt-level = "s"
+[profile.release.package.agent-client-protocol]
+opt-level = "s"
+[profile.release.package.clap]
+opt-level = "s"
+[profile.release.package.clap_builder]
+opt-level = "s"
+[profile.release.package.clap_complete]
+opt-level = "s"
+[profile.release.package.toml_edit]
+opt-level = "s"
+[profile.release.package.dom_smoothie]
+opt-level = "s"
+[profile.release.package.htmd]
+opt-level = "s"
+[profile.release.package.pulldown-cmark]
+opt-level = "s"
+[profile.release.package.qrcode]
+opt-level = "s"
+[profile.release.package.mlua]
+opt-level = "s"
+[profile.release.package.lua-src]
+opt-level = "s"
+[profile.release.package.pled-harness-pdf]
+opt-level = "s"
+[profile.release.package.pled-harness-office]
+opt-level = "s"
+[profile.release.package.pled-harness-shell]
+opt-level = "s"
+[profile.release.package.pled-harness-acp]
+opt-level = "s"
+[profile.release.package.pled-harness-calibrate]
+opt-level = "s"
+[profile.release.package.pled-harness-import]
+opt-level = "s"
+[profile.release.package.pled-harness-setup]
 opt-level = "s"
 
 [profile.test]

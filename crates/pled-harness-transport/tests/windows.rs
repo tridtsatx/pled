@@ -136,11 +136,12 @@ fn claude_transport(shims: &Shims, command: PathBuf) -> ClaudeTransport {
 }
 
 fn agy_transport(shims: &Shims, command: PathBuf) -> AntigravityTransport {
+    let data_dir = shims.root.path().join("data");
     AntigravityTransport::new(AntigravityConfig {
         command,
         args: vec![],
-        data_dir: shims.root.path().join("data"),
         extra_env: shims.env.clone(),
+        ..AntigravityConfig::new(data_dir)
     })
 }
 
@@ -154,8 +155,11 @@ fn spec(cwd: &Path) -> SessionSpec {
             command: PathBuf::new(),
             args: Vec::new(),
             tools: Vec::new(),
+            http: None,
         },
+        native_web_search: false,
         resume: None,
+        fork_from: None,
         seed: None,
     }
 }

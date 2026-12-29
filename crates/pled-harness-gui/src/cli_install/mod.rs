@@ -71,7 +71,7 @@ pub fn install_system(bin: &Path) -> Outcome {
         Err(err) => return Outcome::Failed(err.to_string()),
     }
     let Some(script) = admin_install_script(bin, &link) else {
-        return Outcome::Failed("the path of the app is not valid UTF-8".to_owned());
+        return Outcome::Failed(pled_harness_i18n::t!("settings-cli-err-bad-utf8"));
     };
     match run_admin(&script) {
         Ok(()) => Outcome::Done(link),
@@ -83,7 +83,7 @@ pub fn install_system(bin: &Path) -> Outcome {
 /// `PATH` themselves ([`USER_PATH_LINE`]); their shell profile is never edited here.
 pub fn install_user(bin: &Path) -> Outcome {
     let Some(home) = std::env::home_dir() else {
-        return Outcome::Failed("no home directory".to_owned());
+        return Outcome::Failed(pled_harness_i18n::t!("settings-cli-err-no-home"));
     };
     link_in_home(bin, &home)
 }
@@ -108,8 +108,9 @@ pub fn remove(links: &[PathBuf]) -> Result<(), Outcome> {
             Ok(()) => {}
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
-                let script = admin_remove_script(link)
-                    .ok_or_else(|| Outcome::Failed("the path is not valid UTF-8".to_owned()))?;
+                let script = admin_remove_script(link).ok_or_else(|| {
+                    Outcome::Failed(pled_harness_i18n::t!("settings-cli-err-bad-utf8"))
+                })?;
                 run_admin(&script)?;
             }
             Err(err) => return Err(Outcome::Failed(err.to_string())),
@@ -135,7 +136,7 @@ fn symlink(bin: &Path, link: &Path) -> io::Result<()> {
 fn symlink(_bin: &Path, _link: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "links are not supported here",
+        pled_harness_i18n::t!("settings-cli-err-links-unsupported"),
     ))
 }
 
@@ -144,9 +145,9 @@ fn symlink(_bin: &Path, _link: &Path) -> io::Result<()> {
 /// `cfg!`, not `#[cfg]`: it compiles everywhere and the callers only get here from a macOS bundle.
 fn run_admin(script: &str) -> Result<(), Outcome> {
     if !cfg!(target_os = "macos") {
-        return Err(Outcome::Failed(
-            "administrator rights are asked for on macOS only".to_owned(),
-        ));
+        return Err(Outcome::Failed(pled_harness_i18n::t!(
+            "settings-cli-err-macos-only"
+        )));
     }
     let out = Command::new("osascript")
         .arg("-e")

@@ -94,3 +94,33 @@ fn window_labels() {
     assert_eq!(window_label(45).as_deref(), Some("45m"));
     assert_eq!(window_label(0), None);
 }
+
+#[test]
+fn parses_wham_usage_body() {
+    let body = serde_json::json!({
+        "rate_limit": {
+            "primary_window": {
+                "used_percent": 14.5,
+                "limit_window_seconds": 18000,
+                "reset_after_seconds": 3600,
+                "reset_at": 1784542800
+            },
+            "secondary_window": {
+                "used_percent": 42.0,
+                "limit_window_seconds": 604800,
+                "reset_after_seconds": 7200
+            }
+        }
+    });
+    let windows = parse_usage(&body, 1_000);
+    assert_eq!(windows.len(), 2);
+    assert_eq!(windows[0].id, "5h");
+    assert!((windows[0].utilization - 0.145).abs() < 1e-9);
+    assert_eq!(windows[0].resets_at, Some(1_784_542_800));
+    assert_eq!(windows[1].id, "7d");
+    assert!((windows[1].utilization - 0.42).abs() < 1e-9);
+    assert_eq!(windows[1].resets_at, Some(8_200));
+
+    let empty = serde_json::json!({"rate_limit": {"primary_window": null, "secondary_window": {"used_percent": 0}}});
+    assert!(parse_usage(&empty, 1_000).is_empty());
+}

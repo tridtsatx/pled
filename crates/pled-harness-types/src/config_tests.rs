@@ -178,3 +178,32 @@ fn transports_config_defaults_and_overrides() {
     assert_eq!(cfg.transports.antigravity.command, "/opt/bin/agy");
     assert_eq!(cfg.transports.antigravity.args, vec!["acp", "--trace"]);
 }
+
+#[test]
+fn default_route_recognizes_builtin_providers_without_providers_table() {
+    let cfg: Config = serde_json::from_value(serde_json::json!({
+        "provider": { "default": "alibaba-token-plan/qwen4-max" }
+    }))
+    .unwrap();
+    assert_eq!(
+        cfg.default_route(),
+        Some(ModelRoute::new("alibaba-token-plan", "qwen4-max"))
+    );
+
+    // Even when another provider has `default_model`, a builtin default stays on its own provider.
+    let cfg_other: Config = serde_json::from_value(serde_json::json!({
+        "provider": { "default": "alibaba-token-plan/qwen4-max" },
+        "providers": {
+            "ollama": {
+                "kind": "openai",
+                "base_url": "http://localhost:11434/v1",
+                "default_model": "llama3"
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        cfg_other.default_route(),
+        Some(ModelRoute::new("alibaba-token-plan", "qwen4-max"))
+    );
+}

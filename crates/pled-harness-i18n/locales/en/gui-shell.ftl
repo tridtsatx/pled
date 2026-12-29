@@ -21,6 +21,7 @@ shell-upload-title = Sending { $count } file(s) to { $host }
 shell-upload-body = The message goes out when the host has them.
 # { $name } is the file that failed, { $host } the remote host.
 shell-upload-failed-title = Could not send { $name } to { $host }
+shell-upload-local-failed-title = Could not send { $name } to daemon
 shell-upload-failed-body = The message was not sent: { $error }
 shell-toast-needs-terminal-title = needs a terminal
 # { $command } is a shell command.
@@ -29,6 +30,13 @@ shell-toast-no-model-title = No model selected
 shell-toast-no-model-body = Connect a provider in Settings → Providers, then pick a model to start a session.
 shell-toast-command-cancelled = cancelled running command
 shell-toast-no-effort-control = This model has no reasoning effort control
+
+## Voice microphone right-click menu.
+shell-voice-menu-devices = Input device
+shell-voice-menu-live-mode = Live mode (auto-send on pause)
+shell-voice-menu-noise-suppression = Noise suppression
+shell-voice-menu-choose-model = Choose voice model…
+shell-voice-menu-settings = Voice settings…
 
 ## Eviction notice.
 # { $cap } is a number, { $label } the CLI name (Claude Code, Antigravity).
@@ -131,7 +139,9 @@ shell-promo-chip-until = −{ $percent }% until { $until }
 
 ## Subscription rate-limit labels.
 shell-rate-5h = 5h
+shell-rate-1d = 1d
 shell-rate-7d = 7d
+shell-rate-monthly = monthly
 shell-rate-5h-named = 5h { $name }
 shell-rate-7d-named = 7d { $name }
 shell-rate-quota = quota
@@ -261,6 +271,18 @@ shell-rail-file-open-editor = Open in editor
 shell-rail-file-empty-folder = Empty folder.
 shell-rail-file-not-text = { $name } is not a text file.
 shell-rail-file-empty-file = Empty file.
+shell-rail-file-copy = Copy
+shell-rail-file-copy-page = Copy page
+shell-rail-file-copied = Copied
+shell-rail-file-copy-path = Copy path
+shell-rail-file-path-copied = Path copied
+shell-rail-file-reload = Reload
+shell-rail-file-mode-rendered = Preview
+shell-rail-file-mode-source = Source
+shell-rail-file-lines = { $count ->
+    [one] { $count } line
+   *[other] { $count } lines
+}
 shell-rail-output-nav-first = First
 shell-rail-output-nav-prev = Prev
 shell-rail-output-nav-next = Next
@@ -328,6 +350,13 @@ shell-menu-open-folder = Open folder
 shell-menu-delete-empty = Delete empty sessions
 shell-menu-pin-project = Pin project
 shell-menu-unpin-project = Unpin project
+shell-menu-spoiler = Spoiler
+shell-menu-reveal = Reveal
+shell-menu-spoiler-all = Spoiler all sessions
+shell-menu-reveal-all = Reveal all sessions
+shell-menu-spoiler-count = Spoiler { $count }
+shell-menu-reveal-count = Reveal { $count }
+shell-spoiler-hidden-title = Hidden session
 shell-menu-confirm-delete-one = Delete “{ $title }”? Its history is removed for good.
 shell-menu-confirm-delete-many = Delete { $count } sessions? Their history is removed for good.
 shell-menu-confirm-delete-empty = Delete { $count } empty sessions? This cannot be undone.
@@ -444,3 +473,83 @@ shell-report-fb-cat-improvement = Improvement
 shell-report-fb-cat-ux = UX
 shell-report-fb-cat-performance = Performance
 shell-report-fb-cat-other = Other
+
+## Usage view
+usage-balance-available = Available { $amount }
+usage-balance-label = Balance
+usage-balance-total = Total { $amount }
+usage-balance-used = Used { $amount }
+usage-col-cache = Cache R/W
+usage-col-cost = Cost
+usage-col-input = Input
+usage-col-model = Model
+usage-col-output = Output
+usage-col-project = Project
+usage-col-provider = Provider
+usage-col-requests = Reqs
+usage-col-sessions = Sessions
+usage-col-tokens = Tokens
+usage-daily-scale-cost = Daily spend · peak { $max }
+usage-daily-scale-tokens = Daily tokens · peak { $max }
+usage-daily-tooltip-tokens = { $tokens } tokens · { $requests } requests
+usage-empty-hint = No usage data recorded for this period yet.
+usage-empty-loading-hint = Fetching local spend rollups and live provider quotas.
+usage-empty-title = No usage data
+usage-period-30d = 30d
+usage-period-7d = 7d
+usage-period-all = All
+usage-period-today = Today
+usage-quota-used-left = { $used }% used · { $left }% left
+usage-quotas-empty = No live quotas, balances, or reset credits reported yet.
+usage-reset-available = { $count } available
+usage-reset-confirm = Confirm redeem
+usage-reset-credits-label = Reset credits
+usage-reset-now = resetting now
+usage-reset-redeem = Redeem reset
+usage-reset-redeeming = Redeeming…
+usage-resets-in = resets in { $left }
+usage-section-by-model = By model
+usage-section-by-project = By project
+usage-section-by-provider = By provider
+usage-section-daily = Daily trend
+usage-section-quotas = Live quotas & balances
+usage-status-loading = Loading…
+usage-summary-cache = Cache hit
+usage-summary-cache-detail = read { $read } · write { $write }
+usage-summary-cost = Local spend
+usage-summary-cost-note = Estimated from priced requests
+usage-summary-requests = Requests
+usage-summary-requests-note = Recorded in local SQLite store
+usage-summary-tokens = Total tokens
+usage-summary-tokens-detail = in { $input } · out { $output } · reason { $reasoning }
+usage-title = Usage & quotas
+usage-unpriced-count = { $count } unpriced requests
+usage-updated-ago = updated { $ago }
+
+## Rail preview, find, and agent detail pagination
+shell-rail-file-doc-preview = Preview
+shell-rail-file-open-viewer = Open in viewer
+shell-rail-file-doc-empty = No preview text extracted from { $name }.
+shell-rail-find-prev = Previous match
+shell-rail-find-next = Next match
+shell-rail-find-close = Close find
+shell-rail-find-placeholder = Find in panel…
+shell-rail-agent-load-older = Load older
+shell-rail-agent-loading-older = Loading…
+
+## Notifications, live window title, session menu, and sidebar
+shell-notify-turn-finished-title = Finished: { $session }
+shell-notify-turn-finished-body = The agent finished its turn.
+shell-notify-needs-attention-title = Needs attention: { $session }
+shell-notify-needs-attention-body = The agent is waiting for your response.
+shell-notify-turn-failed-title = Failed: { $session }
+shell-notify-turn-failed-body = The turn stopped with an error.
+shell-window-title-live = { $session } · { $product }
+shell-window-title-live-remote = { $name } (remote) · { $session } · { $product }
+shell-menu-clone = Clone
+shell-menu-open-in-new-window = Open in new window
+shell-sidebar-branched-from = Branched from { $parent }
+shell-sidebar-cloned-from = Cloned from { $parent }
+shell-sidebar-usage = Usage
+shell-copy-copied = Copied to clipboard.
+shell-palette-prompt-history = Search prompt history

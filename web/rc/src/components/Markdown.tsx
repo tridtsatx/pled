@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Check, Copy } from "@phosphor-icons/react";
 import { sanitizeHref } from "../security/url";
+import { highlightCode, type HighlightToken } from "../syntax/highlight";
 
 export type InlineNode =
   | { type: "text"; value: string }
@@ -468,6 +469,28 @@ export function parseBlocks(source: string, depth = 0): BlockNode[] {
   return blocks;
 }
 
+export function HighlightedCode({ value, lang }: { value: string; lang?: string }) {
+  const lines = useMemo(() => highlightCode(value, lang), [value, lang]);
+  return (
+    <>
+      {lines.map((tokens: HighlightToken[], lineIdx: number) => (
+        <span key={lineIdx}>
+          {tokens.map((tok, tokIdx) =>
+            tok.kind ? (
+              <span key={tokIdx} className={`tok-${tok.kind}`}>
+                {tok.text}
+              </span>
+            ) : (
+              tok.text
+            ),
+          )}
+          {lineIdx < lines.length - 1 ? "\n" : null}
+        </span>
+      ))}
+    </>
+  );
+}
+
 function CodeBlock({ lang, value }: { lang: string; value: string }) {
   const [copied, setCopied] = useState(false);
 
@@ -480,20 +503,22 @@ function CodeBlock({ lang, value }: { lang: string; value: string }) {
 
   return (
     <div className="my-2.5 overflow-hidden rounded-md border border-line bg-side">
-      <div className="flex h-8 items-center justify-between border-b border-line px-3 font-mono text-[11px] text-dim">
-        <span>{lang || "text"}</span>
+      <div className="flex h-8 items-center justify-between gap-2 border-b border-line px-3 font-mono text-[11px] text-dim">
+        <span className="min-w-0 truncate">{lang || "text"}</span>
         <button
           type="button"
           onClick={handleCopy}
-          className="tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-dim hover:bg-hover hover:text-strong"
+          className="tap inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-dim hover:bg-hover hover:text-strong"
           aria-label="Copy code block"
         >
           {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
       </div>
-      <pre className="transcript-code code-pre m-0 overflow-x-auto p-3 font-mono text-strong">
-        <code>{value}</code>
+      <pre className="transcript-code code-pre m-0 overflow-x-auto p-3 font-mono text-fg">
+        <code>
+          <HighlightedCode value={value} lang={lang} />
+        </code>
       </pre>
     </div>
   );
@@ -511,7 +536,7 @@ function renderInline(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
         return (
           <code
             key={key}
-            className="rounded-sm bg-surface px-1 py-0.5 font-mono text-[0.88em] text-strong"
+            className="rounded-sm bg-surface px-1 py-0.5 font-mono text-[0.88em] break-words text-strong"
           >
             {node.value}
           </code>
@@ -541,7 +566,7 @@ function renderInline(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
             href={node.href}
             target="_blank"
             rel="noopener noreferrer nofollow"
-            className="text-accent-text underline decoration-accent-line underline-offset-2 hover:text-strong"
+            className="text-accent-text break-words underline decoration-accent-line underline-offset-2 hover:text-strong"
           >
             {renderInline(node.children, key)}
           </a>
@@ -557,10 +582,10 @@ function renderBlocks(blocks: BlockNode[], keyPrefix: string): ReactNode[] {
       case "heading": {
         const cls =
           block.depth === 1
-            ? "mt-4 mb-2 text-[1.28em] font-semibold text-strong"
+            ? "mt-4 mb-2 text-[1.28em] font-semibold break-words text-strong"
             : block.depth === 2
-              ? "mt-3.5 mb-1.5 text-[1.14em] font-semibold text-strong"
-              : "mt-3 mb-1 text-[1em] font-semibold text-strong";
+              ? "mt-3.5 mb-1.5 text-[1.14em] font-semibold break-words text-strong"
+              : "mt-3 mb-1 text-[1em] font-semibold break-words text-strong";
         if (block.depth === 1) return <h1 key={key} className={cls}>{renderInline(block.children, key)}</h1>;
         if (block.depth === 2) return <h2 key={key} className={cls}>{renderInline(block.children, key)}</h2>;
         if (block.depth === 3) return <h3 key={key} className={cls}>{renderInline(block.children, key)}</h3>;
@@ -582,7 +607,7 @@ function renderBlocks(blocks: BlockNode[], keyPrefix: string): ReactNode[] {
         return (
           <blockquote
             key={key}
-            className="my-2 border-l-2 border-line2 pl-3 text-dim"
+            className="my-2 min-w-0 border-l-2 border-line2 pl-3 break-words text-dim"
           >
             {renderBlocks(block.children, key)}
           </blockquote>
@@ -596,7 +621,7 @@ function renderBlocks(blocks: BlockNode[], keyPrefix: string): ReactNode[] {
             className={`my-2 space-y-1 pl-5 ${block.ordered ? "list-decimal" : "list-disc"}`}
           >
             {block.items.map((itemBlocks, itemIdx) => (
-              <li key={`${key}-li-${itemIdx}`} className="leading-relaxed">
+              <li key={`${key}-li-${itemIdx}`} className="min-w-0 leading-relaxed break-words">
                 {renderBlocks(itemBlocks, `${key}-li-${itemIdx}`)}
               </li>
             ))}
@@ -636,5 +661,5 @@ function renderBlocks(blocks: BlockNode[], keyPrefix: string): ReactNode[] {
 
 export function Markdown({ content }: { content: string }) {
   const blocks = parseBlocks(content);
-  return <div className="transcript-body text-fg [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{renderBlocks(blocks, "md")}</div>;
+  return <div className="transcript-body min-w-0 text-fg [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{renderBlocks(blocks, "md")}</div>;
 }

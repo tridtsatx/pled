@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 
-use super::{AGY_STRIP_ENV, CLAUDE_STRIP_ENV, sanitize_env, sanitize_env_for};
+use super::{
+    AGY_STRIP_ENV, AGY_STRIP_PREFIXES, CLAUDE_STRIP_ENV, merge_no_proxy_loopback, sanitize_env,
+    sanitize_env_for, sanitize_env_with_prefixes,
+};
 
 fn to_map(entries: Vec<(OsString, OsString)>) -> HashMap<String, String> {
     entries
@@ -91,6 +94,7 @@ fn agy_env_strips_google_api_key_vertex_and_pled_secrets() {
     let inherited = pairs(&[
         ("PATH", "/usr/bin:/bin"),
         ("HOME", "/home/alice"),
+        ("HTTPS_PROXY", "http://corp-proxy:8080"),
         ("GEMINI_API_KEY", "AIza-gemini"),
         ("GOOGLE_API_KEY", "AIza-google"),
         ("GOOGLE_GENAI_USE_VERTEXAI", "true"),
@@ -101,6 +105,20 @@ fn agy_env_strips_google_api_key_vertex_and_pled_secrets() {
         ("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/creds.json"),
         ("GOOGLE_GEMINI_BASE_URL", "https://custom.example"),
         ("GOOGLE_VERTEX_BASE_URL", "https://vertex.example"),
+        ("AGY_ADC_AUTH", "1"),
+        ("AGY_ACCOUNT", "corp@example.com"),
+        ("AGY_BUSINESS_PAYGO_TIER", "enterprise"),
+        ("AGY_LLM_GATEWAY_URL", "https://gw.example"),
+        ("AGY_LLM_GATEWAY_TOKEN", "gw-secret"),
+        ("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:9999"),
+        ("ANTIGRAVITY_CSRF_TOKEN", "csrf-secret"),
+        ("ANTIGRAVITY_CONVERSATION_ID", "conv-123"),
+        ("ANTIGRAVITY_PROJECT_ID", "proj-123"),
+        ("ANTIGRAVITY_PERM_GRANTS", "all"),
+        ("ANTIGRAVITY_SIDECAR_ID", "sidecar-1"),
+        ("ANTIGRAVITY_SIDECAR_TOKEN", "sidecar-tok"),
+        ("ANTIGRAVITY_SIDECAR_URL", "http://127.0.0.1:8888"),
+        ("ANTIGRAVITY_SIDECAR_CUSTOM", "custom-sidecar"),
         ("OPENAI_API_KEY", "sk-openai"),
         ("ZAI_API_KEY", "sk-zai"),
         ("MY_CUSTOM_API_KEY", "sk-custom"),
@@ -109,10 +127,20 @@ fn agy_env_strips_google_api_key_vertex_and_pled_secrets() {
     let forced = &[("AGY_CLI_AUTO_COMPACT_OVERRIDE", "100%")];
     let extra = vec![("FAKE_AGY_LOG".to_string(), "/tmp/log".to_string())];
 
-    let env = to_map(sanitize_env(inherited, AGY_STRIP_ENV, forced, &extra));
+    let env = to_map(sanitize_env_with_prefixes(
+        inherited,
+        AGY_STRIP_ENV,
+        AGY_STRIP_PREFIXES,
+        forced,
+        &extra,
+    ));
 
     assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin:/bin"));
     assert_eq!(env.get("HOME").map(String::as_str), Some("/home/alice"));
+    assert_eq!(
+        env.get("HTTPS_PROXY").map(String::as_str),
+        Some("http://corp-proxy:8080")
+    );
     assert_eq!(
         env.get("AGY_CLI_AUTO_COMPACT_OVERRIDE").map(String::as_str),
         Some("100%")
@@ -133,6 +161,20 @@ fn agy_env_strips_google_api_key_vertex_and_pled_secrets() {
         "GOOGLE_APPLICATION_CREDENTIALS",
         "GOOGLE_GEMINI_BASE_URL",
         "GOOGLE_VERTEX_BASE_URL",
+        "AGY_ADC_AUTH",
+        "AGY_ACCOUNT",
+        "AGY_BUSINESS_PAYGO_TIER",
+        "AGY_LLM_GATEWAY_URL",
+        "AGY_LLM_GATEWAY_TOKEN",
+        "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "ANTIGRAVITY_PROJECT_ID",
+        "ANTIGRAVITY_PERM_GRANTS",
+        "ANTIGRAVITY_SIDECAR_ID",
+        "ANTIGRAVITY_SIDECAR_TOKEN",
+        "ANTIGRAVITY_SIDECAR_URL",
+        "ANTIGRAVITY_SIDECAR_CUSTOM",
         "OPENAI_API_KEY",
         "ZAI_API_KEY",
         "MY_CUSTOM_API_KEY",
@@ -174,7 +216,14 @@ fn windows_names_are_the_same_variable_in_any_case() {
     let forced = &[("DISABLE_AUTO_COMPACT", "1")];
     let extra = vec![("PATH".to_string(), "D:\\tools".to_string())];
 
-    let env = sanitize_env_for(inherited.clone(), CLAUDE_STRIP_ENV, forced, &extra, true);
+    let env = sanitize_env_for(
+        inherited.clone(),
+        CLAUDE_STRIP_ENV,
+        &[],
+        forced,
+        &extra,
+        true,
+    );
     let names: Vec<String> = env
         .iter()
         .map(|(k, _)| k.to_string_lossy().to_ascii_uppercase())
@@ -195,6 +244,7 @@ fn windows_names_are_the_same_variable_in_any_case() {
     let env = to_map(sanitize_env_for(
         inherited,
         CLAUDE_STRIP_ENV,
+        &[],
         forced,
         &extra,
         false,
@@ -207,5 +257,18 @@ fn windows_names_are_the_same_variable_in_any_case() {
     assert_eq!(
         env.get("DISABLE_AUTO_COMPACT").map(String::as_str),
         Some("1")
+    );
+}
+
+#[test]
+fn merge_no_proxy_loopback_preserves_existing_and_adds_missing() {
+    assert_eq!(merge_no_proxy_loopback(None), "127.0.0.1,localhost,::1");
+    assert_eq!(
+        merge_no_proxy_loopback(Some("corp.internal, LOCALHOST")),
+        "corp.internal,LOCALHOST,127.0.0.1,::1"
+    );
+    assert_eq!(
+        merge_no_proxy_loopback(Some("127.0.0.1,localhost,::1")),
+        "127.0.0.1,localhost,::1"
     );
 }

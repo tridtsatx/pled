@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import sh.pled.rc.data.ConnectionUiState
+import sh.pled.rc.data.ModelUiState
 import sh.pled.rc.data.SessionStatusUi
 import sh.pled.rc.data.SessionUiState
 import sh.pled.rc.ui.components.EmptyStateCard
@@ -58,6 +59,7 @@ import sh.pled.rc.ui.components.PledPrimaryButton
 import sh.pled.rc.ui.components.PledSecondaryButton
 import sh.pled.rc.ui.components.PledTextField
 import sh.pled.rc.ui.components.PledTopBar
+import sh.pled.rc.ui.components.SessionMetaRow
 import sh.pled.rc.ui.components.formatRelativeAge
 import sh.pled.rc.ui.theme.PledRadii
 import sh.pled.rc.ui.theme.PledTheme
@@ -67,6 +69,7 @@ import sh.pled.rc.ui.theme.PledTheme
 fun SessionsScreen(
     sessions: List<SessionUiState>,
     sessionStatuses: Map<String, SessionStatusUi>,
+    models: List<ModelUiState>,
     openingSessionId: String?,
     availableCwds: List<String>,
     searchQuery: String,
@@ -238,6 +241,7 @@ fun SessionsScreen(
                                 SessionCard(
                                     session = session,
                                     status = session.status,
+                                    models = models,
                                     opening = session.id == openingSessionId,
                                     onOpen = { onOpenSession(session.id) },
                                     onClone = { onCloneSession(session.id) },
@@ -260,6 +264,7 @@ fun SessionsScreen(
                                 SessionCard(
                                     session = session,
                                     status = session.status,
+                                    models = models,
                                     opening = session.id == openingSessionId,
                                     onOpen = { onOpenSession(session.id) },
                                     onClone = { onCloneSession(session.id) },
@@ -282,6 +287,7 @@ fun SessionsScreen(
                                 SessionCard(
                                     session = session,
                                     status = session.status,
+                                    models = models,
                                     opening = session.id == openingSessionId,
                                     onOpen = { onOpenSession(session.id) },
                                     onClone = { onCloneSession(session.id) },
@@ -502,6 +508,7 @@ private fun SessionGroupHeader(
 private fun SessionCard(
     session: SessionUiState,
     status: SessionStatusUi,
+    models: List<ModelUiState>,
     opening: Boolean,
     onOpen: () -> Unit,
     onClone: () -> Unit,
@@ -596,30 +603,11 @@ private fun SessionCard(
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    session.gitBranch?.takeIf { it.isNotBlank() }?.let { branch ->
-                        val suffix = if (session.gitDirty == true) "*" else ""
-                        Text(
-                            text = "$branch$suffix",
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (session.gitDirty == true) colors.yellow else colors.green,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Text(
-                        text = "${session.model} · ${session.mode} · ${session.effort}",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = colors.fgFaint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                SessionMetaRow(
+                    session = session,
+                    models = models,
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
                 session.lineageLabel?.let { lineage ->
                     Row(

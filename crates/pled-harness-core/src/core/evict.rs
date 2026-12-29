@@ -25,9 +25,9 @@ impl Core {
     /// this method has seen it in that state for `max_idle` across calls (the first call
     /// that sees it idle only starts the clock, so a session that was just resumed and
     /// is about to be subscribed is safe). The daemon runs it at
-    /// [`Self::next_eviction_deadline`] with `max_idle = 30 min`, so a session that goes
-    /// idle is unloaded between 30 and 60 minutes later (30 min of silence on
-    /// `updated_at`, plus the 30 min watch above, which run concurrently).
+    /// [`Self::next_eviction_deadline`] with `max_idle`, so a session that goes
+    /// idle is unloaded between `max_idle` and `2 * max_idle` later (`max_idle` of
+    /// silence on `updated_at`, plus the watch above, which run concurrently).
     ///
     /// Eviction removes the session from `Core::sessions`, fires `session_end` hooks and
     /// drops per-session style-guard state; it does not touch the store and does not
@@ -35,6 +35,18 @@ impl Core {
     ///
     /// Cap of the bookkeeping: one `Instant` per live session, pruned on every call.
     /// Owner: `Core::idle_since`.
+    pub fn eviction_count(&self) -> u64 {
+        self.evictions.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn note_evicted(&self, count: usize) {
+        if count > 0 {
+            self.evictions
+                .fetch_add(count as u64, std::sync::atomic::Ordering::Relaxed);
+            self.activity.notify_one();
+        }
+    }
+
     pub fn evict_idle_sessions(&self, max_idle: Duration) -> usize {
         self.evict_idle_at(max_idle, Instant::now(), pled_harness_types::now_ms())
     }
@@ -117,6 +129,7 @@ impl Core {
                 evicted += 1;
             }
         }
+        self.note_evicted(evicted);
         evicted
     }
 }

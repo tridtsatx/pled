@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use pled_harness_pdf::limits::PdfLimits;
-use pled_harness_pdf::{
+use pled_harness_doc_types::pdf::limits::PdfLimits;
+use pled_harness_doc_types::pdf::{
     ImagesResult, MarkdownResult, PdfRequest, PdfResponse, PreparedImagePayload, RenderResult,
     WorkerMode,
 };

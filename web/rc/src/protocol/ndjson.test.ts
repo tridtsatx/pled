@@ -42,16 +42,16 @@ describe("NDJSON streaming decoder", () => {
   });
 });
 
-describe("protocol v36 wire envelope serialization", () => {
+describe("protocol v39 wire envelope serialization", () => {
   it("serializes Hello, Attach, UserMessage, UploadChunk, CloneSession, Mode, Effort", () => {
-    expect(PROTOCOL_VERSION).toBe(37);
+    expect(PROTOCOL_VERSION).toBe(39);
 
     expect(
       buildRequestEnvelope(1, {
         type: "hello",
         client_id: "web_1",
         app_version: "0.1.0-web",
-        protocol: 37,
+        protocol: 39,
         frontend: "remote",
       }),
     ).toEqual({
@@ -59,7 +59,7 @@ describe("protocol v36 wire envelope serialization", () => {
       type: "hello",
       client_id: "web_1",
       app_version: "0.1.0-web",
-      protocol: 37,
+      protocol: 39,
       frontend: "remote",
     });
 

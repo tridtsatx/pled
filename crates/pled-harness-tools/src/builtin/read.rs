@@ -9,7 +9,7 @@ mod file;
 use file::{Loaded, MAX_LINE_BYTES, MAX_WINDOW_BYTES, MAX_WINDOW_LINES, load_file, long_line};
 
 use async_trait::async_trait;
-use pled_harness_pdf::WorkerMode;
+use pled_harness_doc_types::pdf::WorkerMode;
 use pled_harness_types::ReadConfig;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -266,7 +266,7 @@ impl ReadTool {
             ranged: args.offset.is_some() || args.limit.is_some(),
             anchors,
         };
-        let (listing, preview, version) = match loaded {
+        let (listing, preview, version, _borrow) = match loaded {
             Loaded::Pdf => {
                 // Handled by the early return above.
                 return Err(ToolError::failed("unreachable pdf state"));
@@ -275,7 +275,61 @@ impl ReadTool {
                 return Ok(super::read_image::image_output(bytes, &args.path).await);
             }
             Loaded::Text(text) => {
-                let (listing, preview) =
+                let borrow = ctx
+                    .host
+                    .ledger_acquire_borrow(
+                        &ctx.agent,
+                        &full_path,
+                        crate::host::BorrowMode::Shared,
+                        None,
+                        args.symbol.as_deref(),
+                        Some(text.as_str()),
+                        None,
+                    )
+                    .await?;
+                let delta = if request.mode == ReadMode::Auto
+                    && !request.ranged
+                    && args.symbol.is_none()
+                    && args.expand.is_empty()
+                {
+                    ctx.host
+                        .ledger_delta_read(&ctx.agent, &full_path, &text, anchors)
+                        .await
+                } else {
+                    None
+                };
+                let (listing, preview) = if let Some(delta) = delta {
+                    let lines: Vec<&str> = text.lines().collect();
+                    let mut listing = Listing::new(anchors);
+                    let shift = if delta.total_lines != delta.old_line_count {
+                        let diff = delta.total_lines as isize - delta.old_line_count as isize;
+                        format!(
+                            "; lines {} -> {} ({diff:+})",
+                            delta.old_line_count, delta.total_lines
+                        )
+                    } else {
+                        String::new()
+                    };
+                    listing.text = format!(
+                        "[delta: {} — {} line(s) changed since @{} -> @{}{shift}; pass mode:\"full\" for whole file]",
+                        args.path, delta.changed_lines, delta.old_short, delta.new_short
+                    );
+                    for (idx, span) in delta.ranges.iter().enumerate() {
+                        if idx > 0 {
+                            listing.text.push_str("\n…");
+                        }
+                        for line_idx in span.clone() {
+                            if let Some(line) = lines.get(line_idx) {
+                                listing.push(line_idx, line)?;
+                            }
+                        }
+                    }
+                    let preview = format!(
+                        "delta: {} line(s) changed (~{} tokens saved)",
+                        delta.changed_lines, delta.saved_tokens
+                    );
+                    (listing, preview)
+                } else {
                     match smart_read(&request, &text, &full_path, &args.path, settings).await? {
                         Some(rendered) => rendered,
                         None => {
@@ -295,14 +349,27 @@ impl ReadTool {
                             let preview = preview_body(&listing.text);
                             (listing, preview)
                         }
-                    };
+                    }
+                };
                 let version = ctx
                     .host
                     .ledger_snapshot(&ctx.agent, &full_path, ReadSource::File(&text))
                     .await;
-                (listing, preview, version)
+                (listing, preview, version, borrow)
             }
             Loaded::Window { lines, capped } => {
+                let borrow = ctx
+                    .host
+                    .ledger_acquire_borrow(
+                        &ctx.agent,
+                        &full_path,
+                        crate::host::BorrowMode::Shared,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .await?;
                 let mut listing = Listing::new(anchors);
                 let refs: Vec<_> = lines.iter().map(String::as_str).collect();
                 for (i, line) in refs.iter().enumerate() {
@@ -327,7 +394,7 @@ impl ReadTool {
                     )
                     .await;
                 let preview = preview_body(&listing.text);
-                (listing, preview, version)
+                (listing, preview, version, borrow)
             }
         };
         let mut out = ToolOutput::text(listing.text)

@@ -1,14 +1,17 @@
 //! Monospace code block with disabled ligatures, optional line numbers, lexer syntax colors,
 //! horizontal scroll + thin scrollbar, and clipboard copy button.
 
+use std::cell::Cell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, ClipboardItem, ElementId, FontFeatures, FontWeight, HighlightStyle, IntoElement, Pixels,
-    RenderOnce, ScrollHandle, SharedString, StyledText, Window, div, px,
+    AnyElement, App, Bounds, ClipboardItem, ElementId, FontFeatures, FontWeight, HighlightStyle,
+    IntoElement, Pixels, RenderOnce, ScrollHandle, SharedString, StyledText, Window, canvas,
+    combine_highlights, div, px,
 };
 use pled_harness_i18n::t;
 use pled_harness_render::syntax::{Lang, Lexer, Token, detect_lang};
@@ -78,6 +81,140 @@ pub fn lex_code_lines<'a>(
         .collect()
 }
 
+/// Shared slot updated by a `canvas` probe on the single active find match row/block.
+pub type ActiveMatchBounds = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// Case-insensitive inline find highlight configuration shared by code, log, diff, and markdown views.
+#[derive(Clone, Debug)]
+pub struct FindHighlight {
+    pub query: SharedString,
+    /// Zero-based match ordinal within this widget to emphasize as the active hit.
+    pub active_ordinal: Option<usize>,
+    /// Optional bounds slot populated by the active match's prepaint probe for scroll-to-match.
+    pub active_bounds: Option<ActiveMatchBounds>,
+}
+
+/// Default cap on collected find matches so pathological queries stay bounded.
+pub const MAX_FIND_MATCHES: usize = 5_000;
+
+/// Returns non-overlapping UTF-8-safe byte ranges in `text` matching `query` case-insensitively,
+/// capped at `limit`. The boolean is `true` when additional matches were truncated.
+pub fn find_match_ranges(text: &str, query: &str, limit: usize) -> (Vec<Range<usize>>, bool) {
+    if query.is_empty() || text.is_empty() || limit == 0 {
+        return (Vec::new(), false);
+    }
+    let needle_lower = query.to_lowercase();
+    if needle_lower.is_ascii() {
+        return find_ascii_ranges(text.as_bytes(), needle_lower.as_bytes(), limit);
+    }
+    find_unicode_ranges(text, &needle_lower, limit)
+}
+
+/// Counts non-overlapping case-insensitive matches in `text`, stopping at `limit + 1`.
+pub fn count_find_matches(text: &str, query: &str, limit: usize) -> (usize, bool) {
+    let (ranges, truncated) = find_match_ranges(text, query, limit);
+    (ranges.len(), truncated)
+}
+
+fn find_ascii_ranges(hay: &[u8], needle: &[u8], limit: usize) -> (Vec<Range<usize>>, bool) {
+    let mut out = Vec::new();
+    let n = needle.len();
+    let mut i = 0usize;
+    while i + n <= hay.len() {
+        if hay[i..i + n].eq_ignore_ascii_case(needle) {
+            if out.len() >= limit {
+                return (out, true);
+            }
+            out.push(i..i + n);
+            i += n;
+        } else {
+            i += 1;
+        }
+    }
+    (out, false)
+}
+
+fn find_unicode_ranges(text: &str, needle_lower: &str, limit: usize) -> (Vec<Range<usize>>, bool) {
+    let mut folded = String::with_capacity(text.len());
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(text.len());
+    for (orig_start, ch) in text.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        for lower_ch in ch.to_lowercase() {
+            let start = folded.len();
+            folded.push(lower_ch);
+            for _ in start..folded.len() {
+                spans.push((orig_start, orig_end));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut search_from = 0usize;
+    let n = needle_lower.len();
+    while let Some(rel) = folded[search_from..].find(needle_lower) {
+        let start = search_from + rel;
+        let end = start + n;
+        let Some((orig_start, _)) = spans.get(start).copied() else {
+            break;
+        };
+        let Some((_, orig_end)) = spans.get(end.saturating_sub(1)).copied() else {
+            break;
+        };
+        if out.len() >= limit {
+            return (out, true);
+        }
+        out.push(orig_start..orig_end);
+        search_from = end;
+    }
+    (out, false)
+}
+
+/// Zero-size overlay probe recording the active find match's window bounds during prepaint.
+pub fn active_match_probe(slot: ActiveMatchBounds) -> AnyElement {
+    canvas(
+        move |bounds, _window, _cx| {
+            slot.set(Some(bounds));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+/// Merges find highlight styles onto `base` syntax/inline highlights.
+pub fn merge_find_highlights(
+    base: Vec<(Range<usize>, HighlightStyle)>,
+    matches: &[Range<usize>],
+    active_local: Option<usize>,
+    theme: &Theme,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    if matches.is_empty() {
+        return base;
+    }
+    let find_hl = matches.iter().enumerate().map(|(ix, range)| {
+        let is_active = active_local == Some(ix);
+        let bg = if is_active {
+            theme.yellow.opacity(0.55)
+        } else {
+            theme.yellow.opacity(0.24)
+        };
+        let color = is_active.then_some(theme.fg_strong);
+        (
+            range.clone(),
+            HighlightStyle {
+                background_color: Some(bg),
+                color,
+                ..HighlightStyle::default()
+            },
+        )
+    });
+    if base.is_empty() {
+        find_hl.collect()
+    } else {
+        combine_highlights(base, find_hl).collect()
+    }
+}
+
 /// Converts lexed `tokens` for a single line of `line_len` bytes into sorted, non-overlapping
 /// GPUI `StyledText` highlight ranges.
 pub fn line_syntax_highlights(
@@ -115,6 +252,7 @@ fn lang_display_name(lang: Lang) -> &'static str {
         Lang::Yaml => "yaml",
         Lang::Bash => "bash",
         Lang::Markdown => "markdown",
+        Lang::Http => "http",
         Lang::Java => "java",
         Lang::Kotlin => "kotlin",
         Lang::C => "c",
@@ -139,6 +277,14 @@ fn hash_str(text: &str) -> u64 {
     hasher.finish()
 }
 
+/// Width of the pinned line-number gutter for a block with `line_count` lines starting at
+/// `start_line`.
+pub fn code_block_gutter_width(line_count: usize, start_line: usize) -> Pixels {
+    let max_line_no = start_line.saturating_add(line_count.saturating_sub(1));
+    let digits = format!("{max_line_no}").len().max(2);
+    px((digits as f32 * 8.0) + 20.0)
+}
+
 struct CodeBlockState {
     x_scroll: ScrollHandle,
     y_scroll: ScrollHandle,
@@ -158,17 +304,23 @@ pub struct CodeBlock {
     show_copy_button: bool,
     start_line: usize,
     max_height: Option<Pixels>,
-    /// Layout tests read the block's horizontal offsets through their own handle.
-    #[cfg(test)]
-    x_scroll_probe: Option<ScrollHandle>,
+    x_scroll_handle: Option<ScrollHandle>,
+    find_highlight: Option<FindHighlight>,
+    wrap_lines: bool,
 }
 
 impl CodeBlock {
+    /// Shares an external horizontal scroll handle so wrappers (e.g. selectable code blocks)
+    /// can stay aligned with the scrolled viewport.
+    pub fn x_scroll_handle(mut self, handle: ScrollHandle) -> Self {
+        self.x_scroll_handle = Some(handle);
+        self
+    }
+
     /// Scrolls sideways through `handle`, so a test can read the overflow.
     #[cfg(test)]
-    pub(crate) fn x_scroll_probe(mut self, handle: ScrollHandle) -> Self {
-        self.x_scroll_probe = Some(handle);
-        self
+    pub(crate) fn x_scroll_probe(self, handle: ScrollHandle) -> Self {
+        self.x_scroll_handle(handle)
     }
 
     /// Creates a code block displaying `code`.
@@ -184,9 +336,23 @@ impl CodeBlock {
             show_copy_button: true,
             start_line: 1,
             max_height: None,
-            #[cfg(test)]
-            x_scroll_probe: None,
+            x_scroll_handle: None,
+            find_highlight: None,
+            wrap_lines: false,
         }
+    }
+
+    /// Wraps long lines inside the container width instead of scrolling sideways.
+    /// Kept `false` by default so syntax-highlighted source files keep horizontal scrolling.
+    pub fn wrap_lines(mut self, wrap: bool) -> Self {
+        self.wrap_lines = wrap;
+        self
+    }
+
+    /// Highlights case-insensitive find matches inside this block (zero overhead when `None`).
+    pub fn find_highlight(mut self, highlight: Option<FindHighlight>) -> Self {
+        self.find_highlight = highlight.filter(|h| !h.query.is_empty());
+        self
     }
 
     /// Sets an explicit syntax lexer language.
@@ -257,8 +423,7 @@ impl RenderOnce for CodeBlock {
             )
         };
 
-        #[cfg(test)]
-        let x_scroll = self.x_scroll_probe.clone().unwrap_or(x_scroll);
+        let x_scroll = self.x_scroll_handle.clone().unwrap_or(x_scroll);
 
         let theme = cx.theme();
         let style = &theme.components.code_block;
@@ -267,12 +432,7 @@ impl RenderOnce for CodeBlock {
         let hint_str = self.lang_hint.as_deref();
         let lexed = lex_code_lines(self.code.as_ref(), self.lang, hint_str, self.start_line);
 
-        let max_line_no = lexed
-            .last()
-            .map(|l| l.line_number)
-            .unwrap_or(self.start_line);
-        let digits = format!("{max_line_no}").len().max(2);
-        let gutter_w = px((digits as f32 * 8.0) + 20.0);
+        let gutter_w = code_block_gutter_width(lexed.len(), self.start_line);
 
         let header_label = self
             .title
@@ -287,106 +447,234 @@ impl RenderOnce for CodeBlock {
 
         let has_header = self.show_header && (header_label.is_some() || self.show_copy_button);
 
-        let gutter_rows = self.show_line_numbers.then(|| {
+        let narrow = f32::from(window.viewport_size().width) < 480.0;
+        let body_row: gpui::AnyElement = if self.wrap_lines || narrow {
+            let mut match_cursor = 0usize;
+            let find_hl = self.find_highlight.as_ref();
+            let wrapped_rows = lexed.iter().map(|line| {
+                let line_str = if line.text.is_empty() { " " } else { line.text };
+                let mut highlights = if line.text.is_empty() {
+                    Vec::new()
+                } else {
+                    line_syntax_highlights(line.text.len(), &line.tokens, theme)
+                };
+                let mut probe: Option<AnyElement> = None;
+                if let Some(hl) = find_hl
+                    && !line.text.is_empty()
+                {
+                    let (matches, _) =
+                        find_match_ranges(line.text, hl.query.as_ref(), MAX_FIND_MATCHES);
+                    if !matches.is_empty() {
+                        let active_local = hl.active_ordinal.and_then(|ord| {
+                            (ord >= match_cursor && ord < match_cursor + matches.len())
+                                .then(|| ord - match_cursor)
+                        });
+                        highlights =
+                            merge_find_highlights(highlights, &matches, active_local, theme);
+                        if active_local.is_some()
+                            && let Some(slot) = hl.active_bounds.clone()
+                        {
+                            probe = Some(active_match_probe(slot));
+                        }
+                        match_cursor += matches.len();
+                    }
+                }
+                if self.show_line_numbers {
+                    div()
+                        .relative()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .w_full()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_start()
+                                .justify_end()
+                                .flex_shrink_0()
+                                .w(gutter_w)
+                                .min_h(row_h)
+                                .px(px(10.0))
+                                .bg(theme.surface)
+                                .border_r(style.border_width)
+                                .border_color(style.border_color)
+                                .font_family(theme.fonts.mono.clone())
+                                .text_size(theme.font_sizes.fs_11)
+                                .text_color(theme.fg_faint)
+                                .child(line.line_number.to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h(row_h)
+                                .px(theme.spacing.s12)
+                                .child(
+                                    StyledText::new(line_str.to_owned())
+                                        .with_highlights(highlights),
+                                ),
+                        )
+                        .children(probe)
+                        .into_any_element()
+                } else {
+                    div()
+                        .relative()
+                        .w_full()
+                        .min_w_0()
+                        .min_h(row_h)
+                        .px(theme.spacing.s12)
+                        .child(StyledText::new(line_str.to_owned()).with_highlights(highlights))
+                        .children(probe)
+                        .into_any_element()
+                }
+            });
             div()
                 .flex()
                 .flex_col()
-                .flex_shrink_0()
-                .w(gutter_w)
+                .w_full()
+                .min_w_0()
                 .py(px(10.0))
-                .bg(theme.surface)
-                .border_r(style.border_width)
-                .border_color(style.border_color)
-                .children(lexed.iter().map(|line| {
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_end()
-                        .h(row_h)
-                        .px(px(10.0))
-                        .font_family(theme.fonts.mono.clone())
-                        .text_size(theme.font_sizes.fs_11)
-                        .text_color(theme.fg_faint)
-                        .child(line.line_number.to_string())
-                }))
-        });
-
-        let code_rows = lexed.iter().map(|line| {
-            let line_str = if line.text.is_empty() { " " } else { line.text };
-            let highlights = if line.text.is_empty() {
-                Vec::new()
-            } else {
-                line_syntax_highlights(line.text.len(), &line.tokens, theme)
-            };
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .h(row_h)
-                .px(theme.spacing.s12)
-                .child(StyledText::new(line_str.to_owned()).with_highlights(highlights))
-        });
-
-        // A flex row, so the lines' column below keeps its own (full text) width. In a
-        // block viewport that column is as wide as the viewport and the long lines
-        // overflow it: the viewport's content is then no wider than itself and it
-        // never scrolls sideways.
-        let code_viewport = div()
-            .id((self.id.clone(), "x-scroll"))
-            .relative()
-            .flex()
-            .flex_row()
-            .flex_1()
-            .min_w_0()
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .track_scroll(&x_scroll)
-            .on_scroll(super::scrollbar::contain_scroll_x(x_scroll.clone()))
-            .child(
+                .bg(theme.bg_side)
+                .font_family(theme.fonts.mono.clone())
+                .font_features(FontFeatures::disable_ligatures())
+                .text_size(style.font_size)
+                .line_height(row_h)
+                .text_color(theme.fg)
+                .children(wrapped_rows)
+                .into_any_element()
+        } else {
+            let gutter_rows = self.show_line_numbers.then(|| {
                 div()
                     .flex()
                     .flex_col()
                     .flex_shrink_0()
-                    .min_w_full()
+                    .w(gutter_w)
                     .py(px(10.0))
-                    .font_family(theme.fonts.mono.clone())
-                    .font_features(FontFeatures::disable_ligatures())
-                    .text_size(style.font_size)
-                    .line_height(row_h)
-                    .text_color(theme.fg)
-                    .whitespace_nowrap()
-                    .children(code_rows),
-            );
+                    .bg(theme.surface)
+                    .border_r(style.border_width)
+                    .border_color(style.border_color)
+                    .children(lexed.iter().map(|line| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_end()
+                            .h(row_h)
+                            .px(px(10.0))
+                            .font_family(theme.fonts.mono.clone())
+                            .text_size(theme.font_sizes.fs_11)
+                            .text_color(theme.fg_faint)
+                            .child(line.line_number.to_string())
+                    }))
+            });
 
-        let code_with_x_bar = div()
-            .relative()
-            .flex()
-            .flex_row()
-            .flex_1()
-            .min_w_0()
-            .child(code_viewport)
-            .child(Scrollbar::horizontal(
-                (self.id.clone(), "h-scrollbar"),
-                x_scroll,
-            ));
+            let mut match_cursor = 0usize;
+            let find_hl = self.find_highlight.as_ref();
+            let code_rows = lexed.iter().map(|line| {
+                let line_str = if line.text.is_empty() { " " } else { line.text };
+                let mut highlights = if line.text.is_empty() {
+                    Vec::new()
+                } else {
+                    line_syntax_highlights(line.text.len(), &line.tokens, theme)
+                };
+                let mut probe: Option<AnyElement> = None;
+                if let Some(hl) = find_hl
+                    && !line.text.is_empty()
+                {
+                    let (matches, _) =
+                        find_match_ranges(line.text, hl.query.as_ref(), MAX_FIND_MATCHES);
+                    if !matches.is_empty() {
+                        let active_local = hl.active_ordinal.and_then(|ord| {
+                            (ord >= match_cursor && ord < match_cursor + matches.len())
+                                .then(|| ord - match_cursor)
+                        });
+                        highlights =
+                            merge_find_highlights(highlights, &matches, active_local, theme);
+                        if active_local.is_some()
+                            && let Some(slot) = hl.active_bounds.clone()
+                        {
+                            probe = Some(active_match_probe(slot));
+                        }
+                        match_cursor += matches.len();
+                    }
+                }
+                div()
+                    .relative()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .h(row_h)
+                    .px(theme.spacing.s12)
+                    .child(StyledText::new(line_str.to_owned()).with_highlights(highlights))
+                    .children(probe)
+            });
 
-        let body_row = div()
-            .flex()
-            .flex_row()
-            .w_full()
-            .bg(theme.bg_side)
-            .children(gutter_rows)
-            .child(code_with_x_bar);
+            // A flex row, so the lines' column below keeps its own (full text) width. In a
+            // block viewport that column is as wide as the viewport and the long lines
+            // overflow it: the viewport's content is then no wider than itself and it
+            // never scrolls sideways.
+            let code_viewport = div()
+                .id((self.id.clone(), "x-scroll"))
+                .relative()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_w_0()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&x_scroll)
+                .on_scroll(super::scrollbar::contain_scroll_x(x_scroll.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_shrink_0()
+                        .min_w_full()
+                        .py(px(10.0))
+                        .font_family(theme.fonts.mono.clone())
+                        .font_features(FontFeatures::disable_ligatures())
+                        .text_size(style.font_size)
+                        .line_height(row_h)
+                        .text_color(theme.fg)
+                        .whitespace_nowrap()
+                        .children(code_rows),
+                );
+
+            let code_with_x_bar = div()
+                .relative()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_w_0()
+                .child(code_viewport)
+                .child(Scrollbar::horizontal(
+                    (self.id.clone(), "h-scrollbar"),
+                    x_scroll,
+                ));
+
+            div()
+                .flex()
+                .flex_row()
+                .w_full()
+                .min_w_0()
+                .bg(theme.bg_side)
+                .children(gutter_rows)
+                .child(code_with_x_bar)
+                .into_any_element()
+        };
 
         let body: gpui::AnyElement = if let Some(max_h) = self.max_height {
             div()
                 .relative()
                 .w_full()
+                .min_w_0()
                 .child(
                     div()
                         .id((self.id.clone(), "y-scroll"))
                         .w_full()
+                        .min_w_0()
                         .max_h(max_h)
                         .overflow_y_scroll()
                         .track_scroll(&y_scroll)
@@ -399,7 +687,7 @@ impl RenderOnce for CodeBlock {
                 ))
                 .into_any_element()
         } else {
-            body_row.into_any_element()
+            body_row
         };
 
         let copy_code = self.code.clone();
@@ -412,6 +700,7 @@ impl RenderOnce for CodeBlock {
                 .cursor_pointer()
                 .flex()
                 .flex_row()
+                .flex_shrink_0()
                 .items_center()
                 .gap(theme.spacing.s4)
                 .h(px(22.0))
@@ -457,6 +746,7 @@ impl RenderOnce for CodeBlock {
             .flex()
             .flex_col()
             .w_full()
+            .min_w_0()
             .rounded(style.radius)
             .border(style.border_width)
             .border_color(style.border_color)
@@ -469,6 +759,8 @@ impl RenderOnce for CodeBlock {
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap(theme.spacing.s8)
+                        .min_w_0()
                         .h(style.header_height)
                         .px(theme.spacing.s12)
                         .bg(theme.surface)
@@ -476,10 +768,12 @@ impl RenderOnce for CodeBlock {
                         .border_color(style.border_color)
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
                                 .font_family(theme.fonts.mono.clone())
                                 .text_size(theme.font_sizes.fs_11)
                                 .text_color(theme.fg_dim)
-                                .text_ellipsis()
                                 .child(header_label.unwrap_or_default()),
                         )
                         .children(copy_button),

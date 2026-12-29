@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use pled_harness_pdf::{PdfRequest, PdfResponse, WorkerMode};
+use pled_harness_doc_types::pdf::{PdfRequest, PdfResponse, WorkerMode};
 
 use super::{run_gated, run_pdf, run_worker_with_exe};
 use crate::error::DocError;

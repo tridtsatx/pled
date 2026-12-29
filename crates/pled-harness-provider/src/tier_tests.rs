@@ -301,3 +301,16 @@ fn only_the_intelligence_index_makes_a_tier_a_rating() {
     assign(&mut rows, |_| Some(ModelTier::Flash));
     assert!(rows.iter().all(|r| !r.tier_estimated));
 }
+
+#[test]
+fn fusion_virtual_route_keeps_tier_none() {
+    let fusion = model("devin", pled_harness_types::FUSION_MODEL_ID, Some(60.0));
+    assert_eq!(rate(&fusion), None);
+    assert_eq!(rate_or_estimate(&fusion), None);
+
+    let mut rows = vec![fusion, model("devin", "swe-2", None)];
+    assign(&mut rows, |_| Some(ModelTier::Frontier));
+    assert_eq!(rows[0].tier, None);
+    assert!(!rows[0].tier_estimated);
+    assert_eq!(rows[1].tier, Some(ModelTier::Frontier));
+}

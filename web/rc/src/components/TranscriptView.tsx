@@ -139,10 +139,27 @@ function BashCommandRow({
   );
 }
 
+export function findStreamingReasoningSeq(
+  transcript: readonly TranscriptItem[],
+  turnActive: boolean,
+): number | null {
+  if (!turnActive) return null;
+  for (let i = transcript.length - 1; i >= 0; i -= 1) {
+    const item = transcript[i];
+    if (item.kind === "notice") continue;
+    if (item.kind === "reasoning" && !item.complete && item.text.trim().length > 0) {
+      return item.seq;
+    }
+    return null;
+  }
+  return null;
+}
+
 function TranscriptRow({
   item,
   turnNumber,
   showThinking,
+  isStreamingReasoning,
   onBranchFrom,
   onBranchEdit,
   onOpenTasks,
@@ -150,6 +167,7 @@ function TranscriptRow({
   item: TranscriptItem;
   turnNumber: number;
   showThinking: boolean;
+  isStreamingReasoning: boolean;
   onBranchFrom: (seq: number) => void;
   onBranchEdit: (seq: number, text: string) => void;
   onOpenTasks: () => void;
@@ -161,7 +179,7 @@ function TranscriptRow({
           <div className="transcript-body leading-[1.57] text-strong whitespace-pre-wrap break-words">
             {item.text}
           </div>
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-faint">
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-faint">
             <span className="tabular-nums">Turn {turnNumber}</span>
             <div className="flex items-center gap-0.5 opacity-75 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 focus-within:opacity-100">
               <CopyButton text={item.text} />
@@ -191,7 +209,7 @@ function TranscriptRow({
     case "assistant":
       return (
         <div className="group flex w-full flex-col items-start">
-          <div className="w-full max-w-full">
+          <div className="w-full min-w-0 max-w-full">
             <Markdown content={item.text} />
             {!item.complete && (
               <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse bg-accent align-middle" />
@@ -218,7 +236,7 @@ function TranscriptRow({
       return (
         <ReasoningBlock
           text={item.text}
-          complete={item.complete}
+          complete={item.complete || !isStreamingReasoning}
           defaultExpanded={showThinking}
         />
       );
@@ -257,7 +275,7 @@ function TranscriptRow({
               ? "border-ok/35 bg-ok-soft text-ok"
               : "border-line bg-surface text-dim";
       return (
-        <div className={`rounded-md border px-3 py-2 text-[12px] ${tone}`}>
+        <div className={`min-w-0 rounded-md border px-3 py-2 text-[12px] break-words ${tone}`}>
           {item.text}
         </div>
       );
@@ -269,11 +287,11 @@ function TranscriptRow({
           {item.files.map((f, idx) => (
             <span
               key={idx}
-              className="inline-flex h-6 items-center gap-1.5 rounded-sm border border-line bg-surface px-2 font-mono text-[11px] text-fg"
+              className="inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-sm border border-line bg-surface px-2 font-mono text-[11px] text-fg"
             >
-              <FileIcon size={12} className="text-dim" />
-              <span className="max-w-[200px] truncate">{f.name}</span>
-              <span className="text-faint">{formatBytes(f.size)}</span>
+              <FileIcon size={12} className="shrink-0 text-dim" />
+              <span className="max-w-[200px] min-w-0 truncate">{f.name}</span>
+              <span className="shrink-0 text-faint">{formatBytes(f.size)}</span>
             </span>
           ))}
         </div>
@@ -285,10 +303,10 @@ function TranscriptRow({
           {item.images.map((img, idx) => (
             <span
               key={idx}
-              className="inline-flex h-6 items-center gap-1.5 rounded-sm border border-line bg-surface px-2 font-mono text-[11px] text-fg"
+              className="inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-sm border border-line bg-surface px-2 font-mono text-[11px] text-fg"
             >
-              <ImageIcon size={12} className="text-dim" />
-              <span>{img.name || img.mime}</span>
+              <ImageIcon size={12} className="shrink-0 text-dim" />
+              <span className="max-w-[240px] min-w-0 truncate">{img.name || img.mime}</span>
             </span>
           ))}
         </div>
@@ -305,9 +323,9 @@ function TranscriptRow({
                 : `${item.subagent_name} asks`}
             </span>
           </div>
-          <p className="m-0 whitespace-pre-wrap text-fg">{item.text}</p>
+          <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-fg">{item.text}</p>
           {item.reply && item.reply.outcome === "answered" && (
-            <div className="mt-1.5 border-t border-line pt-1.5 text-[12px] text-dim whitespace-pre-wrap">
+            <div className="mt-1.5 min-w-0 border-t border-line pt-1.5 text-[12px] text-dim whitespace-pre-wrap break-words">
               Reply: {item.reply.text}
             </div>
           )}
@@ -316,14 +334,14 @@ function TranscriptRow({
 
     case "permission":
       return (
-        <div className="rounded-md border border-line bg-surface px-3 py-1.5 font-mono text-[11.5px] text-dim">
+        <div className="min-w-0 rounded-md border border-line bg-surface px-3 py-1.5 font-mono text-[11.5px] break-words text-dim">
           Permission: {item.title}
         </div>
       );
 
     case "question":
       return (
-        <div className="rounded-md border border-line bg-surface px-3 py-2 text-[12.5px] text-dim">
+        <div className="min-w-0 rounded-md border border-line bg-surface px-3 py-2 text-[12.5px] break-words text-dim">
           <span className="font-semibold text-fg">{item.question.question}</span>
           {item.answer && (
             <div className="mt-1 font-mono text-[11.5px] text-accent-text">
@@ -436,6 +454,10 @@ export function TranscriptView({
     session.turnActive,
   ]);
 
+  const streamingReasoningSeq = findStreamingReasoningSeq(
+    session.transcript,
+    session.turnActive,
+  );
   let turnCount = 0;
 
   return (
@@ -472,7 +494,7 @@ export function TranscriptView({
           ) : (
             <div className="my-12 rounded-md border border-line bg-surface px-6 py-10 text-center">
               <p className="m-0 text-[13.5px] font-semibold text-strong">Ready for your prompt</p>
-              <p className="mt-1 font-mono text-[12px] text-dim">{session.meta.cwd}</p>
+              <p className="mt-1 font-mono text-[12px] break-words text-dim">{session.meta.cwd}</p>
             </div>
           )
         )}
@@ -485,6 +507,7 @@ export function TranscriptView({
               item={item}
               turnNumber={turnCount}
               showThinking={showThinking}
+              isStreamingReasoning={streamingReasoningSeq === item.seq}
               onBranchFrom={onBranchFrom}
               onBranchEdit={onBranchEdit}
               onOpenTasks={onOpenTasks}
@@ -507,19 +530,19 @@ export function TranscriptView({
         ))}
 
         {session.providerWait && (
-          <div className="rounded-md border border-line bg-surface px-3 py-2 font-mono text-[11.5px] text-dim">
+          <div className="min-w-0 rounded-md border border-line bg-surface px-3 py-2 font-mono text-[11.5px] break-words text-dim">
             Waiting on provider{session.providerWait.reason ? `: ${session.providerWait.reason}` : "…"}
           </div>
         )}
 
         {session.terminalError && (
-          <div className="flex items-start gap-2 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-[12px] text-danger">
+          <div className="flex min-w-0 items-start gap-2 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-[12px] text-danger">
             <WarningCircle size={15} className="mt-0.5 shrink-0" />
-            <span className="whitespace-pre-wrap">{session.terminalError}</span>
+            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{session.terminalError}</span>
           </div>
         )}
 
-        {session.turnActive && (
+        {session.turnActive && streamingReasoningSeq === null && (
           <div className="flex items-center gap-2 px-1 font-mono text-[11.5px] text-dim">
             <PledBrailleSpinner size={12} className="shrink-0 text-dim" />
             <span>Working…</span>
@@ -538,7 +561,7 @@ export function TranscriptView({
               lastScrollTopRef.current = el.scrollTop;
             }
           }}
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 text-[11.5px] font-medium text-accent-ink hover:bg-strong"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-[11.5px] font-medium text-accent-ink hover:bg-strong"
         >
           <ArrowDown size={12} />
           <span>New output</span>

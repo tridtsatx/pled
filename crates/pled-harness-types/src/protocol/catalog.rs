@@ -66,6 +66,12 @@ pub struct McpServerInfo {
     /// Prompt names exposed as `/mcp:<server>:<prompt>`.
     #[serde(default)]
     pub prompt_names: Vec<String>,
+    /// True when the server requires OAuth authentication before it can start.
+    #[serde(default)]
+    pub auth_required: bool,
+    /// True when OAuth tokens are stored for this server.
+    #[serde(default)]
+    pub oauth_signed_in: bool,
 }
 
 /// Skills one `Reply::Skills` lists, and the load warnings it carries.

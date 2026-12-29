@@ -127,9 +127,11 @@ pub(super) fn content(
         .flex_row()
         .items_center()
         .gap(theme.spacing.s6)
+        .max_w_full()
         .min_w_0()
+        .overflow_hidden()
         .child(icon)
-        .child(div().min_w_0().truncate().child(label.clone()))
+        .child(div().flex_1().min_w_0().truncate().child(label.clone()))
         .children(promo)
         .into_any_element()
 }

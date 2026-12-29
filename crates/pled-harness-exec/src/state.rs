@@ -137,10 +137,13 @@ impl GuardHost for SharedState {
     }
 }
 
-/// Finished tasks kept (entry, buffer and spool) daemon-wide before the oldest is
+/// Finished tasks kept (entry and spool) daemon-wide before the oldest is
 /// evicted with its spool. Well above `exec.max_tasks`: with a fleet of agents a
 /// finished task must outlive the moment its owner gets to read its output.
-pub(crate) const MAX_TERMINAL_TASKS: usize = 256;
+pub(crate) const MAX_TERMINAL_TASKS: usize = 64;
+/// Newest finished tasks that retain their in-RAM `HeadTailBuffer`; older terminal
+/// tasks drop the buffer and fall back to their spool file on disk.
+pub(crate) const MAX_TERMINAL_BUFFERS: usize = 16;
 
 impl SharedState {
     pub(crate) fn exec_config(&self) -> ExecConfig {
@@ -168,7 +171,7 @@ impl SharedState {
             .map(|(id, entry)| (entry.info.ended_at_ms.unwrap_or_default(), id.clone()))
             .collect();
         let overflow = terminal.len().saturating_sub(self.terminal_keep());
-        if overflow == 0 {
+        if overflow == 0 && terminal.len() <= MAX_TERMINAL_BUFFERS {
             return Vec::new();
         }
 
@@ -183,6 +186,12 @@ impl SharedState {
             .collect::<Vec<_>>();
         for entry in &evicted {
             entry.spool.request_cleanup();
+        }
+        let drop_buffers = terminal.len().saturating_sub(MAX_TERMINAL_BUFFERS);
+        for (_, id) in terminal.iter().take(drop_buffers) {
+            if let Some(entry) = tasks.get_mut(id) {
+                entry.buffer = None;
+            }
         }
         evicted
     }

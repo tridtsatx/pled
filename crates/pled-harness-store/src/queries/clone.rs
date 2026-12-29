@@ -265,6 +265,28 @@ pub fn clone_session(
     )?;
 
     let main = AgentId::main();
+    // For full clones (upto_seq == None), preserve Antigravity external sessions as a
+    // deferred native `session/fork` (`pending_fork`). Partial branches stay NULL (text-seed).
+    let cloned_external_json: Option<String> = if upto_seq.is_none() {
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT external_session_json FROM agents WHERE session_id = ?1 AND id = ?2;",
+                params![source.as_str(), main.as_str()],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
+        raw.and_then(|json| {
+            let ext: super::ExternalSessionRef = serde_json::from_str(&json).ok()?;
+            if ext.transport != "antigravity" {
+                return None;
+            }
+            let src = ext.resume_id().or_else(|| ext.fork_source_id())?;
+            serde_json::to_string(&super::ExternalSessionRef::pending_fork("antigravity", src)).ok()
+        })
+    } else {
+        None
+    };
     tx.execute(
         "INSERT INTO agents (
              id, session_id, name, kind, status, activity, parent_id, prompt,
@@ -274,10 +296,15 @@ pub fn clone_session(
          SELECT
              id, ?1, name, kind, 'idle', NULL, parent_id, prompt,
              model, effort, started_at, NULL, 0, 0,
-             NULL, NULL, NULL, tools_json, NULL
+             NULL, NULL, NULL, tools_json, ?4
          FROM agents
          WHERE session_id = ?2 AND id = ?3;",
-        params![new_id.as_str(), source.as_str(), main.as_str()],
+        params![
+            new_id.as_str(),
+            source.as_str(),
+            main.as_str(),
+            cloned_external_json,
+        ],
     )?;
 
     copy_main_messages(&tx, source, new_id, &main, cutoff)?;

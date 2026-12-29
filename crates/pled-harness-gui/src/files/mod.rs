@@ -8,5 +8,6 @@
 
 pub mod attach_chip;
 pub mod cards;
+pub mod drag;
 pub mod links;
 pub mod preview;

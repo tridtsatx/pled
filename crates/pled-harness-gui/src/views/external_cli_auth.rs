@@ -2,7 +2,7 @@
 //! provider rows in Settings › Providers and FirstRun onboarding Step 1.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, ClickEvent, ClipboardItem, Context, Window, div, px};
+use gpui::{AnyElement, ClickEvent, ClipboardItem, Context, FontWeight, Window, div, px};
 use pled_harness_i18n::t;
 use pled_harness_types::{AuthState, ProviderAuthInfo};
 
@@ -50,7 +50,7 @@ fn external_cli_via_label_english(provider_id: &str) -> &'static str {
 pub fn external_cli_default_login_hint(provider_id: &str) -> String {
     match provider_id.trim().to_ascii_lowercase().as_str() {
         "claude-sub" | "claude-code" => "claude auth login".to_owned(),
-        "antigravity" | "agy" => "agy acp --login".to_owned(),
+        "antigravity" | "agy" => "agy login".to_owned(),
         _ => t!("settings-external-cli-login-hint-generic"),
     }
 }
@@ -153,6 +153,7 @@ pub(super) fn render_settings_external_cli_card(
     ix: usize,
     info: &ProviderAuthInfo,
     copied_id: Option<&str>,
+    framed: bool,
     theme: &Theme,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -179,6 +180,7 @@ pub(super) fn render_settings_external_cli_card(
         &info.display_name,
         &pres,
         hint_box,
+        framed,
         cx.listener(|this, _, _window, cx| {
             this.copied_cli_provider = None;
             this.emit_action(SettingsAction::CheckProviderAuth, cx);
@@ -224,6 +226,7 @@ pub(super) fn render_first_run_external_cli_list(
                 &info.display_name,
                 &pres,
                 hint_box,
+                true,
                 cx.listener(|this, _, _window, cx| {
                     this.copied_cli_provider = None;
                     cx.emit(FirstRunEvent::CheckProviderAuth);
@@ -249,6 +252,7 @@ fn render_external_cli_card(
     display_name: &str,
     pres: &ExternalCliRowPresentation,
     hint_box: Option<AnyElement>,
+    framed: bool,
     on_check: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
     theme: &Theme,
 ) -> AnyElement {
@@ -266,65 +270,96 @@ fn render_external_cli_card(
         .on_click(on_check);
 
     div()
+        .w_full()
         .flex()
         .flex_col()
-        .gap(theme.spacing.s6)
-        .min_h(px(44.0))
-        .px(theme.spacing.s12)
-        .py(theme.spacing.s6)
-        .border(theme.borders.thin)
-        .border_color(theme.line)
-        .rounded(theme.radii.sm)
-        .bg(theme.surface)
+        .gap(theme.spacing.s8)
+        .min_h(px(52.0))
+        .py(theme.spacing.s8)
+        .when(framed, |card| {
+            card.px(theme.spacing.s12)
+                .border(theme.borders.thin)
+                .border_color(theme.line)
+                .rounded(theme.radii.md)
+                .bg(theme.surface)
+        })
+        .when(!framed, |card| {
+            card.pl(px(34.0))
+                .pr(theme.spacing.s12)
+                .border_t(theme.borders.thin)
+                .border_color(theme.line)
+                .bg(theme.bg_side)
+        })
         .child(
             div()
+                .min_h(px(36.0))
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
+                .justify_between()
                 .gap(theme.spacing.s12)
                 .child(
                     div()
-                        .size(px(7.0))
-                        .rounded_full()
-                        .bg(dot_color)
-                        .flex_shrink_0(),
-                )
-                .child(provider_icon(pres.icon, theme.fg_dim, px(15.0)))
-                .child(
-                    div()
                         .flex()
-                        .flex_col()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
                         .flex_1()
-                        .min_w_0()
-                        .gap(theme.spacing.s2)
+                        .min_w(px(200.0))
+                        .child(
+                            div()
+                                .size(px(7.0))
+                                .rounded_full()
+                                .bg(dot_color)
+                                .flex_shrink_0(),
+                        )
+                        .when(framed, |r| {
+                            r.child(provider_icon(pres.icon, theme.fg_dim, px(15.0)))
+                        })
                         .child(
                             div()
                                 .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(theme.spacing.s6)
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
                                 .child(
                                     div()
                                         .text_size(theme.font_sizes.fs_13)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.fg_strong)
                                         .truncate()
                                         .child(display_name.to_owned()),
                                 )
-                                .child(Chip::new(pres.via_label.clone()).tone(ChipTone::Neutral)),
-                        )
-                        .child(
-                            div()
-                                .text_size(theme.font_sizes.fs_12)
-                                .text_color(if pres.is_attention {
-                                    theme.yellow
-                                } else {
-                                    theme.fg_dim
-                                })
-                                .truncate()
-                                .child(pres.status_text.clone()),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(theme.spacing.s6)
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex_shrink_1()
+                                                .text_size(theme.font_sizes.fs_12)
+                                                .text_color(if pres.is_attention {
+                                                    theme.yellow
+                                                } else {
+                                                    theme.fg_dim
+                                                })
+                                                .child(pres.status_text.clone()),
+                                        )
+                                        .child(
+                                            Chip::new(pres.via_label.clone())
+                                                .tone(ChipTone::Neutral),
+                                        ),
+                                ),
                         ),
                 )
-                .child(check_btn),
+                .child(div().flex_shrink_0().child(check_btn)),
         )
         .children(hint_box)
         .into_any_element()

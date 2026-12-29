@@ -116,7 +116,7 @@ pub trait ToolServer: Send + Sync {
     async fn call(&self, name: &str, arguments: Value, cancel: CancelSignal) -> ToolCallOutcome;
 }
 
-/// Errors returned by [`super::serve`].
+/// Errors returned by [`super::serve`] and [`super::HttpMcpHub`].
 #[derive(Debug, thiserror::Error)]
 pub enum McpServerError {
     #[error("io: {0}")]
@@ -125,4 +125,8 @@ pub enum McpServerError {
     Json(#[from] serde_json::Error),
     #[error("line exceeds {max_bytes} byte limit")]
     LineTooLong { max_bytes: usize },
+    #[error("too many HTTP MCP routes (limit {max_routes})")]
+    TooManyRoutes { max_routes: usize },
+    #[error("HTTP MCP hub is shutting down")]
+    Shutdown,
 }

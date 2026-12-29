@@ -7,7 +7,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
-use clap::Subcommand;
+use clap::{Subcommand, ValueHint};
 use pled_harness_auth::store::AuthStore;
 use pled_harness_client::{Client, ClientOptions};
 use pled_harness_config::Paths;
@@ -49,7 +49,7 @@ pub enum SetupAction {
         password: bool,
 
         /// Output file (created readable by you only; never overwritten).
-        #[arg(short = 'o', long, value_name = "FILE", default_value = pled_harness_setup::DEFAULT_FILE_NAME)]
+        #[arg(short = 'o', long, value_name = "FILE", value_hint = ValueHint::FilePath, default_value = pled_harness_setup::DEFAULT_FILE_NAME)]
         output: PathBuf,
     },
 }
@@ -93,7 +93,7 @@ fn run_create(action: SetupAction, paths: &Paths, config: &Config) -> anyhow::Re
         ..CreateOptions::default()
     };
     let renames = pled_harness_setup::export_custom_as_builtin(&mut opts, config, |url| {
-        pled_harness_provider::builtin_for_base_url(url).map(|b| b.id)
+        pled_harness_config::builtin_id_for_base_url(url)
     });
     for (custom, builtin) in &renames {
         eprintln!(

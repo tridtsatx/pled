@@ -91,17 +91,26 @@ async fn open_recorded_attach(
                     model,
                     effort,
                     mode,
+                    profile,
+                    max_turns,
+                    max_budget_usd,
                 } => Attach::New {
                     cwd: cwd.clone(),
                     model: model.clone(),
                     effort: *effort,
                     mode: *mode,
+                    profile: *profile,
+                    max_turns: *max_turns,
+                    max_budget_usd: *max_budget_usd,
                 },
                 Attach::Latest { cwd } => Attach::New {
                     cwd: cwd.clone(),
                     model: None,
                     effort: None,
                     mode: None,
+                    profile: None,
+                    max_turns: None,
+                    max_budget_usd: None,
                 },
                 Attach::Resume { .. } => {
                     return Err(AttachRefusal::Other(
@@ -332,7 +341,7 @@ pub(super) async fn open(
             Caller::Remote
         }
     };
-    {
+    if control.config_stamp.check_changed(&control.paths) {
         let core = Arc::clone(core);
         let paths = control.paths.clone();
         let reload = tokio::task::spawn_blocking(move || match pled_harness_config::load(&paths) {

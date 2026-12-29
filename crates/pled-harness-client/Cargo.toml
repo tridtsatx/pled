@@ -16,6 +16,7 @@ pled-harness-config = { workspace = true }
 pled-harness-ipc = { workspace = true }
 tokio = { workspace = true, features = ["rt", "net", "io-util", "sync", "time", "macros", "process", "fs"] }
 tokio-util = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = { workspace = true }
 sha2 = { workspace = true }

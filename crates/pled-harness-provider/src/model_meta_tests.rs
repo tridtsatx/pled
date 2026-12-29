@@ -189,6 +189,7 @@ fn kind_from_id_patterns() {
     assert_eq!(kind_from_id("FunAudioLLM/SenseVoiceSmall"), ModelKind::Stt);
     assert_eq!(kind_from_id("glm-asr-2512"), ModelKind::Stt);
     assert_eq!(kind_from_id("qwen3-asr-flash"), ModelKind::Stt);
+    assert_eq!(kind_from_id("qwen-audio-3.0-asr-flash"), ModelKind::Stt);
     assert_eq!(kind_from_id("scribe_v2"), ModelKind::Stt);
     assert_eq!(kind_from_id("nova-3"), ModelKind::Stt);
     assert_eq!(kind_from_id("gpt-4o-mini-tts"), ModelKind::Tts);
@@ -271,4 +272,43 @@ fn opencode_go_block_gives_privacy_and_plan_usage() {
         true,
     );
     assert!(plain.privacy.is_unknown());
+}
+
+#[test]
+fn qwen_audio_models_classify_cleanly_and_keep_stt_kind() {
+    assert_eq!(kind_from_id("qwen-audio-3.0-tts-plus"), ModelKind::Tts);
+    assert_eq!(
+        kind_from_id("qwen-audio-3.0-realtime-plus"),
+        ModelKind::Other
+    );
+    assert_eq!(kind_from_id("gpt-4o-realtime-preview"), ModelKind::Other);
+    assert_eq!(kind_from_id("scribe_v2_realtime"), ModelKind::Stt);
+
+    let mut tts = base("qwen-audio-3.0-tts-plus");
+    tts.kind = ModelKind::Tts;
+    tts.supports_audio = true;
+    finish(&mut tts);
+    assert!(!tts.supports_audio);
+    assert!(!tts.is_stt_capable());
+
+    let mut rt = base("qwen-audio-3.0-realtime-plus");
+    rt.kind = ModelKind::Other;
+    rt.supports_audio = true;
+    finish(&mut rt);
+    assert!(!rt.supports_audio);
+    assert!(!rt.is_stt_capable());
+
+    let mut asr = base("qwen-audio-3.0-asr-flash");
+    asr.kind = ModelKind::Stt;
+    let item = json!({
+        "id": "qwen-audio-3.0-asr-flash",
+        "architecture": {
+            "input_modalities": ["audio"],
+            "output_modalities": ["text"]
+        }
+    });
+    apply_catalog_item(&mut asr, &item, ReasoningWire::ReasoningEffort, true);
+    assert_eq!(asr.kind, ModelKind::Stt);
+    assert!(asr.supports_audio);
+    assert!(asr.is_stt_capable());
 }

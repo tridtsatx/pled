@@ -1,12 +1,14 @@
 //! `Client`: one connection with reconnect.
 
 mod commands;
+mod commands_v38;
 mod hello;
 mod reconnect;
 mod requests;
 mod transport;
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +18,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{RwLock, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+pub use commands_v38::{GenerateMediaParams, SaveMemoryParams};
 pub use transport::Connector;
 use transport::Dial;
 
@@ -31,6 +34,7 @@ pub(crate) type DesiredInterest = Arc<Mutex<Option<(Vec<AgentId>, bool)>>>;
 
 pub struct Client {
     opts: ClientOptions,
+    local_socket: Option<PathBuf>,
     client_id: ClientId,
     next_id: Arc<AtomicU64>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>,
@@ -211,6 +215,7 @@ impl Client {
         let session_gate = Arc::new(RwLock::new(()));
         let connected = Arc::new(AtomicBool::new(true));
         let interest: DesiredInterest = Arc::new(Mutex::new(None));
+        let local_socket = dial.socket().map(Path::to_path_buf);
         let supervisor_handle = tokio::spawn(reconnect::run_supervisor(reconnect::SupervisorCtx {
             reader,
             dial,
@@ -233,6 +238,7 @@ impl Client {
         Ok((
             Client {
                 opts,
+                local_socket,
                 client_id,
                 next_id,
                 pending,
@@ -268,6 +274,19 @@ impl Client {
 
     pub fn session(&self) -> Option<SessionId> {
         self.current_session()
+    }
+
+    /// The local daemon socket path, or `None` for remote connections.
+    pub fn socket_path(&self) -> Option<&Path> {
+        self.local_socket.as_deref()
+    }
+
+    /// The configured executable path, falling back to `std::env::current_exe()`.
+    pub fn exe_path(&self) -> Option<PathBuf> {
+        self.opts
+            .exe
+            .clone()
+            .or_else(|| std::env::current_exe().ok())
     }
 
     pub fn is_connected(&self) -> bool {

@@ -15,6 +15,7 @@ use crate::action::Action;
 use crate::state::ClientState;
 use crate::state::transcript::TranscriptRender;
 
+pub mod copy;
 pub mod export;
 pub mod instructions;
 mod model;
@@ -69,6 +70,13 @@ pub enum UiCommand {
     OpenSettings,
     /// Open the remote-control pairing page (`/remote`).
     OpenRemote,
+    /// Open the usage, quotas, and spend overview (`/usage`).
+    OpenUsage,
+    /// Copy `text` to the system clipboard and confirm it (`/copy`, `/copy code`).
+    CopyText {
+        text: String,
+        code_only: bool,
+    },
     /// Open the anonymous bug-report dialog (`/bug [description]`).
     OpenBugReport {
         initial_text: Option<String>,
@@ -199,11 +207,20 @@ pub fn execute<T: TranscriptRender, D>(
         })],
         "instructions" => instructions::run(state, &arg),
         "reset-usage" => reset_usage::run(state, &arg),
+        "usage" => vec![CommandEffect::Ui(UiCommand::OpenUsage)],
+        "copy" => copy::run(state, &arg),
         "sessions" => vec![CommandEffect::Ui(UiCommand::OpenMenu(MenuTarget::Sessions))],
         "mcp" => vec![CommandEffect::Ui(UiCommand::OpenMenu(MenuTarget::Mcp))],
         "plugins" => {
+            // `/plugins adapt [path]` loads the bundled `adapt-plugin` skill;
             // `/plugins <source>` points the Discover tab at a marketplace and
             // remembers it; `/plugins` alone uses the configured one.
+            let (sub, rest) = raw_arg
+                .split_once(char::is_whitespace)
+                .map_or((raw_arg, ""), |(s, r)| (s, r.trim()));
+            if sub == "adapt" {
+                return send_text(skill_prompt("adapt-plugin", rest));
+            }
             let source = arg.trim();
             let discover = !source.is_empty();
             if discover {
@@ -355,7 +372,12 @@ fn clone_or_branch_session<T: TranscriptRender, D>(
     from_latest: bool,
 ) -> Vec<CommandEffect> {
     let Some(session) = state.meta.as_ref().map(|meta| meta.id.clone()) else {
-        state.push_notice_with_level(ToastLevel::Warn, "no active session to clone".to_owned());
+        let notice = if from_latest {
+            t!("app-cmd-branch-no-session")
+        } else {
+            t!("app-cmd-clone-no-session")
+        };
+        state.push_notice_with_level(ToastLevel::Warn, notice);
         return vec![];
     };
     let name = (!arg.is_empty()).then(|| arg.to_owned());
@@ -379,3 +401,7 @@ mod clone_tests;
 #[cfg(test)]
 #[path = "reports_tests.rs"]
 mod reports_tests;
+
+#[cfg(test)]
+#[path = "v38_tests.rs"]
+mod v38_tests;

@@ -115,8 +115,8 @@ transcript-task-exit = код { $code }
 transcript-task-done = готово
 transcript-task-failed = ошибка
 transcript-task-open-log = Открыть лог
-transcript-task-live-headline = Фоновая задача { $task } выполняется. По завершении придёт уведомление с результатом.
-transcript-task-ended-headline = Фоновая задача { $task } завершена: { $outcome }.
+transcript-task-live-headline = Выполняется в фоне ({ $task }). По завершении придёт уведомление с результатом.
+transcript-task-ended-headline = Выполнена в фоне ({ $task }): { $outcome }.
 transcript-task-output-loading = Загрузка вывода…
 transcript-task-output-empty = Вывода нет.
 transcript-task-output-unavailable = Вывод больше недоступен.
@@ -275,3 +275,12 @@ transcript-slash-mcp = Настроить MCP-серверы
 transcript-slash-plugins = Управлять плагинами
 transcript-slash-init = Написать AGENTS.md для этого репозитория
 transcript-slash-quit = Закрыть клиент
+
+## Ветвление и генерация медиа
+transcript-branch-from-here = Ответвить отсюда
+transcript-branch-before-edit = Ответвить до и изменить
+transcript-tool-title-generate-image = Создать изображение
+transcript-tool-title-generate-video = Создать видео
+transcript-media-generating-image = Генерация изображения…
+transcript-media-generating-video = Генерация видео…
+transcript-media-revised-prompt = Уточнённый запрос: { $prompt }

@@ -58,7 +58,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn close_cli_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_cli_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cli_dialog = None;
         self.cli_sub = None;
         if let Some(handle) = self.cli_prior_focus.take() {

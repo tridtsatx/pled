@@ -21,16 +21,16 @@ use super::settings_update::hint;
 #[derive(Default)]
 pub(super) struct CliPageState {
     /// The status scan was started by this view (once per view).
-    requested: bool,
+    pub(super) requested: bool,
     /// The binary in the app bundle; `None` when not running from one (the card is hidden).
-    bin: Option<PathBuf>,
-    status: Option<CliStatus>,
-    busy: bool,
-    message: Option<String>,
+    pub(super) bin: Option<PathBuf>,
+    pub(super) status: Option<CliStatus>,
+    pub(super) busy: bool,
+    pub(super) message: Option<String>,
     /// The last system install did not happen: offer the no-password one.
-    offer_user: bool,
+    pub(super) offer_user: bool,
     /// The per-user link was made: show the `PATH` line.
-    show_path_line: bool,
+    pub(super) show_path_line: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +168,7 @@ pub(super) fn render_cli_section(
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .gap(theme.spacing.s6)
                     .when(installable, |row| {
                         row.child(

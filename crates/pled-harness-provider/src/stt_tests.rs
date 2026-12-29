@@ -388,3 +388,85 @@ async fn resolve_stt_route_prefers_dedicated_stt_over_audio_chat() {
         ModelRoute::new("gemini", "gemini-2.5-flash")
     );
 }
+
+#[tokio::test]
+async fn alibaba_token_plan_asr_uses_dashscope_multimodal_generation_endpoint() {
+    let (base, rx) = spawn_http_mock("200 OK", r#"{"output":{"text":"привет мир"}}"#).await;
+    let cfg = ProviderConfig {
+        base_url: format!("{base}/compatible-mode/v1"),
+        ..Default::default()
+    };
+    let provider = OpenAiCompat::new(
+        "alibaba-token-plan",
+        cfg,
+        ProviderDefaults::default(),
+        Some("sk-sp-test".to_string()),
+        BTreeMap::new(),
+    )
+    .expect("provider");
+    let text = provider
+        .transcribe(sample_req("qwen-audio-3.0-asr-flash"))
+        .await
+        .expect("transcribe");
+    assert_eq!(text, "привет мир");
+    let raw = rx.await.expect("captured request");
+    assert!(
+        raw.starts_with("POST /api/v1/services/aigc/multimodal-generation/generation HTTP/1.1"),
+        "unexpected request line:\n{raw}"
+    );
+    assert!(
+        raw.to_ascii_lowercase()
+            .contains("x-dashscope-sse: disable"),
+        "missing X-DashScope-SSE header:\n{raw}"
+    );
+    assert!(raw.contains("\"data:audio/wav;base64,"), "{raw}");
+    assert!(raw.contains("\"language_hints\":[\"en\"]"), "{raw}");
+}
+
+#[tokio::test]
+async fn resolve_stt_route_rejects_tts_model() {
+    let mut registry = ProviderRegistry::empty();
+    let provider = Arc::new(crate::MockProvider::new("alibaba-token-plan"));
+    provider.set_models(vec![ModelInfo {
+        route: ModelRoute::new("alibaba-token-plan", "qwen-audio-3.0-tts-plus"),
+        display_name: "Qwen Audio 3.0 TTS Plus".to_string(),
+        kind: ModelKind::Tts,
+        supports_audio: false,
+        ..Default::default()
+    }]);
+    registry.insert(provider);
+
+    let err = registry
+        .resolve_stt_route(Some("alibaba-token-plan/qwen-audio-3.0-tts-plus"), None)
+        .await
+        .err()
+        .expect("tts route must fail");
+    assert!(
+        matches!(err, crate::ProviderError::Config(ref msg) if msg.contains("tts")),
+        "unexpected error: {err:?}"
+    );
+}
+
+#[tokio::test]
+async fn resolve_stt_route_rejects_unknown_provider_prefix_upfront() {
+    let mut registry = ProviderRegistry::empty();
+    let provider = Arc::new(crate::MockProvider::new("alibaba-token-plan"));
+    provider.set_models(vec![ModelInfo {
+        route: ModelRoute::new("alibaba-token-plan", "qwen-audio-3.0-asr-flash"),
+        display_name: "Qwen Audio 3.0 ASR Flash".to_string(),
+        kind: ModelKind::Stt,
+        supports_audio: true,
+        ..Default::default()
+    }]);
+    registry.insert(provider);
+
+    let err = registry
+        .resolve_stt_route(Some("nonexistent/no-such-asr"), None)
+        .await
+        .err()
+        .expect("unknown STT provider must fail upfront");
+    assert!(
+        matches!(err, crate::ProviderError::Config(ref msg) if msg.contains("unknown STT provider 'nonexistent'")),
+        "unexpected error: {err:?}"
+    );
+}

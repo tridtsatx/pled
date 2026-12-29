@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use pled_harness_ipc::{self as ipc, Endpoint};
-use pled_harness_mcp::server::{ServerInfo, ToolServer};
+use pled_harness_mcp::server::{HttpMcpHub, HttpMcpRouteGuard, ServerInfo, ToolServer};
+use pled_harness_transport::{ANTIGRAVITY_ID, McpHttpEndpoint};
 use rand::RngCore as _;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
@@ -31,27 +32,40 @@ pub(crate) use server::load_image_b64;
 use server::TransportToolServer;
 
 use crate::CoreError;
-use pled_harness_types::ToolDefinition;
+use pled_harness_types::{AntigravityMcpTransport, ToolDefinition};
 
 /// Maximum concurrent bridge connections accepted on one agent's MCP socket.
 /// Owner: [`TransportMcpEndpoint`]'s accept task; released when connections close.
 const MAX_MCP_CONNECTIONS: usize = 16;
 
-/// Per-agent local socket serving `pled_harness_mcp::server::serve`.
+/// Per-agent local socket serving `pled_harness_mcp::server::serve`, plus an
+/// optional loopback Streamable HTTP route registered on [`HttpMcpHub`].
 ///
-/// Removing the socket file and cancelling the accept loop happen both on
-/// [`Self::shutdown`] and synchronously on [`Drop`].
+/// Removing the socket file, unregistering the HTTP route, and cancelling the
+/// accept loop happen both on [`Self::shutdown`] and synchronously on [`Drop`].
 pub(crate) struct TransportMcpEndpoint {
     socket_path: PathBuf,
     bridge: Arc<TurnBridge>,
+    http_endpoint: Option<McpHttpEndpoint>,
+    http_guard: Mutex<Option<HttpMcpRouteGuard>>,
     shutdown: CancellationToken,
     accept_task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl TransportMcpEndpoint {
+    #[cfg(all(test, unix))]
     pub(crate) fn start(
         transport_id: &str,
         tools: Vec<ToolDefinition>,
+    ) -> Result<Arc<Self>, CoreError> {
+        Self::start_with_http(transport_id, tools, None, AntigravityMcpTransport::Stdio)
+    }
+
+    pub(crate) fn start_with_http(
+        transport_id: &str,
+        tools: Vec<ToolDefinition>,
+        http_hub: Option<Arc<HttpMcpHub>>,
+        mcp_transport: AntigravityMcpTransport,
     ) -> Result<Arc<Self>, CoreError> {
         let socket_path = create_mcp_socket_path()?;
         let listener = ipc::bind(&Endpoint::new(&socket_path)).map_err(CoreError::Io)?;
@@ -62,6 +76,8 @@ impl TransportMcpEndpoint {
             tools,
             bridge: Arc::clone(&bridge),
         });
+        let (http_endpoint, http_guard) =
+            register_http_route(transport_id, &server, http_hub, mcp_transport);
         let shutdown = CancellationToken::new();
         let accept_shutdown = shutdown.clone();
         let conn_sem = Arc::new(Semaphore::new(MAX_MCP_CONNECTIONS));
@@ -113,6 +129,8 @@ impl TransportMcpEndpoint {
         Ok(Arc::new(Self {
             socket_path,
             bridge,
+            http_endpoint,
+            http_guard: Mutex::new(http_guard),
             shutdown,
             accept_task: Mutex::new(Some(handle)),
         }))
@@ -122,12 +140,22 @@ impl TransportMcpEndpoint {
         &self.socket_path
     }
 
+    pub(crate) fn http_endpoint(&self) -> Option<&McpHttpEndpoint> {
+        self.http_endpoint.as_ref()
+    }
+
     pub(crate) fn bridge(&self) -> &Arc<TurnBridge> {
         &self.bridge
     }
 
     pub(crate) async fn shutdown(&self) {
         self.bridge.clear_active();
+        drop(
+            self.http_guard
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take(),
+        );
         self.shutdown.cancel();
         let handle = self
             .accept_task
@@ -145,6 +173,12 @@ impl TransportMcpEndpoint {
 impl Drop for TransportMcpEndpoint {
     fn drop(&mut self) {
         self.bridge.clear_active();
+        drop(
+            self.http_guard
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take(),
+        );
         self.shutdown.cancel();
         if let Some(handle) = self
             .accept_task
@@ -155,6 +189,35 @@ impl Drop for TransportMcpEndpoint {
             handle.abort();
         }
         let _ = std::fs::remove_file(&self.socket_path);
+    }
+}
+
+fn register_http_route(
+    transport_id: &str,
+    server: &Arc<dyn ToolServer>,
+    http_hub: Option<Arc<HttpMcpHub>>,
+    mcp_transport: AntigravityMcpTransport,
+) -> (Option<McpHttpEndpoint>, Option<HttpMcpRouteGuard>) {
+    if transport_id != ANTIGRAVITY_ID || mcp_transport == AntigravityMcpTransport::Stdio {
+        return (None, None);
+    }
+    let Some(hub) = http_hub else {
+        return (None, None);
+    };
+    match hub.register_route(Arc::clone(server), ServerInfo::default()) {
+        Ok(guard) => {
+            let endpoint = McpHttpEndpoint {
+                url: guard.url().to_string(),
+                bearer_token: guard.bearer_token().to_string(),
+            };
+            (Some(endpoint), Some(guard))
+        }
+        Err(err) => {
+            log::warn!(
+                "failed to register HTTP MCP route for {transport_id}: {err}; falling back to stdio bridge"
+            );
+            (None, None)
+        }
     }
 }
 

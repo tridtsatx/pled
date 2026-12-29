@@ -259,3 +259,45 @@ fn label_for_new_numbered_numbers_from_one_and_reuses_same_credential() {
         "devin-3"
     );
 }
+
+#[test]
+fn mcp_provider_key_roundtrip_and_remove_provider() {
+    let tmp = tempdir().expect("tempdir");
+    let file_path = tmp.path().join("auth.json");
+
+    let key = mcp_provider_key("github");
+    assert_eq!(key, "mcp:github");
+
+    let mut store = AuthStore::new_empty(&file_path);
+    store.upsert(
+        &key,
+        Account {
+            label: "default".to_string(),
+            kind: "oauth".to_string(),
+            access: "mcp-access-secret".to_string(),
+            refresh: Some("mcp-refresh-secret".to_string()),
+            expires_at: Some(1_800_000_000),
+            email: None,
+            extra: serde_json::Map::new(),
+        },
+    );
+    store.save().expect("save store");
+
+    let mut loaded = AuthStore::load_from(&file_path).expect("load store");
+    let acc = loaded.get("mcp:github").expect("mcp:github account");
+    assert_eq!(acc.access, "mcp-access-secret");
+    assert!(
+        loaded
+            .all_accounts()
+            .any(|(provider, a)| provider == "mcp:github" && a.access == "mcp-access-secret")
+    );
+
+    assert!(loaded.remove_provider(&key));
+    assert!(!loaded.remove_provider(&key));
+    assert_eq!(loaded.get(&key), None);
+    loaded.save().expect("save after remove");
+
+    let reloaded = AuthStore::load_from(&file_path).expect("reload store");
+    assert!(reloaded.get(&key).is_none());
+    assert!(reloaded.accounts(&key).is_empty());
+}

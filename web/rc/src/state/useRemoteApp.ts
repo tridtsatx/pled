@@ -33,6 +33,7 @@ import {
   snapshotToSessionState,
   type SessionViewState,
 } from "./sessionReducer";
+import { planUploadQueue, removeSentUploads } from "./uploadHelpers";
 import { loadAppearanceSettings } from "./useAppearanceSettings";
 
 const INITIAL_HISTORY_CHUNK = 40;
@@ -82,6 +83,8 @@ export function useRemoteApp() {
   const activeSessionStateRef = useRef<SessionViewState | null>(null);
   const sessionsRef = useRef<SessionMeta[]>([]);
   const cacheSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const toastMetaRef = useRef<Map<string, { remainingMs: number; startedAt: number }>>(new Map());
 
   const [hosts, setHosts] = useState<HostMetadata[]>([]);
   const [vaultInfo, setVaultInfo] = useState<VaultStorageInfo>({
@@ -147,19 +150,85 @@ export function useRemoteApp() {
     }, 1500);
   }, [persistSessionState]);
 
+  const clearToastTimer = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+  }, []);
+
+  const scheduleToastTimer = useCallback(
+    (id: string, delayMs: number) => {
+      clearToastTimer(id);
+      toastMetaRef.current.set(id, { remainingMs: delayMs, startedAt: Date.now() });
+      const timer = setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        toastMetaRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, delayMs);
+      toastTimersRef.current.set(id, timer);
+    },
+    [clearToastTimer],
+  );
+
   const pushToast = useCallback(
     (level: ToastMessage["level"], title: string, detail?: string) => {
       const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-1), { id, level, title, detail }]);
-      setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 1800);
+      const ttl = level === "warn" || level === "error" ? 7000 : 3500;
+      setToasts((prev) => {
+        const dropped = prev.length >= 2 ? prev.slice(0, prev.length - 1) : [];
+        for (const old of dropped) {
+          clearToastTimer(old.id);
+          toastMetaRef.current.delete(old.id);
+        }
+        return [...prev.slice(-1), { id, level, title, detail }];
+      });
+      scheduleToastTimer(id, ttl);
     },
-    [],
+    [clearToastTimer, scheduleToastTimer],
   );
 
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  const dismissToast = useCallback(
+    (id: string) => {
+      clearToastTimer(id);
+      toastMetaRef.current.delete(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    },
+    [clearToastTimer],
+  );
+
+  const pauseToast = useCallback(
+    (id: string) => {
+      const meta = toastMetaRef.current.get(id);
+      if (!meta || !toastTimersRef.current.has(id)) return;
+      const elapsed = Date.now() - meta.startedAt;
+      toastMetaRef.current.set(id, {
+        remainingMs: Math.max(0, meta.remainingMs - elapsed),
+        startedAt: Date.now(),
+      });
+      clearToastTimer(id);
+    },
+    [clearToastTimer],
+  );
+
+  const resumeToast = useCallback(
+    (id: string) => {
+      const meta = toastMetaRef.current.get(id);
+      if (!meta || toastTimersRef.current.has(id)) return;
+      scheduleToastTimer(id, Math.max(1200, meta.remainingMs));
+    },
+    [scheduleToastTimer],
+  );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    const metas = toastMetaRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      metas.clear();
+    };
   }, []);
 
   const refreshHosts = useCallback(async () => {
@@ -279,6 +348,10 @@ export function useRemoteApp() {
       setSessions([]);
       setSearchHits(null);
       setTaskOutputs({});
+      setUploads((prev) => {
+        for (const u of prev) u.controller.abort();
+        return [];
+      });
       setHostError(null);
       await vaultRef.current!.touchHost(hostId);
       const machineName = client.getHostName();
@@ -354,6 +427,10 @@ export function useRemoteApp() {
         setActiveHostId(null);
         setActiveSession(null);
         setSessions([]);
+        setUploads((prev) => {
+          for (const u of prev) u.controller.abort();
+          return [];
+        });
       }
       clearCachedSessionsForHost(hostId);
       await vaultRef.current!.removeHost(hostId);
@@ -733,6 +810,9 @@ export function useRemoteApp() {
     }
   }, [activeSession, persistSessionState, pushToast]);
 
+  const uploadsRef = useRef<PendingUpload[]>(uploads);
+  uploadsRef.current = uploads;
+
   const queueFiles = useCallback(
     (files: File[]) => {
       const client = clientRef.current;
@@ -740,7 +820,20 @@ export function useRemoteApp() {
         pushToast("warn", "Connect to a host before uploading files");
         return;
       }
-      for (const file of files) {
+      const activeCount = uploadsRef.current.filter((u) => u.status !== "error").length;
+      const { accepted, rejectedTooLarge, rejectedOverLimit } = planUploadQueue(activeCount, files);
+      if (rejectedTooLarge.length > 0) {
+        const names = rejectedTooLarge.map((f) => f.name || "attachment").join(", ");
+        pushToast("error", "File exceeds 100 MB limit", names);
+      }
+      if (rejectedOverLimit.length > 0) {
+        pushToast(
+          "warn",
+          "Attachment limit reached",
+          `Up to 16 files per message; skipped ${rejectedOverLimit.length} file${rejectedOverLimit.length === 1 ? "" : "s"}.`,
+        );
+      }
+      for (const file of accepted) {
         const id = `up_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
         const controller = new AbortController();
         setUploads((prev) => [
@@ -752,7 +845,7 @@ export function useRemoteApp() {
             file,
             (uploaded) => {
               setUploads((prev) =>
-                prev.map((u) => (u.id === id ? { ...u, uploaded } : u)),
+                prev.map((u) => (u.id === id && u.status === "uploading" ? { ...u, uploaded } : u)),
               );
             },
             controller.signal,
@@ -790,14 +883,14 @@ export function useRemoteApp() {
     async (text: string) => {
       const client = clientRef.current;
       if (!client || !activeSessionRef.current) return;
-      const readyFiles = uploads
-        .filter((u) => u.status === "done" && u.attachment)
-        .map((u) => u.attachment!);
+      const readyUploads = uploads.filter((u) => u.status === "done" && u.attachment);
+      const readyFiles = readyUploads.map((u) => u.attachment!);
+      const sentIds = new Set(readyUploads.map((u) => u.id));
       if (!text.trim() && readyFiles.length === 0) return;
       try {
         await client.sendUserMessage(text, readyFiles);
         setComposerDraft("");
-        setUploads((prev) => prev.filter((u) => u.status === "uploading"));
+        setUploads((prev) => removeSentUploads(prev, sentIds));
       } catch (err) {
         pushToast("error", "Send failed", err instanceof Error ? err.message : String(err));
       }
@@ -1018,5 +1111,7 @@ export function useRemoteApp() {
     stopAgent,
     toasts,
     dismissToast,
+    pauseToast,
+    resumeToast,
   };
 }

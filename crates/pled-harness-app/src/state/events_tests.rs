@@ -392,7 +392,7 @@ fn reconnect_snapshot_marker_does_not_duplicate_recovery() {
     assert!(state.apply_client_event(
         ClientEvent::Snapshot {
             context: reconnect_context,
-            snapshot: snapshot(10, PathBuf::from("/tmp")),
+            snapshot: Box::new(snapshot(10, PathBuf::from("/tmp"))),
         },
         now,
     ));
@@ -411,7 +411,7 @@ fn marker_during_resync_remains_wanted_after_snapshot_barrier() {
     assert!(state.apply_client_event(
         ClientEvent::Snapshot {
             context: event_context(),
-            snapshot: snapshot(2, PathBuf::from("/tmp")),
+            snapshot: Box::new(snapshot(2, PathBuf::from("/tmp"))),
         },
         t0,
     ));
@@ -464,7 +464,7 @@ fn snapshot_rebases_seq_and_settles_resync() {
     state.apply_client_event(
         ClientEvent::Snapshot {
             context: event_context(),
-            snapshot: snapshot(7, cwd),
+            snapshot: Box::new(snapshot(7, cwd)),
         },
         now,
     );
@@ -486,7 +486,7 @@ fn stale_seq_at_or_before_snapshot_is_ignored_without_gap() {
     state.apply_client_event(
         ClientEvent::Snapshot {
             context: event_context(),
-            snapshot: snapshot(10, cwd),
+            snapshot: Box::new(snapshot(10, cwd)),
         },
         now,
     );
@@ -516,7 +516,7 @@ fn forward_gap_arms_resync_without_later_rollback() {
     state.apply_client_event(
         ClientEvent::Snapshot {
             context: event_context(),
-            snapshot: snapshot(10, cwd),
+            snapshot: Box::new(snapshot(10, cwd)),
         },
         now,
     );
@@ -580,7 +580,7 @@ fn reconnect_snapshot_can_rebase_a_restarted_daemon_seq_space() {
     assert!(state.apply_client_event(
         ClientEvent::Snapshot {
             context,
-            snapshot: snapshot(5, cwd),
+            snapshot: Box::new(snapshot(5, cwd)),
         },
         now,
     ));
@@ -662,7 +662,7 @@ fn pre_snapshot_events_replay_once_in_seq_order() {
     assert!(state.apply_client_event(
         ClientEvent::Snapshot {
             context: event_context(),
-            snapshot: snapshot(10, cwd),
+            snapshot: Box::new(snapshot(10, cwd)),
         },
         now,
     ));
@@ -841,7 +841,7 @@ fn unselected_agent_deltas_are_filtered_without_forcing_a_resync() {
     assert!(state.apply_client_event(
         ClientEvent::Snapshot {
             context: event_context(),
-            snapshot: snapshot(1, PathBuf::from("/tmp")),
+            snapshot: Box::new(snapshot(1, PathBuf::from("/tmp"))),
         },
         now,
     ));
@@ -892,7 +892,7 @@ fn selected_agent_deltas_survive_the_snapshot_barrier() {
     assert!(state.apply_client_event_with(
         ClientEvent::Snapshot {
             context: event_context(),
-            snapshot: snapshot(0, PathBuf::from("/tmp")),
+            snapshot: Box::new(snapshot(0, PathBuf::from("/tmp"))),
         },
         now,
         &mut hooks,
@@ -1057,7 +1057,7 @@ fn snapshot_pending_permission_dedupes_against_the_tail_item() {
     state.apply_client_event(
         ClientEvent::Snapshot {
             context: event_context(),
-            snapshot: snap,
+            snapshot: Box::new(snap),
         },
         now,
     );

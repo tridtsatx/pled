@@ -1,6 +1,7 @@
 //! Server pool with lazy start, schema cache, status tracking, and sampling support.
 
 mod cli;
+mod oauth;
 mod rpc;
 mod schema;
 
@@ -13,6 +14,7 @@ use std::time::Duration;
 use pled_harness_types::McpServerConfig;
 
 use crate::cache::ServerSchemaCache;
+use crate::oauth::McpOAuthManager;
 use crate::{CacheDir, McpClient, McpError, SamplingHandler, ServerStatus};
 
 struct PooledClient {
@@ -56,6 +58,7 @@ pub struct McpPool {
     cli_policy: std::sync::RwLock<cli::CliPolicy>,
     /// Invalidates prompt snapshots on schema, policy or enabled-server changes.
     cli_revision: AtomicU64,
+    oauth: Arc<McpOAuthManager>,
 }
 
 impl McpPool {
@@ -79,6 +82,7 @@ impl McpPool {
             idle_timeout_ms: Arc::new(AtomicU64::new(300_000)),
             cli_policy: std::sync::RwLock::new(cli::CliPolicy::default()),
             cli_revision: AtomicU64::new(0),
+            oauth: Arc::new(McpOAuthManager::new()),
         })
     }
 
@@ -255,7 +259,10 @@ impl McpPool {
                         status
                     }
                 }
-                ServerStatus::Stopped | ServerStatus::Starting | ServerStatus::Failed(_) => status,
+                ServerStatus::Stopped
+                | ServerStatus::Starting
+                | ServerStatus::AuthRequired { .. }
+                | ServerStatus::Failed(_) => status,
             };
 
             list.push((name.clone(), effective_status));
@@ -310,8 +317,7 @@ impl McpPool {
         let client = match self.start_client_internal(server, &cfg).await {
             Ok(c) => c,
             Err(err) => {
-                let mut statuses = self.statuses.write().unwrap_or_else(|p| p.into_inner());
-                statuses.insert(server.to_string(), ServerStatus::Failed(err.to_string()));
+                self.record_start_error(server, &err);
                 return Err(err);
             }
         };
@@ -326,7 +332,14 @@ impl McpPool {
             clients.insert(server.to_string(), pooled);
         }
 
-        let tools = client.list_tools().await.unwrap_or_default();
+        let tools = match client.list_tools().await {
+            Ok(t) => t,
+            Err(err @ McpError::AuthRequired { .. }) => {
+                self.record_auth_required(server, &err);
+                return Err(err);
+            }
+            Err(_) => Vec::new(),
+        };
         let resources = client.list_resources().await.unwrap_or_default();
         let prompts = client.list_prompts().await.unwrap_or_default();
 
@@ -366,19 +379,21 @@ impl McpPool {
         let sampling_enabled = self.sampling_enabled.load(Ordering::Relaxed);
         let sampling_max_tokens = self.sampling_max_tokens.load(Ordering::Relaxed);
 
-        let client = McpClient::start_with_sampling(
+        let client = McpClient::start_with_oauth(
             server,
             cfg,
             self.cwd.as_deref(),
             sampling_handler,
             sampling_enabled,
             sampling_max_tokens,
+            Arc::clone(&self.oauth),
         )
         .await
         .map_err(|e| {
             log::warn!("failed to start MCP server '{server}': {e}");
             match e {
                 McpError::Spawn { server, source } => McpError::Spawn { server, source },
+                err @ McpError::AuthRequired { .. } => err,
                 other => McpError::Spawn {
                     server: server.to_string(),
                     source: std::io::Error::other(other.to_string()),
@@ -446,8 +461,7 @@ impl McpPool {
                 Ok(pooled)
             }
             Err(err) => {
-                let mut statuses = self.statuses.write().unwrap_or_else(|p| p.into_inner());
-                statuses.insert(server.to_string(), ServerStatus::Failed(err.to_string()));
+                self.record_start_error(server, &err);
                 Err(err)
             }
         }

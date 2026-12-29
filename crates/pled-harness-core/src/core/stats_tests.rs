@@ -52,6 +52,9 @@ async fn debug_stats_is_valid_json_with_all_keys() {
         model: Some(ModelRoute::new("mock", "mock-model")),
         effort: None,
         mode: None,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     })
     .await
     .unwrap();

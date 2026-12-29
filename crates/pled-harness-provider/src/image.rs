@@ -28,7 +28,9 @@ pub fn image_fallback_text(source: &ImageSource) -> String {
             Ok(meta) => format!("[image file: {} ({} bytes)]", path.display(), meta.len()),
             Err(_) => source.placeholder(),
         },
-        ImageSource::Bytes { .. } | ImageSource::Stored { .. } => source.placeholder(),
+        ImageSource::Bytes { .. } | ImageSource::Stored { .. } | ImageSource::Upload { .. } => {
+            source.placeholder()
+        }
     }
 }
 
@@ -87,8 +89,8 @@ pub fn load_image_data(source: &ImageSource, cap: usize) -> Option<(String, Stri
             }
             Some((mime.to_string(), encode_b64(&data)))
         }
-        // Stored images load through `openai_compat::load_image_payload`.
-        ImageSource::Stored { .. } => None,
+        // Stored and upload images load at admission or through `openai_compat::load_image_payload`.
+        ImageSource::Stored { .. } | ImageSource::Upload { .. } => None,
     }
 }
 

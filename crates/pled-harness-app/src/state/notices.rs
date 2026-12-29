@@ -1,7 +1,7 @@
 //! Toasts, transcript notices, background-completion reports, login progress,
 //! and turn-alert classification.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pled_harness_i18n::t;
 use pled_harness_types::time::now_ms;
@@ -48,6 +48,7 @@ pub fn background_worth_reporting(outcome: BackgroundOutcome, duration_ms: u64) 
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toast {
+    pub id: u64,
     pub level: ToastLevel,
     pub title: String,
     pub detail: Option<String>,
@@ -65,9 +66,28 @@ impl Toast {
     pub fn count_label(&self) -> Option<String> {
         (self.count > 1).then(|| format!("\u{d7}{}", self.count))
     }
+
+    /// How long this toast stays visible before auto-dismissing; `None` for
+    /// in-flight OAuth login toasts that carry an active Cancel action.
+    pub fn auto_dismiss_ttl(&self) -> Option<Duration> {
+        if self.cancel_login_provider.is_some() {
+            return None;
+        }
+        let secs = match self.level {
+            ToastLevel::Info | ToastLevel::Success => TOAST_TTL_SECS,
+            ToastLevel::Warn | ToastLevel::Error => TOAST_ERROR_TTL_SECS,
+        };
+        Some(Duration::from_secs(secs))
+    }
+
+    /// Instant at which this toast should auto-dismiss, if ever.
+    pub fn expires_at(&self) -> Option<Instant> {
+        self.auto_dismiss_ttl().map(|ttl| self.shown_at + ttl)
+    }
 }
 
 pub const TOAST_TTL_SECS: u64 = 6;
+pub const TOAST_ERROR_TTL_SECS: u64 = 10;
 pub const TOAST_MAX: usize = 2;
 
 impl<T: TranscriptRender, D> ClientState<T, D> {
@@ -163,6 +183,7 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         // The same message again (a request retried, three callers failing the
         // same way): replace the live toast in place, newest, with a count.
         let mut count = 1;
+        let mut reused_id = None;
         if let Some(pos) = self.toasts.iter().position(|t| {
             now.saturating_duration_since(t.shown_at).as_secs() < TOAST_TTL_SECS
                 && t.level == level
@@ -172,8 +193,15 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         }) && let Some(prev) = self.toasts.remove(pos)
         {
             count = prev.count.saturating_add(1);
+            reused_id = Some(prev.id);
         }
+        let id = reused_id.unwrap_or_else(|| {
+            let id = self.next_toast_id;
+            self.next_toast_id = self.next_toast_id.wrapping_add(1).max(1);
+            id
+        });
         let toast = Toast {
+            id,
             level,
             title,
             detail,
@@ -185,6 +213,20 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         while self.toasts.len() > TOAST_MAX {
             self.toasts.pop_front();
         }
+    }
+
+    /// Removes toasts whose auto-dismiss TTL has elapsed; returns `true` if any were pruned.
+    pub fn prune_expired_toasts(&mut self, now: Instant) -> bool {
+        let before = self.toasts.len();
+        self.toasts
+            .retain(|toast| !toast.expires_at().is_some_and(|at| at <= now));
+        self.toasts.len() != before
+    }
+
+    /// Earliest instant any currently visible toast should auto-dismiss (`None` when
+    /// no auto-dismissing toasts are shown, so the UI holds no idle timer).
+    pub fn next_toast_expiry(&self) -> Option<Instant> {
+        self.toasts.iter().filter_map(Toast::expires_at).min()
     }
 
     pub fn push_notice(&mut self, text: String) {

@@ -123,7 +123,9 @@ impl Target for LoopTarget {
                             dynamic: String::new(),
                         },
                         mcp: self.mcp.clone(),
+                        native_web_search: false,
                         resume: None,
+                        fork_from: None,
                         seed: None,
                     };
                     let session = self
@@ -181,8 +183,10 @@ impl Target for LoopTarget {
                 }
                 TransportEvent::Stream(_)
                 | TransportEvent::ContextTokens(_)
+                | TransportEvent::ContextWindow(_)
                 | TransportEvent::ExternalSessionId(_)
-                | TransportEvent::RateLimit(_) => {}
+                | TransportEvent::RateLimit(_)
+                | TransportEvent::NativeToolResult { .. } => {}
             }
         }
         reading.total_ms = elapsed_ms(started);

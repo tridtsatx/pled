@@ -59,6 +59,9 @@ fn a_missing_session_opens_a_new_one_in_the_project_dir_without_an_error_card() 
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             }
         }]
     );
@@ -88,6 +91,9 @@ fn another_attach_error_keeps_the_connection_and_still_reports_the_failure() {
         model: None,
         effort: None,
         mode: None,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     };
     let (mut state, mut response) = pending(&attach);
     if let BgResponse::AttachFinished { result, .. } = &mut response {
@@ -142,6 +148,9 @@ fn a_reconnect_that_finds_the_session_gone_queues_a_new_session_attach() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
     );
     assert_eq!(state.take_attach_fallback(), None);

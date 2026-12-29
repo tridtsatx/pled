@@ -247,7 +247,7 @@ fn reconnect_snapshot_can_complete_a_pending_attach() {
     assert!(state.apply_client_event(
         pled_harness_client::ClientEvent::Snapshot {
             context,
-            snapshot: snapshot("ses_target"),
+            snapshot: Box::new(snapshot("ses_target")),
         },
         Instant::now(),
     ));
@@ -319,7 +319,7 @@ fn disconnect_keeps_pending_attach_for_reconnect_snapshot() {
                 session_epoch: 1,
                 session: Some(SessionId::new("ses_target")),
             },
-            snapshot: snapshot("ses_target"),
+            snapshot: Box::new(snapshot("ses_target")),
         },
         Instant::now(),
     ));
@@ -359,7 +359,7 @@ fn idle_snapshot_keeps_boundary_until_in_flight_message_finishes() {
     assert!(state.apply_client_event(
         pled_harness_client::ClientEvent::Snapshot {
             context,
-            snapshot: snapshot("ses_target"),
+            snapshot: Box::new(snapshot("ses_target")),
         },
         Instant::now(),
     ));
@@ -376,7 +376,7 @@ fn idle_snapshot_keeps_boundary_until_in_flight_message_finishes() {
                 session_epoch: 1,
                 session: Some(SessionId::new("ses_target")),
             },
-            snapshot: snapshot("ses_target"),
+            snapshot: Box::new(snapshot("ses_target")),
         },
         Instant::now(),
     ));
@@ -465,7 +465,7 @@ fn retry_waits_for_in_flight_message_and_boundary() {
                 session_epoch: 1,
                 session: Some(SessionId::new("ses_target")),
             },
-            snapshot: snapshot("ses_target"),
+            snapshot: Box::new(snapshot("ses_target")),
         },
         Instant::now(),
     ));
@@ -651,7 +651,7 @@ fn reconnect_invalidates_deferred_context_and_clears_markers() {
                 session_epoch: 1,
                 session: Some(SessionId::new("ses_target")),
             },
-            snapshot: snapshot("ses_target"),
+            snapshot: Box::new(snapshot("ses_target")),
         },
         Instant::now(),
     ));
@@ -719,7 +719,7 @@ fn reconnect_holds_retry_until_snapshot_confirms_idle() {
                 session_epoch: 1,
                 session: Some(SessionId::new("ses_target")),
             },
-            snapshot: snapshot("ses_target"),
+            snapshot: Box::new(snapshot("ses_target")),
         },
         Instant::now(),
     ));

@@ -47,6 +47,25 @@ impl Default for McpConfig {
     }
 }
 
+/// Optional explicit OAuth 2.0 configuration for an HTTP MCP server.
+/// When omitted, discovery runs automatically via RFC 9728 / RFC 8414 / RFC 7591.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpOAuthConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callback_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_url: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct McpServerConfig {
@@ -63,6 +82,9 @@ pub struct McpServerConfig {
     pub mode: Option<McpMode>,
     /// One line for the cli-mode index; without it the index names the tools.
     pub description: Option<String>,
+    /// Optional explicit OAuth configuration for HTTP MCP servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<McpOAuthConfig>,
 }
 
 impl Default for McpServerConfig {
@@ -78,6 +100,7 @@ impl Default for McpServerConfig {
             timeout_secs: 60,
             mode: None,
             description: None,
+            oauth: None,
         }
     }
 }
@@ -265,6 +288,19 @@ pub struct HooksConfig {
     pub session_end: Vec<HookRule>,
     /// Fired on permission requests and user-question prompts.
     pub notification: Vec<HookRule>,
+    /// Fired when a turn is about to finish (alias `turn_end`). Exit code 2 feeds
+    /// stderr back into the agent loop (bounded by loop cap).
+    #[serde(default, alias = "turn_end")]
+    pub stop: Vec<HookRule>,
+    /// Fired before a user prompt is persisted. Exit code 2 rejects the prompt.
+    #[serde(default)]
+    pub user_prompt_submit: Vec<HookRule>,
+    /// Fired before context compaction. Stdout is pinned; exit code 2 blocks non-overflow compaction.
+    #[serde(default)]
+    pub pre_compact: Vec<HookRule>,
+    /// Fired when a subagent completes (exit code 2 can keep the subagent loop going, capped).
+    #[serde(default)]
+    pub subagent_stop: Vec<HookRule>,
 }
 
 /// One `[[hooks.<event>]]` rule: run `command` when `matcher` accepts the tool

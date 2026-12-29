@@ -54,13 +54,16 @@ fn event_sink_receiver_count_tracks_subscribers() {
 
 #[test]
 fn concurrent_emits_reach_receivers_in_seq_order() {
+    const THREADS: usize = 8;
+    const PER_THREAD: usize = EVENT_SINK_CAPACITY / THREADS;
+
     let sink = Arc::new(EventSink::new());
     let mut rx = sink.subscribe();
-    let threads: Vec<_> = (0..8)
+    let threads: Vec<_> = (0..THREADS)
         .map(|_| {
             let sink = Arc::clone(&sink);
             std::thread::spawn(move || {
-                for _ in 0..100 {
+                for _ in 0..PER_THREAD {
                     sink.emit(pled_harness_types::Event::Resync {
                         reason: String::new(),
                     });
@@ -78,7 +81,7 @@ fn concurrent_emits_reach_receivers_in_seq_order() {
         last = seq;
         n += 1;
     }
-    assert_eq!(n, 800);
+    assert_eq!(n, THREADS * PER_THREAD);
 }
 
 #[test]
@@ -181,7 +184,7 @@ fn test_history_to_items_emits_images_after_user_and_tool_rows() {
 #[test]
 fn test_event_sink_clones_publish_in_sequence_order() {
     const EMITTERS: usize = 8;
-    const EVENTS_PER_EMITTER: usize = 128;
+    const EVENTS_PER_EMITTER: usize = EVENT_SINK_CAPACITY / EMITTERS;
 
     let sink = EventSink::new();
     let clone = sink.clone();
@@ -623,4 +626,72 @@ fn history_to_items_skips_injected_and_system_reminder_even_when_not_hidden() {
         matches!(&items[0].item.kind, TranscriptKind::User { text } if text == "real prompt"),
         "{items:?}"
     );
+}
+
+#[test]
+fn append_delta_updates_live_items_and_tail_bytes() {
+    let mut state = TranscriptState::new(16);
+    state.upsert(TranscriptItem {
+        seq: 1,
+        agent: AgentId::main(),
+        ts_ms: 1,
+        kind: TranscriptKind::Reasoning {
+            text: String::new(),
+            complete: false,
+        },
+    });
+    state.upsert(TranscriptItem {
+        seq: 2,
+        agent: AgentId::main(),
+        ts_ms: 2,
+        kind: TranscriptKind::Assistant {
+            text: String::new(),
+            complete: false,
+        },
+    });
+
+    // Wrong kind is ignored.
+    state.append_delta(1, "wrong", false);
+    state.append_delta(2, "wrong", true);
+    assert_eq!(state.tail_bytes(), {
+        let expected: usize = state.tail.iter().map(transcript_item_bytes).sum();
+        expected as u64
+    });
+
+    // Grow both strings past reallocation thresholds and verify exact tail_bytes.
+    let chunk = "Всё собрано. ".repeat(32);
+    state.append_delta(1, "plan ", true);
+    state.append_delta(1, "steps", true);
+    state.append_delta(2, &chunk, false);
+    state.append_delta(2, "старела**", false);
+
+    assert!(matches!(
+        &state.tail[0].kind,
+        TranscriptKind::Reasoning { text, complete: false } if text == "plan steps"
+    ));
+    assert!(matches!(
+        &state.tail[1].kind,
+        TranscriptKind::Assistant { text, complete: false }
+            if *text == format!("{chunk}старела**")
+    ));
+    let expected: usize = state.tail.iter().map(transcript_item_bytes).sum();
+    assert_eq!(state.tail_bytes(), expected as u64);
+
+    // Finalized items ignore late deltas.
+    state.upsert(TranscriptItem {
+        seq: 2,
+        agent: AgentId::main(),
+        ts_ms: 3,
+        kind: TranscriptKind::Assistant {
+            text: "done".into(),
+            complete: true,
+        },
+    });
+    let bytes_before = state.tail_bytes();
+    state.append_delta(2, "late", false);
+    assert_eq!(state.tail_bytes(), bytes_before);
+    assert!(matches!(
+        &state.tail[1].kind,
+        TranscriptKind::Assistant { text, complete: true } if text == "done"
+    ));
 }

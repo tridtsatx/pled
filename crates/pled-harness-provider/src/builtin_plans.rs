@@ -50,6 +50,20 @@ const QWEN_TOKEN_PLAN_MODELS: &[BuiltinModel] = &[
     ),
 ];
 
+const QWEN_TOKEN_PLAN_IMAGE_MODELS: &[BuiltinModel] = &[
+    model("qwen-image-3.0-pro", "Qwen Image 3.0 Pro", None),
+    model("wan2.7-image", "Wan 2.7 Image", None),
+    model("wan2.7-image-pro", "Wan 2.7 Image Pro", None),
+];
+
+const QWEN_TOKEN_PLAN_VIDEO_MODELS: &[BuiltinModel] = &[
+    model("wan3.0-video", "Wan 3.0 Video", None),
+    model("happywan", "HappyWan", None),
+    model("happyhorse-1.1-r2v", "HappyHorse 1.1 R2V", None),
+    model("happyhorse-1.1-t2v", "HappyHorse 1.1 T2V", None),
+    model("happyhorse-1.1-i2v", "HappyHorse 1.1 I2V", None),
+];
+
 pub(crate) static PLAN_PROVIDERS: &[BuiltinProvider] = &[
     // Kimi's global host; `kimi-code` is the China one (kimi.com/code/docs).
     BuiltinProvider::api(
@@ -151,7 +165,14 @@ pub(crate) static PLAN_PROVIDERS: &[BuiltinProvider] = &[
     .hosts(&[
         "token-plan.maas.qwencloudapi.com",
         "token-plan.ap-southeast-1.maas.aliyuncs.com",
-    ]),
+    ])
+    .stt_models(&[model(
+        "qwen-audio-3.0-asr-flash",
+        "Qwen Audio 3.0 ASR Flash",
+        None,
+    )])
+    .image_models(QWEN_TOKEN_PLAN_IMAGE_MODELS)
+    .video_models(QWEN_TOKEN_PLAN_VIDEO_MODELS),
     BuiltinProvider::api(
         "alibaba-token-plan-cn",
         "Qwen Token Plan (CN)",
@@ -163,7 +184,14 @@ pub(crate) static PLAN_PROVIDERS: &[BuiltinProvider] = &[
     .hosts(&[
         "token-plan.maas.qianwenaiapi.com",
         "token-plan.cn-beijing.maas.aliyuncs.com",
-    ]),
+    ])
+    .stt_models(&[model(
+        "qwen-audio-3.0-asr-flash",
+        "Qwen Audio 3.0 ASR Flash",
+        None,
+    )])
+    .image_models(QWEN_TOKEN_PLAN_IMAGE_MODELS)
+    .video_models(QWEN_TOKEN_PLAN_VIDEO_MODELS),
     // Volcengine Ark Coding Plan: the `/api/coding/v3` route; the standard
     // `/api/v3` route bills pay-per-token.
     BuiltinProvider::api(

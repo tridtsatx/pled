@@ -445,7 +445,13 @@ async fn a_warm_user_turn_boundary_cuts_old_results_only_where_it_pays() {
             false,
         )
         .map(|p| (p.decision, p.batch.map(|b| (b.calls, b.cut)), p.inputs));
-        at_turn_start(&session, &agent, &route).await;
+        at_turn_start(
+            &session,
+            &agent,
+            &route,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await;
         assert_eq!(is_stub(&agent, "g1"), cut, "{pricing:?}: {seen:?}");
         // Turn 2 is one of the two kept turns.
         assert!(!is_stub(&agent, "g2"), "{seen:?}");
@@ -768,7 +774,16 @@ async fn compaction_plan_prices_the_next_request_in_provider_tokens() {
 
         // Match the forecast body budget; the model's actual verbosity is unknown.
         mock.push(MockResponse::Text(format!("{SUMMARY:x<16000}")));
-        let out = execute(&session, &agent, &route, plan, None).await.unwrap();
+        let out = execute(
+            &session,
+            &agent,
+            &route,
+            plan,
+            None,
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert!(out.changed);
         request.messages = agent.history.lock().unwrap().for_request();
         let next = (f64::from(request.estimate_input_tokens()) * density) as u32;
@@ -880,9 +895,16 @@ async fn the_summary_quote_matches_the_request_actually_sent() {
             prefix: &prefix,
             route: &route,
         };
-        let out = execute(&session, &agent, &route, plan, Some(cached))
-            .await
-            .unwrap();
+        let out = execute(
+            &session,
+            &agent,
+            &route,
+            plan,
+            Some(cached),
+            &tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(out.summary_requests, 1);
         let reqs = mock.requests();
         assert_eq!(reqs.len(), 1);

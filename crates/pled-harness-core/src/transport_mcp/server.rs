@@ -162,5 +162,6 @@ pub(crate) fn load_image_b64(source: &ImageSource) -> Option<(String, String)> {
                 pled_harness_provider::image::MAX_IMAGE_BYTES,
             )
         }
+        ImageSource::Upload { .. } => None,
     }
 }

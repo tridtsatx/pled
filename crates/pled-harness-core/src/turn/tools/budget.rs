@@ -14,7 +14,8 @@ use crate::session::Session;
 mod poll;
 
 pub(in crate::turn::tools) use poll::STILL_RUNNING_REMINDER;
-use poll::{PollState, SessionWork};
+pub(in crate::turn::tools) use poll::step_signature;
+use poll::{LiveWork, PollState, SessionWork};
 
 /// Turns whose ledger is still held, before the oldest is dropped.
 /// Dropping an entry only costs that turn its poll history (it restarts from
@@ -41,9 +42,18 @@ static TURN_BUDGETS: LazyLock<Mutex<HashMap<TurnBudgetKey, BudgetedTurn>>> =
 static TURN_BUDGET_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 impl TurnBudget {
-    /// The anti-poll guard (see `poll`): `Ok(true)` for an allowed status call
-    /// on work that is still running (its result carries a reminder), `Err`
-    /// with the refusal for a poll or sleep loop the model must not make.
+    /// Start a new model step's dispatch batch so idle no-ops coalesce per step
+    /// and repeated identical steps are detected.
+    pub(super) fn begin_step(&self, step_sig: Option<u64>) {
+        self.polls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .begin_step(step_sig);
+    }
+
+    /// The anti-poll and anti-spin guard (see `poll`): `Ok(true)` for an allowed
+    /// status call on work that is still running (its result carries a reminder),
+    /// `Err` with the refusal for a poll, sleep loop, no-op, or repeated call.
     pub(super) fn check_poll(
         &self,
         session: &Session,
@@ -53,14 +63,19 @@ impl TurnBudget {
     ) -> Result<bool, String> {
         let world = SessionWork { session, agent };
         let call = poll::classify(name, input, &world);
-        self.admit_poll(call, Instant::now())
+        self.admit_poll(call, world.has_wake_source(), Instant::now())
     }
 
-    fn admit_poll(&self, call: poll::PollCall, now: Instant) -> Result<bool, String> {
+    fn admit_poll(
+        &self,
+        call: poll::PollCall,
+        has_wake_source: bool,
+        now: Instant,
+    ) -> Result<bool, String> {
         self.polls
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .admit(call, now)
+            .admit(call, has_wake_source, now)
     }
 
     /// The model keeps polling work that is running and ignores the refusals:
@@ -70,6 +85,14 @@ impl TurnBudget {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .should_force_sleep()
+    }
+
+    /// The model keeps spinning on idle no-ops or identical calls with no wake source.
+    pub(super) fn should_stop_spin(&self) -> bool {
+        self.polls
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .should_stop_spin()
     }
 }
 

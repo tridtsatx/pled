@@ -54,11 +54,14 @@ impl CallbackListener {
         format!("http://127.0.0.1:{}{normalized}", self.port)
     }
 
-    /// Accept ONE HTTP request, parse the query string, and reply with a self-contained HTML page.
+    /// Accept HTTP requests until a non-`/favicon.ico` callback request arrives,
+    /// parse the query string, and reply with a self-contained HTML page.
     ///
+    /// Browser requests for `/favicon.ico` receive `204 No Content` and are skipped
+    /// so they do not abort the OAuth callback flow.
     /// The request's `state` parameter must match `expected_state`. If it does not,
     /// a failure page is served and [`AuthError::Callback`] is returned.
-    /// If `timeout` expires before a connection is accepted, returns [`AuthError::Callback`].
+    /// If `timeout` expires before a callback request is handled, returns [`AuthError::Callback`].
     pub async fn wait(self, timeout: Duration, expected_state: &str) -> Result<CallbackParams> {
         tokio::time::timeout(timeout, self.wait_inner(expected_state))
             .await
@@ -70,43 +73,65 @@ impl CallbackListener {
     }
 
     async fn wait_inner(self, expected_state: &str) -> Result<CallbackParams> {
-        let (mut stream, _) = self.listener.accept().await.map_err(AuthError::Io)?;
+        const MAX_IGNORED_REQUESTS: usize = 32;
+        let mut ignored = 0usize;
 
-        // Read the HTTP request until headers are terminated (\r\n\r\n or \n\n)
-        let mut buf = Vec::with_capacity(2048);
-        let mut chunk = [0u8; 1024];
+        let (mut stream, code, state, error) = loop {
+            let (mut stream, _) = self.listener.accept().await.map_err(AuthError::Io)?;
 
-        while !buf.windows(4).any(|w| w == b"\r\n\r\n") && !buf.windows(2).any(|w| w == b"\n\n") {
-            let n = stream.read(&mut chunk).await.map_err(AuthError::Io)?;
-            if n == 0 {
-                break;
+            // Read the HTTP request until headers are terminated (\r\n\r\n or \n\n)
+            let mut buf = Vec::with_capacity(2048);
+            let mut chunk = [0u8; 1024];
+
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") && !buf.windows(2).any(|w| w == b"\n\n")
+            {
+                let n = stream.read(&mut chunk).await.map_err(AuthError::Io)?;
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() > 16 * 1024 {
+                    break;
+                }
             }
-            buf.extend_from_slice(&chunk[..n]);
-            if buf.len() > 16 * 1024 {
-                break;
+
+            let text = String::from_utf8_lossy(&buf);
+            let first_line = text.lines().next().unwrap_or("");
+            let mut parts = first_line.split_whitespace();
+            let _method = parts.next();
+            let target = parts.next().unwrap_or("/");
+            let (path, query_string) = target.split_once('?').unwrap_or((target, ""));
+
+            if path == "/favicon.ico" {
+                let response =
+                    "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.flush().await;
+                let _ = stream.shutdown().await;
+                ignored += 1;
+                if ignored >= MAX_IGNORED_REQUESTS {
+                    return Err(AuthError::Callback(
+                        "too many ignored /favicon.ico requests waiting for OAuth callback".into(),
+                    ));
+                }
+                continue;
             }
-        }
 
-        let text = String::from_utf8_lossy(&buf);
-        let first_line = text.lines().next().unwrap_or("");
-        let mut parts = first_line.split_whitespace();
-        let _method = parts.next();
-        let target = parts.next().unwrap_or("/");
+            let mut code = None;
+            let mut state = None;
+            let mut error = None;
 
-        let query_string = target.split_once('?').map(|(_, q)| q).unwrap_or("");
-
-        let mut code = None;
-        let mut state = None;
-        let mut error = None;
-
-        for (k, v) in url::form_urlencoded::parse(query_string.as_bytes()) {
-            match k.as_ref() {
-                "code" => code = Some(v.into_owned()),
-                "state" => state = Some(v.into_owned()),
-                "error" => error = Some(v.into_owned()),
-                _ => {}
+            for (k, v) in url::form_urlencoded::parse(query_string.as_bytes()) {
+                match k.as_ref() {
+                    "code" => code = Some(v.into_owned()),
+                    "state" => state = Some(v.into_owned()),
+                    "error" => error = Some(v.into_owned()),
+                    _ => {}
+                }
             }
-        }
+
+            break (stream, code, state, error);
+        };
 
         // Validate state
         if state.as_deref() != Some(expected_state) {

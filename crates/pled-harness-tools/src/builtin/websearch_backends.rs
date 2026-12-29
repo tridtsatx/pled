@@ -341,8 +341,7 @@ fn extract_mcp_result_text(raw: &str, provider: &str) -> Result<String, WebSearc
         trimmed
             .lines()
             .filter_map(|line| line.strip_prefix("data:").map(str::trim))
-            .filter(|data| !data.is_empty() && *data != "[DONE]")
-            .last()
+            .rfind(|data| !data.is_empty() && *data != "[DONE]")
             .ok_or_else(|| {
                 WebSearchError::Parse(format!("no JSON payload in {provider} MCP stream"))
             })?

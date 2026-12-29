@@ -76,19 +76,235 @@ pub async fn install_with_progress<E: From<UpdateError>>(
     mut progress: impl FnMut(Progress) + Send,
     before_place: impl FnOnce(&Path) -> Result<(), E> + Send,
 ) -> Result<Installed, E> {
-    let path = tokio::time::timeout(
+    let dir = exe.parent().ok_or_else(|| {
+        UpdateError::io("locating the binary", std::io::ErrorKind::NotFound.into())
+    })?;
+    let (primary, companions) = tokio::time::timeout(
         DOWNLOAD_TIMEOUT,
-        download_verified(client, base_url, release, exe, &mut progress),
+        download_verified_bundle(client, base_url, release, exe, &mut progress),
     )
     .await
     .map_err(|_| UpdateError::Timeout)??;
     progress(Progress::Place);
-    before_place(&path)?;
-    swap(path, exe)?;
+    before_place(&primary)?;
+    for (name, path) in companions {
+        swap(path, &dir.join(name))?;
+    }
+    swap(primary, exe)?;
     Ok(Installed {
         version: release.version.clone(),
         path: exe.to_path_buf(),
     })
+}
+
+fn is_archive_bundle(name: &str) -> bool {
+    name.ends_with(".tar.gz") || name.ends_with(".zip")
+}
+
+async fn download_verified_bundle(
+    client: &reqwest::Client,
+    base_url: &str,
+    release: &Release,
+    exe: &Path,
+    progress: &mut (impl FnMut(Progress) + Send),
+) -> Result<(tempfile::TempPath, Vec<(String, tempfile::TempPath)>), UpdateError> {
+    if !is_archive_bundle(&release.name) {
+        let single = download_verified(client, base_url, release, exe, progress).await?;
+        return Ok((single, Vec::new()));
+    }
+    let dir = exe.parent().ok_or_else(|| {
+        UpdateError::io("locating the binary", std::io::ErrorKind::NotFound.into())
+    })?;
+    let expected = expected_sha(client, base_url, release).await?;
+    let suffix = if release.name.ends_with(".tar.gz") {
+        ".tar.gz"
+    } else {
+        ".zip"
+    };
+    let mut temp = tempfile::Builder::new()
+        .prefix(".pled-bundle-")
+        .suffix(suffix)
+        .tempfile_in(dir)
+        .map_err(|err| UpdateError::io(format!("creating a file in {}", dir.display()), err))?;
+    let digest = download(client, base_url, release, temp.as_file_mut(), progress).await?;
+    progress(Progress::Verify);
+    if digest != expected {
+        return Err(UpdateError::Mismatch(format!(
+            "sha256 is {digest}, expected {expected}"
+        )));
+    }
+    let archive_path = temp.into_temp_path();
+    let dir_buf = dir.to_path_buf();
+    let is_targz = suffix == ".tar.gz";
+    let version = release.version.clone();
+    let extracted = tokio::task::spawn_blocking(move || {
+        extract_bundle(&archive_path, &dir_buf, is_targz, &version)
+    })
+    .await
+    .map_err(|err| UpdateError::BadBinary {
+        version: release.version.clone(),
+        detail: format!("bundle extract task failed: {err}"),
+    })??;
+    let mut primary = None;
+    let mut companions = Vec::new();
+    let primary_name = format!("pled{}", std::env::consts::EXE_SUFFIX);
+    for (name, path) in extracted {
+        if name == primary_name {
+            primary = Some(path);
+        } else {
+            companions.push((name, path));
+        }
+    }
+    let Some(primary) = primary else {
+        return Err(UpdateError::BadBinary {
+            version: release.version.clone(),
+            detail: format!("bundle is missing {primary_name}"),
+        });
+    };
+    check_version(&primary, &release.version).await?;
+    let daemon_name = format!("pled-daemon{}", std::env::consts::EXE_SUFFIX);
+    if let Some((_, daemon_path)) = companions.iter().find(|(n, _)| n == &daemon_name) {
+        check_version(daemon_path, &release.version).await?;
+    }
+    Ok((primary, companions))
+}
+
+fn allowed_bundle_name(raw: &str, version: &str) -> Result<String, UpdateError> {
+    let trimmed = raw.strip_prefix("./").unwrap_or(raw);
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return Err(UpdateError::BadBinary {
+            version: version.to_string(),
+            detail: format!("disallowed bundle entry path {raw:?}"),
+        });
+    }
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let allowed = [
+        format!("pled{suffix}"),
+        format!("pled-daemon{suffix}"),
+        format!("pled-doc-worker{suffix}"),
+    ];
+    if allowed.iter().any(|name| name == trimmed) {
+        Ok(trimmed.to_string())
+    } else {
+        Err(UpdateError::BadBinary {
+            version: version.to_string(),
+            detail: format!("unexpected bundle entry {raw:?}"),
+        })
+    }
+}
+
+fn extract_bundle(
+    archive_path: &Path,
+    dir: &Path,
+    is_targz: bool,
+    version: &str,
+) -> Result<Vec<(String, tempfile::TempPath)>, UpdateError> {
+    let file = std::fs::File::open(archive_path)
+        .map_err(|err| UpdateError::io("opening bundle archive", err))?;
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if is_targz {
+        let dec = flate2::read::GzDecoder::new(file);
+        let mut archive = tar::Archive::new(dec);
+        let entries = archive.entries().map_err(|err| UpdateError::BadBinary {
+            version: version.to_string(),
+            detail: format!("invalid tar.gz archive: {err}"),
+        })?;
+        for entry in entries {
+            let mut entry = entry.map_err(|err| UpdateError::BadBinary {
+                version: version.to_string(),
+                detail: format!("corrupt tar entry: {err}"),
+            })?;
+            let entry_type = entry.header().entry_type();
+            if entry_type.is_dir() {
+                continue;
+            }
+            if !entry_type.is_file() {
+                return Err(UpdateError::BadBinary {
+                    version: version.to_string(),
+                    detail: "bundle contains a non-regular file entry".to_string(),
+                });
+            }
+            let raw_path = entry.path().map_err(|err| UpdateError::BadBinary {
+                version: version.to_string(),
+                detail: format!("invalid tar entry path: {err}"),
+            })?;
+            let raw = raw_path.to_string_lossy();
+            let name = allowed_bundle_name(&raw, version)?;
+            if !seen.insert(name.clone()) {
+                return Err(UpdateError::BadBinary {
+                    version: version.to_string(),
+                    detail: format!("duplicate bundle entry {name}"),
+                });
+            }
+            let mut dest = tempfile::Builder::new()
+                .prefix(".pled-update-")
+                .suffix(std::env::consts::EXE_SUFFIX)
+                .tempfile_in(dir)
+                .map_err(|err| {
+                    UpdateError::io(format!("creating a file in {}", dir.display()), err)
+                })?;
+            std::io::copy(&mut entry, dest.as_file_mut())
+                .map_err(|err| UpdateError::io(format!("extracting {name}"), err))?;
+            set_executable(dest.as_file())?;
+            dest.as_file_mut()
+                .flush()
+                .map_err(|err| UpdateError::io(format!("flushing {name}"), err))?;
+            out.push((name, dest.into_temp_path()));
+        }
+    } else {
+        let mut archive = zip::ZipArchive::new(file).map_err(|err| UpdateError::BadBinary {
+            version: version.to_string(),
+            detail: format!("invalid zip archive: {err}"),
+        })?;
+        for idx in 0..archive.len() {
+            let mut entry = archive
+                .by_index(idx)
+                .map_err(|err| UpdateError::BadBinary {
+                    version: version.to_string(),
+                    detail: format!("corrupt zip entry: {err}"),
+                })?;
+            if entry.is_dir() {
+                continue;
+            }
+            if entry.is_symlink() {
+                return Err(UpdateError::BadBinary {
+                    version: version.to_string(),
+                    detail: "bundle contains a symlink entry".to_string(),
+                });
+            }
+            let raw = entry.name().map_err(|err| UpdateError::BadBinary {
+                version: version.to_string(),
+                detail: format!("invalid zip entry name: {err}"),
+            })?;
+            let name = allowed_bundle_name(&raw, version)?;
+            if !seen.insert(name.clone()) {
+                return Err(UpdateError::BadBinary {
+                    version: version.to_string(),
+                    detail: format!("duplicate bundle entry {name}"),
+                });
+            }
+            let mut dest = tempfile::Builder::new()
+                .prefix(".pled-update-")
+                .suffix(std::env::consts::EXE_SUFFIX)
+                .tempfile_in(dir)
+                .map_err(|err| {
+                    UpdateError::io(format!("creating a file in {}", dir.display()), err)
+                })?;
+            std::io::copy(&mut entry, dest.as_file_mut())
+                .map_err(|err| UpdateError::io(format!("extracting {name}"), err))?;
+            set_executable(dest.as_file())?;
+            dest.as_file_mut()
+                .flush()
+                .map_err(|err| UpdateError::io(format!("flushing {name}"), err))?;
+            out.push((name, dest.into_temp_path()));
+        }
+    }
+    Ok(out)
 }
 
 async fn download_verified(

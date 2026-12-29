@@ -303,13 +303,25 @@ impl Provider for OpenAiCompat {
     async fn fetch_rate_limits(
         &self,
     ) -> Result<Option<Vec<pled_harness_types::RateWindowInfo>>, ProviderError> {
-        let (Some(kind), Some(key)) = (
-            crate::limits::kind_of(&self.id, &self.cfg.base_url),
+        let (c, id, url, key) = (
+            &self.client,
+            &self.id,
+            &self.cfg.base_url,
             self.api_key.as_deref(),
-        ) else {
-            return Ok(None);
-        };
-        kind.fetch(&self.client, &self.cfg.base_url, key).await
+        );
+        crate::limits::fetch_rate_limits_if_supported(c, id, url, key).await
+    }
+    async fn fetch_balance(
+        &self,
+    ) -> Result<Option<pled_harness_types::usage_overview::ProviderBalanceInfo>, ProviderError>
+    {
+        let (c, id, url, key) = (
+            &self.client,
+            &self.id,
+            &self.cfg.base_url,
+            self.api_key.as_deref(),
+        );
+        crate::limits::fetch_balance_if_supported(c, id, url, key).await
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
@@ -401,6 +413,18 @@ impl Provider for OpenAiCompat {
     }
 
     fn supports_stt(&self) -> bool {
+        if self.id == "openrouter" {
+            return true;
+        }
+        if let Some(builtin) = crate::builtin::find_builtin(&self.id) {
+            if !builtin.stt_models.is_empty() {
+                return true;
+            }
+            return self.cfg.models.iter().any(|m| {
+                m.audio == Some(true) || crate::model_meta::kind_from_id(&m.id) == ModelKind::Stt
+            });
+        }
+        // Custom (non-builtin) OpenAI-compatible endpoints (e.g. whisper.cpp, speaches, vLLM).
         true
     }
 
@@ -409,13 +433,45 @@ impl Provider for OpenAiCompat {
     }
 
     async fn transcribe(&self, req: crate::SttRequest) -> Result<String, ProviderError> {
+        let info = self.model_info(&req.model);
+        if matches!(
+            info.kind,
+            ModelKind::Tts
+                | ModelKind::Image
+                | ModelKind::Video
+                | ModelKind::Embedding
+                | ModelKind::Rerank
+        ) {
+            return Err(ProviderError::Config(format!(
+                "model '{}' on '{}' is a {} model and cannot transcribe speech",
+                req.model,
+                self.id,
+                info.kind.as_str()
+            )));
+        }
         let lower = req.model.to_ascii_lowercase();
+        let is_dashscope_host = matches!(
+            crate::media::media_backend_for(&self.id, &self.cfg.base_url),
+            Some(crate::media::MediaBackend::DashScope)
+        );
+        let is_qwen_audio_asr = lower.starts_with("qwen-audio") && lower.contains("asr");
         let is_dashscope_asr = lower.starts_with("qwen") && lower.contains("asr");
-        let use_chat_audio =
-            is_dashscope_asr || self.model_info(&req.model).kind == ModelKind::Chat;
+        let use_chat_audio = is_dashscope_asr || info.kind == ModelKind::Chat;
         let headers = self.request_headers(None);
         let label = crate::provider_label(&self.id);
-        if use_chat_audio {
+        if is_dashscope_host && is_qwen_audio_asr {
+            let root = crate::media::dashscope::dashscope_api_root(&self.cfg.base_url);
+            let url = format!("{root}/api/v1/services/aigc/multimodal-generation/generation");
+            crate::stt::openai::transcribe_dashscope_asr(
+                &self.client,
+                &url,
+                self.api_key.as_deref(),
+                &headers,
+                &req,
+                &label,
+            )
+            .await
+        } else if use_chat_audio {
             let url = self
                 .cfg
                 .completion_url(self.cfg.effective_dialect(), &req.model);
@@ -456,6 +512,24 @@ impl Provider for OpenAiCompat {
             .await
     }
 
+    fn supports_media(&self, _kind: pled_harness_types::media::MediaKind) -> bool {
+        crate::media::media_backend_for(&self.id, &self.cfg.base_url).is_some()
+    }
+    async fn generate_media(
+        &self,
+        req: crate::media::MediaGenRequest,
+    ) -> Result<pled_harness_types::media::MediaGenResult, ProviderError> {
+        let headers = self.request_headers(None);
+        crate::media::generate_for_provider(
+            &self.id,
+            &self.cfg.base_url,
+            self.api_key.as_deref(),
+            &headers,
+            &self.client,
+            req,
+        )
+        .await
+    }
     fn cache_profile_hint(&self, model: &str) -> Option<pled_harness_types::CacheProfile> {
         crate::cache_hints::compat(&self.cfg.base_url, model)
     }

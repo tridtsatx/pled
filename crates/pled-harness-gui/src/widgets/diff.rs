@@ -17,6 +17,7 @@ use pled_harness_render::syntax::{Lang, detect_lang};
 
 use crate::theme::ActiveTheme as _;
 
+use super::code_block::FindHighlight;
 use super::diff_model::{DiffDocument, DiffHunk};
 use super::diff_render::{SplitViewScroll, render_split_view, render_unified_view};
 use super::path_label::path_label;
@@ -64,6 +65,7 @@ pub struct Diff {
     show_header: bool,
     context_radius: usize,
     max_height: Option<Pixels>,
+    find_highlight: Option<FindHighlight>,
     on_mode_change: Option<ModeChangeHandler>,
 }
 
@@ -110,8 +112,15 @@ impl Diff {
             show_header: true,
             context_radius: 3,
             max_height: None,
+            find_highlight: None,
             on_mode_change: None,
         }
+    }
+
+    /// Highlights case-insensitive find matches across diff rows (zero overhead when `None`).
+    pub fn find_highlight(mut self, highlight: Option<FindHighlight>) -> Self {
+        self.find_highlight = highlight.filter(|h| !h.query.is_empty());
+        self
     }
 
     /// Controls whether the diff renders in `Unified` or `Split` mode externally.
@@ -305,6 +314,8 @@ impl RenderOnce for Diff {
         let digits = format!("{max_ln}").len().max(2);
         let ln_col_w = px((digits as f32 * 7.5) + 14.0);
 
+        let narrow_wrap = window.viewport_size().width < px(480.0);
+        let find_hl = self.find_highlight.as_ref();
         let diff_content = match active_mode {
             DiffMode::Unified => render_unified_view(
                 &self.id,
@@ -313,6 +324,8 @@ impl RenderOnce for Diff {
                 u_scroll,
                 state.clone(),
                 ln_col_w,
+                find_hl,
+                narrow_wrap,
                 cx,
             ),
             DiffMode::Split => render_split_view(
@@ -325,6 +338,7 @@ impl RenderOnce for Diff {
                 },
                 state.clone(),
                 ln_col_w,
+                find_hl,
                 cx,
             ),
         };
@@ -364,10 +378,13 @@ impl RenderOnce for Diff {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
-                .gap(theme.spacing.s8)
-                .h(theme.components.diff.header_height)
+                .gap_x(theme.spacing.s8)
+                .gap_y(theme.spacing.s4)
+                .min_h(theme.components.diff.header_height)
+                .py(theme.spacing.s4)
                 .px(theme.spacing.s12)
                 .bg(theme.surface)
                 .border_b(theme.components.diff.border_width)
@@ -379,7 +396,7 @@ impl RenderOnce for Diff {
                         .items_center()
                         .gap(theme.spacing.s8)
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(140.0))
                         .child(
                             // The title is usually a path: it gives way before the
                             // stats and the switcher, keeping the file name.
@@ -413,10 +430,12 @@ impl RenderOnce for Diff {
             div()
                 .relative()
                 .w_full()
+                .min_w_0()
                 .child(
                     div()
                         .id((self.id.clone(), "diff-y-scroll"))
                         .w_full()
+                        .min_w_0()
                         .max_h(max_h)
                         .overflow_y_scroll()
                         .track_scroll(&y_scroll)
@@ -436,7 +455,9 @@ impl RenderOnce for Diff {
             .id(self.id)
             .flex()
             .flex_col()
+            .flex_shrink_0()
             .w_full()
+            .min_w_0()
             .rounded(theme.components.diff.radius)
             .border(theme.components.diff.border_width)
             .border_color(theme.components.diff.border_color)

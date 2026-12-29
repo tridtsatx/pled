@@ -36,6 +36,7 @@ pub(super) fn provider_icon(
 pub(super) fn render_scopes_sidebar(
     scope: &ModelScope,
     snapshot: &CatalogSnapshot,
+    scroll: &gpui::ScrollHandle,
     theme: &Theme,
     cx: &mut gpui::Context<ModelPicker>,
 ) -> AnyElement {
@@ -127,31 +128,48 @@ pub(super) fn render_scopes_sidebar(
         .collect();
 
     div()
-        .id("mpx-scopes-sidebar")
+        .relative()
         .w(px(SCOPES_SIDEBAR_W_PX))
         .flex_shrink_0()
         .min_h_0()
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap(px(1.0))
-        .px(theme.spacing.s8)
-        .py(theme.spacing.s12)
+        .overflow_hidden()
         .bg(theme.bg_side)
         .border_r(theme.borders.thin)
         .border_color(theme.line)
-        .children(fixed_rows)
         .child(
             div()
-                .mt(theme.spacing.s16)
-                .mb(theme.spacing.s4)
-                .px(theme.spacing.s8)
-                .text_size(theme.font_sizes.fs_12)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.fg_dim)
-                .child(t!("overlay-models-scope-providers-heading")),
+                .id("mpx-scopes-sidebar")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .on_scroll(crate::widgets::scrollbar::contain_scroll(scroll.clone()))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .px(theme.spacing.s8)
+                        .py(theme.spacing.s12)
+                        .children(fixed_rows)
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .mt(theme.spacing.s16)
+                                .mb(theme.spacing.s4)
+                                .px(theme.spacing.s8)
+                                .text_size(theme.font_sizes.fs_12)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.fg_dim)
+                                .child(t!("overlay-models-scope-providers-heading")),
+                        )
+                        .children(provider_rows),
+                ),
         )
-        .children(provider_rows)
+        .child(crate::widgets::Scrollbar::vertical(
+            "mpx-scopes-scrollbar",
+            scroll.clone(),
+        ))
         .into_any_element()
 }
 
@@ -214,7 +232,7 @@ fn render_sidebar_item(
 pub(super) fn render_narrow_scope_row(
     scope: &ModelScope,
     snapshot: &CatalogSnapshot,
-    compact: bool,
+    scroll: &gpui::ScrollHandle,
     theme: &Theme,
     cx: &mut gpui::Context<ModelPicker>,
 ) -> AnyElement {
@@ -276,9 +294,9 @@ pub(super) fn render_narrow_scope_row(
         })
         .collect();
 
-    chip_strip("mpx-narrow-scopes", compact)
+    chip_strip("mpx-narrow-scopes", false, scroll)
         .gap(theme.spacing.s6)
-        .pb(theme.spacing.s8)
+        .pb(theme.spacing.s6)
         .children(chips)
         .into_any_element()
 }

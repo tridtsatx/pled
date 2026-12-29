@@ -102,6 +102,7 @@ pub(super) fn render_benchmarks_card(bm: &ModelBenchmarks, theme: &Theme) -> Any
                 )
                 .child(
                     div()
+                        .min_w_0()
                         .text_size(theme.font_sizes.fs_11)
                         .text_color(theme.fg_faint)
                         .truncate()
@@ -121,8 +122,9 @@ pub(super) fn render_benchmarks_card(bm: &ModelBenchmarks, theme: &Theme) -> Any
                     .text_size(theme.font_sizes.fs_12)
                     .child(
                         div()
-                            .w(px(108.0))
+                            .w(px(116.0))
                             .flex_shrink_0()
+                            .truncate()
                             .text_color(if strong {
                                 theme.fg_strong
                             } else {

@@ -80,7 +80,7 @@ impl Pen {
             Some(width) => {
                 let units = width * VIEW / size_px.max(1.0);
                 format!(
-                    r##"fill="none" stroke="#000" stroke-width="{units:.4}" stroke-linecap="butt" stroke-linejoin="miter""##
+                    r##"fill="none" stroke="#000" stroke-width="{units:.4}" stroke-linecap="round" stroke-linejoin="round""##
                 )
             }
             None => r##"fill="#000" fill-rule="evenodd""##.to_string(),

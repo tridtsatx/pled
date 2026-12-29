@@ -386,7 +386,16 @@ impl Core {
         let (pcfg, reload_from_disk) =
             provider_config_for_devin(current_cfg, disk_cfg.as_ref(), &extra);
 
-        let mut store = self.load_auth_store();
+        let mut store = match self.try_load_auth_store() {
+            Ok(store) => store,
+            Err(err) => {
+                return Reply::Error {
+                    message: format!(
+                        "{err} (refusing to overwrite corrupt auth file; fix or remove it to recover)"
+                    ),
+                };
+            }
+        };
         let account = match build_devin_account_inner(
             &store,
             trimmed_key,

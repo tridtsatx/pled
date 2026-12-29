@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use pled_harness_exec::TaskSpec;
-use pled_harness_tools::host::{AgentKindDef, PermissionDraft, PermissionOutcome};
+use pled_harness_tools::host::{
+    AgentKindDef, BorrowMode, DeltaRead, PermissionDraft, PermissionOutcome, ToolMediaRequest,
+};
 use pled_harness_tools::read_delivery::{ReadSource, ReadVersion};
 use pled_harness_tools::{
     AgentSpec, LedgerPass, ParentReply, SendOutcome, SpawnedTask, ToolError, ToolHost, WaitOutcome,
@@ -481,6 +483,17 @@ impl ToolHost for SessionHost {
         self.session.ledger.confirm_read(agent, version, lines);
     }
 
+    async fn generate_media(
+        &self,
+        req: ToolMediaRequest,
+    ) -> Result<pled_harness_types::media::MediaGenResult, String> {
+        self.generate_media_inner(req).await
+    }
+
+    fn default_memory_scope(&self) -> pled_harness_types::MemoryDefaultScope {
+        self.session.config.memory.default_scope
+    }
+
     async fn ledger_record_write(&self, agent: &AgentId, path: &Path, content: &str) {
         // Rejections name the writer by its display name.
         let name = self
@@ -492,6 +505,40 @@ impl ToolHost for SessionHost {
             .ledger
             .record_write(agent, &name, path, content)
             .await;
+    }
+
+    async fn ledger_acquire_borrow(
+        &self,
+        agent: &AgentId,
+        path: &Path,
+        mode: BorrowMode,
+        glob: Option<&str>,
+        symbol: Option<&str>,
+        current: Option<&str>,
+        proposed: Option<&str>,
+    ) -> Result<WriteLock, ToolError> {
+        self.ledger_acquire_borrow_inner(agent, path, mode, glob, symbol, current, proposed)
+            .await
+    }
+
+    async fn ledger_check_bash(
+        &self,
+        agent: &AgentId,
+        command: &str,
+        cwd: &Path,
+    ) -> Result<(), ToolError> {
+        self.ledger_check_bash_inner(agent, command, cwd).await
+    }
+
+    async fn ledger_delta_read(
+        &self,
+        agent: &AgentId,
+        path: &Path,
+        text: &str,
+        anchors: bool,
+    ) -> Option<DeltaRead> {
+        self.ledger_delta_read_inner(agent, path, text, anchors)
+            .await
     }
 }
 

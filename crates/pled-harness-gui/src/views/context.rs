@@ -136,9 +136,10 @@ impl ContextView {
 }
 
 impl Render for ContextView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let entity_id = cx.entity_id();
+        let narrow = f32::from(crate::frame::size(window, cx).width) < 620.0;
 
         let (segments, is_fallback) = effective_segments(&self.snapshot);
         let used_tokens = effective_used_tokens(&self.snapshot);
@@ -155,13 +156,17 @@ impl Render for ContextView {
         let window_gauge = render_window_gauge(gauge, &theme);
         let composition = render_composition(self, &segments, is_fallback, &theme);
         let callout = render_callout(self, pending_prune, &theme, cx);
-        let table = render_chunk_table(self, &theme, cx);
+        let table = render_chunk_table(self, narrow, &theme, cx);
 
         let body = div()
             .w_full()
             .min_w_0()
             .max_w(px(1080.0))
-            .px(theme.spacing.s24)
+            .px(if narrow {
+                theme.spacing.s16
+            } else {
+                theme.spacing.s24
+            })
             .pt(theme.spacing.s20)
             .pb(theme.spacing.s48)
             .flex()

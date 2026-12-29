@@ -127,7 +127,8 @@ pub(super) async fn stop_transport(ctx: &mut super::SupervisorCtx) {
     }
 }
 
-const MAX_NDJSON_LINE: usize = 8 * 1024 * 1024;
+pub(in crate::connection) const MAX_NDJSON_LINE: usize = 8 * 1024 * 1024;
+const SHRINK_LINE_CAPACITY: usize = 64 * 1024;
 
 pub(super) enum NdjsonLineError {
     Io(std::io::Error),
@@ -212,10 +213,18 @@ pub(super) async fn run_reader(
                 match result {
                     Ok(0) => return ReaderExit::Retryable("server closed connection".into()),
                     Ok(_) => {
-                        if line.iter().all(|byte| byte.is_ascii_whitespace()) {
-                            continue;
+                        let parsed = if line.iter().all(|byte| byte.is_ascii_whitespace()) {
+                            None
+                        } else {
+                            Some(serde_json::from_slice::<ServerMessage>(&line))
+                        };
+                        if line.capacity() > SHRINK_LINE_CAPACITY {
+                            line = Vec::new();
                         }
-                        match serde_json::from_slice::<ServerMessage>(&line) {
+                        let Some(parsed) = parsed else {
+                            continue;
+                        };
+                        match parsed {
                             Ok(ServerMessage::Reply { id, reply }) => {
                                 let attempt = lock(pending_attaches).remove(&id);
                                 let tx = lock(pending).remove(&id);
@@ -281,8 +290,7 @@ pub(super) async fn run_reader(
                             }
                             Err(error) => {
                                 log::error!(
-                                    "protocol error: failed to deserialize ServerMessage: {error} ({} bytes)",
-                                    line.len()
+                                    "protocol error: failed to deserialize ServerMessage: {error}"
                                 );
                             }
                         }

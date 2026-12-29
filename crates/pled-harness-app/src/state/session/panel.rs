@@ -71,6 +71,11 @@ impl<T: TranscriptRender, D> PanelState<T, D> {
         (self.agent_owner.as_ref() == Some(agent)).then_some(&self.agent_transcript)
     }
 
+    /// Mutable access to the agent transcript, only while it belongs to `agent`.
+    pub fn owned_agent_transcript_mut(&mut self, agent: &AgentId) -> Option<&mut Transcript<T>> {
+        (self.agent_owner.as_ref() == Some(agent)).then_some(&mut self.agent_transcript)
+    }
+
     /// The spool/log lines to paint for `target`, emptied first when the panel
     /// has moved to another target.
     pub fn lines_for(&mut self, target: &PanelTarget) -> &[String] {

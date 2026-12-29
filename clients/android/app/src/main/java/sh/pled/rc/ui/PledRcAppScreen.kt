@@ -198,6 +198,7 @@ fun PledRcAppScreen(
             AppDestination.Sessions -> SessionsScreen(
                 sessions = state.sessions,
                 sessionStatuses = state.sessionStatuses,
+                models = state.models,
                 openingSessionId = state.openingSessionId,
                 availableCwds = state.availableCwds,
                 searchQuery = state.searchQuery,

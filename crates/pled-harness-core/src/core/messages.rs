@@ -49,6 +49,12 @@ pub(crate) fn fingerprint_with_files(
                 mime.hash(&mut hasher);
                 hash.hash(&mut hasher);
             }
+            ImageSource::Upload { hash, mime, name } => {
+                4u8.hash(&mut hasher);
+                hash.hash(&mut hasher);
+                mime.hash(&mut hasher);
+                name.hash(&mut hasher);
+            }
         }
     }
     if !files.is_empty() {
@@ -138,7 +144,9 @@ impl Core {
         // outlives the client's files, and a rejected image leaves the
         // session untouched.
         let prepared = async {
-            let mut images = session.prepare_images(images).await?;
+            let mut images = session
+                .prepare_images(images, Some(self.uploads.clone()))
+                .await?;
             images.extend(session.prepare_attachments(attachments).await?);
             Ok::<_, crate::CoreError>(images)
         }

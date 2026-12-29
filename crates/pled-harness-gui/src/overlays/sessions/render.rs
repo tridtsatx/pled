@@ -12,7 +12,10 @@ use pled_harness_i18n::t;
 use crate::icons::{pause_alert_icon, pencil_icon, plus_icon, search_icon, trash_icon};
 use crate::theme::{ActiveTheme as _, Theme};
 use crate::widgets::activity::spinner;
-use crate::widgets::{Button, ButtonVariant, Chip, ChipTone, IconButton, Scrollbar};
+use crate::widgets::{
+    Button, ButtonVariant, Chip, ChipTone, IconButton, Scrollbar, Spoiler, spoiler_frame_driver,
+    spoiler_seed, spoiler_width_px,
+};
 
 use super::super::common::{format_age_ago, highlighted_text, modal_dimensions};
 use super::logic::{SessionEntry, SessionRowItem, SessionStatus};
@@ -29,6 +32,7 @@ impl SessionSwitcher {
             .flex()
             .flex_row()
             .items_center()
+            .flex_shrink_0()
             .gap(theme.spacing.s8)
             .h(px(46.0))
             .px(theme.spacing.s12)
@@ -87,10 +91,11 @@ impl SessionSwitcher {
                     .text_size(theme.font_sizes.fs_11)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.fg_dim)
-                    .child(project_name.clone())
-                    .child(div().flex_1())
+                    .child(div().min_w_0().truncate().child(project_name.clone()))
+                    .child(div().flex_1().min_w(theme.spacing.s4))
                     .child(
                         div()
+                            .min_w_0()
                             .font_family(theme.fonts.mono.clone())
                             .font_weight(FontWeight::NORMAL)
                             .text_color(theme.fg_faint)
@@ -137,10 +142,14 @@ impl SessionSwitcher {
                         .max_h(px(list_max_h))
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll_handle)
-                        .p(theme.spacing.s4)
-                        .flex()
-                        .flex_col()
-                        .children(list_children),
+                        .child(
+                            div()
+                                .w_full()
+                                .p(theme.spacing.s4)
+                                .flex()
+                                .flex_col()
+                                .children(list_children),
+                        ),
                 )
                 .child(Scrollbar::vertical(
                     ("ss-scrollbar", entity_id),
@@ -225,13 +234,35 @@ impl SessionSwitcher {
                 .items_center()
                 .gap(theme.spacing.s6)
                 .min_w_0()
-                .child(
-                    div()
+                .child({
+                    let title_el = div()
                         .min_w_0()
                         .text_size(theme.font_sizes.fs_13)
                         .text_color(theme.fg_strong)
-                        .child(highlighted_text(title.clone(), highlights, theme)),
-                )
+                        .child(highlighted_text(title.clone(), highlights, theme));
+                    if entry.spoilered {
+                        let seed = spoiler_seed(entry.meta.id.as_str());
+                        let desired_w = spoiler_width_px(title.chars().count(), seed);
+                        let is_row_hovered =
+                            self.hovered_session_id.as_ref() == Some(&entry.meta.id);
+                        Spoiler::new(
+                            SharedString::from(format!(
+                                "ss-row-spoiler-{}",
+                                entry.meta.id.as_str()
+                            )),
+                            seed,
+                            desired_w,
+                            px(14.0),
+                            theme.fg_strong,
+                            title_el,
+                        )
+                        .fill_width(false)
+                        .revealed(is_row_hovered)
+                        .into_any_element()
+                    } else {
+                        title_el.into_any_element()
+                    }
+                })
                 .when(entry.is_current, |this| {
                     this.child(Chip::new(t!("overlay-sessions-chip-current")).tone(ChipTone::Green))
                 })
@@ -247,6 +278,7 @@ impl SessionSwitcher {
         let title_for_rename = title;
         let id_for_delete = entry.meta.id.clone();
         let is_current = entry.is_current;
+        let id_for_hover = entry.meta.id.clone();
         let id_for_click = entry.meta.id.clone();
 
         div()
@@ -263,6 +295,17 @@ impl SessionSwitcher {
             .gap(theme.spacing.s8)
             .when(selected, |this| this.bg(theme.sel))
             .when(!selected, |this| this.hover(|s| s.bg(theme.hover)))
+            .on_hover(cx.listener(move |this, &is_hovered, _window, cx| {
+                if is_hovered {
+                    if this.hovered_session_id.as_ref() != Some(&id_for_hover) {
+                        this.hovered_session_id = Some(id_for_hover.clone());
+                        cx.notify();
+                    }
+                } else if this.hovered_session_id.as_ref() == Some(&id_for_hover) {
+                    this.hovered_session_id = None;
+                    cx.notify();
+                }
+            }))
             .on_mouse_move(cx.listener(move |this, _, _window, cx| {
                 this.select_row_pos(pos, cx);
             }))
@@ -414,6 +457,8 @@ impl Render for SessionSwitcher {
             .child(body)
             .child(render_sessions_footer(&theme));
 
+        let animate_spoilers =
+            window.is_window_active() && self.entries.iter().any(|e| e.spoilered);
         let scrim = div()
             .id(("session-switcher-scrim", entity_id))
             .absolute()
@@ -431,7 +476,10 @@ impl Render for SessionSwitcher {
                     cx.stop_propagation();
                 }),
             )
-            .child(modal);
+            .child(modal)
+            .when(animate_spoilers, |this| {
+                this.child(spoiler_frame_driver(("ss-spoiler-driver", entity_id)))
+            });
 
         deferred(scrim).with_priority(10)
     }

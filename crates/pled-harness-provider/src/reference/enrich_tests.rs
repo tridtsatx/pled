@@ -225,3 +225,18 @@ fn the_window_precedence() {
     );
     assert_eq!(context_window(Some(0), None, None, "local-thing"), None);
 }
+
+#[test]
+fn dated_snapshot_inherits_live_metrics_from_base_row() {
+    let payload = br#"{
+      "alibaba": { "models": {
+        "deepseek-v4-pro": { "name": "DeepSeek V4 Pro", "int": 23.1, "tps": 75.7, "reasoning": true },
+        "deepseek-v4-pro-0813": { "name": "DeepSeek V4 Pro 0813", "reasoning": true }
+      }}
+    }"#;
+    let index = ReferenceIndex::parse(payload).expect("payload parses");
+    let mut snap = bare("alibaba-token-plan", "deepseek-v4-pro-0813");
+    enrich(&mut snap, &index, PriceSource::None, Pins::default());
+    assert_eq!(snap.intelligence, Some(23.1));
+    assert_eq!(snap.tokens_per_sec, Some(75.7));
+}

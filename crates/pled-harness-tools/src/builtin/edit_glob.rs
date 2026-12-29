@@ -113,7 +113,28 @@ pub(crate) async fn call(
 
     let mut notes = Vec::new();
     let mut problems = Vec::new();
+    let mut _borrows = Vec::with_capacity(planned.len());
     for p in &planned {
+        match ctx
+            .host
+            .ledger_acquire_borrow(
+                &ctx.agent,
+                &p.full,
+                crate::host::BorrowMode::Exclusive,
+                Some(glob),
+                None,
+                Some(p.original.as_str()),
+                Some(p.new.as_str()),
+            )
+            .await
+        {
+            Ok(guard) => _borrows.push(guard),
+            Err(ToolError::Failed(why)) => {
+                problems.push(format!("{}: {why}", p.rel));
+                continue;
+            }
+            Err(other) => return Err(other),
+        }
         let checked = ctx
             .host
             .ledger_check(

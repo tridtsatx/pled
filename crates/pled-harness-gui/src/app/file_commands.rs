@@ -8,7 +8,7 @@ use pled_harness_client::ClientError;
 use pled_harness_i18n::t;
 use pled_harness_types::{Reply, Request};
 
-use super::file_viewer::FileViewer;
+use super::file_viewer::{FileViewMode, FileViewer};
 use super::hooks::{GuiBg, GuiBgResponse};
 use super::pager::PageNav;
 use super::{AppModel, AppUpdate};
@@ -61,6 +61,24 @@ impl AppModel {
         };
         self.request_file_page(offset);
         self.notify_rail(cx);
+    }
+
+    pub fn file_viewer_reload(&mut self, cx: &mut Context<Self>) {
+        let Some(offset) = self.file_viewer.as_mut().and_then(FileViewer::reload) else {
+            return;
+        };
+        self.request_file_page(offset);
+        self.notify_rail(cx);
+    }
+
+    pub fn file_viewer_set_mode(&mut self, mode: FileViewMode, cx: &mut Context<Self>) {
+        let changed = self
+            .file_viewer
+            .as_mut()
+            .is_some_and(|viewer| viewer.set_view_mode(mode));
+        if changed {
+            self.notify_rail(cx);
+        }
     }
 
     pub fn close_file_viewer(&mut self, cx: &mut Context<Self>) {

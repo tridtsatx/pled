@@ -309,7 +309,8 @@ impl ActiveTurn {
             step.building_tools.values().any(|b| b.name == name)
         };
         if has_building {
-            self.commit_step_locked(Some((name, args)), None).await?;
+            self.commit_step_locked(Some((name, args)), None, false)
+                .await?;
             if let Some(matched) = self.pop_unmatched(name, args) {
                 return Ok(PendingToolCall {
                     call_id: matched.call_id,
@@ -326,6 +327,7 @@ impl ActiveTurn {
             .commit_step_locked(
                 None,
                 Some((call_id.clone(), name.to_string(), args.clone())),
+                false,
             )
             .await?;
         {
@@ -339,6 +341,96 @@ impl ActiveTurn {
             parse_err: None,
             item_seq,
         })
+    }
+
+    /// Record the result of a tool executed natively by the external CLI
+    /// (e.g. `WebSearch` or `search_web`), committing its `ToolUse` first if
+    /// no `MessageEnd` arrived yet.
+    pub(crate) async fn on_native_tool_result(
+        &self,
+        call_id: CallId,
+        output: String,
+        is_error: bool,
+    ) -> Result<(), CoreError> {
+        let _guard = self.commit_lock.lock().await;
+        let is_building = {
+            let step = self.step.lock().unwrap_or_else(|p| p.into_inner());
+            step.building_tools.values().any(|b| b.call_id == call_id)
+        };
+        if is_building {
+            self.commit_step_locked(None, None, false).await?;
+        }
+        let tool = {
+            let mut step = self.step.lock().unwrap_or_else(|p| p.into_inner());
+            step.unmatched_calls
+                .iter()
+                .position(|c| c.call_id == call_id)
+                .and_then(|pos| step.unmatched_calls.remove(pos))
+        };
+        let Some(tool) = tool else {
+            return Ok(());
+        };
+        let msg = Message::tool_result(tool.call_id.clone(), output.clone(), is_error);
+        let (seq, arc_msg) = self
+            .agent
+            .history
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(msg);
+        let _ = self
+            .session
+            .append_agent_message(&self.agent, seq, &arc_msg)
+            .await;
+        if let Err(error) = crate::tool_inspection::record_tool_call(
+            &self.session,
+            &self.agent.id(),
+            &tool.call_id,
+            &tool.name,
+            &tool.input,
+            Some(output.as_str()),
+            is_error,
+            &[],
+            &[],
+            None,
+        )
+        .await
+        {
+            log::warn!("tool inspection: {error}");
+        }
+        let title =
+            crate::transcript::tool_title(&tool.name, &tool.input, crate::turn::tools::TITLE_KEYS);
+        let preview =
+            pled_harness_types::truncate_head_tail(&output, pled_harness_types::PREVIEW_CAP_CHARS);
+        let duration_ms = tool.started_at.elapsed().as_millis() as u64;
+        let status = if is_error {
+            ToolStatus::Error
+        } else {
+            ToolStatus::Ok
+        };
+        let item = TranscriptItem {
+            seq: tool.item_seq,
+            agent: self.agent.id(),
+            ts_ms: pled_harness_types::now_ms(),
+            kind: TranscriptKind::ToolCall {
+                call_id: tool.call_id,
+                name: tool.name,
+                title,
+                intent: None,
+                status,
+                preview,
+                diff: None,
+                duration_ms: Some(duration_ms),
+                task: None,
+            },
+        };
+        self.agent
+            .transcript
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .upsert(item.clone());
+        self.session.events.emit(Event::ItemUpdated(item));
+        self.maybe_restore_thinking();
+        Ok(())
     }
 
     fn pop_unmatched(&self, name: &str, args: &Value) -> Option<StreamedTool> {

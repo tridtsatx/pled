@@ -86,14 +86,20 @@ pub enum GuiBgResponse {
     RemoteLatest {
         result: Result<Vec<pled_harness_types::SessionMeta>, ClientError>,
     },
-    /// The files of a message for a remote host were uploaded (or one failed): `request` is
+    /// The images and files of a message were uploaded (or one failed): `request` is
     /// the message without them.
     UploadsDone {
         context: SessionContext,
         request: Box<Request>,
         host: String,
         send_now: bool,
-        result: Result<Vec<pled_harness_types::FileAttachment>, super::file_upload::UploadFailure>,
+        result: Result<
+            (
+                Vec<pled_harness_types::ImageSource>,
+                Vec<pled_harness_types::FileAttachment>,
+            ),
+            super::file_upload::UploadFailure,
+        >,
     },
     /// Daemon `VoiceStart` and local microphone capture both settled.
     VoiceReady {
@@ -105,6 +111,12 @@ pub enum GuiBgResponse {
         stream_id: String,
         level: f32,
         bytes: usize,
+    },
+    /// Live-mode VAD trailing-silence progress or end-of-utterance trigger.
+    VoiceVad {
+        stream_id: String,
+        silence_progress: f32,
+        end_of_utterance: bool,
     },
     /// Forwarding a captured audio chunk failed.
     VoiceChunkFailed { stream_id: String, message: String },

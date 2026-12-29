@@ -9,7 +9,10 @@ use pled_harness_types::{Attach, Reply, Request, TranscriptKind};
 
 use super::OrchestrationHooks;
 use super::attach::fold_attach_finished;
-use super::panel::{fold_load_agents_reply, fold_load_history_reply, fold_load_panel_reply};
+use super::panel::{
+    fold_load_agents_reply, fold_load_history_reply, fold_load_older_agent_history_reply,
+    fold_load_panel_reply,
+};
 use super::prompt::{fold_barrier_reply, fold_user_message_done, fold_user_message_step_done};
 use super::reply::{ReplyScope, deferred_reply_is_current, handle_reply, reply_scope_is_current};
 use super::resync::fold_resync_done;
@@ -59,6 +62,13 @@ pub enum BgResponse<F = ()> {
         client_context: ClientEventContext,
         target: PanelTarget,
         token: u64,
+        result: Result<Reply, pled_harness_client::ClientError>,
+    },
+    LoadAgentHistoryReply {
+        context: SessionContext,
+        client_context: ClientEventContext,
+        agent: pled_harness_types::AgentId,
+        before_seq: Option<u64>,
         result: Result<Reply, pled_harness_client::ClientError>,
     },
     LoadAgentsReply {
@@ -256,6 +266,20 @@ fn fold_bg_response<T: TranscriptRender, D, H: OrchestrationHooks>(
             token,
             result,
         } => fold_load_panel_reply(state, context, client_context, target, token, result),
+        BgResponse::LoadAgentHistoryReply {
+            context,
+            client_context,
+            agent,
+            before_seq,
+            result,
+        } => fold_load_older_agent_history_reply(
+            state,
+            context,
+            client_context,
+            agent,
+            before_seq,
+            result,
+        ),
         BgResponse::LoadAgentsReply {
             context,
             client_context,

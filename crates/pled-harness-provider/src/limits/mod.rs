@@ -10,22 +10,32 @@
 //! - the coding plans of Z.AI / Zhipu ([`zai`]), Kimi ([`kimi`]) and MiniMax
 //!   ([`minimax`]) have a quota endpoint each;
 //! - Synthetic answers `GET /v2/quotas` with its rolling 5-hour requests and weekly
-//!   credits ([`synthetic`]).
+//!   credits ([`synthetic`]);
+//! - Devin answers Connect-RPC JSON `SeatManagementService/GetUserStatus` with
+//!   daily/weekly percentages or legacy prompt credits ([`devin`]).
+//! - Pay-per-token credit balances: OpenRouter ([`openrouter`]), DeepSeek
+//!   ([`deepseek`]), and Moonshot/Kimi ([`moonshot`]).
 //!
 //! Which fetcher a provider uses is its [`QuotaKind`] (a field of the builtin
 //! table, [`kind_of`]); a plan without a documented endpoint has none and no card.
-//! Claude Code's windows arrive through its loop transport, not here.
+//! Claude Code's windows arrive through its loop transport, and Antigravity's
+//! through `LoopTransport::fetch_rate_limits` (`agy usage --json`).
 
 use pled_harness_types::RateWindowInfo;
+use pled_harness_types::usage_overview::ProviderBalanceInfo;
 
 use crate::ProviderError;
 
 pub mod codex;
 pub mod codex_resets;
+pub mod deepseek;
+pub mod devin;
 mod http;
 pub mod kimi;
 pub mod minimax;
+pub mod moonshot;
 pub mod opencode_go;
+pub mod openrouter;
 pub mod synthetic;
 pub mod zai;
 
@@ -85,6 +95,88 @@ pub fn kind_of(id: &str, base_url: &str) -> Option<QuotaKind> {
     crate::builtin::find_builtin(id)
         .and_then(|b| b.quota)
         .or_else(|| opencode_go::usage_url(base_url).map(|_| QuotaKind::OpencodeGo))
+}
+
+/// Which monetary credit/balance endpoint a pay-per-token provider exposes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BalanceKind {
+    OpenRouter,
+    DeepSeek,
+    Moonshot,
+}
+
+impl BalanceKind {
+    pub fn balance_url(self, base_url: &str) -> String {
+        match self {
+            Self::OpenRouter => openrouter::balance_url(base_url),
+            Self::DeepSeek => deepseek::balance_url(base_url),
+            Self::Moonshot => moonshot::balance_url(base_url),
+        }
+    }
+
+    pub async fn fetch(
+        self,
+        client: &reqwest::Client,
+        base_url: &str,
+        api_key: &str,
+    ) -> Result<Option<ProviderBalanceInfo>, ProviderError> {
+        let url = self.balance_url(base_url);
+        let balance = match self {
+            Self::OpenRouter => openrouter::fetch(client, &url, api_key).await,
+            Self::DeepSeek => deepseek::fetch(client, &url, api_key).await,
+            Self::Moonshot => {
+                moonshot::fetch(client, &url, api_key, moonshot::currency_for_base(base_url)).await
+            }
+        }?;
+        Ok(Some(balance))
+    }
+}
+
+/// The balance endpoint of provider `id` at `base_url`, matching builtin ids or hosts.
+pub fn balance_kind_of(id: &str, base_url: &str) -> Option<BalanceKind> {
+    match id {
+        "openrouter" => Some(BalanceKind::OpenRouter),
+        "deepseek" => Some(BalanceKind::DeepSeek),
+        "moonshot" => Some(BalanceKind::Moonshot),
+        _ if openrouter::matches_host(base_url) => Some(BalanceKind::OpenRouter),
+        _ if deepseek::matches_host(base_url) => Some(BalanceKind::DeepSeek),
+        _ if moonshot::matches_host(base_url) => Some(BalanceKind::Moonshot),
+        _ => None,
+    }
+}
+
+/// Fetch rate-limit windows for `id`/`base_url` when supported and `api_key` is present.
+pub(crate) async fn fetch_rate_limits_if_supported(
+    client: &reqwest::Client,
+    id: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> Result<Option<Vec<RateWindowInfo>>, ProviderError> {
+    let (Some(kind), Some(key)) = (kind_of(id, base_url), api_key) else {
+        return Ok(None);
+    };
+    kind.fetch(client, base_url, key).await
+}
+
+/// Fetch balance for `id`/`base_url` when supported and `api_key` is non-empty.
+pub(crate) async fn fetch_balance_if_supported(
+    client: &reqwest::Client,
+    id: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> Result<Option<ProviderBalanceInfo>, ProviderError> {
+    let (Some(kind), Some(key)) = (
+        balance_kind_of(id, base_url),
+        api_key.filter(|k| !k.trim().is_empty()),
+    ) else {
+        return Ok(None);
+    };
+    kind.fetch(client, base_url, key).await
+}
+
+pub(crate) fn host_matches(base_url: &str, hosts: &[&str]) -> bool {
+    let host = crate::compat::host_of(base_url);
+    hosts.iter().any(|h| host.eq_ignore_ascii_case(h))
 }
 
 /// Label of a window of `minutes`: `5h`, `7d`, `30d`, `90m`.

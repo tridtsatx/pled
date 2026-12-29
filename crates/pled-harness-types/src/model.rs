@@ -483,7 +483,7 @@ impl ModelInfo {
 
     /// Whether this model can transcribe speech (dedicated STT or audio-capable chat model).
     pub fn is_stt_capable(&self) -> bool {
-        self.kind == ModelKind::Stt || self.supports_audio
+        self.kind == ModelKind::Stt || (self.kind == ModelKind::Chat && self.supports_audio)
     }
 }
 

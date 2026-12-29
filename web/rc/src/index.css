@@ -283,3 +283,49 @@ body,
     animation: none;
   }
 }
+
+/* Syntax highlighting tokens backed by Pled theme vars (dark + light). */
+.tok-keyword {
+  color: var(--violet);
+}
+.tok-string {
+  color: var(--ok);
+}
+.tok-number {
+  color: var(--warn);
+}
+.tok-type,
+.tok-property {
+  color: var(--cyan);
+}
+.tok-function {
+  color: var(--strong);
+  font-weight: 500;
+}
+.tok-comment {
+  color: var(--dim);
+  font-style: italic;
+}
+.tok-operator {
+  color: var(--dim);
+}
+
+/* Origin-aware toast enter animation. */
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.toast-enter {
+  animation: toast-enter 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter {
+    animation: none;
+  }
+}

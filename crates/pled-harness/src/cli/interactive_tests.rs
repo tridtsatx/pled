@@ -62,6 +62,9 @@ fn launch_without_continue_always_starts_a_new_session() {
             model: Some(ModelRoute::new("prov", "model")),
             effort: Some(Effort::High),
             mode: Some(Mode::Plan),
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         }
     );
 }

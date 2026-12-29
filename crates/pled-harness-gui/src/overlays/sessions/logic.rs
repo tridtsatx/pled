@@ -21,6 +21,11 @@ pub enum SessionStatus {
 }
 
 impl SessionStatus {
+    /// Whether this session is actively working or waiting for user input.
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Running | Self::WaitingForInput)
+    }
+
     /// Human-readable status text shown in the preview metadata table.
     pub fn label(self) -> String {
         match self {
@@ -54,6 +59,7 @@ pub struct SessionEntry {
     pub unpriced_requests: u32,
     pub last_messages: Vec<SharedString>,
     pub project_label: Option<String>,
+    pub spoilered: bool,
 }
 
 impl SessionEntry {
@@ -68,6 +74,7 @@ impl SessionEntry {
             unpriced_requests: 0,
             last_messages: Vec::new(),
             project_label: None,
+            spoilered: false,
         }
     }
 
@@ -107,6 +114,12 @@ impl SessionEntry {
     /// Overrides the short project heading label derived from `meta.cwd`.
     pub fn project_label(mut self, label: impl Into<String>) -> Self {
         self.project_label = Some(label.into());
+        self
+    }
+
+    /// Marks this session's title as masked under a spoiler cloud.
+    pub fn spoilered(mut self, spoilered: bool) -> Self {
+        self.spoilered = spoilered;
         self
     }
 

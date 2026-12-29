@@ -24,13 +24,17 @@ pub const MIN_OUTPUT_TOKENS: u64 = 8;
 /// requests count, a model that got faster is not held back by its history.
 pub const MEAN_SAMPLE_CAP: u32 = 32;
 
-/// Tokens per second of one stream; `None` when it is too short to time.
+/// Upper plausibility bound on a single measured stream (tokens per second).
+/// Buffered bursts exceeding this are ignored rather than poisoning EWMA or UI.
+pub const MAX_PLAUSIBLE_TPS: f64 = 1500.0;
+
+/// Tokens per second of one stream; `None` when it is too short to time or implausibly bursty.
 pub fn tokens_per_sec(output_tokens: u64, stream_ms: u64) -> Option<f32> {
     if output_tokens < MIN_OUTPUT_TOKENS || stream_ms < MIN_STREAM_MS {
         return None;
     }
     let tps = output_tokens as f64 * 1000.0 / stream_ms as f64;
-    tps.is_finite().then_some(tps as f32)
+    (tps.is_finite() && tps <= MAX_PLAUSIBLE_TPS).then_some(tps as f32)
 }
 
 /// Output tokens and streaming time summed over several requests (a turn, a

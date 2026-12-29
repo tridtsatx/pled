@@ -277,3 +277,19 @@ fn a_file_path_round_trips_through_its_url() {
         assert_eq!(file_target(&url).as_deref(), Some(path), "{url}");
     }
 }
+
+#[test]
+fn markdown_path_detection_handles_supported_extensions() {
+    for md in [
+        "README.md",
+        "/work/docs/guide.MD",
+        "a/b.markdown",
+        "p.mdx",
+        "n.mkd",
+    ] {
+        assert!(is_markdown_path(md), "{md}");
+    }
+    for other in ["main.rs", "notes.txt", "md", "README.md.bak", "/dir/"] {
+        assert!(!is_markdown_path(other), "{other}");
+    }
+}

@@ -2,7 +2,7 @@
 //! contract as `code.rs` — the line is tiled end to end, `None` is plain text.
 
 use crate::syntax::lexer::{
-    Block, Lx, TokenKind, ident, is_ident_cont, is_ident_start, line_comment, number, quoted,
+    Block, Lexer, Lx, TokenKind, ident, is_ident_cont, is_ident_start, line_comment, number, quoted,
 };
 
 #[cfg(test)]
@@ -320,13 +320,38 @@ fn bash_variable(lx: &mut Lx) {
     lx.fill(TokenKind::Type);
 }
 
-/// Markdown (inside ```markdown fences): `#` headings, `` ` `` code spans,
-/// `>` quotes, list markers, `**…**`/`_…_` emphasis, `[text](url)` links.
-pub(crate) fn lex_markdown(lx: &mut Lx, _block: &mut Option<Block>) {
+/// Markdown (inside ```markdown fences): `#` headings, fenced code blocks
+/// delegated to their language lexer, safe inline `` ` `` code spans, `>` quotes,
+/// list markers, word-boundary-aware `**…**`/`_…_` emphasis, `[text](url)` links.
+pub(crate) fn lex_markdown(lx: &mut Lx, block: &mut Option<Block>) {
     // Line-initial constructs may be preceded by whitespace.
     lx.bump_while(char::is_whitespace);
     lx.skip();
     if !lx.done() {
+        // Opening fenced code block: ```lang or ~~~lang.
+        if let Some(fence_char @ (b'`' | b'~')) = lx.rest().bytes().next() {
+            let fence_len = lx.rest().bytes().take_while(|b| *b == fence_char).count();
+            let after_fence = &lx.rest()[fence_len..];
+            if fence_len >= 3 && (fence_char == b'~' || !after_fence.contains('`')) {
+                lx.bump(fence_len);
+                lx.fill(TokenKind::Operator);
+                lx.bump_while(|c| c == ' ' || c == '\t');
+                lx.skip();
+                let info = lx.rest().trim();
+                if !lx.done() {
+                    lx.pos = lx.line.len();
+                    lx.fill(TokenKind::Type);
+                }
+                let inner =
+                    crate::syntax::detect_lang(info).map(|lang| Box::new(Lexer::for_lang(lang)));
+                *block = Some(Block::MarkdownFence {
+                    fence_char,
+                    fence_len,
+                    inner,
+                });
+                return;
+            }
+        }
         // Heading: `#`…`######` + space.
         let hashes = lx.rest().bytes().take_while(|b| *b == b'#').count();
         if (1..=6).contains(&hashes) && lx.rest()[hashes..].starts_with(' ') {
@@ -377,39 +402,247 @@ pub(crate) fn lex_markdown(lx: &mut Lx, _block: &mut Option<Block>) {
             lx.bump_while(char::is_whitespace);
             lx.skip();
         } else if c == '`' {
-            // Code span; an unclosed one runs to EOL, a fence line is all operator.
-            if at_line_start(lx) && lx.rest().starts_with("```") {
-                lx.bump_while(|c| c == '`');
-                lx.fill(TokenKind::Operator);
-                lx.pos = lx.line.len();
-                lx.fill(TokenKind::Type);
-                return;
-            }
-            lx.bump(1);
-            lx.eat_until("`", false);
-            lx.fill(TokenKind::String);
-        } else if lx.starts("**") || lx.starts("__") {
-            let mark = lx.rest()[..2].to_string();
-            lx.bump(2);
-            lx.eat_until(&mark, false);
-            lx.fill(TokenKind::Type);
-        } else if c == '*' || c == '_' {
-            let mark = c.to_string();
-            lx.bump(1);
-            lx.eat_until(&mark, false);
-            lx.fill(TokenKind::Type);
-        } else if c == '[' {
-            lx.bump(1);
-            lx.eat_until("]", false);
-            lx.fill(TokenKind::Function);
-            if lx.peek() == Some('(') {
-                lx.bump(1);
-                lx.eat_until(")", false);
+            let tick_len = lx.rest().bytes().take_while(|b| *b == b'`').count();
+            if let Some(close_rel) = find_exact_backtick_run(&lx.rest()[tick_len..], tick_len) {
+                lx.bump(tick_len + close_rel + tick_len);
                 lx.fill(TokenKind::String);
+            } else {
+                lx.bump(tick_len);
+                lx.skip();
+            }
+        } else if lx.starts("**") || lx.starts("__") {
+            let mark = c;
+            let prev_ok = mark != '_'
+                || !lx.line[..lx.pos]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphanumeric);
+            let inner = &lx.rest()[2..];
+            if prev_ok && let Some(close_rel) = find_double_emphasis_close(inner, mark) {
+                lx.bump(2 + close_rel + 2);
+                lx.fill(TokenKind::Type);
+            } else {
+                lx.bump(2);
+                lx.skip();
+            }
+        } else if c == '*' || c == '_' {
+            let prev_ok = c != '_'
+                || !lx.line[..lx.pos]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphanumeric);
+            let inner = &lx.rest()[1..];
+            if prev_ok && let Some(close_rel) = find_single_emphasis_close(inner, c) {
+                lx.bump(1 + close_rel + 1);
+                lx.fill(TokenKind::Type);
+            } else {
+                lx.bump(1);
+                lx.skip();
+            }
+        } else if c == '[' {
+            if let Some(close_rel) = lx.rest()[1..].find(']') {
+                lx.bump(1 + close_rel + 1);
+                lx.fill(TokenKind::Function);
+                if lx.peek() == Some('(')
+                    && let Some(paren_rel) = lx.rest()[1..].find(')')
+                {
+                    lx.bump(1 + paren_rel + 1);
+                    lx.fill(TokenKind::String);
+                }
+            } else {
+                lx.bump(1);
+                lx.skip();
             }
         } else {
             lx.bump(c.len_utf8());
             lx.skip();
         }
     }
+}
+
+/// Finds the byte offset of an exact `n`-backtick closing run in `text`.
+fn find_exact_backtick_run(text: &str, n: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            if i - start == n {
+                return Some(start);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Finds closing `**` or `__` starting after the opener, respecting whitespace and `_` boundaries.
+fn find_double_emphasis_close(text: &str, mark: char) -> Option<usize> {
+    let first = text.chars().next()?;
+    if first.is_whitespace() {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mark_byte = mark as u8;
+    let mut i = 1;
+    while i + 1 < bytes.len() {
+        if bytes[i] == mark_byte && bytes[i + 1] == mark_byte {
+            let prev_ok = !text[..i]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+            let next_ok = mark != '_'
+                || !text[i + 2..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric);
+            if prev_ok && next_ok {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Finds closing `*` or `_` starting after the opener, ignoring doubled marks and `_` in identifiers.
+fn find_single_emphasis_close(text: &str, mark: char) -> Option<usize> {
+    let first = text.chars().next()?;
+    if first.is_whitespace() {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mark_byte = mark as u8;
+    let mut i = 1;
+    while i < bytes.len() {
+        if bytes[i] == mark_byte {
+            let run_start = i;
+            while i < bytes.len() && bytes[i] == mark_byte {
+                i += 1;
+            }
+            if i - run_start == 1 {
+                let prev_ok = !text[..run_start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_whitespace);
+                let next_ok =
+                    mark != '_' || !text[i..].chars().next().is_some_and(char::is_alphanumeric);
+                if prev_ok && next_ok {
+                    return Some(run_start);
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+const HTTP_METHODS: &[&str] = &[
+    "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT",
+];
+
+/// HTTP requests, status lines, headers, comments, and embedded JSON bodies.
+pub(crate) fn lex_http(lx: &mut Lx, block: &mut Option<Block>) {
+    lx.bump_while(char::is_whitespace);
+    lx.skip();
+    if lx.done() {
+        return;
+    }
+    if lx.starts("###") || lx.starts("#") || lx.starts("//") {
+        line_comment(lx);
+        return;
+    }
+    if lx.starts("HTTP/") {
+        lx.bump(5);
+        lx.bump_while(|c| c.is_ascii_digit() || c == '.');
+        lx.fill(TokenKind::Keyword);
+        lx.bump_while(|c| c == ' ' || c == '\t');
+        lx.skip();
+        let code_len = lx.rest().bytes().take_while(u8::is_ascii_digit).count();
+        if code_len == 3
+            && lx.rest()[code_len..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace)
+        {
+            lx.bump(code_len);
+            lx.fill(TokenKind::Number);
+            lx.bump_while(|c| c == ' ' || c == '\t');
+            lx.skip();
+            if !lx.done() {
+                lx.pos = lx.line.len();
+                lx.fill(TokenKind::Type);
+            }
+        } else {
+            lx.pos = lx.line.len();
+            lx.skip();
+        }
+        return;
+    }
+    // Request line: `METHOD /path/{param}?k=v [HTTP/1.1]`.
+    if let Some(method) = HTTP_METHODS.iter().find(|m| {
+        lx.rest().starts_with(*m)
+            && lx.rest()[m.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| c == ' ' || c == '\t')
+    }) {
+        lx.bump(method.len());
+        lx.fill(TokenKind::Keyword);
+        lx.bump_while(|c| c == ' ' || c == '\t');
+        lx.skip();
+        while !lx.done() && !lx.peek().is_some_and(char::is_whitespace) {
+            if lx.peek() == Some('{') {
+                lx.skip();
+                let start = lx.pos;
+                lx.bump(1);
+                if lx.eat_until("}", false) {
+                    lx.fill(TokenKind::Type);
+                } else {
+                    lx.pos = start + 1;
+                    lx.skip();
+                }
+            } else {
+                lx.bump_while(|c| !c.is_whitespace() && c != '{');
+                lx.skip();
+            }
+        }
+        lx.bump_while(|c| c == ' ' || c == '\t');
+        lx.skip();
+        if lx.starts("HTTP/") {
+            lx.bump(5);
+            lx.fill(TokenKind::Keyword);
+            lx.bump_while(|c| c.is_ascii_digit() || c == '.');
+            lx.fill(TokenKind::Number);
+        }
+        if !lx.done() {
+            lx.pos = lx.line.len();
+            lx.skip();
+        }
+        return;
+    }
+    // Header line: `Header-Name: value`.
+    if lx.peek().is_some_and(|c| c.is_ascii_alphanumeric()) {
+        let header_len = lx
+            .rest()
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
+            .count();
+        if header_len > 0 && lx.rest().as_bytes().get(header_len) == Some(&b':') {
+            lx.bump(header_len);
+            lx.fill(TokenKind::Function);
+            lx.bump(1);
+            lx.fill(TokenKind::Operator);
+            lx.pos = lx.line.len();
+            lx.skip();
+            return;
+        }
+    }
+    // Body lines (commonly JSON).
+    crate::syntax::code::lex_json(lx, block);
 }

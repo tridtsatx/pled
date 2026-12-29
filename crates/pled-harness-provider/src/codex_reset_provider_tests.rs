@@ -52,10 +52,17 @@ async fn backend(consume_reply: &'static str) -> (String, Arc<Mutex<Vec<String>>
             let n = socket.read(&mut buf).await.unwrap_or(0);
             let text = String::from_utf8_lossy(&buf[..n]).into_owned();
             let consume = text.starts_with("POST ") && text.contains("/consume");
+            let usage = text.contains("/wham/usage");
             if let Ok(mut log) = log.lock() {
                 log.push(text);
             }
-            let body = if consume { consume_reply } else { LIST };
+            let body = if consume {
+                consume_reply
+            } else if usage {
+                r#"{"rate_limit":{"primary_window":{"used_percent":25.0,"limit_window_seconds":18000,"reset_at":1797033600},"secondary_window":null}}"#
+            } else {
+                LIST
+            };
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -74,6 +81,30 @@ async fn an_oauth_provider_lists_its_credits() {
     assert_eq!(list.provider, "openai");
     assert_eq!(list.available, 2);
     assert_eq!(list.credits[0].id, "soon");
+}
+
+#[tokio::test]
+async fn fetch_rate_limits_uses_wham_usage_for_oauth_only() {
+    let (base, seen) = backend("{}").await;
+    let oauth_codex = provider(oauth(), "").with_resets_base(base.clone());
+    let windows = oauth_codex
+        .fetch_rate_limits()
+        .await
+        .expect("ok")
+        .expect("oauth windows");
+    assert_eq!(windows.len(), 1);
+    assert_eq!(windows[0].id, "5h");
+    assert!((windows[0].utilization - 0.25).abs() < 1e-9);
+    assert_eq!(windows[0].resets_at, Some(1_797_033_600));
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.contains("/wham/usage"))
+    );
+
+    let key_codex = provider(CodexAuth::api_key("sk"), "").with_resets_base(base);
+    assert_eq!(key_codex.fetch_rate_limits().await.expect("ok"), None);
 }
 
 #[tokio::test]

@@ -35,9 +35,13 @@ pub(crate) enum Tag {
 pub(crate) fn lex_html(lx: &mut Lx, block: &mut Option<Block>) {
     let mut tag = match block {
         Some(Block::HtmlTag(tag)) => Some(*tag),
-        Some(Block::Until { .. } | Block::YamlScalar { .. } | Block::Embedded { .. }) | None => {
-            None
-        }
+        Some(
+            Block::Until { .. }
+            | Block::YamlScalar { .. }
+            | Block::Embedded { .. }
+            | Block::MarkdownFence { .. },
+        )
+        | None => None,
     };
     *block = None;
     while !lx.done() {

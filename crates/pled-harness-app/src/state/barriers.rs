@@ -132,7 +132,21 @@ impl RequestBarrier {
             | Request::SetCronEnabled { .. }
             | Request::RunCronJobNow { .. }
             | Request::ListMonitors
-            | Request::StopMonitor { .. } => None,
+            | Request::StopMonitor { .. }
+            | Request::GetUsageOverview { .. }
+            | Request::GenerateMedia { .. }
+            | Request::ListMemories { .. }
+            | Request::SaveMemory { .. }
+            | Request::DeleteMemory { .. }
+            | Request::SetMemoryPinned { .. }
+            | Request::ListPermissionRules { .. }
+            | Request::MutatePermissionRule { .. }
+            | Request::ClearSessionPermissionGrants
+            | Request::SetProfile { .. }
+            | Request::McpAuth { .. }
+            | Request::CancelMcpAuth { .. }
+            | Request::McpLogout { .. }
+            | Request::ReloadPlugins => None,
         }
     }
 }

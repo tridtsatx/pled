@@ -97,3 +97,125 @@ fn html_slice_from_inside_a_script_or_style_body_is_highlighted() {
     let bare = lex_code_lines("function f() {\n  return 1;\n}", None, Some("a.html"), 1);
     assert!(has_token(&bare[0], TokenKind::Keyword, "function"));
 }
+
+#[gpui::test]
+fn wrap_lines_wraps_within_narrow_container_while_default_scrolls_sideways(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::theme::ThemeMode;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    cx.update(|cx| Theme::init(ThemeMode::Dark, cx));
+    let long_line = "Waiting refused: background work is still running. Do NOT sleep or poll for it; wait for the completion message to arrive automatically before continuing this task.";
+    let row_h = cx.update(|cx| cx.theme().components.code_block.row_height);
+
+    struct ProbeHost {
+        wrap: bool,
+        text: String,
+        x_scroll: ScrollHandle,
+        container_bounds: Rc<RefCell<Bounds<Pixels>>>,
+        block_bounds: Rc<RefCell<Bounds<Pixels>>>,
+    }
+
+    impl Render for ProbeHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let cb = self.container_bounds.clone();
+            let bb = self.block_bounds.clone();
+            div()
+                .relative()
+                .w(px(280.0))
+                .flex()
+                .flex_col()
+                .child(
+                    canvas(
+                        move |bounds, _, _| *cb.borrow_mut() = bounds,
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .min_w_0()
+                        .child(
+                            canvas(
+                                move |bounds, _, _| *bb.borrow_mut() = bounds,
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                        .child(
+                            CodeBlock::new("wrap-test", self.text.clone())
+                                .title("Output")
+                                .show_header(false)
+                                .wrap_lines(self.wrap)
+                                .x_scroll_probe(self.x_scroll.clone()),
+                        ),
+                )
+        }
+    }
+
+    // Wrapped mode: fits horizontally and spans multiple lines vertically.
+    let cb_w = Rc::new(RefCell::new(Bounds::default()));
+    let bb_w = Rc::new(RefCell::new(Bounds::default()));
+    let x_w = ScrollHandle::new();
+    let win_w = cx.add_window({
+        let cb = cb_w.clone();
+        let bb = bb_w.clone();
+        let x = x_w.clone();
+        move |_, _| ProbeHost {
+            wrap: true,
+            text: long_line.to_owned(),
+            x_scroll: x,
+            container_bounds: cb,
+            block_bounds: bb,
+        }
+    });
+    cx.update_window(win_w.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    let cb_w = *cb_w.borrow();
+    let bb_w = *bb_w.borrow();
+    assert!(
+        bb_w.right() <= cb_w.right() + px(0.5),
+        "wrapped CodeBlock overflowed container: block={bb_w:?} container={cb_w:?}"
+    );
+    assert!(
+        bb_w.size.height > row_h * 2.0,
+        "wrapped CodeBlock did not wrap onto multiple lines: height={:?} row_h={row_h:?}",
+        bb_w.size.height
+    );
+
+    // Default (unwrapped) mode: still scrolls horizontally while staying bounded.
+    let cb_s = Rc::new(RefCell::new(Bounds::default()));
+    let bb_s = Rc::new(RefCell::new(Bounds::default()));
+    let x_s = ScrollHandle::new();
+    let win_s = cx.add_window({
+        let cb = cb_s.clone();
+        let bb = bb_s.clone();
+        let x = x_s.clone();
+        move |_, _| ProbeHost {
+            wrap: false,
+            text: long_line.to_owned(),
+            x_scroll: x,
+            container_bounds: cb,
+            block_bounds: bb,
+        }
+    });
+    cx.update_window(win_s.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    let cb_s = *cb_s.borrow();
+    let bb_s = *bb_s.borrow();
+    assert!(
+        bb_s.right() <= cb_s.right() + px(0.5),
+        "unwrapped CodeBlock overflowed container: block={bb_s:?} container={cb_s:?}"
+    );
+    assert!(
+        x_s.max_offset().x > px(100.0),
+        "unwrapped CodeBlock should scroll sideways: {:?}",
+        x_s.max_offset()
+    );
+}

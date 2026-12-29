@@ -1,9 +1,9 @@
 /**
- * Exact TypeScript mirror of `pled-harness-types` wire protocol v36.
+ * Exact TypeScript mirror of `pled-harness-types` wire protocol v39.
  * Verified directly against `crates/pled-harness-types/src/protocol/{request,reply,event,session}.rs`.
  */
 
-export const PROTOCOL_VERSION = 37;
+export const PROTOCOL_VERSION = 39;
 export const UPLOAD_CHUNK_BYTES = 384 * 1024;
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 export const MAX_FILES_PER_MESSAGE = 16;
@@ -44,6 +44,8 @@ export type FileKind =
   | "pptx"
   | "xlsx"
   | "image"
+  | "video"
+  | "audio"
   | "archive"
   | "binary"
   | "dir";

@@ -135,6 +135,18 @@ pub const COMMANDS: &[SlashCommand] = &[
         arg_hint: Cow::Borrowed("[confirm]"),
     },
     SlashCommand {
+        name: Cow::Borrowed("usage"),
+        usage: Cow::Borrowed("/usage"),
+        help: Cow::Borrowed(key!("app-cmd-usage-help")),
+        arg_hint: Cow::Borrowed(""),
+    },
+    SlashCommand {
+        name: Cow::Borrowed("copy"),
+        usage: Cow::Borrowed("/copy [code]"),
+        help: Cow::Borrowed(key!("app-cmd-copy-help")),
+        arg_hint: Cow::Borrowed("[code]"),
+    },
+    SlashCommand {
         name: Cow::Borrowed("sessions"),
         usage: Cow::Borrowed("/sessions"),
         help: Cow::Borrowed(key!("app-cmd-sessions-help")),
@@ -156,7 +168,7 @@ pub const COMMANDS: &[SlashCommand] = &[
         name: Cow::Borrowed("plugins"),
         usage: Cow::Borrowed("/plugins"),
         help: Cow::Borrowed(key!("app-cmd-plugins-help")),
-        arg_hint: Cow::Borrowed(""),
+        arg_hint: Cow::Borrowed("[adapt|source]"),
     },
     SlashCommand {
         name: Cow::Borrowed("keys"),
@@ -191,19 +203,19 @@ pub const COMMANDS: &[SlashCommand] = &[
     SlashCommand {
         name: Cow::Borrowed("clone"),
         usage: Cow::Borrowed("/clone [name]"),
-        help: Cow::Borrowed("Clone the active session (history, compaction, and plan)"),
+        help: Cow::Borrowed(key!("app-cmd-clone-help")),
         arg_hint: Cow::Borrowed("[name]"),
     },
     SlashCommand {
         name: Cow::Borrowed("branch"),
         usage: Cow::Borrowed("/branch [name]"),
-        help: Cow::Borrowed("Branch the active session from the latest message"),
+        help: Cow::Borrowed(key!("app-cmd-branch-help")),
         arg_hint: Cow::Borrowed("[name]"),
     },
     SlashCommand {
         name: Cow::Borrowed("fork"),
         usage: Cow::Borrowed("/fork [name]"),
-        help: Cow::Borrowed("Branch the active session from the latest message (alias of /branch)"),
+        help: Cow::Borrowed(key!("app-cmd-fork-help")),
         arg_hint: Cow::Borrowed("[name]"),
     },
     SlashCommand {

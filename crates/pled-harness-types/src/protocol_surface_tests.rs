@@ -5,11 +5,16 @@
 //! by hand.
 
 use super::*;
+use crate::admin::{
+    MemoryKindWire, MemoryScopeWire, PermissionRuleKindWire, PermissionRuleScopeWire,
+};
 use crate::config::{DnsMode, DnsProtocol};
 use crate::context_breakdown::ContextKind;
+use crate::economy::PromptVariant;
 use crate::files::{FileAttachment, FileKind};
 use crate::fusion::FusionRefusal;
 use crate::mcp_cli::McpCliOp;
+use crate::media::MediaKind;
 use crate::message::{ContentBlock, ImageSource, MessageKind, Role};
 use crate::model::{Effort, ModelKind};
 use crate::path_read::PathKind;
@@ -23,6 +28,7 @@ use crate::state::{
 use crate::stream::{ProviderWait, StopReason};
 use crate::transcript::{AgentMessageDirection, AgentReply, ToolStatus, TranscriptKind};
 use crate::update::{UpdatePhase, UpdateSource};
+use crate::usage_overview::UsagePeriod;
 
 /// How an enum names its variant on the wire.
 enum Tag {
@@ -118,6 +124,13 @@ fn surface() -> String {
         BugCategory => External,
         FeedbackCategory => External,
         ReportSource => External,
+        PromptVariant => External,
+        UsagePeriod => External,
+        MediaKind => External,
+        MemoryScopeWire => External,
+        MemoryKindWire => External,
+        PermissionRuleScopeWire => External,
+        PermissionRuleKindWire => External,
     ];
     let mut out = String::new();
     for (kind, names) in enums {

@@ -20,6 +20,8 @@ fn refreshing_plugins_and_mcp_replaces_only_cached_commands() {
         resources: 0,
         prompts: 1,
         prompt_names: vec!["lookup".into()],
+        auth_required: false,
+        oauth_signed_in: false,
     }];
     let skills = [SkillInfo {
         name: "review-pr".into(),

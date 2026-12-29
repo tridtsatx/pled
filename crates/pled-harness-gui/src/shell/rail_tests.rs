@@ -298,3 +298,83 @@ fn rail_scroll_views_keep_children_whole_and_scroll_to_the_end(cx: &mut TestAppC
         "the end of the page is reachable"
     );
 }
+
+/// `MarkdownView::code` inside `rail_scroll_view` keeps every line laid out so the rail scrolls
+/// vertically to the end and never squashes the code block.
+#[gpui::test]
+fn markdown_code_view_keeps_all_lines_in_rail_scroll(cx: &mut TestAppContext) {
+    cx.update(|cx| Theme::init(ThemeMode::Dark, cx));
+    let lines = 300;
+    let source: String = (0..lines)
+        .map(|i| format!("let line_{i} = \"{}\";\n", "x".repeat(120)))
+        .collect();
+    let scroll = ScrollHandle::new();
+    let probes = Rc::new(RefCell::new([Bounds::default(); 2]));
+    let md_view = cx.new(|cx| {
+        crate::markdown::MarkdownView::code(
+            "rail-test-md-code",
+            source,
+            Some("test.rs".into()),
+            true,
+            1,
+            cx,
+        )
+    });
+
+    struct CodeScrollBody {
+        scroll: ScrollHandle,
+        probes: Rc<RefCell<[Bounds<Pixels>; 2]>>,
+        view: gpui::Entity<crate::markdown::MarkdownView>,
+    }
+
+    impl Render for CodeScrollBody {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let probe = |ix: usize| {
+                let probes = self.probes.clone();
+                canvas(
+                    move |bounds, _, _| probes.borrow_mut()[ix] = bounds,
+                    |_, _, _, _| {},
+                )
+                .w_full()
+                .h(px(1.0))
+            };
+            div()
+                .w(px(280.0))
+                .h(px(400.0))
+                .flex()
+                .flex_col()
+                .child(rail_scroll_view(
+                    "test-md-rail-scroll",
+                    "test-md-rail-vbar",
+                    &self.scroll,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(probe(0))
+                        .child(self.view.clone())
+                        .child(probe(1)),
+                ))
+        }
+    }
+
+    let window = cx.add_window({
+        let scroll = scroll.clone();
+        let probes = probes.clone();
+        move |_, _| CodeScrollBody {
+            scroll,
+            probes,
+            view: md_view,
+        }
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        .unwrap();
+    let probes = *probes.borrow();
+    let row_h = cx.update(|cx| cx.theme().components.code_block.row_height);
+    let code_h = probes[1].top() - probes[0].bottom();
+    assert!(
+        code_h >= row_h * lines as f32,
+        "expected >= {:?}, got {code_h:?}",
+        row_h * lines as f32
+    );
+    assert!(scroll.max_offset().y > px(100.0));
+}

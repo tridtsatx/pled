@@ -1,23 +1,89 @@
-//! ACP JSON-RPC wire payloads and translation to Pled Harness [`TransportEvent`]s.
+//! ACP JSON-RPC wire payloads and capability parsing.
 
-use pled_harness_types::{CallId, StopReason, StreamEvent, Usage};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::antigravity::args::AgyVersion;
 use crate::antigravity::models::AcpAvailableModel;
 use crate::launcher::cli_path;
-use crate::{MCP_SERVER_NAME, SessionSpec, TransportError, TransportEvent, UserInput};
+use crate::{MCP_SERVER_NAME, SessionSpec, TransportError, UserInput};
 
 /// JSON-RPC error code for Method Not Found.
 pub(crate) const JSONRPC_METHOD_NOT_FOUND: i64 = -32601;
 /// JSON-RPC error code for ACP Authentication Required.
 pub(crate) const ACP_ERR_AUTH_REQUIRED: i64 = -32000;
+/// JSON-RPC error code for ACP Session Not Found.
+pub(crate) const ACP_ERR_SESSION_NOT_FOUND: i64 = -32002;
 /// JSON-RPC error code for ACP Request Cancelled.
 pub(crate) const ACP_ERR_REQUEST_CANCELLED: i64 = -32800;
 
-/// Parsed fields we care about from a `session/new` response.
+/// Server capabilities parsed from ACP `initialize` response.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AcpCapabilities {
+    pub(crate) server_version: Option<AgyVersion>,
+    pub(crate) load_session: bool,
+    pub(crate) resume_session: bool,
+    pub(crate) fork_session: bool,
+    pub(crate) close_session: bool,
+    pub(crate) mcp_http: bool,
+    pub(crate) audio_prompt: bool,
+    pub(crate) system_prompt_append: bool,
+}
+
+/// Parses ACP `initialize` `result` into [`AcpCapabilities`].
+pub(crate) fn parse_initialize_result(result: &Value) -> AcpCapabilities {
+    let server_version = result
+        .pointer("/agentInfo/version")
+        .and_then(Value::as_str)
+        .and_then(AgyVersion::parse);
+    let caps = result.get("agentCapabilities");
+    let load_session = caps
+        .and_then(|c| c.get("loadSession").or_else(|| c.get("load_session")))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let session_caps = caps
+        .and_then(|c| {
+            c.get("sessionCapabilities")
+                .or_else(|| c.get("session_capabilities"))
+        })
+        .and_then(Value::as_object);
+    let has_sess_cap = |key: &str| session_caps.is_some_and(|m| m.contains_key(key));
+    let mcp_http = caps
+        .and_then(|c| {
+            c.get("mcpCapabilities")
+                .or_else(|| c.get("mcp_capabilities"))
+        })
+        .and_then(|m| m.get("http"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let audio_prompt = caps
+        .and_then(|c| {
+            c.get("promptCapabilities")
+                .or_else(|| c.get("prompt_capabilities"))
+        })
+        .and_then(|p| p.get("audio"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let system_prompt_append = caps
+        .and_then(|c| c.pointer("/_meta/antigravity/systemPrompt/append"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    AcpCapabilities {
+        server_version,
+        load_session,
+        resume_session: has_sess_cap("resume"),
+        fork_session: has_sess_cap("fork"),
+        close_session: has_sess_cap("close"),
+        mcp_http,
+        audio_prompt,
+        system_prompt_append,
+    }
+}
+
+/// Parsed fields extracted from `session/new`, `session/resume`, `session/load`, or `session/fork`.
 #[derive(Clone, Debug)]
-pub(crate) struct NewSessionParsed {
+pub(crate) struct SessionOpenParsed {
     pub session_id: String,
     pub current_model_id: Option<String>,
     pub available_models: Vec<AcpAvailableModel>,
@@ -54,25 +120,56 @@ pub(crate) struct AcpPromptUsage {
 
 /// Strip the prefix agy attaches to tools served by our MCP server `p`.
 ///
-/// Observed live on agy 1.5.24: `mcp_<server>_<tool>` (e.g. `mcp_p_read_file`).
-/// Also accepts double-underscore `mcp__p__<tool>` for compatibility.
+/// Recognizes `mcp__p__<tool>`, `mcp_p_<tool>`, `p/<tool>`, `p:<tool>`, and
+/// `agy >= 1.5.26` conflict-renamed variants `mcp_p_<6..16hex>_<tool>` and
+/// `mcp__p_<6..16hex>__<tool>`.
 pub(crate) fn strip_mcp_p_prefix(name: &str) -> Option<&str> {
     let double = format!("mcp__{MCP_SERVER_NAME}__");
     if let Some(rest) = name.strip_prefix(&double) {
         return (!rest.is_empty()).then_some(rest);
     }
+    let double_renamed_prefix = format!("mcp__{MCP_SERVER_NAME}_");
+    if let Some(rest) = name.strip_prefix(&double_renamed_prefix)
+        && let Some((hex, tool)) = rest.split_once("__")
+        && is_fingerprint_hex(hex)
+        && !tool.is_empty()
+    {
+        return Some(tool);
+    }
     let single = format!("mcp_{MCP_SERVER_NAME}_");
     if let Some(rest) = name.strip_prefix(&single) {
+        if let Some((hex, tool)) = rest.split_once('_')
+            && is_fingerprint_hex(hex)
+            && !tool.is_empty()
+        {
+            return Some(tool);
+        }
+        return (!rest.is_empty()).then_some(rest);
+    }
+    let slash = format!("{MCP_SERVER_NAME}/");
+    if let Some(rest) = name.strip_prefix(&slash) {
+        return (!rest.is_empty()).then_some(rest);
+    }
+    let colon = format!("{MCP_SERVER_NAME}:");
+    if let Some(rest) = name.strip_prefix(&colon) {
         return (!rest.is_empty()).then_some(rest);
     }
     None
 }
 
+fn is_fingerprint_hex(s: &str) -> bool {
+    (6..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Whether a `session/request_permission` tool call should be auto-approved.
-///
-/// Only tools belonging to our MCP server `p` are allowed. When `allowed_tools`
-/// is non-empty, the unprefixed name must also appear in that list.
-pub(crate) fn is_tool_permitted(tool_name: &str, allowed_tools: &[String]) -> bool {
+pub(crate) fn is_tool_permitted(
+    tool_name: &str,
+    allowed_tools: &[String],
+    allow_native_web_search: bool,
+) -> bool {
+    if allow_native_web_search && tool_name == super::NATIVE_WEB_SEARCH_TOOL {
+        return true;
+    }
     let Some(unprefixed) = strip_mcp_p_prefix(tool_name) else {
         return false;
     };
@@ -81,9 +178,7 @@ pub(crate) fn is_tool_permitted(tool_name: &str, allowed_tools: &[String]) -> bo
 
 /// Build the JSON-RPC `result` object for `session/request_permission`.
 ///
-/// Prefers `allow_once` (falling back to `allow_always`) when allowing, and
-/// `reject_once` (falling back to `reject_always`) when rejecting; falls back
-/// to `cancelled` if no matching option was offered.
+/// Always prefers `allow_once` over `allow_always` so `agy` never mutates disk rules.
 pub(crate) fn build_permission_response(options: &[PermissionOption], allow: bool) -> Value {
     let preferred: &[&str] = if allow {
         &["allow_once", "allow_always"]
@@ -123,48 +218,74 @@ pub(crate) fn build_initialize_params() -> Value {
     })
 }
 
+fn build_session_meta(spec: &SessionSpec) -> Value {
+    let mut agy = serde_json::Map::new();
+    agy.insert("eagerMcpServers".to_string(), json!([MCP_SERVER_NAME]));
+    if !spec.system.dynamic.is_empty() {
+        agy.insert(
+            "systemPrompt".to_string(),
+            json!({ "append": spec.system.dynamic }),
+        );
+    }
+    json!({ "antigravity": Value::Object(agy) })
+}
+
 /// Build `session/new` request parameters from a [`SessionSpec`].
-pub(crate) fn build_new_session_params(spec: &SessionSpec) -> Value {
-    let mut map = serde_json::Map::new();
-    map.insert("cwd".to_string(), json!(cli_path(&spec.cwd)));
-    map.insert("mcpServers".to_string(), build_mcp_servers(spec));
-    if !spec.system.dynamic.is_empty() {
-        map.insert(
-            "_meta".to_string(),
-            json!({
-                "antigravity": {
-                    "systemPrompt": {
-                        "append": spec.system.dynamic,
-                    }
-                }
-            }),
-        );
-    }
-    Value::Object(map)
+pub(crate) fn build_new_session_params(spec: &SessionSpec, use_http_mcp: bool) -> Value {
+    json!({
+        "cwd": cli_path(&spec.cwd),
+        "mcpServers": build_mcp_servers(spec, use_http_mcp),
+        "_meta": build_session_meta(spec),
+    })
 }
 
-/// Build `session/load` request parameters to resume an existing session.
-pub(crate) fn build_load_session_params(session_id: &str, spec: &SessionSpec) -> Value {
-    let mut map = serde_json::Map::new();
-    map.insert("sessionId".to_string(), json!(session_id));
-    map.insert("cwd".to_string(), json!(cli_path(&spec.cwd)));
-    map.insert("mcpServers".to_string(), build_mcp_servers(spec));
-    if !spec.system.dynamic.is_empty() {
-        map.insert(
-            "_meta".to_string(),
-            json!({
-                "antigravity": {
-                    "systemPrompt": {
-                        "append": spec.system.dynamic,
-                    }
-                }
-            }),
-        );
-    }
-    Value::Object(map)
+/// Build `session/resume` request parameters.
+pub(crate) fn build_resume_session_params(
+    session_id: &str,
+    spec: &SessionSpec,
+    use_http_mcp: bool,
+) -> Value {
+    json!({
+        "sessionId": session_id,
+        "cwd": cli_path(&spec.cwd),
+        "mcpServers": build_mcp_servers(spec, use_http_mcp),
+        "_meta": build_session_meta(spec),
+    })
 }
 
-fn build_mcp_servers(spec: &SessionSpec) -> Value {
+/// Build `session/load` request parameters.
+pub(crate) fn build_load_session_params(
+    session_id: &str,
+    spec: &SessionSpec,
+    use_http_mcp: bool,
+) -> Value {
+    build_resume_session_params(session_id, spec, use_http_mcp)
+}
+
+/// Build `session/fork` request parameters.
+pub(crate) fn build_fork_session_params(
+    parent_session_id: &str,
+    spec: &SessionSpec,
+    use_http_mcp: bool,
+) -> Value {
+    build_resume_session_params(parent_session_id, spec, use_http_mcp)
+}
+
+fn build_mcp_servers(spec: &SessionSpec, use_http_mcp: bool) -> Value {
+    if use_http_mcp && let Some(http) = &spec.mcp.http {
+        // ACP `McpServerHttp` requires `headers` as an array of `{name, value}` pairs.
+        return json!([{
+            "type": "http",
+            "name": MCP_SERVER_NAME,
+            "url": http.url,
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "value": format!("Bearer {}", http.bearer_token),
+                }
+            ],
+        }]);
+    }
     if spec.mcp.command.as_os_str().is_empty() {
         return json!([]);
     }
@@ -176,16 +297,18 @@ fn build_mcp_servers(spec: &SessionSpec) -> Value {
     }])
 }
 
-/// Parse `session/new` response into structured metadata.
-pub(crate) fn parse_new_session_response(
+/// Parse `session/new`, `session/resume`, `session/load`, or `session/fork` response.
+pub(crate) fn parse_session_open_response(
     result: &Value,
-) -> Result<NewSessionParsed, TransportError> {
+    fallback_session_id: Option<&str>,
+) -> Result<SessionOpenParsed, TransportError> {
     let session_id = result
         .get("sessionId")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
+        .or(fallback_session_id.filter(|s| !s.is_empty()))
         .ok_or_else(|| {
-            TransportError::Protocol("session/new response missing sessionId".to_string())
+            TransportError::Protocol("session open response missing sessionId".to_string())
         })?
         .to_string();
 
@@ -193,7 +316,8 @@ pub(crate) fn parse_new_session_response(
     let current_model_id = models_obj
         .and_then(|m| m.get("currentModelId"))
         .and_then(Value::as_str)
-        .map(ToString::to_string);
+        .map(ToString::to_string)
+        .or_else(|| extract_current_model_option(result));
 
     let available_models = models_obj
         .and_then(|m| m.get("availableModels"))
@@ -203,12 +327,23 @@ pub(crate) fn parse_new_session_response(
     let (has_model_config_option, has_thought_level_config_option) =
         parse_config_option_flags(result);
 
-    Ok(NewSessionParsed {
+    Ok(SessionOpenParsed {
         session_id,
         current_model_id,
         available_models,
         has_model_config_option,
         has_thought_level_config_option,
+    })
+}
+
+fn extract_current_model_option(result: &Value) -> Option<String> {
+    let opts = result.get("configOptions").and_then(Value::as_array)?;
+    opts.iter().find_map(|opt| {
+        (opt.get("id").and_then(Value::as_str) == Some("model"))
+            .then(|| opt.get("currentValue").and_then(Value::as_str))
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
     })
 }
 
@@ -232,9 +367,6 @@ pub(crate) fn parse_config_option_flags(result: &Value) -> (bool, bool) {
 }
 
 /// Build ACP `prompt` content blocks from a [`UserInput`] and an optional first-turn seed.
-///
-/// When `seed` is present (fresh session after compaction or model switch), it
-/// is prepended to the user text inside a `<context>…</context>` block.
 pub(crate) fn build_prompt_blocks(input: &UserInput, seed: Option<&str>) -> Vec<Value> {
     let mut blocks = Vec::with_capacity(1 + input.images.len());
     let text = match seed.filter(|s| !s.is_empty()) {
@@ -243,10 +375,7 @@ pub(crate) fn build_prompt_blocks(input: &UserInput, seed: Option<&str>) -> Vec<
         None => input.text.clone(),
     };
     if !text.is_empty() || input.images.is_empty() {
-        blocks.push(json!({
-            "type": "text",
-            "text": text,
-        }));
+        blocks.push(json!({ "type": "text", "text": text }));
     }
     for img in &input.images {
         blocks.push(json!({
@@ -256,163 +385,6 @@ pub(crate) fn build_prompt_blocks(input: &UserInput, seed: Option<&str>) -> Vec<
         }));
     }
     blocks
-}
-
-/// Map a `session/update` notification's `update` payload to zero or more [`TransportEvent`]s.
-///
-/// Returns an empty vector for non-stream informational updates (`available_commands_update`,
-/// `config_option_update`, `session_info_update`, `tool_call_update`, etc.).
-pub(crate) fn map_session_update(update: &Value, tool_index: &mut u32) -> Vec<TransportEvent> {
-    let Some(kind) = update.get("sessionUpdate").and_then(Value::as_str) else {
-        return Vec::new();
-    };
-    match kind {
-        "agent_message_chunk" => match extract_text_chunk(update) {
-            Some(text) if !text.is_empty() => {
-                vec![TransportEvent::Stream(StreamEvent::TextDelta { text })]
-            }
-            _ => Vec::new(),
-        },
-        "agent_thought_chunk" => match extract_text_chunk(update) {
-            Some(text) if !text.is_empty() => {
-                vec![TransportEvent::Stream(StreamEvent::ReasoningDelta { text })]
-            }
-            _ => Vec::new(),
-        },
-        "tool_call" => {
-            let call_id = update
-                .get("toolCallId")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let raw_name = update
-                .get("name")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .or_else(|| update.get("title").and_then(Value::as_str))
-                .unwrap_or("tool");
-            let name = strip_mcp_p_prefix(raw_name).unwrap_or(raw_name).to_string();
-            let index = *tool_index;
-            *tool_index = tool_index.saturating_add(1);
-            let mut events = vec![TransportEvent::Stream(StreamEvent::ToolCallStart {
-                index,
-                id: CallId::new(call_id),
-                name,
-            })];
-            if let Some(delta) = extract_tool_args_json(update) {
-                events.push(TransportEvent::Stream(StreamEvent::ToolCallArgsDelta {
-                    index,
-                    delta,
-                }));
-            }
-            events
-        }
-        "usage_update" => {
-            let Some(used) = update.get("used").and_then(Value::as_u64) else {
-                return Vec::new();
-            };
-            if used == 0 {
-                return Vec::new();
-            }
-            vec![TransportEvent::ContextTokens(used)]
-        }
-        _ => Vec::new(),
-    }
-}
-
-/// Serialize `rawInput` (falling back to `args`) from an ACP `tool_call` update,
-/// stripping agy's synthetic `toolSummary` field so Pled Harness records the real tool arguments.
-fn extract_tool_args_json(update: &Value) -> Option<String> {
-    let raw = update.get("rawInput").filter(|v| !v.is_null());
-    let args = update.get("args").filter(|v| !v.is_null());
-    let chosen = match (raw, args) {
-        (Some(Value::Object(r)), Some(Value::Object(a))) if r.is_empty() && !a.is_empty() => {
-            Value::Object(a.clone())
-        }
-        (Some(r), _) => r.clone(),
-        (None, Some(a)) => a.clone(),
-        (None, None) => return None,
-    };
-    let cleaned = match chosen {
-        Value::Object(mut map) => {
-            map.remove("toolSummary");
-            Value::Object(map)
-        }
-        other => other,
-    };
-    serde_json::to_string(&cleaned).ok()
-}
-
-fn extract_text_chunk(update: &Value) -> Option<String> {
-    let content = update.get("content")?;
-    if content.get("type").and_then(Value::as_str) != Some("text") {
-        return None;
-    }
-    content
-        .get("text")
-        .and_then(Value::as_str)
-        .map(ToString::to_string)
-}
-
-/// Convert ACP `PromptResponse.usage` to Pled Harness [`Usage`].
-///
-/// Per `pled-harness-types::Usage`, `input_tokens` is the whole prompt including
-/// cached reads and writes. Live captures on agy 1.5.24 show `inputTokens`
-/// excludes `cachedReadTokens`/`cachedWriteTokens` (`inputTokens +
-/// cachedReadTokens + cachedWriteTokens + outputTokens == totalTokens`), so
-/// we add the cache counts back unless `inputTokens + outputTokens` already
-/// equals `totalTokens`.
-pub(crate) fn map_prompt_usage(raw: &AcpPromptUsage) -> Usage {
-    let cache_read = raw.cached_read_tokens.unwrap_or(0);
-    let cache_write = raw.cached_write_tokens.unwrap_or(0);
-    let cache_total = cache_read.saturating_add(cache_write);
-    let input_tokens = if raw.total_tokens > 0
-        && raw.input_tokens.saturating_add(raw.output_tokens) == raw.total_tokens
-        && raw.input_tokens >= cache_total
-    {
-        raw.input_tokens
-    } else {
-        raw.input_tokens.saturating_add(cache_total)
-    };
-    Usage {
-        input_tokens,
-        output_tokens: raw.output_tokens,
-        reasoning_tokens: raw.thought_tokens.unwrap_or(0),
-        cache_read_tokens: cache_read,
-        cache_write_tokens: cache_write,
-    }
-}
-
-/// Map an ACP `stopReason` string to Pled Harness [`StopReason`].
-pub(crate) fn map_stop_reason(raw: &str) -> StopReason {
-    match raw {
-        "end_turn" => StopReason::EndTurn,
-        "max_tokens" => StopReason::MaxTokens,
-        "refusal" => StopReason::ContentFilter,
-        other => StopReason::Other(other.to_string()),
-    }
-}
-
-/// Map a `session/prompt` JSON-RPC `result` to [`TransportEvent::TurnEnd`].
-pub(crate) fn map_prompt_response(result: &Value) -> Result<TransportEvent, TransportError> {
-    let stop_str = result
-        .get("stopReason")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            TransportError::Protocol("session/prompt response missing stopReason".to_string())
-        })?;
-    let stop = map_stop_reason(stop_str);
-
-    let usage = match result.get("usage").filter(|v| v.is_object()) {
-        Some(v) => {
-            let parsed: AcpPromptUsage = serde_json::from_value(v.clone()).map_err(|err| {
-                TransportError::Protocol(format!("invalid session/prompt usage: {err}"))
-            })?;
-            map_prompt_usage(&parsed)
-        }
-        None => Usage::default(),
-    };
-
-    Ok(TransportEvent::TurnEnd { stop, usage })
 }
 
 #[cfg(test)]

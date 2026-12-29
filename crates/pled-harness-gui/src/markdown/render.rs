@@ -2,13 +2,15 @@
 //! Graphite mockup (`pled-mockup/src/ui/markdown.jsx` and `transcript.css`).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ElementId, FontStyle, FontWeight, HighlightStyle, InteractiveText, Pixels,
-    SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, div, px,
+    ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window,
+    div, px,
 };
 use pled_harness_i18n::t;
 use pled_harness_render::markdown_ir::{Block, InlineRun, TableAlignment};
@@ -16,9 +18,13 @@ use pled_harness_render::markdown_ir::{Block, InlineRun, TableAlignment};
 use crate::theme::Theme;
 use crate::widgets::CodeBlock;
 use crate::widgets::activity::pulse;
+use crate::widgets::code_block::{
+    FindHighlight, MAX_FIND_MATCHES, active_match_probe, find_match_ranges, merge_find_highlights,
+};
 
 use super::layout::{
-    FrameBlockLayouts, SelectableCodeBlockElement, SelectableTextConfig, SelectableTextElement,
+    FrameBlockLayouts, SelectableCodeBlockConfig, SelectableCodeBlockElement, SelectableTextConfig,
+    SelectableTextElement,
 };
 use super::model::{MarkdownDocument, PreparedBlock, PreparedLink, SelectableLeaf};
 use super::path_links::{PathLinks, add_text_links};
@@ -140,11 +146,60 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) theme: &'a Theme,
     pub(crate) selection: Selection,
     pub(crate) frame_layouts: Rc<RefCell<FrameBlockLayouts>>,
+    pub(crate) code_x_scrolls: Rc<RefCell<HashMap<usize, ScrollHandle>>>,
     pub(crate) last_down_was_left: Rc<Cell<bool>>,
     pub(crate) has_selection_now: Rc<dyn Fn(&App) -> bool>,
     pub(crate) on_link_click: Option<LinkClickCallback>,
     /// Paths, `pled://` links and bare URLs in the text become links too (assistant answers).
     pub(crate) path_links: Option<Rc<PathLinks>>,
+    pub(crate) find_highlight: Option<&'a FindHighlight>,
+    pub(crate) find_cursor: Option<Rc<Cell<usize>>>,
+}
+
+fn apply_find_to_text(
+    text: &str,
+    base: Vec<(Range<usize>, HighlightStyle)>,
+    ctx: &RenderContext<'_>,
+) -> (Vec<(Range<usize>, HighlightStyle)>, Option<AnyElement>) {
+    let (Some(hl), Some(cursor)) = (ctx.find_highlight, ctx.find_cursor.as_ref()) else {
+        return (base, None);
+    };
+    let (matches, _) = find_match_ranges(text, hl.query.as_ref(), MAX_FIND_MATCHES);
+    if matches.is_empty() {
+        return (base, None);
+    }
+    let start_ord = cursor.get();
+    cursor.set(start_ord + matches.len());
+    let active_local = hl.active_ordinal.and_then(|ord| {
+        (ord >= start_ord && ord < start_ord + matches.len()).then(|| ord - start_ord)
+    });
+    let probe = active_local
+        .and_then(|_| hl.active_bounds.clone())
+        .map(active_match_probe);
+    (
+        merge_find_highlights(base, &matches, active_local, ctx.theme),
+        probe,
+    )
+}
+
+fn wrap_with_probe(el: SelectableTextElement, probe: Option<AnyElement>) -> AnyElement {
+    match probe {
+        Some(probe) => div()
+            .relative()
+            .min_w_0()
+            .child(el)
+            .child(probe)
+            .into_any_element(),
+        None => el.into_any_element(),
+    }
+}
+
+fn code_x_scroll(ctx: &RenderContext<'_>, leaf_ix: usize) -> ScrollHandle {
+    ctx.code_x_scrolls
+        .borrow_mut()
+        .entry(leaf_ix)
+        .or_default()
+        .clone()
 }
 
 /// Renders all prepared blocks of `doc` into GPUI elements in document order.
@@ -153,6 +208,37 @@ pub(crate) fn render_document(
     streaming: bool,
     ctx: &RenderContext<'_>,
 ) -> Vec<AnyElement> {
+    if let Some(code_opts) = doc.code_options() {
+        let Some(leaf) = doc.leaf(0) else {
+            return Vec::new();
+        };
+        let x_scroll = code_x_scroll(ctx, leaf.index);
+        let mut widget = CodeBlock::new((ctx.base_id.clone(), "code-doc"), leaf.plain_text.clone())
+            .show_header(false)
+            .show_copy_button(false)
+            .show_line_numbers(code_opts.show_line_numbers)
+            .start_line(code_opts.start_line)
+            .x_scroll_handle(x_scroll.clone())
+            .find_highlight(ctx.find_highlight.cloned());
+        if let Some(hint) = &code_opts.lang_hint {
+            widget = widget.lang_hint(hint.clone());
+        }
+        let sel_range = ctx.selection.block_range(leaf.index, leaf.text_len());
+        let wrapped = SelectableCodeBlockElement::new(SelectableCodeBlockConfig {
+            inner: widget.into_any_element(),
+            block_ix: leaf.index,
+            has_header: false,
+            show_line_numbers: code_opts.show_line_numbers,
+            start_line: code_opts.start_line,
+            text: leaf.plain_text.clone(),
+            selection_range: sel_range,
+            selection_overlay: ctx.theme.accent.opacity(0.18),
+            x_scroll,
+            frame_layouts: ctx.frame_layouts.clone(),
+        });
+        return vec![div().w_full().min_w_0().child(wrapped).into_any_element()];
+    }
+
     let total = doc.block_count();
     let mut elements = Vec::with_capacity(total + usize::from(streaming));
 
@@ -343,7 +429,33 @@ fn render_code_block(
 
     let leaf_ix = leaf.index;
     let code_id = (ctx.base_id.clone(), format!("md-code-{leaf_ix}"));
-    let mut widget = CodeBlock::new(code_id, spec.text.to_owned()).show_line_numbers(false);
+    let x_scroll = code_x_scroll(ctx, leaf_ix);
+    let local_find = ctx.find_highlight.and_then(|hl| {
+        let cursor = ctx.find_cursor.as_ref()?;
+        let count = spec
+            .text
+            .split('\n')
+            .map(|l| {
+                find_match_ranges(l, hl.query.as_ref(), MAX_FIND_MATCHES)
+                    .0
+                    .len()
+            })
+            .sum::<usize>();
+        let start_ord = cursor.get();
+        cursor.set(start_ord + count);
+        let active_ordinal = hl
+            .active_ordinal
+            .and_then(|ord| (ord >= start_ord && ord < start_ord + count).then(|| ord - start_ord));
+        Some(FindHighlight {
+            query: hl.query.clone(),
+            active_ordinal,
+            active_bounds: active_ordinal.and_then(|_| hl.active_bounds.clone()),
+        })
+    });
+    let mut widget = CodeBlock::new(code_id, spec.text.to_owned())
+        .show_line_numbers(false)
+        .x_scroll_handle(x_scroll.clone())
+        .find_highlight(local_find);
     if let Some(detected) = spec.lang {
         widget = widget.lang(detected);
     }
@@ -366,15 +478,18 @@ fn render_code_block(
 
     let sel_range = ctx.selection.block_range(leaf.index, leaf.text_len());
     let overlay_color = ctx.theme.accent.opacity(0.18);
-    let wrapped = SelectableCodeBlockElement::new(
-        widget.into_any_element(),
-        leaf.index,
+    let wrapped = SelectableCodeBlockElement::new(SelectableCodeBlockConfig {
+        inner: widget.into_any_element(),
+        block_ix: leaf.index,
         has_header,
-        leaf.plain_text.clone(),
-        sel_range,
-        overlay_color,
-        ctx.frame_layouts.clone(),
-    );
+        show_line_numbers: false,
+        start_line: 1,
+        text: leaf.plain_text.clone(),
+        selection_range: sel_range,
+        selection_overlay: overlay_color,
+        x_scroll,
+        frame_layouts: ctx.frame_layouts.clone(),
+    });
 
     div()
         .w_full()
@@ -561,22 +676,42 @@ fn render_table(
     }
 
     let cols = u16::try_from(col_count).unwrap_or(u16::MAX);
+    let x_scroll = code_x_scroll(ctx, first_leaf);
     div()
-        .id(table_id)
+        .relative()
         .w_full()
         .min_w_0()
-        .overflow_x_scroll()
-        .restrict_scroll_to_axis()
         .mt(theme.spacing.s8)
         .when(!is_last, |this| this.mb(theme.spacing.s12))
         .child(
             div()
-                .grid()
-                .grid_cols_max_content(cols)
-                .text_size(theme.font_sizes.fs_13)
-                .line_height(px(20.0))
-                .children(cells),
+                .id(table_id.clone())
+                .flex()
+                .flex_row()
+                .w_full()
+                .min_w_0()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&x_scroll)
+                .on_scroll(crate::widgets::scrollbar::contain_scroll_x(
+                    x_scroll.clone(),
+                ))
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols_max_content(cols)
+                        .flex_shrink_0()
+                        .min_w_full()
+                        .pb(px(8.0))
+                        .text_size(theme.font_sizes.fs_13)
+                        .line_height(px(20.0))
+                        .children(cells),
+                ),
         )
+        .child(crate::widgets::Scrollbar::horizontal(
+            (ctx.base_id.clone(), format!("md-table-bar-{first_leaf}")),
+            x_scroll,
+        ))
         .into_any_element()
 }
 
@@ -595,6 +730,7 @@ fn render_table_cell(
         .flex()
         .flex_col()
         .justify_center()
+        .min_w(px(84.0))
         .min_h(px(26.0))
         .py(theme.spacing.s4)
         .pr(theme.spacing.s16)
@@ -616,7 +752,8 @@ fn render_table_cell(
     if is_header {
         cell = cell
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.fg_dim);
+            .text_color(theme.fg_dim)
+            .whitespace_nowrap();
     } else if col == 0 {
         // Matches mockup `.md td:first-child` monospace column styling.
         cell = cell
@@ -656,14 +793,16 @@ fn build_selectable_inline_element(
     text_align: TextAlign,
     stretch_width: bool,
     ctx: &RenderContext<'_>,
-) -> SelectableTextElement {
+) -> AnyElement {
     let mut styled_data = styles_for_leaf(leaf, ctx.theme);
     if let Some(paths) = &ctx.path_links {
         styled_data = add_text_links(styled_data, paths, ctx.theme);
     }
+    let (highlights, probe) =
+        apply_find_to_text(styled_data.text.as_ref(), styled_data.highlights, ctx);
     let mut styled = StyledText::new(styled_data.text);
-    if !styled_data.highlights.is_empty() {
-        styled = styled.with_highlights(styled_data.highlights);
+    if !highlights.is_empty() {
+        styled = styled.with_highlights(highlights);
     }
     if !styled_data.font_family_overrides.is_empty() {
         styled = styled.with_font_family_overrides(styled_data.font_family_overrides);
@@ -706,20 +845,23 @@ fn build_selectable_inline_element(
     };
 
     let sel_range = ctx.selection.block_range(leaf.index, leaf.text_len());
-    SelectableTextElement::new(SelectableTextConfig {
-        inner,
-        layout,
-        block_ix: leaf.index,
-        text_len: leaf.text_len(),
-        text_align,
-        stretch_width,
-        code_ranges: styled_data.code_ranges,
-        selection_range: sel_range,
-        code_chip_bg: ctx.theme.surface_2,
-        code_chip_radius: ctx.theme.radii.xs,
-        selection_bg: ctx.theme.sel,
-        frame_layouts: ctx.frame_layouts.clone(),
-    })
+    wrap_with_probe(
+        SelectableTextElement::new(SelectableTextConfig {
+            inner,
+            layout,
+            block_ix: leaf.index,
+            text_len: leaf.text_len(),
+            text_align,
+            stretch_width,
+            code_ranges: styled_data.code_ranges,
+            selection_range: sel_range,
+            code_chip_bg: ctx.theme.surface_2,
+            code_chip_radius: ctx.theme.radii.xs,
+            selection_bg: ctx.theme.sel,
+            frame_layouts: ctx.frame_layouts.clone(),
+        }),
+        probe,
+    )
 }
 
 fn build_selectable_plain_element(
@@ -727,24 +869,31 @@ fn build_selectable_plain_element(
     text_align: TextAlign,
     stretch_width: bool,
     ctx: &RenderContext<'_>,
-) -> SelectableTextElement {
-    let styled = StyledText::new(leaf.plain_text.clone());
+) -> AnyElement {
+    let (highlights, probe) = apply_find_to_text(leaf.plain_text.as_ref(), Vec::new(), ctx);
+    let mut styled = StyledText::new(leaf.plain_text.clone());
+    if !highlights.is_empty() {
+        styled = styled.with_highlights(highlights);
+    }
     let layout = styled.layout().clone();
     let sel_range = ctx.selection.block_range(leaf.index, leaf.text_len());
-    SelectableTextElement::new(SelectableTextConfig {
-        inner: styled.into_any_element(),
-        layout,
-        block_ix: leaf.index,
-        text_len: leaf.text_len(),
-        text_align,
-        stretch_width,
-        code_ranges: Vec::new(),
-        selection_range: sel_range,
-        code_chip_bg: ctx.theme.surface_2,
-        code_chip_radius: ctx.theme.radii.xs,
-        selection_bg: ctx.theme.sel,
-        frame_layouts: ctx.frame_layouts.clone(),
-    })
+    wrap_with_probe(
+        SelectableTextElement::new(SelectableTextConfig {
+            inner: styled.into_any_element(),
+            layout,
+            block_ix: leaf.index,
+            text_len: leaf.text_len(),
+            text_align,
+            stretch_width,
+            code_ranges: Vec::new(),
+            selection_range: sel_range,
+            code_chip_bg: ctx.theme.surface_2,
+            code_chip_radius: ctx.theme.radii.xs,
+            selection_bg: ctx.theme.sel,
+            frame_layouts: ctx.frame_layouts.clone(),
+        }),
+        probe,
+    )
 }
 
 #[cfg(test)]

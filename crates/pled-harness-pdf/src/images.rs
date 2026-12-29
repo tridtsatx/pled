@@ -154,7 +154,7 @@ pub fn extract_and_prepare(
 
     let prepared = pled_harness_image::prepare(&raw_image_bytes)
         .map_err(|e| PdfError::Extract(format!("cannot prepare image {}: {e}", occ.id)))?;
-    Ok(PreparedImagePayload::from_prepared(
+    Ok(crate::protocol::payload_from_prepared(
         occ.id.clone(),
         occ.page,
         &prepared,

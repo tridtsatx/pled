@@ -223,7 +223,18 @@ impl PermissionCard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.resolved.is_some() || self.note_open {
+        if self.resolved.is_some() {
+            return;
+        }
+        if self.note_open {
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                self.note_open = false;
+                self.note_input
+                    .update(cx, |input, cx| input.clear(window, cx));
+                window.focus(&self.focus_handle, cx);
+                cx.notify();
+                cx.stop_propagation();
+            }
             return;
         }
         let ks = &event.keystroke;
@@ -373,7 +384,6 @@ impl Render for PermissionCard {
                                     this.open_note(window, cx);
                                 })),
                         )
-                        .child(div().flex_1())
                         .child(
                             Button::new("perm-explain", t!("overlay-permission-explain"))
                                 .ghost()
@@ -408,6 +418,7 @@ impl Render for PermissionCard {
             .flex()
             .flex_col()
             .w_full()
+            .max_h(crate::frame::size(window, cx).height - gpui::px(16.0))
             .rounded(theme.radii.md)
             .border(theme.borders.thin)
             .border_color(border_color)
@@ -418,36 +429,64 @@ impl Render for PermissionCard {
                 div()
                     .flex()
                     .flex_row()
+                    .flex_wrap()
                     .items_center()
-                    .gap(theme.spacing.s8)
+                    .gap_x(theme.spacing.s8)
+                    .gap_y(theme.spacing.s4)
                     .px(theme.spacing.s12)
                     .py(theme.spacing.s8)
                     .bg(header_bg)
                     .border_b(theme.borders.thin)
                     .border_color(theme.line)
-                    .child(header_icon(tone, edit, theme))
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
-                            .text_size(theme.font_sizes.fs_13)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.fg_strong)
-                            .text_ellipsis()
-                            .child(self.request.title.clone()),
+                            .min_w(gpui::px(140.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(theme.spacing.s8)
+                            .child(header_icon(tone, edit, theme))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(theme.font_sizes.fs_13)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.fg_strong)
+                                    .child(self.request.title.clone()),
+                            ),
                     )
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(theme.font_sizes.fs_12)
-                            .text_color(theme.fg_dim)
-                            .child(requested_by),
-                    )
-                    .child(Chip::new(risk_chip_label(self.request.risk)).tone(risk_chip_tone)),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(theme.spacing.s8)
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(theme.font_sizes.fs_12)
+                                    .text_color(theme.fg_dim)
+                                    .child(requested_by),
+                            )
+                            .child(
+                                Chip::new(risk_chip_label(self.request.risk)).tone(risk_chip_tone),
+                            ),
+                    ),
             )
-            .child(body_element)
-            .children(explain_element)
-            .child(actions_row)
+            .child(
+                div()
+                    .id(("permission-card-body", cx.entity_id()))
+                    .min_h_0()
+                    .flex_shrink(1.0)
+                    .overflow_y_scroll()
+                    .child(body_element)
+                    .children(explain_element),
+            )
+            .child(div().flex_shrink_0().child(actions_row))
             .into_any_element()
     }
 }

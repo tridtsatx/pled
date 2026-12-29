@@ -14,7 +14,7 @@ use pled_harness_types::{Effort, SessionId, SessionMeta};
 
 use crate::icons::git_branch_icon;
 use crate::theme::ActiveTheme as _;
-use crate::widgets::Scrollbar;
+use crate::widgets::{Scrollbar, spoiler_frame_driver};
 
 use super::empty_session_blocks::{
     render_context_block, render_recent_block, render_shortcuts_block,
@@ -75,6 +75,7 @@ pub struct RecentSessionItem {
     pub id: SessionId,
     pub title: SharedString,
     pub age: SharedString,
+    pub spoilered: bool,
 }
 
 impl RecentSessionItem {
@@ -98,6 +99,7 @@ impl RecentSessionItem {
                 id: m.id.clone(),
                 title: SharedString::from(m.title()),
                 age: SharedString::from(format_relative_age(m.updated_at_ms, now_ms)),
+                spoilered: false,
             })
             .collect()
     }
@@ -301,9 +303,11 @@ impl EmptySessionView {
 }
 
 impl Render for EmptySessionView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let entity_id = cx.entity_id();
+        let animate_spoilers =
+            window.is_window_active() && self.input.recent_sessions.iter().any(|s| s.spoilered);
         let beginner = self.input.beginner_mode;
         let subtitle = if beginner {
             self.input.model_label.to_string()
@@ -392,5 +396,8 @@ impl Render for EmptySessionView {
                 ("empty-session-scrollbar", entity_id),
                 self.scroll_handle.clone(),
             ))
+            .when(animate_spoilers, |this| {
+                this.child(spoiler_frame_driver(("es-spoiler-driver", entity_id)))
+            })
     }
 }

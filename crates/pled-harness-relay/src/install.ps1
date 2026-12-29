@@ -167,10 +167,10 @@ function Read-Listing([string]$Json) {
     return @($parsed.files)
 }
 
-# Splits pled-harness-<version>-x86_64-windows-<variant>.exe into @(version, variant), the variant
+# Splits pled-harness-<version>-x86_64-windows-<variant>.(zip|exe) into @(version, variant), the variant
 # as the installer names it (windows-v3): @() otherwise.
 function Split-Name([string]$Name) {
-    if ($Name -match '^pled-harness-([0-9][0-9.]*)-x86_64-windows-(v[0-9]+)\.exe$') {
+    if ($Name -match '^pled-harness-([0-9][0-9.]*)-x86_64-windows-(v[0-9]+)\.(zip|exe)$') {
         return , @($Matches[1], "windows-$($Matches[2])")
     }
     return @()
@@ -301,7 +301,7 @@ function Register-Windows([string]$Exe, [string]$Dir, $flags) {
 # Moves $From to $Dest. Windows cannot replace a running .exe, so an existing one is renamed to
 # pled.exe.old first (the trick self-update uses; pled.exe deletes its .old files on the next
 # start). An .old a still-running daemon holds stays; the next free pled.exe.old.<n> is used.
-function Move-IntoPlace([string]$From, [string]$Dest) {
+function Move-IntoPlace([string]$From, [string]$Dest, [bool]$CheckHarness = $true) {
     $old = $null
     foreach ($n in 0..8) {
         $candidate = if ($n -eq 0) { "$Dest.old" } else { "$Dest.old.$n" }
@@ -310,7 +310,7 @@ function Move-IntoPlace([string]$From, [string]$Dest) {
     if (-not $old) { Die "cannot replace $Dest; stop pled.exe and run again (nothing installed)" }
     $renamed = $false
     if (Test-Path -LiteralPath $Dest) {
-        Assert-Harness $Dest
+        if ($CheckHarness) { Assert-Harness $Dest }
         try {
             Move-Item -LiteralPath $Dest -Destination $old
             $renamed = $true
@@ -364,7 +364,18 @@ function Do-Install {
     }
     if (-not $script:VERSION) { Die "no pled build for $variant is published at $script:BASE" }
     if ($script:VERSION -match '[^0-9A-Za-z._-]') { Die "bad version: $script:VERSION" }
-    $name = "pled-harness-$script:VERSION-x86_64-$variant.exe"
+    $bundleName = "pled-harness-$script:VERSION-x86_64-$variant.zip"
+    $legacyName = "pled-harness-$script:VERSION-x86_64-$variant.exe"
+    $isBundle = $false
+    if ($null -ne (Listed-Size $script:FILES $bundleName)) {
+        $name = $bundleName
+        $isBundle = $true
+    } elseif ($script:FILES | Where-Object { $_.name -eq $bundleName }) {
+        $name = $bundleName
+        $isBundle = $true
+    } else {
+        $name = $legacyName
+    }
     Ok 'Version' "$script:VERSION ($found)"
 
     # 3. Where it goes; an update first checks whether it is needed.
@@ -396,24 +407,52 @@ function Do-Install {
     if (Test-Path -LiteralPath $dest -PathType Container) { Die "$dest is a directory" }
 
     # 4. Download beside the target (same volume: the move is a rename), check, then move in.
-    $script:TMP = Join-Path $dir ".pled-install-$PID-$(Get-Random).exe"
+    $ext = if ($isBundle) { '.zip' } else { '.exe' }
+    $script:TMP = Join-Path $dir ".pled-install-$PID-$(Get-Random)$ext"
     Say "installing $name"
     Get-File $name
-    $check = ''
-    $code = 1
+    $stage = ''
     try {
-        $check = (& $script:TMP --version 2>$null | Select-Object -First 1)
-        $code = $LASTEXITCODE
-    } catch { }
-    if ($code -ne 0 -or -not $check) { Die "the new $name does not run on this machine" }
-    Ok 'Check' "$check runs on this machine"
-    # Ask the verified binary before replacing anything. Check again at registration.
-    $flags = @()
-    if ($script:DESKTOP -eq '0') { $flags += '--no-shortcut', '--no-url-handler' }
-    & $script:TMP windows-integration install --check-only --dir $dir @flags
-    if ($LASTEXITCODE -ne 0) { Die 'Windows integration check failed; nothing installed' }
-    Move-IntoPlace $script:TMP $dest
-    $script:TMP = ''
+        if ($isBundle) {
+            $stage = Join-Path $dir ".pled-bundle-$PID-$(Get-Random)"
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+            Expand-Archive -LiteralPath $script:TMP -DestinationPath $stage -Force
+            $candidate = Join-Path $stage 'pled.exe'
+            if (-not (Test-Path -LiteralPath $candidate)) { Die "$name holds no pled.exe" }
+        } else {
+            $candidate = $script:TMP
+        }
+        $check = ''
+        $code = 1
+        try {
+            $check = (& $candidate --version 2>$null | Select-Object -First 1)
+            $code = $LASTEXITCODE
+        } catch { }
+        if ($code -ne 0 -or -not $check) { Die "the new $name does not run on this machine" }
+        Ok 'Check' "$check runs on this machine"
+        # Ask the verified binary before replacing anything. Check again at registration.
+        $flags = @()
+        if ($script:DESKTOP -eq '0') { $flags += '--no-shortcut', '--no-url-handler' }
+        & $candidate windows-integration install --check-only --dir $dir @flags
+        if ($LASTEXITCODE -ne 0) { Die 'Windows integration check failed; nothing installed' }
+        if ($isBundle) {
+            foreach ($companion in @('pled-daemon.exe', 'pled-doc-worker.exe')) {
+                $src = Join-Path $stage $companion
+                if (Test-Path -LiteralPath $src) {
+                    Move-IntoPlace $src (Join-Path $dir $companion) $false
+                }
+            }
+            Move-IntoPlace $candidate $dest $true
+            Remove-Item -LiteralPath $script:TMP -Force -ErrorAction SilentlyContinue
+        } else {
+            Move-IntoPlace $script:TMP $dest $true
+        }
+        $script:TMP = ''
+    } finally {
+        if ($stage -and (Test-Path -LiteralPath $stage)) {
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
     Ok 'Install' $dir
     Hint "installed $check at $dest"
 

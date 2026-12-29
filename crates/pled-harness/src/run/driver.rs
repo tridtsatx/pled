@@ -43,16 +43,38 @@ async fn interrupt_all(client_slot: &Mutex<Option<Arc<Client>>>) {
     }
 }
 
+#[cfg(test)]
 pub(super) async fn run_headless(opts: RunOptions) -> anyhow::Result<()> {
     run_headless_with_timeout(opts, HEADLESS_TIMEOUT).await
 }
 
+#[cfg(test)]
 pub(super) async fn run_headless_with_timeout(
     opts: RunOptions,
     timeout: std::time::Duration,
 ) -> anyhow::Result<()> {
+    run_headless_with_extras(
+        opts,
+        RunExtras {
+            timeout: Some(timeout),
+            ..RunExtras::default()
+        },
+    )
+    .await
+}
+
+pub(super) async fn run_headless_with_extras(
+    opts: RunOptions,
+    extras: RunExtras,
+) -> anyhow::Result<()> {
+    let timeout = extras.timeout.unwrap_or(HEADLESS_TIMEOUT);
     let client_slot = Arc::new(Mutex::new(None));
-    match tokio::time::timeout(timeout, run_headless_inner(opts, Arc::clone(&client_slot))).await {
+    match tokio::time::timeout(
+        timeout,
+        run_headless_inner(opts, extras, Arc::clone(&client_slot)),
+    )
+    .await
+    {
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => {
             interrupt_all(&client_slot).await;
@@ -68,8 +90,22 @@ pub(super) async fn run_headless_with_timeout(
     }
 }
 
+fn finish_turn_checked(
+    state: &RunState,
+    stop: TurnStop,
+    json: bool,
+    output_schema: Option<&serde_json::Value>,
+) -> anyhow::Result<()> {
+    finish_turn(stop, json)?;
+    if let Some(schema) = output_schema {
+        super::schema::validate_output_text(&state.final_assistant_text(), schema)?;
+    }
+    Ok(())
+}
+
 async fn run_headless_inner(
     opts: RunOptions,
+    extras: RunExtras,
     client_slot: Arc<Mutex<Option<Arc<Client>>>>,
 ) -> anyhow::Result<()> {
     let RunOptions {
@@ -80,6 +116,11 @@ async fn run_headless_inner(
         socket,
         paths,
     } = opts;
+    let RunExtras {
+        files,
+        timeout: _,
+        output_schema,
+    } = extras;
     let mut client_opts = ClientOptions::new(paths, pled_harness_config::APP_VERSION);
     client_opts.socket = socket;
     client_opts.frontend = Some(pled_harness_types::ClientFrontend::Run);
@@ -140,26 +181,40 @@ async fn run_headless_inner(
     let message_id = format!("headless-{}", ClientId::generate());
     let admission_turn = TurnId::new(format!("trn_{message_id}"));
     let mut state = RunState::new(&snapshot, context, admission_turn);
+    if !json {
+        for item in &snapshot.transcript {
+            if let pled_harness_types::TranscriptKind::Notice {
+                level: pled_harness_types::ToastLevel::Warn,
+                text,
+            } = &item.kind
+                && text.contains("--max-budget-usd")
+            {
+                eprintln!("pled: warning: {text}");
+                let _ = std::io::stderr().flush();
+            }
+        }
+    }
 
     drain_pending_permissions(&client, &mut state).await?;
-    let mut prompt_retry = match submit_prompt(&client, &mut state, &prompt, &message_id).await? {
-        PromptAttempt::Submitted => false,
-        PromptAttempt::Retry => true,
-    };
+    let mut prompt_retry =
+        match submit_prompt(&client, &mut state, &prompt, &files, &message_id).await? {
+            PromptAttempt::Submitted => false,
+            PromptAttempt::Retry => true,
+        };
     if let Some(stop) = state.current_stop() {
-        return finish_turn(stop, json);
+        return finish_turn_checked(&state, stop, json, output_schema.as_ref());
     }
     let mut recovery_reason: Option<&'static str> = None;
     let mut saw_disconnect = false;
 
     loop {
         if prompt_retry && state.snapshot_ready {
-            match submit_prompt(&client, &mut state, &prompt, &message_id).await? {
+            match submit_prompt(&client, &mut state, &prompt, &files, &message_id).await? {
                 PromptAttempt::Submitted => prompt_retry = false,
                 PromptAttempt::Retry => {}
             }
             if !prompt_retry && let Some(stop) = state.current_stop() {
-                return finish_turn(stop, json);
+                return finish_turn_checked(&state, stop, json, output_schema.as_ref());
             }
         }
         let client_event = events_rx.recv().await.ok_or_else(|| {
@@ -196,6 +251,7 @@ async fn run_headless_inner(
                         json,
                         recovery_reason,
                         prompt: &prompt,
+                        files: &files,
                         message_id: &message_id,
                     },
                     &mut prompt_retry,
@@ -205,7 +261,7 @@ async fn run_headless_inner(
                     SnapshotOutcome::Ignored => {}
                     SnapshotOutcome::Continue => recovery_reason = None,
                     SnapshotOutcome::Complete(stop) => {
-                        return finish_turn(stop, json);
+                        return finish_turn_checked(&state, stop, json, output_schema.as_ref());
                     }
                 }
             }
@@ -225,6 +281,7 @@ async fn run_headless_inner(
                                 json,
                                 recovery_reason,
                                 prompt: &prompt,
+                                files: &files,
                                 message_id: &message_id,
                             },
                             &mut prompt_retry,
@@ -234,7 +291,12 @@ async fn run_headless_inner(
                             SnapshotOutcome::Ignored => {}
                             SnapshotOutcome::Continue => recovery_reason = None,
                             SnapshotOutcome::Complete(stop) => {
-                                return finish_turn(stop, json);
+                                return finish_turn_checked(
+                                    &state,
+                                    stop,
+                                    json,
+                                    output_schema.as_ref(),
+                                );
                             }
                         }
                     }
@@ -322,6 +384,16 @@ async fn run_headless_inner(
                         );
                         let _ = std::io::stderr().flush();
                     }
+                    if let Event::ItemAdded(item) = &event
+                        && let pled_harness_types::TranscriptKind::Notice {
+                            level: pled_harness_types::ToastLevel::Warn,
+                            text,
+                        } = &item.kind
+                        && text.contains("--max-budget-usd")
+                    {
+                        eprintln!("pled: warning: {text}");
+                        let _ = std::io::stderr().flush();
+                    }
                     if let Event::ItemAdded(item) | Event::ItemUpdated(item) = &event
                         && let Some((title, status)) = state.observe_tool(item)
                     {
@@ -372,7 +444,7 @@ async fn run_headless_inner(
                 }
                 drain_pending_permissions(&client, &mut state).await?;
                 if let Some(stop) = state.current_stop() {
-                    return finish_turn(stop, json);
+                    return finish_turn_checked(&state, stop, json, output_schema.as_ref());
                 }
             }
         }

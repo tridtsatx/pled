@@ -194,3 +194,92 @@ fn streaming_answer_is_only_the_newest_unfinished_text_of_a_live_turn() {
         None
     );
 }
+
+fn user(cell_id: u64) -> TimelineEntry {
+    TimelineEntry {
+        key: TimelineKey::User(cell_id),
+        version: 0,
+        kind: TimelineEntryKind::User {
+            cell_id,
+            turn_number: 1,
+            text: "send now".to_owned(),
+            ts_ms: 0,
+            images: Vec::new(),
+            files: Vec::new(),
+        },
+    }
+}
+
+fn background_result(cell_id: u64) -> TimelineEntry {
+    TimelineEntry {
+        key: TimelineKey::BackgroundResult(cell_id),
+        version: 0,
+        kind: TimelineEntryKind::BackgroundResult {
+            cell_id,
+            result: pled_harness_app::state::BackgroundResult {
+                kind: pled_harness_app::state::BackgroundKind::Task,
+                label: "ssh mikrotik".to_owned(),
+                outcome: pled_harness_app::state::BackgroundOutcome::Completed,
+                exit_code: Some(0),
+                duration_ms: 61_000,
+            },
+        },
+    }
+}
+
+fn notice(cell_id: u64) -> TimelineEntry {
+    TimelineEntry {
+        key: TimelineKey::Notice(cell_id),
+        version: 0,
+        kind: TimelineEntryKind::Notice {
+            cell_id,
+            level: pled_harness_types::ToastLevel::Info,
+            text: "info".to_owned(),
+        },
+    }
+}
+
+fn warn_block(cell_id: u64) -> TimelineEntry {
+    TimelineEntry {
+        key: TimelineKey::WarnBlock(cell_id),
+        version: 0,
+        kind: TimelineEntryKind::WarnBlock {
+            cell_id,
+            text: "warn".to_owned(),
+        },
+    }
+}
+
+#[test]
+fn send_now_user_message_supersedes_unfinished_thinking() {
+    let mut exp = ThinkingExpansion::default();
+    let before = vec![thinking(1, false), working()];
+    assert_eq!(streaming_thought(&before, true), Some(1));
+    exp.follow_streaming(Some(1));
+    assert!(exp.is_streaming(1));
+
+    let after = vec![thinking(1, false), user(2), working()];
+    assert_eq!(streaming_thought(&after, true), None);
+    assert_eq!(exp.follow_streaming(None), [Some(1), None]);
+    assert!(!exp.is_streaming(1));
+    assert_eq!(exp.streaming(), None);
+}
+
+#[test]
+fn background_result_and_notices_keep_streaming_thought_and_answer_active() {
+    assert_eq!(
+        streaming_thought(&[thinking(1, false), background_result(2), working()], true),
+        Some(1)
+    );
+    assert_eq!(
+        streaming_thought(
+            &[thinking(1, false), notice(2), warn_block(3), working()],
+            true,
+        ),
+        Some(1)
+    );
+    assert_eq!(
+        streaming_answer(&[answer(1, false), background_result(2), working()], true),
+        Some(1)
+    );
+}

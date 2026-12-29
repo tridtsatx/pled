@@ -13,15 +13,134 @@
 //! tool set is a whitelist (`bash`, `context`), the prompt is the short descriptive one,
 //! and compaction is the model's own plus the overflow path (`economy::directed`).
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
 use pled_harness_provider::registry::ProviderRegistry;
 use pled_harness_tools::ToolRegistry;
 use pled_harness_tools::builtin::{context, edit, multi_edit};
 use pled_harness_types::{
     Config, EditFormat, Effort, ModelProfile, ModelRoute, ModelTier, PromptVariant, PruningMode,
+    SessionId,
 };
 
 use crate::agent::Agent;
 use crate::session::Session;
+
+/// Per-session CI controls set via `Attach::New` or `Request::SetProfile`.
+/// Kept in a bounded registry (mirroring `style_guard`) so `Session` does not
+/// churn unrelated test literals. Removed eagerly in `Core::close_session_locked`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SessionControls {
+    pub profile: Option<PromptVariant>,
+    pub max_turns: Option<u32>,
+    pub max_budget_usd: Option<f64>,
+    last_used: u64,
+}
+
+const MAX_CONTROL_SESSIONS: usize = 1024;
+
+#[derive(Default)]
+struct ControlsRegistry {
+    sessions: HashMap<SessionId, SessionControls>,
+    tick: u64,
+}
+
+static SESSION_CONTROLS: LazyLock<Mutex<ControlsRegistry>> =
+    LazyLock::new(|| Mutex::new(ControlsRegistry::default()));
+
+/// Record initial CI controls from `Attach::New` for `session_id`.
+pub(crate) fn set_session_controls(
+    session_id: &SessionId,
+    profile: Option<PromptVariant>,
+    max_turns: Option<u32>,
+    max_budget_usd: Option<f64>,
+) {
+    if profile.is_none() && max_turns.is_none() && max_budget_usd.is_none() {
+        forget_session_controls(session_id);
+        return;
+    }
+    let mut reg = SESSION_CONTROLS.lock().unwrap_or_else(|p| p.into_inner());
+    reg.tick = reg.tick.saturating_add(1);
+    let tick = reg.tick;
+    if reg.sessions.len() >= MAX_CONTROL_SESSIONS && !reg.sessions.contains_key(session_id) {
+        let oldest = reg
+            .sessions
+            .iter()
+            .min_by_key(|(_, v)| v.last_used)
+            .map(|(k, _)| k.clone());
+        if let Some(key) = oldest {
+            reg.sessions.remove(&key);
+        }
+    }
+    reg.sessions.insert(
+        session_id.clone(),
+        SessionControls {
+            profile,
+            max_turns,
+            max_budget_usd,
+            last_used: tick,
+        },
+    );
+}
+
+/// Read the session's CI controls, if any were configured.
+pub(crate) fn session_controls(session_id: &SessionId) -> Option<SessionControls> {
+    let mut reg = SESSION_CONTROLS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(entry) = reg.sessions.get(session_id).copied() {
+        reg.tick = reg.tick.saturating_add(1);
+        let tick = reg.tick;
+        if let Some(slot) = reg.sessions.get_mut(session_id) {
+            slot.last_used = tick;
+        }
+        return Some(entry);
+    }
+    None
+}
+
+/// Drop `session_id`'s CI controls (session close / eviction).
+pub(crate) fn forget_session_controls(session_id: &SessionId) {
+    SESSION_CONTROLS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .sessions
+        .remove(session_id);
+}
+
+fn evict_oldest_control(reg: &mut ControlsRegistry, session_id: &SessionId) {
+    if reg.sessions.len() >= MAX_CONTROL_SESSIONS && !reg.sessions.contains_key(session_id) {
+        let oldest = reg
+            .sessions
+            .iter()
+            .min_by_key(|(_, v)| v.last_used)
+            .map(|(k, _)| k.clone());
+        if let Some(key) = oldest {
+            reg.sessions.remove(&key);
+        }
+    }
+}
+
+/// Update only the prompt-profile override for `session_id`, preserving limits.
+fn update_session_profile(session_id: &SessionId, profile: Option<PromptVariant>) {
+    let mut reg = SESSION_CONTROLS.lock().unwrap_or_else(|p| p.into_inner());
+    let current = reg.sessions.get(session_id).copied().unwrap_or_default();
+    if profile.is_none() && current.max_turns.is_none() && current.max_budget_usd.is_none() {
+        reg.sessions.remove(session_id);
+        return;
+    }
+    reg.tick = reg.tick.saturating_add(1);
+    let tick = reg.tick;
+    evict_oldest_control(&mut reg, session_id);
+    reg.sessions.insert(
+        session_id.clone(),
+        SessionControls {
+            profile,
+            max_turns: current.max_turns,
+            max_budget_usd: current.max_budget_usd,
+            last_used: tick,
+        },
+    );
+}
 
 /// The prefix-shaping part of an agent's profile, for the route it was resolved on.
 /// Owner: [`Agent`], one slot, replaced when the agent's route changes.
@@ -61,9 +180,54 @@ pub(crate) fn unset_effort(
 }
 
 impl Session {
-    /// The effective profile of `route` under this session's config (see [`profile_of`]).
+    /// The effective profile of `route` under this session's config and any
+    /// active session profile override (see [`profile_of`]).
     pub fn model_profile(&self, route: &ModelRoute) -> ModelProfile {
-        profile_of(&self.config, &self.providers, route)
+        let mut profile = profile_of(&self.config, &self.providers, route);
+        if let Some(override_variant) = session_controls(&self.id).and_then(|c| c.profile) {
+            profile.prompt = override_variant;
+        }
+        profile
+    }
+
+    /// Override (or clear with `None`) this session's prompt profile variant.
+    /// Invalidates cached per-agent `profile_pin` entries so the next request
+    /// resolves the updated prompt and tool set.
+    pub fn set_profile(&self, profile: Option<PromptVariant>) {
+        update_session_profile(&self.id, profile);
+        let agents: Vec<_> = self
+            .agents
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        for agent in agents {
+            *agent.profile_pin.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        }
+    }
+
+    /// Check whether this session has reached its `Attach::New` CI limits
+    /// (`max_turns` or `max_budget_usd`). Returns a clear terminal message when reached.
+    pub(crate) fn check_limits(&self) -> Option<String> {
+        let limits = session_controls(&self.id)?;
+        let usage = self.usage.read().unwrap_or_else(|p| p.into_inner());
+        if let Some(max_turns) = limits.max_turns
+            && usage.turns >= max_turns
+        {
+            return Some(format!(
+                "Session stopped: reached max_turns limit ({max_turns})"
+            ));
+        }
+        if let Some(max_budget) = limits.max_budget_usd
+            && let Some(spent) = usage.cost_usd
+            && spent >= max_budget
+        {
+            return Some(format!(
+                "Session stopped: reached max_budget_usd limit (${spent:.4} >= ${max_budget:.4})"
+            ));
+        }
+        None
     }
 
     /// `agent`'s pinned prompt variant and edit format, resolved now when the agent has
@@ -101,6 +265,21 @@ impl Session {
             .unwrap_or_else(|p| p.into_inner())
             .snapshot();
         narrow(tools, pin.edit, pin.hints, pin.prompt)
+    }
+}
+
+impl crate::core::Core {
+    /// Apply or clear a session's prompt-profile override (`Request::SetProfile`).
+    pub(crate) async fn set_profile(
+        &self,
+        session_id: &SessionId,
+        profile: Option<PromptVariant>,
+    ) -> Result<(), crate::CoreError> {
+        let session = self
+            .session(session_id)
+            .ok_or_else(|| crate::CoreError::SessionNotFound(session_id.clone()))?;
+        session.set_profile(profile);
+        Ok(())
     }
 }
 

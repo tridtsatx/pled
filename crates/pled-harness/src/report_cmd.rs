@@ -15,13 +15,13 @@ use anyhow::{Context, bail};
 use pled_harness_auth::store::AuthStore;
 use pled_harness_client::{Client, ClientOptions};
 use pled_harness_config::Paths;
-use pled_harness_exec::SecretSet;
 use pled_harness_telemetry::{
     AuditContext, BugCategory as WireBugCategory, BugDiagnostics,
     FeedbackCategory as WireFeedbackCategory, ReportSource as WireReportSource, app_from_version,
     build_bug_report, build_feedback, crash, files::Files, scrub_log_files, send, system,
     verify_bug_report_preview, verify_feedback,
 };
+use pled_harness_types::SecretSet;
 use pled_harness_types::{
     BugCategory, BugReportPreview, Config, FeedbackCategory, Reply, ReportSource, Request,
     SessionId,
@@ -441,7 +441,7 @@ fn collect_standalone_secrets(config: &Config, auth: Option<&AuthStore>) -> Secr
         }
         push_secret_headers(&mut found, id, &provider.headers);
     }
-    for builtin in pled_harness_provider::builtin_providers() {
+    for builtin in pled_harness_config::builtin_provider_metas() {
         if let Some(key) = builtin.env_key() {
             found.push((format!("{} api key", builtin.id), key));
         }

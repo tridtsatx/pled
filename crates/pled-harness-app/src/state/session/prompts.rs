@@ -211,6 +211,14 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
         !self.retry_requests.is_empty()
     }
 
+    /// Drains every queued retry batch unconditionally (used by frontends that restore
+    /// failed messages directly into the composer draft so pressing Enter resends them).
+    pub fn drain_retry_batches(&mut self) -> Vec<PromptBatch> {
+        std::mem::take(&mut self.retry_requests)
+            .into_iter()
+            .collect()
+    }
+
     pub fn queue_sequence(&mut self, sequence: PromptBatch) -> bool {
         if self.pending_sequences.len() >= DEFERRED_SEQUENCE_CAP {
             return false;

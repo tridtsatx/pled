@@ -32,7 +32,7 @@ pub(super) fn render_permission_body(
             .child(
                 Diff::from_unified(format!("perm-diff-{}", request.id), patch)
                     .file_path(path)
-                    .max_height(px(280.0)),
+                    .max_height(px(200.0)),
             )
             .into_any_element(),
         PermissionBody::Command {
@@ -58,11 +58,16 @@ pub(super) fn render_permission_body(
                     .line_height(px(19.0))
                     .child(
                         div()
+                            .id(gpui::SharedString::from(format!(
+                                "perm-cmd-scroll-{}",
+                                request.id.as_str()
+                            )))
                             .flex()
                             .flex_row()
                             .items_start()
                             .gap(theme.spacing.s6)
-                            .child(div().text_color(theme.fg_faint).child("$"))
+                            .overflow_x_scroll()
+                            .child(div().flex_shrink_0().text_color(theme.fg_faint).child("$"))
                             .child(
                                 div()
                                     .flex_1()
@@ -75,6 +80,8 @@ pub(super) fn render_permission_body(
             .when_some(risk_summary, |this, summary| {
                 this.child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .text_size(theme.font_sizes.fs_13)
                         .text_color(theme.fg)
                         .child(summary),
@@ -137,6 +144,8 @@ pub(super) fn render_explain_box(explain: &ExplainState, theme: &Theme) -> Optio
                     )
                     .child(
                         div()
+                            .w_full()
+                            .min_w_0()
                             .text_size(theme.font_sizes.fs_12)
                             .line_height(px(18.0))
                             .text_color(theme.fg)
@@ -210,11 +219,12 @@ pub(super) fn render_resolved_permission(
         .child(div().text_color(theme.fg).child(label))
         .child(
             div()
+                .flex_1()
                 .min_w_0()
+                .truncate()
                 .font_family(theme.fonts.mono.clone())
                 .text_size(theme.font_sizes.fs_12)
                 .text_color(theme.fg_strong)
-                .text_ellipsis()
                 .child(request.title.clone()),
         )
         .when_some(reason, |this, note| {

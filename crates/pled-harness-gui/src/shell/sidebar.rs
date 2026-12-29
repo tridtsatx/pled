@@ -10,7 +10,7 @@ use pled_harness_i18n::t;
 use pled_harness_types::SessionId;
 use pled_harness_types::time::now_ms;
 
-use crate::icons::{plus_icon, search_icon, settings_icon, x_icon};
+use crate::icons::{layers_icon, plus_icon, search_icon, settings_icon, x_icon};
 use crate::overlays::sessions::SessionEntry;
 use crate::theme::ActiveTheme as _;
 use crate::widgets::{IconButton, KbdGroup, Scrollbar};
@@ -72,6 +72,16 @@ pub fn connection_label(
 
 /// Renders the left sessions sidebar.
 pub fn render_sidebar(model: SidebarModel<'_>, actions: SidebarActions, cx: &App) -> AnyElement {
+    render_sidebar_with_usage(model, actions, None, cx)
+}
+
+/// Renders the left sessions sidebar with an optional action row that opens the Usage view.
+pub fn render_sidebar_with_usage(
+    model: SidebarModel<'_>,
+    actions: SidebarActions,
+    on_open_usage: Option<UiCallback>,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let groups = sidebar_groups(model.entries, model.pinned_projects);
     let now = now_ms();
@@ -131,7 +141,7 @@ pub fn render_sidebar(model: SidebarModel<'_>, actions: SidebarActions, cx: &App
                     "sidebar-new-session",
                     t!("shell-sidebar-new-session"),
                     plus_icon(theme.fg, px(15.0)),
-                    ["Ctrl", "N"],
+                    Some(["Ctrl", "N"]),
                     on_new,
                     cx,
                 ))
@@ -139,10 +149,20 @@ pub fn render_sidebar(model: SidebarModel<'_>, actions: SidebarActions, cx: &App
                     "sidebar-find-session",
                     t!("shell-sidebar-find-session"),
                     search_icon(theme.fg, px(15.0)),
-                    ["Ctrl", "P"],
+                    Some(["Ctrl", "P"]),
                     on_find,
                     cx,
-                )),
+                ))
+                .when_some(on_open_usage, |this, on_usage| {
+                    this.child(render_sidebar_action_row(
+                        "sidebar-usage",
+                        t!("shell-sidebar-usage"),
+                        layers_icon(theme.fg, px(15.0)),
+                        None,
+                        on_usage,
+                        cx,
+                    ))
+                }),
         )
         .child(
             div()
@@ -156,50 +176,55 @@ pub fn render_sidebar(model: SidebarModel<'_>, actions: SidebarActions, cx: &App
                         .size_full()
                         .overflow_y_scroll()
                         .track_scroll(&model.scroll_handle)
-                        .px(theme.spacing.s8)
-                        .pb(theme.spacing.s8)
-                        .flex()
-                        .flex_col()
-                        .gap(theme.spacing.s12)
-                        .when(groups.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .px(theme.spacing.s8)
-                                    .py(theme.spacing.s12)
-                                    .text_size(theme.font_sizes.fs_12)
-                                    .text_color(theme.fg_faint)
-                                    .child(t!("shell-sidebar-no-sessions")),
-                            )
-                        })
-                        .children(groups.into_iter().map(|group| {
-                            let rows: Vec<AnyElement> = group
-                                .rows
-                                .iter()
-                                .filter_map(|&ix| model.entries.get(ix))
-                                .map(|entry| {
-                                    render_session_row(
-                                        entry,
-                                        now,
-                                        model.selection.contains(&entry.meta.id),
-                                        lineage_tooltip(entry, model.entries),
-                                        on_click.clone(),
-                                        on_menu.clone(),
-                                        cx,
-                                    )
-                                })
-                                .collect();
+                        .child(
                             div()
+                                .w_full()
+                                .px(theme.spacing.s8)
+                                .pb(theme.spacing.s8)
                                 .flex()
                                 .flex_col()
-                                .gap(theme.spacing.s2)
-                                .child(render_group_header(
-                                    &group.kind,
-                                    group.title,
-                                    on_project_menu.clone(),
-                                    cx,
-                                ))
-                                .children(rows)
-                        })),
+                                .gap(theme.spacing.s12)
+                                .when(groups.is_empty(), |this| {
+                                    this.child(
+                                        div()
+                                            .px(theme.spacing.s8)
+                                            .py(theme.spacing.s12)
+                                            .text_size(theme.font_sizes.fs_12)
+                                            .text_color(theme.fg_faint)
+                                            .child(t!("shell-sidebar-no-sessions")),
+                                    )
+                                })
+                                .children(groups.into_iter().map(|group| {
+                                    let rows: Vec<AnyElement> = group
+                                        .rows
+                                        .iter()
+                                        .filter_map(|&ix| model.entries.get(ix))
+                                        .map(|entry| {
+                                            render_session_row(
+                                                entry,
+                                                now,
+                                                model.selection.contains(&entry.meta.id),
+                                                lineage_tooltip(entry, model.entries),
+                                                on_click.clone(),
+                                                on_menu.clone(),
+                                                cx,
+                                            )
+                                        })
+                                        .collect();
+                                    div()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(theme.spacing.s2)
+                                        .child(render_group_header(
+                                            &group.kind,
+                                            group.title,
+                                            on_project_menu.clone(),
+                                            cx,
+                                        ))
+                                        .children(rows)
+                                })),
+                        ),
                 )
                 .child(Scrollbar::vertical(
                     "sidebar-sessions-vbar",
@@ -261,7 +286,7 @@ fn render_sidebar_action_row(
     id: &'static str,
     label: impl Into<gpui::SharedString>,
     icon: impl IntoElement,
-    keys: [&'static str; 2],
+    keys: Option<[&'static str; 2]>,
     on_click: UiCallback,
     cx: &App,
 ) -> AnyElement {
@@ -288,7 +313,7 @@ fn render_sidebar_action_row(
                 .text_color(theme.fg)
                 .child(label.into()),
         )
-        .child(KbdGroup::new(keys))
+        .when_some(keys, |this, keys| this.child(KbdGroup::new(keys)))
         .into_any_element()
 }
 

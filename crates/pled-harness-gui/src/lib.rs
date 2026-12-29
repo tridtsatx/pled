@@ -13,6 +13,7 @@ pub mod icons;
 pub mod ladybug;
 pub mod lightbox;
 pub mod markdown;
+pub mod notifications;
 mod open_window;
 pub mod overlays;
 pub mod promo;
@@ -36,6 +37,9 @@ use pled_harness_types::{Attach, Config, Request};
 mod standalone;
 #[cfg(feature = "standalone")]
 pub use standalone::{GuiError, run};
+
+#[cfg(all(test, feature = "standalone"))]
+mod visual_audit;
 
 /// What the app model starts from: what the `pled` binary passes into the desktop GUI
 /// and what an embedded panel builds from its [`embed::EmbedOptions`].

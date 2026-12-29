@@ -135,7 +135,7 @@ impl Core {
         for task in &tasks {
             self.deps.tasks.discard(&task.id);
         }
-        self.forget_deleted(id);
+        self.forget_deleted(id).await;
         log::info!("deleted session {id} ({} tasks)", tasks.len());
         let reply = Reply::SessionDeleted {
             session: id.clone(),
@@ -162,11 +162,12 @@ impl Core {
     }
 
     /// Per-session bookkeeping that would otherwise point at a deleted id.
-    fn forget_deleted(&self, id: &SessionId) {
+    async fn forget_deleted(&self, id: &SessionId) {
         self.idempotent_sessions
             .write()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|identity, session| identity != id && session != id);
+            .forget(id);
+        self.user_message_ids.write().await.remove(id);
         self.deferred_recovery
             .lock()
             .unwrap_or_else(|p| p.into_inner())

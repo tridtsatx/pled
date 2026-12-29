@@ -34,7 +34,7 @@ async fn a_path_image_is_stored_and_outlives_its_file() {
     let path = dir.path().join("paste-1.png");
     std::fs::write(&path, png_bytes()).unwrap();
 
-    let out = store_sources(vec![ImageSource::Path(path.clone())], true)
+    let out = store_sources(vec![ImageSource::Path(path.clone())], true, None)
         .await
         .expect("stored");
     std::fs::remove_file(&path).unwrap();
@@ -70,6 +70,7 @@ async fn raw_bytes_are_stored_and_a_stored_image_passes_through() {
             stored.clone(),
         ],
         true,
+        None,
     )
     .await
     .expect("stored");
@@ -82,13 +83,13 @@ async fn raw_bytes_are_stored_and_a_stored_image_passes_through() {
 async fn an_unreadable_image_fails_only_a_vision_model() {
     init_store();
     let missing = ImageSource::Path("/nonexistent/pled-test/gone.png".into());
-    let err = store_sources(vec![missing.clone()], true)
+    let err = store_sources(vec![missing.clone()], true, None)
         .await
         .expect_err("a vision model would get nothing");
     assert!(err.to_string().contains("gone.png"), "{err}");
 
     // Without vision the image is only ever its text placeholder: no error.
-    let out = store_sources(vec![missing.clone()], false)
+    let out = store_sources(vec![missing.clone()], false, None)
         .await
         .expect("kept");
     assert_eq!(out, vec![missing]);
@@ -142,7 +143,7 @@ async fn path_image_rejects_secrets_and_special_files() {
     let dir = tempfile::tempdir().unwrap();
     let secret = dir.path().join(".env");
     std::fs::write(&secret, png_bytes()).unwrap();
-    let err = store_sources(vec![ImageSource::Path(secret.clone())], true)
+    let err = store_sources(vec![ImageSource::Path(secret.clone())], true, None)
         .await
         .expect_err("secret image path must be rejected");
     assert!(err.to_string().contains("secrets"), "{err}");
@@ -151,14 +152,65 @@ async fn path_image_rejects_secrets_and_special_files() {
     {
         let link = dir.path().join("innocent.png");
         std::os::unix::fs::symlink(&secret, &link).unwrap();
-        let err = store_sources(vec![ImageSource::Path(link)], true)
+        let err = store_sources(vec![ImageSource::Path(link)], true, None)
             .await
             .expect_err("symlink to secret must be rejected");
         assert!(err.to_string().contains("secrets"), "{err}");
 
-        let err = store_sources(vec![ImageSource::Path("/dev/zero".into())], true)
+        let err = store_sources(vec![ImageSource::Path("/dev/zero".into())], true, None)
             .await
             .expect_err("/dev/zero must be rejected");
         assert!(err.to_string().contains("regular file"), "{err}");
     }
+}
+
+#[tokio::test]
+async fn upload_image_is_stored_and_missing_upload_fails_for_vision() {
+    use sha2::Digest;
+
+    init_store();
+    let dir = tempfile::tempdir().unwrap();
+    let uploads = crate::uploads::UploadStore::new(dir.path());
+    let scope = uploads.scope("test-owner");
+    let raw = png_bytes();
+    let hash: String = sha2::Sha256::digest(&raw)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    uploads
+        .put_chunk(
+            &scope,
+            crate::uploads::Chunk {
+                sha256: &hash,
+                name: "shot.png",
+                size: raw.len() as u64,
+                offset: 0,
+                upload: None,
+                data: &raw,
+            },
+        )
+        .expect("upload stored");
+
+    let source = ImageSource::Upload {
+        hash: hash.clone(),
+        mime: "image/png".into(),
+        name: "shot.png".into(),
+    };
+    let out = store_sources(vec![source], true, Some(uploads.clone()))
+        .await
+        .expect("stored");
+    let image = stored_ref(&out[0]);
+    assert_eq!((image.width, image.height), (Some(20), Some(10)));
+    assert_eq!(image.name.as_deref(), Some("shot.png"));
+    assert!(pled_harness_image::store::load(&image.hash).is_ok());
+
+    let missing = ImageSource::Upload {
+        hash: "b".repeat(64),
+        mime: "image/png".into(),
+        name: "missing.png".into(),
+    };
+    let err = store_sources(vec![missing], true, Some(uploads))
+        .await
+        .expect_err("missing upload must fail for vision model");
+    assert!(err.to_string().contains("missing.png"), "{err}");
 }

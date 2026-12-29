@@ -22,8 +22,21 @@ const PREFERRED_STT_PROVIDERS: &[&str] = &[
     "siliconflow-cn",
     "zai",
     "zhipuai",
+    "alibaba-token-plan",
+    "alibaba-token-plan-cn",
     "alibaba",
     "alibaba-cn",
+];
+
+/// Builtin providers whose `/chat/completions` endpoint accepts OpenAI-style `input_audio`.
+const CHAT_AUDIO_FALLBACK_PROVIDERS: &[&str] = &[
+    "openrouter",
+    "gemini",
+    "openai-api",
+    "alibaba",
+    "alibaba-cn",
+    "alibaba-token-plan",
+    "alibaba-token-plan-cn",
 ];
 
 /// A resolved STT route together with its live provider handle and catalog metadata.
@@ -53,16 +66,16 @@ impl ProviderRegistry {
             .or_else(|| configured.map(str::trim).filter(|s| !s.is_empty()));
         if let Some(raw) = explicit {
             let route = self
-                .parse_stt_route(raw)
+                .parse_explicit_route(raw, |p| p.supports_stt())
                 .ok_or_else(|| ProviderError::Config(format!("invalid voice model '{raw}'")))?;
             self.check_model_allowed(&route)?;
-            self.check_zdr(&route)?;
             let provider = self
                 .resolve_provider(&route.provider)
                 .await
                 .ok_or_else(|| {
                     ProviderError::Config(format!("unknown STT provider '{}'", route.provider))
                 })?;
+            self.check_zdr(&route)?;
             if !provider.supports_stt() {
                 return Err(ProviderError::Config(format!(
                     "provider '{}' does not support speech-to-text",
@@ -70,6 +83,19 @@ impl ProviderRegistry {
                 )));
             }
             let info = self.stt_model_info(&provider, &route);
+            if matches!(
+                info.kind,
+                ModelKind::Tts
+                    | ModelKind::Image
+                    | ModelKind::Video
+                    | ModelKind::Embedding
+                    | ModelKind::Rerank
+            ) {
+                return Err(ProviderError::Config(format!(
+                    "voice model '{route}' is a {} model and cannot transcribe speech; choose an STT model or clear [voice].model",
+                    info.kind.as_str()
+                )));
+            }
             return Ok(SttRoute {
                 route,
                 provider,
@@ -120,11 +146,14 @@ impl ProviderRegistry {
                 return Ok(resolved);
             }
         }
-        // 3. Audio-capable chat models (e.g. Gemini, OpenRouter).
-        for model in models
-            .iter()
-            .filter(|m| m.kind == ModelKind::Chat && m.supports_audio)
-        {
+        // 3. Audio-capable chat models on providers known to accept `input_audio`
+        // (plus custom non-builtin endpoints).
+        for model in models.iter().filter(|m| {
+            m.kind == ModelKind::Chat
+                && m.supports_audio
+                && (CHAT_AUDIO_FALLBACK_PROVIDERS.contains(&m.route.provider.as_str())
+                    || crate::builtin::find_builtin(&m.route.provider).is_none())
+        }) {
             if let Some(resolved) = self.try_stt_candidate(model).await {
                 return Ok(resolved);
             }
@@ -150,16 +179,6 @@ impl ProviderRegistry {
             provider,
             info: model.clone(),
         })
-    }
-
-    fn parse_stt_route(&self, raw: &str) -> Option<ModelRoute> {
-        let ids = self.ids();
-        let fallback = self
-            .default_route()
-            .map(|r| r.provider)
-            .or_else(|| self.ordered_ids().into_iter().next());
-        ModelRoute::parse(raw, ids.iter().map(String::as_str), fallback.as_deref())
-            .or_else(|| ModelRoute::parse_lossy(raw))
     }
 
     fn stt_model_info(&self, provider: &Arc<dyn Provider>, route: &ModelRoute) -> ModelInfo {

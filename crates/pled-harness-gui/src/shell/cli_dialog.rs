@@ -112,6 +112,10 @@ impl CliDialog {
         .detach();
     }
 
+    pub(super) fn can_close_on_escape(&self) -> bool {
+        !matches!(self.phase, Phase::Working)
+    }
+
     fn handle_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -204,6 +208,7 @@ impl Render for CliDialog {
             .border_color(theme.line)
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .justify_end()
             .gap(theme.spacing.s8);
@@ -261,8 +266,8 @@ impl Render for CliDialog {
             .track_focus(&self.focus_handle)
             .capture_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .w(px(440.0))
-            .max_w(px(460.0))
+            .w_full()
+            .max_w(px(440.0))
             .bg(theme.raised)
             .border(theme.borders.thin)
             .border_color(theme.line_strong)

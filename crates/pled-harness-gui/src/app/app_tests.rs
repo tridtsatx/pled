@@ -14,10 +14,10 @@ use crate::overlays::sessions::SessionStatus;
 use crate::theme::ThemeMode;
 
 use super::{
-    CacheInvalidation, GuiTranscriptRender, MAX_IMAGE_INPUT_BYTES, MAX_PEEK_ITEMS,
+    CacheInvalidation, GuiTranscriptRender, ImageSlot, MAX_IMAGE_INPUT_BYTES, MAX_PEEK_ITEMS,
     MAX_PENDING_INVALIDATIONS, MAX_SESSION_STATUSES, MAX_TOOL_DETAILS_CACHE,
     MAX_TOOL_DETAILS_IN_FLIGHT, PeekTranscriptCache, SessionStatusMap, ToolDetailsCache,
-    convert_composer_images, map_session_status, theme_mode_for_config,
+    map_session_status, plan_images, theme_mode_for_config,
 };
 
 fn dummy_details(id: &str) -> ToolCallDetails {
@@ -254,7 +254,7 @@ fn theme_mode_resolves_from_config_name() {
 }
 
 #[test]
-fn convert_composer_images_prefers_path_falls_back_to_bytes_and_enforces_caps() {
+fn plan_images_prefers_path_locally_uploads_paste_and_remote_and_enforces_caps() {
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -268,28 +268,44 @@ fn convert_composer_images_prefers_path_falls_back_to_bytes_and_enforces_caps() 
         mime: "image/png".to_owned(),
         name: Some("shot.png".to_owned()),
         path: Some(PathBuf::from("/tmp/shot.png")),
+        uploaded: None,
     };
     let paste_img = ComposerImage {
         bytes: Arc::from([9u8, 8, 7]),
         mime: String::new(),
         name: None,
         path: None,
+        uploaded: None,
+    };
+    let uploaded_img = ComposerImage {
+        bytes: Arc::from([]),
+        mime: "image/webp".to_owned(),
+        name: Some("recalled.webp".to_owned()),
+        path: None,
+        uploaded: Some("a".repeat(64)),
     };
     let empty_img = ComposerImage {
         bytes: Arc::from([]),
         mime: "image/png".to_owned(),
         name: Some("empty.png".to_owned()),
         path: None,
+        uploaded: None,
     };
-    let (sources, warnings) = convert_composer_images(vec![disk_img, paste_img, empty_img]);
+    let (slots, warnings) = plan_images(vec![disk_img, paste_img, uploaded_img, empty_img], false);
     assert_eq!(
-        sources,
+        slots,
         vec![
-            ImageSource::Path(PathBuf::from("/tmp/shot.png")),
-            ImageSource::Bytes {
+            ImageSlot::Ready(ImageSource::Path(PathBuf::from("/tmp/shot.png"))),
+            ImageSlot::UploadBytes {
+                name: "image-2.png".to_owned(),
                 mime: "image/png".to_owned(),
-                data: vec![9, 8, 7],
+                bytes: Arc::from([9u8, 8, 7]),
             },
+            ImageSlot::Ready(ImageSource::Upload {
+                hash: "a".repeat(64),
+                mime: "image/webp".to_owned(),
+                name: "recalled.webp".to_owned(),
+            }),
         ]
     );
     assert_eq!(warnings.len(), 1);
@@ -301,15 +317,17 @@ fn convert_composer_images_prefers_path_falls_back_to_bytes_and_enforces_caps() 
         mime: "image/png".to_owned(),
         name: Some("huge.png".to_owned()),
         path: None,
+        uploaded: None,
     };
     let small = ComposerImage {
         bytes: Arc::from([42u8; 4]),
         mime: "image/jpeg".to_owned(),
         name: Some("ok.jpg".to_owned()),
         path: None,
+        uploaded: None,
     };
-    let (sources, warnings) = convert_composer_images(vec![huge, small]);
-    assert_eq!(sources.len(), 1);
+    let (slots, warnings) = plan_images(vec![huge, small], false);
+    assert_eq!(slots.len(), 1);
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("huge.png"));
 
@@ -320,10 +338,11 @@ fn convert_composer_images_prefers_path_falls_back_to_bytes_and_enforces_caps() 
             mime: "image/png".to_owned(),
             name: Some(format!("chunk-{i}.png")),
             path: None,
+            uploaded: None,
         })
         .collect();
-    let (sources, warnings) = convert_composer_images(big_chunks);
-    assert_eq!(sources.len(), 3); // 3 * 15 MiB = 45 MiB <= 50 MiB; 4th would be 60 MiB
+    let (slots, warnings) = plan_images(big_chunks, false);
+    assert_eq!(slots.len(), 3); // 3 * 15 MiB = 45 MiB <= 50 MiB; 4th would be 60 MiB
     assert_eq!(warnings.len(), 2);
 
     // Count cap stops at PROMPT_MAX_IMAGES.
@@ -333,10 +352,11 @@ fn convert_composer_images_prefers_path_falls_back_to_bytes_and_enforces_caps() 
             mime: "image/png".to_owned(),
             name: Some(format!("img-{i}.png")),
             path: None,
+            uploaded: None,
         })
         .collect();
-    let (sources, warnings) = convert_composer_images(many);
-    assert_eq!(sources.len(), PROMPT_MAX_IMAGES);
+    let (slots, warnings) = plan_images(many, false);
+    assert_eq!(slots.len(), PROMPT_MAX_IMAGES);
     assert_eq!(warnings.len(), 1);
 }
 
@@ -604,6 +624,9 @@ fn clean_install_no_model_enters_onboarding_requests_auth_and_models_and_persist
         model: None,
         effort: None,
         mode: Some(Mode::Build),
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     };
     let context = model.core.begin_attach(attach.clone());
     let token = model.core.pending_attach_token().expect("pending attach");
@@ -1109,4 +1132,189 @@ fn beginner_locked_effort_prefers_xhigh_then_high_then_highest() {
     );
     assert_eq!(super::beginner_locked_effort(Some(&[])), None);
     assert_eq!(super::beginner_locked_effort(None), Some(Effort::XHigh));
+}
+
+#[test]
+fn failed_upload_and_user_message_restore_full_draft_and_drain_retries() {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use pled_harness_client::{ClientError, ClientEvent, ClientEventContext};
+    use pled_harness_config::Paths;
+    use pled_harness_types::{Reply, Request, SessionId, ToastLevel};
+
+    use super::{AppModel, AppUpdate, BridgeRuntime, GuiBg, RestoredDraft, file_upload};
+    use crate::composer::{ComposerFile, ComposerImage};
+
+    let mut rt = BridgeRuntime::start().expect("bridge runtime");
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let mut model = AppModel::new(
+        Config::default(),
+        Paths::under(scratch.path()),
+        PathBuf::from("/workspace"),
+        rt.handle().clone(),
+    );
+    let session_id = SessionId::new("s-1");
+    model.core.session.meta = Some(pled_harness_types::SessionMeta::new(
+        session_id.clone(),
+        PathBuf::from("/workspace"),
+        pled_harness_types::ModelRoute::new("openai", "gpt-5"),
+    ));
+    model.core.event_connection_epoch = 1;
+    model.core.event_session_epoch = 1;
+    model.core.awaiting_snapshot = false;
+    let visible_ctx = ClientEventContext {
+        connection_epoch: 1,
+        session_epoch: 1,
+        session: Some(session_id),
+    };
+    let sample_draft = |label: &str| RestoredDraft {
+        text: label.to_owned(),
+        images: vec![ComposerImage {
+            bytes: Arc::from([1u8, 2, 3]),
+            mime: "image/png".to_owned(),
+            name: Some(format!("{label}.png")),
+            path: None,
+            uploaded: None,
+        }],
+        files: vec![ComposerFile {
+            path: None,
+            name: format!("{label}.txt"),
+            size_bytes: Some(5),
+            is_dir: false,
+            uploaded: None,
+            inline_bytes: Some(Arc::from(&b"hello"[..])),
+        }],
+    };
+
+    // 1. Upload failure restores full draft (text + images + files) and removes in-flight entry.
+    let draft_up = sample_draft("upload-fail");
+    model.record_in_flight_draft("msg-up".to_owned(), draft_up.clone());
+    let mut update = AppUpdate::default();
+    model.fold_uploads_done(
+        file_upload::UploadsDone {
+            context: model.core.session_context(),
+            request: Request::UserMessage {
+                text: draft_up.text.clone(),
+                images: Vec::new(),
+                message_id: Some("msg-up".to_owned()),
+                attachments: Vec::new(),
+                files: Vec::new(),
+            },
+            host: String::new(),
+            send_now: false,
+            result: Err(file_upload::UploadFailure {
+                name: "upload-fail.png".to_owned(),
+                error: ClientError::Daemon("boom".to_owned()),
+            }),
+        },
+        Instant::now(),
+        &mut update,
+    );
+    assert_eq!(update.restored_drafts, vec![draft_up]);
+    assert!(model.in_flight_drafts.is_empty());
+    assert!(update.toasts);
+
+    // 2. Failed UserMessageDone drains retry_requests and restores full draft.
+    let draft_fail = sample_draft("send-fail");
+    model.record_in_flight_draft("msg-fail".to_owned(), draft_fail.clone());
+    let req_fail = Request::UserMessage {
+        text: draft_fail.text.clone(),
+        images: Vec::new(),
+        message_id: Some("msg-fail".to_owned()),
+        attachments: Vec::new(),
+        files: Vec::new(),
+    };
+    let ticket = model
+        .core
+        .session
+        .begin_user_message(model.core.session_context(), req_fail);
+    let mut fail_update = AppUpdate::default();
+    let ctx = model.hook_context();
+    let bg = GuiBg::UserMessageDone {
+        ticket,
+        client_context: visible_ctx.clone(),
+        result: Err(ClientError::Disconnected),
+    };
+    let (_, effects) = super::hooks::handle_core_bg_response(bg, &mut model.core, ctx);
+    model.apply_hook_effects(effects, &mut fail_update);
+    assert!(model.core.session.has_retry_request());
+    model.drain_failed_retries(false, Instant::now(), &mut fail_update);
+    assert!(!model.core.session.has_retry_request());
+    assert_eq!(fail_update.restored_drafts, vec![draft_fail]);
+    assert!(model.in_flight_drafts.is_empty());
+
+    // 3. Disconnect with an in-flight user message drains retry_requests, restores draft, and toasts.
+    model.core.toasts.clear();
+    let draft_dc = sample_draft("dc-fail");
+    model.record_in_flight_draft("msg-dc".to_owned(), draft_dc.clone());
+    let req_dc = Request::UserMessage {
+        text: draft_dc.text.clone(),
+        images: Vec::new(),
+        message_id: Some("msg-dc".to_owned()),
+        attachments: Vec::new(),
+        files: Vec::new(),
+    };
+    let _ticket_dc = model
+        .core
+        .session
+        .begin_user_message(model.core.session_context(), req_dc);
+    let mut dc_update = AppUpdate::default();
+    let prev_toasts = model.core.toasts.len();
+    model.fold_client_event(
+        ClientEvent::Disconnected {
+            context: ClientEventContext {
+                connection_epoch: 1,
+                session_epoch: 1,
+                session: Some(SessionId::new("s-1")),
+            },
+            reason: "socket closed".to_owned(),
+        },
+        Instant::now(),
+        &mut dc_update,
+    );
+    assert!(!model.core.session.has_retry_request());
+    assert_eq!(dc_update.restored_drafts, vec![draft_dc]);
+    assert!(model.core.toasts.len() > prev_toasts);
+    assert!(
+        model
+            .core
+            .toasts
+            .iter()
+            .any(|t| t.level == ToastLevel::Warn)
+    );
+
+    // 4. Ok(Reply::Ok) removes the in-flight draft immediately.
+    let draft_ok = sample_draft("ok");
+    model.record_in_flight_draft("msg-ok".to_owned(), draft_ok.clone());
+    let req_ok = Request::UserMessage {
+        text: draft_ok.text,
+        images: Vec::new(),
+        message_id: Some("msg-ok".to_owned()),
+        attachments: Vec::new(),
+        files: Vec::new(),
+    };
+    let ticket_ok = model
+        .core
+        .session
+        .begin_user_message(model.core.session_context(), req_ok);
+    let ok_msg_id = match &ticket_ok.request {
+        Request::UserMessage { message_id, .. } => message_id.clone(),
+        _ => None,
+    };
+    let ok_ctx = model.hook_context();
+    let _ = super::hooks::handle_core_bg_response(
+        GuiBg::UserMessageDone {
+            ticket: ticket_ok,
+            client_context: visible_ctx,
+            result: Ok(Reply::Ok),
+        },
+        &mut model.core,
+        ok_ctx,
+    );
+    let _ = model.take_in_flight_draft(ok_msg_id.as_deref());
+    assert!(model.in_flight_drafts.is_empty());
+
+    drop(model);
+    rt.shutdown();
 }

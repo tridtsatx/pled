@@ -155,6 +155,9 @@ impl Root {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         };
         self.open_session(attach, "New session".to_string(), None, window, cx);
     }

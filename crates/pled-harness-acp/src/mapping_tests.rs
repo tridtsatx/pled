@@ -939,7 +939,7 @@ fn test_prompt_content_extracts_text_and_images() {
             assert_eq!(mime, "image/png");
             assert_eq!(data, b"hi");
         }
-        ImageSource::Path(_) | ImageSource::Stored { .. } => {
+        ImageSource::Path(_) | ImageSource::Stored { .. } | ImageSource::Upload { .. } => {
             panic!("expected bytes image source")
         }
     }
@@ -1085,7 +1085,21 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::VoiceCancel { .. }
         | Request::ResetCredits { .. }
         | Request::RedeemResetCredit { .. }
-        | Request::ListSkills => panic!("expected Request::Interrupt"),
+        | Request::ListSkills
+        | Request::GetUsageOverview { .. }
+        | Request::GenerateMedia { .. }
+        | Request::ListMemories { .. }
+        | Request::SaveMemory { .. }
+        | Request::DeleteMemory { .. }
+        | Request::SetMemoryPinned { .. }
+        | Request::ListPermissionRules { .. }
+        | Request::MutatePermissionRule { .. }
+        | Request::ClearSessionPermissionGrants
+        | Request::SetProfile { .. }
+        | Request::McpAuth { .. }
+        | Request::CancelMcpAuth { .. }
+        | Request::McpLogout { .. }
+        | Request::ReloadPlugins => panic!("expected Request::Interrupt"),
     }
 }
 

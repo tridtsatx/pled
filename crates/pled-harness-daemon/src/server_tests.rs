@@ -41,6 +41,9 @@ async fn last_monitor_failure_wakes_idle_shutdown_countdown() {
             model: Some(ModelRoute::new("mock", "mock-model")),
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();

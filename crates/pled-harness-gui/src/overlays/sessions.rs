@@ -54,6 +54,7 @@ pub struct SessionSwitcher {
     pub(super) rows: Vec<SessionRowItem>,
     pub(super) selectable_rows: Vec<usize>,
     pub(super) selected_pos: usize,
+    pub(super) hovered_session_id: Option<SessionId>,
     pub(super) now_ms: u64,
     require_delete_confirmation: bool,
     pub(super) confirm_delete: Option<SessionId>,
@@ -63,6 +64,7 @@ pub struct SessionSwitcher {
     pub(super) search_input: Entity<InlineInput>,
     pub(super) rename_input: Entity<InlineInput>,
     pub(super) scroll_handle: ScrollHandle,
+    pub(super) preview_scroll: ScrollHandle,
     on_switch: Option<SessionIdCallback>,
     on_new_session: Option<SimpleCallback>,
     on_rename: Option<RenameCallback>,
@@ -138,6 +140,7 @@ impl SessionSwitcher {
             rows,
             selectable_rows,
             selected_pos: 0,
+            hovered_session_id: None,
             now_ms: now_ms(),
             require_delete_confirmation: true,
             confirm_delete: None,
@@ -147,6 +150,7 @@ impl SessionSwitcher {
             search_input,
             rename_input,
             scroll_handle: ScrollHandle::new(),
+            preview_scroll: ScrollHandle::new(),
             on_switch: None,
             on_new_session: None,
             on_rename: None,
@@ -404,6 +408,10 @@ impl SessionSwitcher {
         cx: &mut Context<Self>,
     ) {
         if self.renaming_id.is_some() {
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                self.cancel_rename(window, cx);
+                cx.stop_propagation();
+            }
             return;
         }
         match map_session_key(&event.keystroke) {

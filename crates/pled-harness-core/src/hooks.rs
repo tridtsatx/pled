@@ -42,15 +42,39 @@ pub const POST_TOOL_USE: &str = "post_tool_use";
 pub const SESSION_START: &str = "session_start";
 pub const SESSION_END: &str = "session_end";
 pub const NOTIFICATION: &str = "notification";
+pub const STOP: &str = "stop";
+pub const USER_PROMPT_SUBMIT: &str = "user_prompt_submit";
+pub const PRE_COMPACT: &str = "pre_compact";
+pub const SUBAGENT_STOP: &str = "subagent_stop";
 
-/// A hook's stderr beyond this is truncated before it reaches the model or a
+/// Maximum stop-hook continuations allowed per turn to prevent infinite loops.
+pub const MAX_STOP_CONTINUATIONS: u32 = 3;
+
+/// A hook's stdout/stderr beyond this is truncated before it reaches the model or a
 /// notice (spec §6.4: everything model-visible is capped).
 const STDERR_CAP: usize = 4_000;
+const STDOUT_CAP: usize = 4_000;
 
 /// The decision `pre_tool_use` hooks reached for one tool call.
 pub enum PreToolDecision {
     Allow,
     /// A hook exited with code 2; the text goes to the model as the tool error.
+    Block(String),
+}
+
+/// The decision `user_prompt_submit` hooks reached before `submit_lock`.
+pub enum UserPromptDecision {
+    /// Proceed, optionally appending captured hook stdout context for the model.
+    Allow { context: Option<String> },
+    /// A hook exited with code 2; reject the prompt with this reason.
+    Block(String),
+}
+
+/// The decision `pre_compact` hooks reached before compaction.
+pub enum PreCompactDecision {
+    /// Proceed, optionally pinning captured hook stdout blocks in the summary.
+    Proceed { pinned: Vec<String> },
+    /// A hook exited with code 2 on a non-overflow compaction.
     Block(String),
 }
 
@@ -62,18 +86,18 @@ struct HookCtx {
     cwd: PathBuf,
     input: Option<serde_json::Value>,
     output: Option<serde_json::Value>,
+    extra: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// How a single hook process ended.
 enum HookRun {
     Exited {
         code: i32,
+        stdout: String,
         stderr: String,
     },
     /// Killed after `timeout_secs` (`kill_on_drop` does the kill).
-    TimedOut {
-        timeout_secs: u64,
-    },
+    TimedOut { timeout_secs: u64 },
     /// Spawn or wait failure — the hook never really ran.
     Failed(String),
 }
@@ -163,6 +187,13 @@ fn stdin_payload(ctx: &HookCtx) -> serde_json::Value {
     if let Some(output) = &ctx.output {
         payload["output"] = output.clone();
     }
+    if let Some(extra) = &ctx.extra
+        && let Some(obj) = payload.as_object_mut()
+    {
+        for (k, v) in extra {
+            obj.insert(k.clone(), v.clone());
+        }
+    }
     payload
 }
 
@@ -198,6 +229,10 @@ async fn run_rule(rule: &HookRule, ctx: &HookCtx) -> HookRun {
     match tokio::time::timeout(Duration::from_secs(timeout_secs), child.wait_with_output()).await {
         Ok(Ok(out)) => HookRun::Exited {
             code: out.status.code().unwrap_or(-1),
+            stdout: pled_harness_types::truncate_head_tail(
+                String::from_utf8_lossy(&out.stdout).trim(),
+                STDOUT_CAP,
+            ),
             stderr: pled_harness_types::truncate_head_tail(
                 String::from_utf8_lossy(&out.stderr).trim(),
                 STDERR_CAP,
@@ -212,10 +247,10 @@ async fn run_rule(rule: &HookRule, ctx: &HookCtx) -> HookRun {
 fn describe_outcome(event: &str, command: &str, outcome: &HookRun) -> Option<String> {
     match outcome {
         HookRun::Exited { code: 0, .. } => None,
-        HookRun::Exited { code, stderr } if stderr.is_empty() => {
+        HookRun::Exited { code, stderr, .. } if stderr.is_empty() => {
             Some(format!("{event} hook `{command}` exited {code}"))
         }
-        HookRun::Exited { code, stderr } => {
+        HookRun::Exited { code, stderr, .. } => {
             Some(format!("{event} hook `{command}` exited {code}: {stderr}"))
         }
         HookRun::TimedOut { timeout_secs } => Some(format!(
@@ -237,7 +272,10 @@ async fn eval_pre(rules: &[HookRule], tool: &str, ctx: &HookCtx) -> (PreToolDeci
     let mut warnings = Vec::new();
     for rule in matching(rules, Some(tool), ctx.input.as_ref()) {
         let outcome = run_rule(rule, ctx).await;
-        if let HookRun::Exited { code: 2, stderr } = &outcome {
+        if let HookRun::Exited {
+            code: 2, stderr, ..
+        } = &outcome
+        {
             let reason = if stderr.is_empty() {
                 format!(
                     "{PRE_TOOL_USE} hook `{}` blocked the call (exit 2)",
@@ -285,6 +323,7 @@ pub async fn pre_tool_use(
         cwd: session.meta().cwd,
         input: Some(input.clone()),
         output: None,
+        extra: None,
     };
     let serial = agent.hook_lock.lock().await;
     let (decision, warnings) = eval_pre(rules, tool, &ctx).await;
@@ -334,6 +373,7 @@ pub async fn post_tool_use(
         cwd: session.meta().cwd,
         input: Some(input.clone()),
         output: Some(output.clone()),
+        extra: None,
     };
     let serial = agent.hook_lock.lock().await;
     let warnings = eval_post(rules, tool, &ctx).await;
@@ -371,6 +411,7 @@ pub fn session_start(session: &Arc<Session>, agent: &Arc<Agent>) {
         cwd: session.meta().cwd,
         input: None,
         output: None,
+        extra: None,
     };
     fire_detached(
         session,
@@ -393,6 +434,7 @@ pub fn session_end(session: &Arc<Session>) {
         cwd: session.meta().cwd,
         input: None,
         output: None,
+        extra: None,
     };
     fire_detached(session, None, &session.config.hooks.session_end, ctx);
 }
@@ -410,6 +452,7 @@ pub fn notification(session: &Arc<Session>, agent: &AgentId, tool: Option<String
         cwd: session.meta().cwd,
         input: None,
         output: None,
+        extra: None,
     };
     fire_detached(
         session,
@@ -451,6 +494,314 @@ fn fire_detached(
             }
         }
     });
+}
+
+fn block_reason(event: &str, command: &str, stderr: &str, verb: &str) -> String {
+    if stderr.is_empty() {
+        format!("{event} hook `{command}` blocked {verb} (exit 2)")
+    } else {
+        stderr.to_string()
+    }
+}
+
+fn extra_ctx(
+    event: &'static str,
+    session: &Session,
+    extra: serde_json::Map<String, serde_json::Value>,
+) -> HookCtx {
+    HookCtx {
+        event,
+        tool: None,
+        session_id: session.id.to_string(),
+        cwd: session.meta().cwd,
+        input: None,
+        output: None,
+        extra: Some(extra),
+    }
+}
+
+async fn eval_stop(rules: &[HookRule], ctx: &HookCtx, count: u32) -> (Option<String>, Vec<String>) {
+    let matched = matching(rules, None, None);
+    if matched.is_empty() {
+        return (None, Vec::new());
+    }
+    if count >= MAX_STOP_CONTINUATIONS {
+        return (
+            None,
+            vec![format!(
+                "{STOP} hook continuation cap reached ({MAX_STOP_CONTINUATIONS}); stop allowed"
+            )],
+        );
+    }
+    let mut warnings = Vec::new();
+    for rule in matched {
+        let outcome = run_rule(rule, ctx).await;
+        if let HookRun::Exited {
+            code: 2, stderr, ..
+        } = &outcome
+        {
+            return (
+                Some(block_reason(STOP, &rule.command, stderr, "stop")),
+                warnings,
+            );
+        }
+        if let Some(text) = describe_outcome(STOP, &rule.command, &outcome) {
+            warnings.push(format!("{text}; stop allowed"));
+        }
+    }
+    (None, warnings)
+}
+
+/// Evaluate `stop` (alias `turn_end`) hooks at Point B of a turn loop.
+/// Returns `Some(continuation_prompt)` when a hook exits with code 2 and
+/// `continuation_count < MAX_STOP_CONTINUATIONS`; otherwise `None`.
+pub(crate) async fn run_stop_hook(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    last_assistant_text: &str,
+    stop_reason: &str,
+    continuation_count: u32,
+) -> Option<String> {
+    let rules = &session.config.hooks.stop;
+    if rules.is_empty() {
+        return None;
+    }
+    let mut extra = serde_json::Map::new();
+    extra.insert("agent_id".into(), serde_json::json!(agent.id().as_str()));
+    extra.insert(
+        "last_assistant_text".into(),
+        serde_json::json!(pled_harness_types::truncate_head_tail(
+            last_assistant_text,
+            STDOUT_CAP
+        )),
+    );
+    extra.insert("stop_reason".into(), serde_json::json!(stop_reason));
+    extra.insert(
+        "continuation_count".into(),
+        serde_json::json!(continuation_count),
+    );
+    let ctx = extra_ctx(STOP, session, extra);
+    let serial = agent.hook_lock.lock().await;
+    let (continuation, warnings) = eval_stop(rules, &ctx, continuation_count).await;
+    drop(serial);
+    for text in warnings {
+        warn_notice(session, agent, text);
+    }
+    continuation
+}
+
+/// Point B helper: runs [`run_stop_hook`], persists the continuation reminder
+/// into history, increments `continuation_count`, and returns `true` to continue.
+pub(crate) async fn continue_after_stop(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    last_assistant_text: &str,
+    stop_reason: &str,
+    continuation_count: &mut u32,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> bool {
+    let Some(prompt) = run_stop_hook(
+        session,
+        agent,
+        last_assistant_text,
+        stop_reason,
+        *continuation_count,
+    )
+    .await
+    else {
+        return false;
+    };
+    if cancel.is_cancelled() {
+        return false;
+    }
+    let next = continuation_count.saturating_add(1);
+    let mut message = pled_harness_types::Message::new(
+        pled_harness_types::Role::User,
+        vec![pled_harness_types::ContentBlock::Text {
+            text: format!("<system-reminder>{prompt}</system-reminder>"),
+        }],
+    );
+    message.meta.kind = pled_harness_types::MessageKind::SystemReminder;
+    if let Err(error) = crate::turn::persist_history_message(session, agent, message).await {
+        log::warn!(
+            "stop hook continuation not delivered: session={} agent={}: {error}",
+            session.id,
+            agent.id()
+        );
+        return false;
+    }
+    *continuation_count = next;
+    session.emit_notice(
+        agent,
+        ToastLevel::Info,
+        format!("↻ stop hook requested continuation ({next}/{MAX_STOP_CONTINUATIONS})"),
+    );
+    true
+}
+
+async fn eval_user_prompt_submit(
+    rules: &[HookRule],
+    ctx: &HookCtx,
+) -> (UserPromptDecision, Vec<String>) {
+    let (mut warnings, mut injected) = (Vec::new(), Vec::new());
+    for rule in matching(rules, None, None) {
+        let outcome = run_rule(rule, ctx).await;
+        match &outcome {
+            HookRun::Exited {
+                code: 0, stdout, ..
+            } if !stdout.is_empty() => injected.push(stdout.clone()),
+            HookRun::Exited { code: 0, .. } => {}
+            HookRun::Exited {
+                code: 2, stderr, ..
+            } => {
+                return (
+                    UserPromptDecision::Block(block_reason(
+                        USER_PROMPT_SUBMIT,
+                        &rule.command,
+                        stderr,
+                        "submission",
+                    )),
+                    warnings,
+                );
+            }
+            _ => {
+                if let Some(text) = describe_outcome(USER_PROMPT_SUBMIT, &rule.command, &outcome) {
+                    warnings.push(format!("{text}; prompt allowed"));
+                }
+            }
+        }
+    }
+    let context = (!injected.is_empty())
+        .then(|| pled_harness_types::truncate_head_tail(&injected.join("\n\n"), STDOUT_CAP));
+    (UserPromptDecision::Allow { context }, warnings)
+}
+
+/// Run `user_prompt_submit` hooks BEFORE acquiring `submit_lock`.
+pub async fn user_prompt_submit(session: &Arc<Session>, prompt: &str) -> UserPromptDecision {
+    let rules = &session.config.hooks.user_prompt_submit;
+    if rules.is_empty() {
+        return UserPromptDecision::Allow { context: None };
+    }
+    let mut extra = serde_json::Map::new();
+    extra.insert("prompt".into(), serde_json::json!(prompt));
+    let ctx = extra_ctx(USER_PROMPT_SUBMIT, session, extra);
+    let (decision, warnings) = eval_user_prompt_submit(rules, &ctx).await;
+    if !warnings.is_empty() {
+        let main = session.main_agent();
+        for text in warnings {
+            match &main {
+                Some(agent) => warn_notice(session, agent, text),
+                None => log::warn!("{text}"),
+            }
+        }
+    }
+    decision
+}
+
+async fn eval_pre_compact(
+    rules: &[HookRule],
+    ctx: &HookCtx,
+    is_overflow: bool,
+) -> (PreCompactDecision, Vec<String>) {
+    let (mut warnings, mut pinned) = (Vec::new(), Vec::new());
+    for rule in matching(rules, None, None) {
+        let outcome = run_rule(rule, ctx).await;
+        match &outcome {
+            HookRun::Exited {
+                code: 0, stdout, ..
+            } if !stdout.is_empty() => pinned.push(stdout.clone()),
+            HookRun::Exited { code: 0, .. } => {}
+            HookRun::Exited {
+                code: 2, stderr, ..
+            } if is_overflow => {
+                let detail = if stderr.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {stderr}")
+                };
+                warnings.push(format!(
+                    "{PRE_COMPACT} hook `{}` returned exit 2 during overflow compaction{detail}; ignoring block to avoid wedging session",
+                    rule.command
+                ));
+            }
+            HookRun::Exited {
+                code: 2, stderr, ..
+            } => {
+                return (
+                    PreCompactDecision::Block(block_reason(
+                        PRE_COMPACT,
+                        &rule.command,
+                        stderr,
+                        "compaction",
+                    )),
+                    warnings,
+                );
+            }
+            _ => {
+                if let Some(text) = describe_outcome(PRE_COMPACT, &rule.command, &outcome) {
+                    warnings.push(format!("{text}; compaction allowed"));
+                }
+            }
+        }
+    }
+    (PreCompactDecision::Proceed { pinned }, warnings)
+}
+
+/// Run `pre_compact` hooks before compaction.
+/// Never blocks when `is_overflow` is `true` (overflow recovery must proceed).
+pub async fn pre_compact(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    trigger: &str,
+    is_overflow: bool,
+) -> PreCompactDecision {
+    let rules = &session.config.hooks.pre_compact;
+    if rules.is_empty() {
+        return PreCompactDecision::Proceed { pinned: Vec::new() };
+    }
+    let mut extra = serde_json::Map::new();
+    extra.insert("agent_id".into(), serde_json::json!(agent.id().as_str()));
+    extra.insert("trigger".into(), serde_json::json!(trigger));
+    extra.insert("is_overflow".into(), serde_json::json!(is_overflow));
+    let ctx = extra_ctx(PRE_COMPACT, session, extra);
+    let serial = agent.hook_lock.lock().await;
+    let (decision, warnings) = eval_pre_compact(rules, &ctx, is_overflow).await;
+    drop(serial);
+    for text in warnings {
+        warn_notice(session, agent, text);
+    }
+    decision
+}
+
+/// Fire `subagent_stop` hooks when a subagent completes or stops.
+pub fn subagent_stop(session: &Arc<Session>, agent: &Arc<Agent>, stop_reason: &str) {
+    if session.config.hooks.subagent_stop.is_empty() {
+        return;
+    }
+    let info = agent.info();
+    let mut extra = serde_json::Map::new();
+    extra.insert("agent_id".into(), serde_json::json!(info.id.as_str()));
+    extra.insert("agent_name".into(), serde_json::json!(info.name));
+    extra.insert("stop_reason".into(), serde_json::json!(stop_reason));
+    if let Some(summary) = info.summary {
+        extra.insert(
+            "summary".into(),
+            serde_json::json!(pled_harness_types::truncate_head_tail(&summary, STDOUT_CAP)),
+        );
+    }
+    if let Some(error) = info.error {
+        extra.insert(
+            "error".into(),
+            serde_json::json!(pled_harness_types::truncate_head_tail(&error, STDERR_CAP)),
+        );
+    }
+    let ctx = extra_ctx(SUBAGENT_STOP, session, extra);
+    fire_detached(
+        session,
+        Some(agent),
+        &session.config.hooks.subagent_stop,
+        ctx,
+    );
 }
 
 #[cfg(test)]

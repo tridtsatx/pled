@@ -110,12 +110,14 @@ impl RenderOnce for Switch {
                     .bg(colors.knob),
             );
 
+        let has_label = self.label.is_some();
         div()
             .id(self.id)
             .flex()
             .flex_row()
             .items_center()
-            .flex_shrink_0()
+            .when(!has_label, |this| this.flex_shrink_0())
+            .when(has_label, |this| this.max_w_full().min_w_0())
             .gap(theme.spacing.s8)
             .when(self.disabled, |this| this.opacity(0.45).cursor_default())
             .when(!self.disabled, |this| {
@@ -132,6 +134,8 @@ impl RenderOnce for Switch {
             .when_some(self.label, |this, label| {
                 this.child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_size(theme.font_sizes.fs_12)
                         .text_color(theme.fg)
                         .child(label),

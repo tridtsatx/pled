@@ -62,6 +62,13 @@ fn test_session_token_account_without_token_names_fields_not_values() {
     assert!(!msg.contains("secret-value"), "credential leaked: {msg}");
 }
 
+fn local_test_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("build local test client")
+}
+
 #[tokio::test]
 async fn test_devin_code_exchange_against_mock_server() {
     let (port, handle) = crate::flows::test_support::mock_binary_server(
@@ -73,9 +80,10 @@ async fn test_devin_code_exchange_against_mock_server() {
     .await;
     let url = format!("http://127.0.0.1:{port}/auth/cli/token");
 
-    let account = exchange_devin_code_at_url(&url, "code-1", "verifier-1")
-        .await
-        .expect("exchange should succeed");
+    let account =
+        exchange_devin_code_with_client(&local_test_client(), &url, "code-1", "verifier-1")
+            .await
+            .expect("exchange should succeed");
     assert_eq!(account.access, "devin-session-token$live-session");
 
     let recorded = handle.await.expect("join handle");
@@ -99,7 +107,7 @@ async fn test_devin_code_exchange_surfaces_detail() {
     .await;
     let url = format!("http://127.0.0.1:{port}/auth/cli/token");
 
-    let err = exchange_devin_code_at_url(&url, "code", "verifier")
+    let err = exchange_devin_code_with_client(&local_test_client(), &url, "code", "verifier")
         .await
         .expect_err("401 must fail");
     let msg = format!("{err}");
@@ -256,9 +264,14 @@ async fn test_windsurf_proto_exchange_against_mock_server() {
         "http://127.0.0.1:{port}/exa.seat_management_pb.SeatManagementService/ExchangePKCEAuthorizationCode"
     );
 
-    let account = exchange_code_at_url(&mock_url, "windsurf_code_1", "windsurf_verifier_1")
-        .await
-        .expect("proto exchange should succeed");
+    let account = exchange_code_with_client(
+        &local_test_client(),
+        &mock_url,
+        "windsurf_code_1",
+        "windsurf_verifier_1",
+    )
+    .await
+    .expect("proto exchange should succeed");
 
     assert_eq!(account.label, "devin-1");
     assert_eq!(account.kind, "oauth");
@@ -337,7 +350,7 @@ This distribution is not configured to allow the HTTP request method that was us
         "http://127.0.0.1:{port}/exa.seat_management_pb.SeatManagementService/ExchangePKCEAuthorizationCode"
     );
 
-    let err = exchange_code_at_url(&mock_url, "code", "verifier")
+    let err = exchange_code_with_client(&local_test_client(), &mock_url, "code", "verifier")
         .await
         .expect_err("403 HTML response must fail");
 

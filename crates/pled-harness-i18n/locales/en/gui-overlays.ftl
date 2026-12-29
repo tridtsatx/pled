@@ -156,6 +156,8 @@ overlay-models-profile-heading-estimated = { $name } profile · estimated
 # { $summary } is the tier's summary description.
 overlay-models-profile-summary-estimated = { $summary } · the catalogs do not rate this model; placed by price, name and window
 overlay-models-profile-edit = Edit
+overlay-models-detail-back = Back to models
+overlay-models-details-btn = Details
 
 ## Detail pane: benchmarks card
 overlay-models-bench-title = Benchmarks
@@ -459,3 +461,24 @@ overlay-palette-action-report-bug = Report a Bug
 overlay-palette-action-report-bug-desc = Send an anonymous, privacy-checked bug report
 overlay-palette-action-send-feedback = Send Feedback
 overlay-palette-action-send-feedback-desc = Suggest a feature or improvement anonymously
+
+## Paste editor, prompt history, and media model roles
+overlay-paste-editor-placeholder = Pasted text…
+overlay-paste-editor-title = { $name }
+overlay-paste-editor-remove = Remove
+overlay-paste-editor-unwrap = Unwrap inline
+overlay-paste-editor-cancel = Cancel
+overlay-paste-editor-save = Save
+
+overlay-history-search-placeholder = Search prompt history…
+overlay-history-empty = No prompt history yet
+overlay-history-no-match = No matching prompts
+overlay-history-preview-heading = Preview
+overlay-history-kbd-move = move
+overlay-history-kbd-insert = insert
+overlay-history-kbd-close = close
+
+overlay-models-use-for-image = Image
+overlay-models-use-for-image-hint = Default for image generation
+overlay-models-use-for-video = Video
+overlay-models-use-for-video-hint = Default for video generation

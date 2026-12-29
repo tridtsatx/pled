@@ -267,6 +267,7 @@ impl<T: TranscriptRender, D> SessionState<T, D> {
     pub fn cancel_deferred_work(&mut self) {
         self.invalidate_bash_run();
         self.transcript.loading_history = false;
+        self.panel.agent_transcript.loading_history = false;
         self.rail.cancel_agent_page();
         self.files.diff_in_flight = None;
         self.resync_in_flight = false;

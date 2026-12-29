@@ -293,6 +293,9 @@ fn onboarding_state() -> ClientState {
         model: None,
         effort: None,
         mode: None,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     });
     state
 }

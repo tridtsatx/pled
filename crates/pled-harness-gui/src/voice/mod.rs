@@ -1,6 +1,8 @@
 //! Desktop voice input state machine and platform audio capture facade.
 
 pub mod audio;
+pub mod dsp;
+pub mod vad;
 
 #[cfg(target_os = "linux")]
 mod capture_linux;
@@ -53,6 +55,8 @@ pub enum VoiceState {
         last_levels: VecDeque<f32>,
         partial: String,
         total_bytes: usize,
+        live_mode: bool,
+        silence_progress: f32,
         trigger: VoiceTrigger,
         capture: Option<CaptureHandle>,
         forward_task: Option<tokio::task::JoinHandle<()>>,
@@ -60,6 +64,8 @@ pub enum VoiceState {
     Transcribing {
         stream_id: String,
         model: String,
+        auto_send_override: Option<bool>,
+        resume_live: bool,
     },
 }
 
@@ -98,10 +104,14 @@ impl VoiceState {
                 model,
                 started_at,
                 last_levels,
+                live_mode,
+                silence_progress,
                 ..
             } => VoiceUiState::Recording {
                 elapsed_secs: now.saturating_duration_since(*started_at).as_secs(),
                 live: *mode == VoiceStreamMode::Streaming,
+                live_mode: *live_mode,
+                silence_progress: *silence_progress,
                 model: model.clone(),
                 levels: last_levels.iter().copied().collect(),
             },
@@ -121,6 +131,8 @@ pub enum VoiceUiState {
     Recording {
         elapsed_secs: u64,
         live: bool,
+        live_mode: bool,
+        silence_progress: f32,
         model: String,
         levels: Vec<f32>,
     },

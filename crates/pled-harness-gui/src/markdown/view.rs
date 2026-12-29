@@ -2,6 +2,7 @@
 //! pointer selection, keyboard copy shortcuts, and right-click context menu events.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -9,10 +10,11 @@ use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, EventEmitter,
     FocusHandle, Focusable, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
     KeyDownEvent, LayoutId, Length, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, SharedString, Size, Style, WeakEntity, Window, div, px, relative,
+    Pixels, Point, ScrollHandle, SharedString, Size, Style, WeakEntity, Window, div, px, relative,
 };
 
 use crate::theme::ActiveTheme as _;
+use crate::widgets::code_block::FindHighlight;
 
 use super::layout::{FrameBlockLayouts, HitTestResult};
 use super::model::MarkdownDocument;
@@ -61,6 +63,7 @@ pub struct MarkdownView {
     selection: Selection,
     focus_handle: FocusHandle,
     frame_layouts: Rc<RefCell<FrameBlockLayouts>>,
+    code_x_scrolls: Rc<RefCell<HashMap<usize, ScrollHandle>>>,
     last_down_was_left: Rc<Cell<bool>>,
     text_color: Option<Hsla>,
     text_size: Option<Pixels>,
@@ -71,6 +74,8 @@ pub struct MarkdownView {
     /// Set by an owner that resolves paths (the transcript's answers): see
     /// [`super::path_links`].
     path_links: Option<Rc<PathLinks>>,
+    /// Case-insensitive find highlight overlay (`None` when find is closed or query empty).
+    find_highlight: Option<FindHighlight>,
 }
 
 impl EventEmitter<MarkdownViewEvent> for MarkdownView {}
@@ -95,6 +100,7 @@ impl MarkdownView {
             selection: Selection::default(),
             focus_handle: cx.focus_handle(),
             frame_layouts: Rc::new(RefCell::new(FrameBlockLayouts::default())),
+            code_x_scrolls: Rc::new(RefCell::new(HashMap::new())),
             last_down_was_left: Rc::new(Cell::new(true)),
             text_color: None,
             text_size: None,
@@ -103,6 +109,7 @@ impl MarkdownView {
             on_context_menu: None,
             on_link_click: None,
             path_links: None,
+            find_highlight: None,
         }
     }
 
@@ -120,6 +127,7 @@ impl MarkdownView {
             selection: Selection::default(),
             focus_handle: cx.focus_handle(),
             frame_layouts: Rc::new(RefCell::new(FrameBlockLayouts::default())),
+            code_x_scrolls: Rc::new(RefCell::new(HashMap::new())),
             last_down_was_left: Rc::new(Cell::new(true)),
             text_color: None,
             text_size: None,
@@ -128,7 +136,45 @@ impl MarkdownView {
             on_context_menu: None,
             on_link_click: None,
             path_links: None,
+            find_highlight: None,
         }
+    }
+
+    /// Creates a syntax-highlighted, selectable single-file source view with optional line
+    /// numbers and full copy/context-menu support.
+    pub fn code(
+        id: impl Into<ElementId>,
+        source: impl Into<SharedString>,
+        lang_hint: Option<SharedString>,
+        show_line_numbers: bool,
+        start_line: usize,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            doc: MarkdownDocument::new_code(source, lang_hint, show_line_numbers, start_line),
+            streaming: false,
+            selection: Selection::default(),
+            focus_handle: cx.focus_handle(),
+            frame_layouts: Rc::new(RefCell::new(FrameBlockLayouts::default())),
+            code_x_scrolls: Rc::new(RefCell::new(HashMap::new())),
+            last_down_was_left: Rc::new(Cell::new(true)),
+            text_color: None,
+            text_size: None,
+            line_height: None,
+            allow_unselected_context_menu: true,
+            on_context_menu: None,
+            on_link_click: None,
+            path_links: None,
+            find_highlight: None,
+        }
+    }
+
+    /// Controls whether right-clicking without an active selection opens the context menu for
+    /// the whole document text.
+    pub fn with_unselected_context_menu(mut self, allow: bool) -> Self {
+        self.allow_unselected_context_menu = allow;
+        self
     }
 
     /// Overrides the base text color.
@@ -172,6 +218,7 @@ impl MarkdownView {
             selection: Selection::default(),
             focus_handle: cx.focus_handle(),
             frame_layouts: Rc::new(RefCell::new(FrameBlockLayouts::default())),
+            code_x_scrolls: Rc::new(RefCell::new(HashMap::new())),
             last_down_was_left: Rc::new(Cell::new(true)),
             text_color: None,
             text_size: None,
@@ -180,12 +227,17 @@ impl MarkdownView {
             on_context_menu: None,
             on_link_click: None,
             path_links: None,
+            find_highlight: None,
         }
     }
 
     /// Replaces the markdown text, keeping the cached stable prefix intact when growing.
     pub fn set_markdown(&mut self, source: impl Into<SharedString>, cx: &mut Context<Self>) {
         if self.doc.set_source(source) {
+            let leaf_count = self.doc.leaf_count();
+            self.code_x_scrolls
+                .borrow_mut()
+                .retain(|&ix, _| ix < leaf_count);
             self.selection.clamp_to_document(&self.doc);
             cx.notify();
         }
@@ -280,6 +332,7 @@ impl MarkdownView {
     /// Releases cached parsed blocks; they will be rebuilt lazily on the next render.
     pub fn clear_cache(&mut self, cx: &mut Context<Self>) {
         self.doc.clear_cache();
+        self.code_x_scrolls.borrow_mut().clear();
         cx.notify();
     }
 
@@ -302,6 +355,25 @@ impl MarkdownView {
         }
     }
 
+    /// Updates case-insensitive find highlighting (`None` disables highlighting with zero cost).
+    pub fn set_find_highlight(&mut self, highlight: Option<FindHighlight>, cx: &mut Context<Self>) {
+        let next = highlight.filter(|h| !h.query.is_empty());
+        let same = match (&self.find_highlight, &next) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.query == b.query && a.active_ordinal == b.active_ordinal,
+            _ => false,
+        };
+        if !same {
+            self.find_highlight = next;
+            cx.notify();
+        }
+    }
+
+    /// Active find highlight configuration, if any.
+    pub fn find_highlight(&self) -> Option<&FindHighlight> {
+        self.find_highlight.as_ref()
+    }
+
     /// Runs `handler` when a markdown link is clicked. The view opens nothing itself: whoever
     /// listens to [`MarkdownViewEvent::LinkClicked`] (emitted in addition to this callback)
     /// decides what a link opens.
@@ -318,7 +390,7 @@ impl MarkdownView {
             if text.is_empty() {
                 return None;
             }
-            let markdown = if self.doc.is_plain_text() {
+            let markdown = if self.doc.is_plain_text() || self.doc.is_code() {
                 String::new()
             } else {
                 extract_markdown(&self.doc, range)
@@ -342,7 +414,7 @@ impl MarkdownView {
             if !full.trim().is_empty() {
                 return Some(SelectionContextMenuEvent {
                     text: full.to_owned(),
-                    markdown: if self.doc.is_plain_text() {
+                    markdown: if self.doc.is_plain_text() || self.doc.is_code() {
                         String::new()
                     } else {
                         full.to_owned()
@@ -427,15 +499,22 @@ impl Render for MarkdownView {
             let fg = self.text_color.unwrap_or(theme.fg);
             let body_size = self.text_size.unwrap_or(theme.font_sizes.fs_14);
             let line_h = self.line_height.unwrap_or(px(23.0));
+            let find_cursor = self
+                .find_highlight
+                .as_ref()
+                .map(|_| Rc::new(Cell::new(0usize)));
             let render_ctx = RenderContext {
                 base_id: self.id.clone(),
                 theme,
                 selection: self.selection,
                 frame_layouts: self.frame_layouts.clone(),
+                code_x_scrolls: self.code_x_scrolls.clone(),
                 last_down_was_left: self.last_down_was_left.clone(),
                 has_selection_now,
                 on_link_click: Some(on_link_click),
                 path_links: self.path_links.clone(),
+                find_highlight: self.find_highlight.as_ref(),
+                find_cursor,
             };
             let blocks = render_document(&self.doc, self.streaming, &render_ctx);
             (fg, body_size, line_h, blocks, theme.fonts.ui.clone())
@@ -635,7 +714,7 @@ fn install_selection_listeners(
                         1 if event.modifiers.shift => md.selection.extend_shift(pos),
                         1 => md.selection.start_char(pos),
                         2 => md.selection.start_word(pos, &md.doc),
-                        3 => md.selection.start_paragraph(pos.block, &md.doc),
+                        3 => md.selection.start_line_or_paragraph(pos, &md.doc),
                         _ => md.selection.select_all(&md.doc),
                     }
                     if md.selection.is_dragging() {
@@ -664,6 +743,14 @@ fn install_selection_listeners(
             .read_with(cx, |md, _| md.selection.is_dragging())
             .unwrap_or(false);
         if !dragging {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            let _ = move_view.update(cx, |md, cx| {
+                md.selection.finish_drag();
+                cx.emit(MarkdownViewEvent::SelectionDrag { active: false });
+                cx.notify();
+            });
             return;
         }
         if let HitTestResult::Position(pos) = move_layouts.borrow().hit_test(event.position, false)

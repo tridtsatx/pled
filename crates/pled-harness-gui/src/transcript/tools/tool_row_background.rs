@@ -7,14 +7,15 @@
 //! `Open log` for the rest.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ElementId, div, px};
+use gpui::{AnyElement, App, ElementId, ScrollHandle, div, px};
 use pled_harness_i18n::t;
 use pled_harness_types::{TaskOutcome, TaskStatus};
 
 use crate::app::{TaskTail, TaskTailState};
 use crate::theme::ActiveTheme as _;
 use crate::widgets::log_view::{log_elements, split_json_blocks};
-use crate::widgets::{Button, ChipTone};
+use crate::widgets::scrollbar::contain_scroll;
+use crate::widgets::{Button, ChipTone, Scrollbar};
 
 use super::ansi::{MAX_EXPANDED_BYTES, MAX_EXPANDED_LINES, cap_output, strip_ansi};
 use super::model::BackgroundTaskMeta;
@@ -107,6 +108,7 @@ pub(super) fn render_background_body(
     id: &ElementId,
     task: &BackgroundTaskMeta,
     on_open_task: Option<IdHandler>,
+    bg_scroll: ScrollHandle,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -136,9 +138,13 @@ pub(super) fn render_background_body(
         .flex_wrap()
         .items_center()
         .justify_between()
+        .w_full()
+        .min_w_0()
         .gap(theme.spacing.s8)
         .child(
             div()
+                .flex_1()
+                .min_w_0()
                 .text_size(theme.font_sizes.fs_13)
                 .text_color(theme.fg)
                 .child(headline),
@@ -215,21 +221,38 @@ pub(super) fn render_background_body(
                 })
                 .child(
                     div()
-                        .id((id.clone(), "bg-output"))
-                        .max_h(px(320.0))
-                        .overflow_y_scroll()
-                        .p(theme.spacing.s6)
+                        .relative()
+                        .w_full()
                         .rounded(theme.radii.sm)
                         .border(theme.borders.thin)
                         .border_color(theme.line)
                         .bg(theme.surface)
-                        .flex()
-                        .flex_col()
-                        .children(log_elements(
-                            &(id.clone(), "bg-log").into(),
-                            &lines,
-                            segments,
-                            cx,
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .id((id.clone(), "bg-output"))
+                                .w_full()
+                                .max_h(px(320.0))
+                                .overflow_y_scroll()
+                                .track_scroll(&bg_scroll)
+                                .on_scroll(contain_scroll(bg_scroll.clone()))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .p(theme.spacing.s6)
+                                        .flex()
+                                        .flex_col()
+                                        .children(log_elements(
+                                            &(id.clone(), "bg-log").into(),
+                                            &lines,
+                                            segments,
+                                            cx,
+                                        )),
+                                ),
+                        )
+                        .child(Scrollbar::vertical(
+                            (id.clone(), "bg-output-bar"),
+                            bg_scroll,
                         )),
                 )
                 .into_any_element()

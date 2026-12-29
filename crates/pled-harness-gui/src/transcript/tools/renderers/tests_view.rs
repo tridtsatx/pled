@@ -182,11 +182,12 @@ fn render_test_failure(fail: &TestFailure, budget: &mut usize, cx: &App) -> AnyE
                         .child(x_icon(theme.red, px(13.0)))
                         .child(
                             div()
+                                .min_w_0()
+                                .truncate()
                                 .font_family(theme.fonts.mono.clone())
                                 .text_size(theme.font_sizes.fs_12)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.fg_strong)
-                                .text_ellipsis()
                                 .child(fail.name.clone()),
                         ),
                 )
@@ -311,14 +312,17 @@ fn render_test_group(
                     .items_center()
                     .gap(theme.spacing.s6)
                     .min_h(px(22.0))
-                    .min_w(px(220.0))
+                    .min_w_0()
+                    .max_w_full()
+                    .overflow_hidden()
                     .child(icon)
                     .child(
                         div()
+                            .min_w_0()
+                            .truncate()
                             .font_family(theme.fonts.mono.clone())
                             .text_size(theme.font_sizes.fs_12)
                             .text_color(text_color)
-                            .text_ellipsis()
                             .child(tc.name.clone()),
                     )
                     .into_any_element(),
@@ -367,10 +371,11 @@ fn render_test_group(
                         })
                         .child(
                             div()
+                                .min_w_0()
+                                .truncate()
                                 .font_family(theme.fonts.mono.clone())
                                 .text_size(theme.font_sizes.fs_12)
                                 .text_color(theme.fg)
-                                .text_ellipsis()
                                 .child(group.name.clone()),
                         ),
                 )

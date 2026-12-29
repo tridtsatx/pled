@@ -74,6 +74,8 @@ pub fn render_lightbox<V: 'static>(
     };
 
     let caption = div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_row()
         .items_center()
@@ -82,24 +84,34 @@ pub fn render_lightbox<V: 'static>(
         .text_size(theme.font_sizes.fs_12)
         .child(
             div()
+                .min_w_0()
+                .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgba_u8(238, 240, 243, 1.0))
                 .child(name),
         )
-        .child(div().text_color(rgba_u8(178, 184, 194, 1.0)).child(meta))
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_color(rgba_u8(178, 184, 194, 1.0))
+                .child(meta),
+        )
         .child(div().flex_1())
         .child(
             div()
+                .flex_shrink_0()
                 .text_color(rgba_u8(135, 140, 150, 1.0))
                 .child(t!("transcript-lightbox-esc-closes")),
         )
         .child(
-            IconButton::new(
-                ("lightbox-close", id),
-                x_icon(rgba_u8(205, 209, 216, 1.0), px(15.0)),
-            )
-            .small()
-            .on_click(cx.listener(move |view, _, window, cx| on_close(view, window, cx))),
+            div().flex_shrink_0().child(
+                IconButton::new(
+                    ("lightbox-close", id),
+                    x_icon(rgba_u8(205, 209, 216, 1.0), px(15.0)),
+                )
+                .small()
+                .on_click(cx.listener(move |view, _, window, cx| on_close(view, window, cx))),
+            ),
         );
 
     let figure = div()
@@ -108,6 +120,8 @@ pub fn render_lightbox<V: 'static>(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
         .flex_col()
+        .items_center()
+        .w_full()
         .max_w(px(max_img_w))
         .child(image_view)
         .child(caption);

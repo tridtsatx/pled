@@ -229,3 +229,12 @@ transcript-slash-mcp = Configure MCP servers
 transcript-slash-plugins = Manage plugins
 transcript-slash-init = Write an AGENTS.md for this repository
 transcript-slash-quit = Close the client
+
+## Branching and media generation
+transcript-branch-from-here = Branch from here
+transcript-branch-before-edit = Branch before & edit
+transcript-tool-title-generate-image = Generate image
+transcript-tool-title-generate-video = Generate video
+transcript-media-generating-image = Generating image…
+transcript-media-generating-video = Generating video…
+transcript-media-revised-prompt = Revised prompt: { $prompt }

@@ -1008,6 +1008,9 @@ async fn test_reconnect_uses_desired_new_attach() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await;
     assert!(matches!(result, Err(ClientError::Disconnected)));
@@ -1197,6 +1200,9 @@ async fn concurrent_attach_requests_are_serialized_before_side_effects() {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             })
             .await
     });
@@ -1210,6 +1216,9 @@ async fn concurrent_attach_requests_are_serialized_before_side_effects() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         }
     );
     let (second_started_tx, second_started_rx) = oneshot::channel();
@@ -1338,6 +1347,9 @@ async fn assert_retry_attach_ignores_delayed_reply(delayed_reply: DelayedAttachR
         model: None,
         effort: None,
         mode: None,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     };
     let result = client.attach(attach.clone()).await;
     assert!(matches!(result, Err(ClientError::Timeout("attach"))));
@@ -1414,6 +1426,9 @@ async fn test_reconnect_snapshot_survives_full_event_queue() {
             model: None,
             effort: None,
             mode: None,
+            profile: None,
+            max_turns: None,
+            max_budget_usd: None,
         })
         .await
         .unwrap();
@@ -1424,7 +1439,7 @@ async fn test_reconnect_snapshot_survives_full_event_queue() {
     let snapshot = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             match events.recv().await {
-                Some(ClientEvent::Snapshot { snapshot, .. }) => break snapshot,
+                Some(ClientEvent::Snapshot { snapshot, .. }) => break *snapshot,
                 Some(_) => {}
                 None => panic!("event stream closed before reconnect snapshot"),
             }
@@ -4598,6 +4613,8 @@ async fn test_mcp_and_plugin_helpers() {
                             resources: 2,
                             prompts: 1,
                             prompt_names: vec!["review".into()],
+                            auth_required: false,
+                            oauth_signed_in: false,
                         }],
                     },
                     Request::RestartMcpServer { server } => {
@@ -4809,6 +4826,8 @@ fn test_mcp_and_plugin_wire_serialization_round_trip() {
                 resources: 1,
                 prompts: 2,
                 prompt_names: vec!["p1".into()],
+                auth_required: false,
+                oauth_signed_in: false,
             }],
         },
     };

@@ -31,6 +31,23 @@ fn windows_assets_are_namespaced_and_keep_linux_names_apart() {
         parse_name("pled-harness-1.3.0-x86_64-linux-v3"),
         Some(("1.3.0".into(), "v3".into()))
     );
+    assert_eq!(
+        parse_name("pled-harness-1.3.0-x86_64-linux-v3.tar.gz"),
+        Some(("1.3.0".into(), "v3".into()))
+    );
+    assert_eq!(
+        parse_name("pled-harness-1.3.0-x86_64-windows-v3.zip"),
+        Some(("1.3.0".into(), "windows-v3".into()))
+    );
+    let json = r#"{"files":[
+        {"name":"pled-harness-1.3.0-x86_64-linux-v3"},
+        {"name":"pled-harness-1.3.0-x86_64-linux-v3.tar.gz"}
+    ]}"#;
+    let releases = parse(json).expect("parse");
+    assert_eq!(
+        newest(&releases, "v3").map(|r| r.name.as_str()),
+        Some("pled-harness-1.3.0-x86_64-linux-v3.tar.gz")
+    );
 }
 
 #[test]

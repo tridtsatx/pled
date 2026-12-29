@@ -54,6 +54,7 @@ pub(crate) mod latest_write;
 pub mod ledger;
 pub(crate) mod limits;
 mod measurements;
+pub mod media;
 pub mod naming;
 pub mod path_read;
 pub mod permissions;
@@ -78,6 +79,7 @@ pub mod transcript;
 pub(crate) mod transport_mcp;
 pub mod turn;
 pub mod uploads;
+pub mod usage;
 
 pub use core::{Core, CoreDeps, voice};
 pub use sampling::CoreSamplingHandler;

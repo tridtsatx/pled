@@ -110,8 +110,9 @@ pub(crate) async fn run_turn(
     if let Some(admission) = admission.as_deref() {
         agent.mark_admission_progressed(admission, &turn_id);
     }
-    // Only this turn's own end at `agents.max_turns` may say so in its report.
+    // Only this turn's own end at `agents.max_turns` or spin guard may say so in its report.
     let _ = agent.take_step_capped();
+    let _ = agent.take_spin_stopped();
     if cancel.is_cancelled() {
         session.events.emit(Event::TurnStarted {
             agent: agent.id(),
@@ -123,10 +124,24 @@ pub(crate) async fn run_turn(
             Usage::default(),
         );
     }
-    let _ = session
+    let turn_start_hook = session
         .plugins
-        .run_hooks(&pled_harness_plugin::HookEvent::TurnStart)
-        .await;
+        .run_hooks(&pled_harness_plugin::HookEvent::TurnStart);
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            session.events.emit(Event::TurnStarted {
+                agent: agent.id(),
+                turn: turn_id,
+            });
+            session.emit_session_status();
+            return TurnEnd::new(
+                lifecycle::handle_interrupted(&session, &agent),
+                Usage::default(),
+            );
+        }
+        _ = turn_start_hook => {}
+    }
 
     // `session_start` fires lazily on the first turn: the session-open path
     // lives in core/open.rs, so this is the closest owned seam. Deduped per
@@ -169,10 +184,17 @@ pub(crate) async fn run_turn(
     let mut swept_at_start = false;
     let mut recovery = request::Recovery::default();
     let mut turn_opened = false;
+    let mut stop_continuations: u32 = 0;
 
     loop {
         if cancel.is_cancelled() {
             return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
+        }
+        if agent.id().is_main()
+            && let Some(limit_msg) = session.check_limits()
+        {
+            session.emit_notice(&agent, pled_harness_types::ToastLevel::Warn, limit_msg);
+            break;
         }
 
         // Fold queued injections into history BEFORE building the request: a
@@ -203,7 +225,10 @@ pub(crate) async fn run_turn(
                 // The request below fails the turn on it.
                 Err(_) => route,
             };
-            crate::economy::at_turn_start(&session, &agent, &served).await;
+            crate::economy::at_turn_start(&session, &agent, &served, &cancel).await;
+            if cancel.is_cancelled() {
+                return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
+            }
         }
         // The dynamic prompt's inputs, read once per agent and kept until the history is
         // rewritten: a change in the plan, the mode or the date does not touch the cached
@@ -279,6 +304,9 @@ pub(crate) async fn run_turn(
                     session.events.emit(Event::AgentUpdated(agent.info()));
                 }
             }
+            if cancel.is_cancelled() {
+                return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
+            }
         }
 
         let agent_info = agent.info();
@@ -311,8 +339,21 @@ pub(crate) async fn run_turn(
             crate::codex_resets::maybe_sweep(&session, &agent, &provider);
         }
 
-        let system_dynamic = render_dynamic(&tools_def, provider.as_ref());
         if let Some(transport) = provider.loop_transport() {
+            let native_web_search_tool = (!session.zdr_active()
+                && offered.get("websearch").is_some()
+                && external::native_web_search_configured(
+                    &session.config.transports,
+                    transport.id(),
+                ))
+            .then(|| transport.native_web_search_tool())
+            .flatten();
+            let tools_def = if native_web_search_tool.is_some() {
+                offered.without("websearch").definitions()
+            } else {
+                tools_def
+            };
+            let system_dynamic = render_dynamic(&tools_def, provider.as_ref());
             return external::run_external_turn(
                 session,
                 agent,
@@ -326,10 +367,12 @@ pub(crate) async fn run_turn(
                 system_static,
                 system_dynamic,
                 tools_def,
+                native_web_search_tool,
                 turn_usage,
             )
             .await;
         }
+        let system_dynamic = render_dynamic(&tools_def, provider.as_ref());
         if agent.take_pending_external_route().is_some() {
             agent.reset_external_session(&session).await;
         }
@@ -500,13 +543,18 @@ pub(crate) async fn run_turn(
             );
         }
 
-        let _ = session
-            .plugins
-            .run_hooks(&pled_harness_plugin::HookEvent::OnMessage {
-                role: "assistant".to_string(),
-                text: outcome.text.clone(),
-            })
-            .await;
+        let on_message_event = pled_harness_plugin::HookEvent::OnMessage {
+            role: "assistant".to_string(),
+            text: outcome.text.clone(),
+        };
+        let on_message_hook = session.plugins.run_hooks(&on_message_event);
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => {
+                return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
+            }
+            _ = on_message_hook => {}
+        }
 
         crate::naming::maybe_spawn_title(
             &session,
@@ -519,12 +567,37 @@ pub(crate) async fn run_turn(
         if outcome.tool_calls.is_empty() {
             // The final step of the turn is a step too: the history is closed (no tool
             // call waits for a result), and the next request must not overflow.
-            post_step::compact_if_due(&session, &agent, provider.id(), &model_route.model).await;
+            post_step::compact_if_due(&session, &agent, provider.id(), &model_route.model, &cancel)
+                .await;
+            if cancel.is_cancelled() {
+                return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
+            }
             match drain_injections(&session, &agent, admission.as_deref(), true).await {
                 Ok(DrainOutcome::DeferredAdmission) => break,
-                // The model chose to stop: an open plan may keep it going.
+                // The model chose to stop: an open plan or stop hook may keep it going.
                 Ok(DrainOutcome::Idle) => {
                     if crate::plan_reminder::remind(&session, &agent).await {
+                        continue;
+                    }
+                    if agent.id().is_main()
+                        && !agent.stop_requested()
+                        && !cancel.is_cancelled()
+                        && crate::hooks::continue_after_stop(
+                            &session,
+                            &agent,
+                            &outcome.text,
+                            "completed",
+                            &mut stop_continuations,
+                            &cancel,
+                        )
+                        .await
+                    {
+                        if cancel.is_cancelled() {
+                            return TurnEnd::new(
+                                lifecycle::handle_interrupted(&session, &agent),
+                                turn_usage,
+                            );
+                        }
                         continue;
                     }
                     break;
@@ -557,15 +630,34 @@ pub(crate) async fn run_turn(
             return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
         }
 
-        // The model polled work that is still running and ignored the refusals:
-        // end the turn so it sleeps, and the work's end wakes it by injection.
-        if tools::should_sleep_for_wake(&session, &agent) {
-            log::info!(
-                "ending turn: repeated status polls of running work refused; agent sleeps \
-                 until woken: session={} agent={}",
-                session.id,
-                agent.id()
-            );
+        // End the turn if the model ignored repeated wait/poll refusals while live
+        // work can wake it, or kept spinning on no-op or identical calls.
+        if let Some(stop) = tools::turn_guard_stop(&session, &agent) {
+            match stop {
+                tools::TurnGuardStop::SleepForWake => {
+                    log::info!(
+                        "ending turn: repeated status polls, sleeps, or filler commands refused; \
+                         agent sleeps until woken: session={} agent={}",
+                        session.id,
+                        agent.id()
+                    );
+                }
+                tools::TurnGuardStop::StopSpin => {
+                    log::warn!(
+                        "ending turn: repeated no-op or identical tool calls without progress: \
+                         session={} agent={}",
+                        session.id,
+                        agent.id()
+                    );
+                    session.emit_notice(
+                        &agent,
+                        pled_harness_types::ToastLevel::Warn,
+                        "Stopped: repeated no-op or identical tool calls without progress"
+                            .to_string(),
+                    );
+                    agent.mark_spin_stopped();
+                }
+            }
             break;
         }
 
@@ -585,7 +677,11 @@ pub(crate) async fn run_turn(
             }
         }
 
-        post_step::compact_if_due(&session, &agent, provider.id(), &model_route.model).await;
+        post_step::compact_if_due(&session, &agent, provider.id(), &model_route.model, &cancel)
+            .await;
+        if cancel.is_cancelled() {
+            return TurnEnd::new(lifecycle::handle_interrupted(&session, &agent), turn_usage);
+        }
 
         // The only stop a subagent caught in a tool loop has: past
         // `agents.max_turns` steps its turn ends like a completed one, and the

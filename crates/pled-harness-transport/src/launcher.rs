@@ -13,7 +13,7 @@ use std::path::Path;
 use tokio::process::Command;
 
 use crate::TransportError;
-use crate::env::sanitize_env;
+use crate::env::{sanitize_env, sanitize_env_with_prefixes};
 
 /// A command for `program` with the sanitized environment ([`sanitize_env`]) and nothing
 /// else inherited.
@@ -24,6 +24,28 @@ pub(crate) fn command(
     extra: &[(String, String)],
 ) -> Command {
     let env = sanitize_env(std::env::vars_os(), strip_exact, forced, extra);
+    build_command(program, env)
+}
+
+/// Like [`command`], also stripping inherited env vars matching `strip_prefixes`.
+pub(crate) fn command_with_prefixes(
+    program: &Path,
+    strip_exact: &[&str],
+    strip_prefixes: &[&str],
+    forced: &[(&str, &str)],
+    extra: &[(String, String)],
+) -> Command {
+    let env = sanitize_env_with_prefixes(
+        std::env::vars_os(),
+        strip_exact,
+        strip_prefixes,
+        forced,
+        extra,
+    );
+    build_command(program, env)
+}
+
+fn build_command(program: &Path, env: Vec<(std::ffi::OsString, std::ffi::OsString)>) -> Command {
     #[cfg(windows)]
     let program = resolve(program, &env);
     let mut cmd = Command::new(program);

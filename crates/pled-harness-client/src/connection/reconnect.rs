@@ -20,8 +20,8 @@ pub(super) use handshake::{
     BufferedEvents, BufferedServerEvent, client_error, read_reply_handshake, write_handshake,
 };
 use handshake::{HandshakeError, is_terminal_handshake_error};
+pub(super) use io::{MAX_NDJSON_LINE, emit_event, fail_pending, spawn_writer};
 use io::{ReaderExit, WriterGeneration, run_reader, stop_transport};
-pub(super) use io::{emit_event, fail_pending, spawn_writer};
 use replay::{
     AttachRetryCtx, ReconnectAttachResult, ReconnectDetachOutcome, do_reconnect_detach,
     do_reconnect_hello, do_reconnect_subscribe, reconcile_or_end, reconnect_attach_until_desired,
@@ -479,7 +479,7 @@ async fn run_supervisor_loop(ctx: &mut SupervisorCtx) {
                     &ctx.dropped_events,
                     ClientEvent::Snapshot {
                         context: reconnect_context.clone(),
-                        snapshot: *snapshot,
+                        snapshot,
                     },
                 )
                 .await;

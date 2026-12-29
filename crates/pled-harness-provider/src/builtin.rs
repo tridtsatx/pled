@@ -45,6 +45,10 @@ pub struct BuiltinProvider {
     pub models: &'static [BuiltinModel],
     /// Curated speech-to-text models merged into the provider's catalog.
     pub stt_models: &'static [BuiltinModel],
+    /// Curated image-generation models merged into the provider's catalog.
+    pub image_models: &'static [BuiltinModel],
+    /// Curated video-generation models merged into the provider's catalog.
+    pub video_models: &'static [BuiltinModel],
     pub compat: Compat,
     /// Where the subscription's remaining quota is read; `None` for pay-per-token
     /// providers and plans without a documented usage endpoint.
@@ -74,6 +78,8 @@ impl BuiltinProvider {
             catalog: true,
             models,
             stt_models: &[],
+            image_models: &[],
+            video_models: &[],
             compat,
             quota: None,
         }
@@ -91,6 +97,16 @@ impl BuiltinProvider {
 
     pub(crate) const fn stt_models(mut self, stt_models: &'static [BuiltinModel]) -> Self {
         self.stt_models = stt_models;
+        self
+    }
+
+    pub(crate) const fn image_models(mut self, image_models: &'static [BuiltinModel]) -> Self {
+        self.image_models = image_models;
+        self
+    }
+
+    pub(crate) const fn video_models(mut self, video_models: &'static [BuiltinModel]) -> Self {
+        self.video_models = video_models;
         self
     }
 
@@ -228,29 +244,30 @@ static CORE_PROVIDERS: &[BuiltinProvider] = &[
         catalog: true,
         models: &[],
         stt_models: &[],
+        image_models: &[],
+        video_models: &[],
         compat: Compat::DEFAULT,
         quota: None,
     },
-    BuiltinProvider {
-        id: "openai-api",
-        display_name: "OpenAI API",
-        kind: ProviderKind::OpenAi,
-        dialect: None,
-        base_url: "https://api.openai.com/v1",
-        stt_url: None,
-        hosts: &["api.openai.com"],
-        api_key_env: Some("OPENAI_API_KEY"),
-        auth: AuthKind::ApiKey,
-        catalog: true,
-        models: &[model("gpt-5.5", "GPT-5.5", None)],
-        stt_models: &[
-            model("gpt-4o-transcribe", "GPT-4o Transcribe", None),
-            model("gpt-4o-mini-transcribe", "GPT-4o Mini Transcribe", None),
-            model("whisper-1", "Whisper 1", None),
-        ],
-        compat: OPENAI_COMPAT,
-        quota: None,
-    },
+    BuiltinProvider::api(
+        "openai-api",
+        "OpenAI API",
+        "https://api.openai.com/v1",
+        "OPENAI_API_KEY",
+        &[model("gpt-5.5", "GPT-5.5", None)],
+        OPENAI_COMPAT,
+    )
+    .hosts(&["api.openai.com"])
+    .stt_models(&[
+        model("gpt-4o-transcribe", "GPT-4o Transcribe", None),
+        model("gpt-4o-mini-transcribe", "GPT-4o Mini Transcribe", None),
+        model("whisper-1", "Whisper 1", None),
+    ])
+    .image_models(&[
+        model("gpt-image-2", "GPT Image 2", None),
+        model("gpt-image-1", "GPT Image 1", None),
+    ])
+    .video_models(&[model("sora-2", "Sora 2", None)]),
     // The Claude API with an API key, on its own Messages dialect. The Claude
     // subscription is a different provider (`claude-sub`, the unmodified Claude Code CLI).
     BuiltinProvider {
@@ -271,139 +288,90 @@ static CORE_PROVIDERS: &[BuiltinProvider] = &[
             model("claude-fable-5-2", "Claude Fable 5.2", Some(1_000_000)),
         ],
         stt_models: &[],
+        image_models: &[],
+        video_models: &[],
         compat: Compat::DEFAULT,
         quota: None,
     },
-    BuiltinProvider {
-        id: "openrouter",
-        display_name: "OpenRouter",
-        kind: ProviderKind::OpenAi,
-        dialect: None,
-        base_url: "https://openrouter.ai/api/v1",
-        stt_url: None,
-        hosts: &["openrouter.ai"],
-        api_key_env: Some("OPENROUTER_API_KEY"),
-        auth: AuthKind::ApiKey,
-        catalog: true,
-        models: &[model("openai/gpt-5.5", "GPT-5.5", None)],
-        stt_models: &[],
-        compat: OPENROUTER_COMPAT,
-        quota: None,
-    },
-    BuiltinProvider {
-        id: "moonshot",
-        display_name: "Kimi (Moonshot)",
-        kind: ProviderKind::OpenAi,
-        dialect: None,
-        base_url: "https://api.moonshot.ai/v1",
-        stt_url: None,
-        hosts: &["api.moonshot.ai", "api.moonshot.cn"],
-        api_key_env: Some("MOONSHOT_API_KEY"),
-        auth: AuthKind::ApiKey,
-        catalog: true,
-        models: &[
+    BuiltinProvider::api(
+        "openrouter",
+        "OpenRouter",
+        "https://openrouter.ai/api/v1",
+        "OPENROUTER_API_KEY",
+        &[model("openai/gpt-5.5", "GPT-5.5", None)],
+        OPENROUTER_COMPAT,
+    )
+    .hosts(&["openrouter.ai"]),
+    BuiltinProvider::api(
+        "moonshot",
+        "Kimi (Moonshot)",
+        "https://api.moonshot.ai/v1",
+        "MOONSHOT_API_KEY",
+        &[
             model("kimi-k2.7-code", "Kimi K2.7 Code", None),
             model("kimi-k3", "Kimi K3", Some(1_000_000)),
         ],
-        stt_models: &[],
-        compat: KIMI_COMPAT,
-        quota: None,
-    },
-    BuiltinProvider {
-        id: "kimi-code",
-        display_name: "Kimi Code",
-        kind: ProviderKind::OpenAi,
-        dialect: None,
-        base_url: "https://api.kimi.com/coding/v1",
-        stt_url: None,
-        hosts: &["api.kimi.com"],
-        api_key_env: Some("KIMI_API_KEY"),
-        auth: AuthKind::ApiKey,
-        catalog: true,
-        models: &[model("kimi-for-coding", "Kimi for Coding", None)],
-        stt_models: &[],
-        compat: KIMI_COMPAT,
-        quota: Some(QuotaKind::Kimi),
-    },
-    BuiltinProvider {
-        id: "zai",
-        display_name: "Z.AI (GLM)",
-        kind: ProviderKind::OpenAi,
-        dialect: None,
-        base_url: "https://api.z.ai/api/paas/v4",
-        stt_url: None,
-        hosts: &["api.z.ai", "open.bigmodel.cn"],
-        api_key_env: Some("ZAI_API_KEY"),
-        auth: AuthKind::ApiKey,
-        catalog: true,
-        models: &[model("glm-5.3", "GLM-5.3", Some(1_000_000))],
-        stt_models: &[model("glm-asr-2512", "GLM-ASR 2512", None)],
-        compat: ZAI_COMPAT,
-        quota: None,
-    },
-    BuiltinProvider {
-        id: "zai-coding",
-        display_name: "Z.AI Coding Plan",
-        kind: ProviderKind::OpenAi,
-        dialect: None,
-        base_url: "https://api.z.ai/api/coding/paas/v4",
-        stt_url: None,
-        hosts: &["api.z.ai", "open.bigmodel.cn"],
-        api_key_env: Some("ZAI_API_KEY"),
-        auth: AuthKind::ApiKey,
-        catalog: true,
-        models: &[
+        KIMI_COMPAT,
+    )
+    .hosts(&["api.moonshot.ai", "api.moonshot.cn"]),
+    BuiltinProvider::api(
+        "kimi-code",
+        "Kimi Code",
+        "https://api.kimi.com/coding/v1",
+        "KIMI_API_KEY",
+        &[model("kimi-for-coding", "Kimi for Coding", None)],
+        KIMI_COMPAT,
+    )
+    .hosts(&["api.kimi.com"])
+    .quota(QuotaKind::Kimi),
+    BuiltinProvider::api(
+        "zai",
+        "Z.AI (GLM)",
+        "https://api.z.ai/api/paas/v4",
+        "ZAI_API_KEY",
+        &[model("glm-5.3", "GLM-5.3", Some(1_000_000))],
+        ZAI_COMPAT,
+    )
+    .hosts(&["api.z.ai", "open.bigmodel.cn"])
+    .stt_models(&[model("glm-asr-2512", "GLM-ASR 2512", None)]),
+    BuiltinProvider::api(
+        "zai-coding",
+        "Z.AI Coding Plan",
+        "https://api.z.ai/api/coding/paas/v4",
+        "ZAI_API_KEY",
+        &[
             model("glm-5.3", "GLM-5.3", Some(1_000_000)),
             model("glm-5.3-flash", "GLM-5.3 Flash", Some(1_000_000)),
         ],
-        stt_models: &[],
-        compat: ZAI_COMPAT,
-        quota: Some(QuotaKind::Zai),
-    },
-    BuiltinProvider {
-        id: "opencode-zen",
-        display_name: "OpenCode Zen",
-        kind: ProviderKind::OpenAi,
-        dialect: None,
-        base_url: "https://opencode.ai/zen/v1",
-        stt_url: None,
-        hosts: &["opencode.ai"],
-        api_key_env: Some("OPENCODE_API_KEY"),
-        auth: AuthKind::ApiKey,
-        catalog: true,
-        models: &[],
-        stt_models: &[],
-        compat: OPENCODE_COMPAT,
-        quota: None,
-    },
-    BuiltinProvider {
-        id: "opencode-go",
-        display_name: "OpenCode Go",
-        kind: ProviderKind::OpenAi,
-        dialect: None,
-        base_url: "https://opencode.ai/zen/go/v1",
-        stt_url: None,
-        hosts: &["opencode.ai"],
-        api_key_env: Some("OPENCODE_API_KEY"),
-        auth: AuthKind::ApiKey,
-        catalog: true,
-        models: &[],
-        stt_models: &[],
-        compat: OPENCODE_COMPAT,
-        quota: Some(QuotaKind::OpencodeGo),
-    },
-    BuiltinProvider {
-        id: "gemini",
-        display_name: "Google Gemini",
-        kind: ProviderKind::OpenAi,
-        dialect: None,
-        base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
-        stt_url: None,
-        hosts: &["generativelanguage.googleapis.com"],
-        api_key_env: Some("GEMINI_API_KEY"),
-        auth: AuthKind::ApiKey,
-        catalog: true,
-        models: &[
+        ZAI_COMPAT,
+    )
+    .hosts(&["api.z.ai", "open.bigmodel.cn"])
+    .quota(QuotaKind::Zai),
+    BuiltinProvider::api(
+        "opencode-zen",
+        "OpenCode Zen",
+        "https://opencode.ai/zen/v1",
+        "OPENCODE_API_KEY",
+        &[],
+        OPENCODE_COMPAT,
+    )
+    .hosts(&["opencode.ai"]),
+    BuiltinProvider::api(
+        "opencode-go",
+        "OpenCode Go",
+        "https://opencode.ai/zen/go/v1",
+        "OPENCODE_API_KEY",
+        &[],
+        OPENCODE_COMPAT,
+    )
+    .hosts(&["opencode.ai"])
+    .quota(QuotaKind::OpencodeGo),
+    BuiltinProvider::api(
+        "gemini",
+        "Google Gemini",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+        "GEMINI_API_KEY",
+        &[
             model(
                 "gemini-3.1-pro-preview",
                 "Gemini 3.1 Pro Preview",
@@ -412,10 +380,14 @@ static CORE_PROVIDERS: &[BuiltinProvider] = &[
             model("gemini-2.5-pro", "Gemini 2.5 Pro", Some(1_048_576)),
             model("gemini-2.5-flash", "Gemini 2.5 Flash", Some(1_048_576)),
         ],
-        stt_models: &[],
-        compat: GEMINI_COMPAT,
-        quota: None,
-    },
+        GEMINI_COMPAT,
+    )
+    .hosts(&["generativelanguage.googleapis.com"])
+    .image_models(&[
+        model("imagen-4.0-generate-001", "Imagen 4", None),
+        model("gemini-2.5-flash-image", "Gemini 2.5 Flash Image", None),
+    ])
+    .video_models(&[model("veo-3.1-generate-preview", "Veo 3.1", None)]),
     BuiltinProvider {
         id: "ollama",
         display_name: "Ollama",
@@ -429,6 +401,8 @@ static CORE_PROVIDERS: &[BuiltinProvider] = &[
         catalog: true,
         models: &[],
         stt_models: &[],
+        image_models: &[],
+        video_models: &[],
         compat: Compat::DEFAULT,
         quota: None,
     },
@@ -445,6 +419,8 @@ static CORE_PROVIDERS: &[BuiltinProvider] = &[
         catalog: true,
         models: &[],
         stt_models: &[],
+        image_models: &[],
+        video_models: &[],
         compat: Compat::DEFAULT,
         quota: None,
     },

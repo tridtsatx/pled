@@ -141,6 +141,9 @@ impl Harness {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             })
             .await
             .unwrap()
@@ -167,6 +170,9 @@ impl Harness {
                 model: None,
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             })
             .await
             .unwrap()
@@ -363,6 +369,8 @@ async fn a_request_lease_pins_a_detached_session() {
         gate: gate.clone(),
     });
 
+    // 1. An in-flight Request::Compact holds both its request lease and `main.turn_lock`,
+    // so `has_live_work()` is true and eviction is blocked until compaction finishes.
     let pending = {
         let core = Arc::clone(&h.core);
         let session = session_id.clone();
@@ -372,15 +380,30 @@ async fn a_request_lease_pins_a_detached_session() {
     h.core.release_lease(&lease);
     assert!(h.core.is_leased(&session_id));
     assert!(!h.core.is_eviction_candidate(&session_id));
-    assert!(!session.has_live_work());
+    assert!(session.has_live_work());
     assert!(!h.core.evict_if_idle(&session_id).await);
     assert!(
         h.core.session(&session_id).is_some(),
         "an in-flight request must pin its session"
     );
+    // Acquire a bare request lease before `pending` completes so idle eviction
+    // cannot unload the session in the gap between step 1 and step 2.
+    let req_lease = h.core.request_lease(&session_id);
     gate.add_permits(1);
 
     assert_eq!(pending.await.unwrap(), Reply::Ok);
+    assert_eq!(h.core.lease_count(&session_id, LeaseKind::Request), 1);
+
+    // 2. A bare request lease alone pins a detached session even when `!session.has_live_work()`.
+    assert!(h.core.is_leased(&session_id));
+    assert!(!h.core.is_eviction_candidate(&session_id));
+    assert!(!session.has_live_work());
+    assert!(!h.core.evict_if_idle(&session_id).await);
+    assert!(
+        h.core.session(&session_id).is_some(),
+        "an in-flight request lease must pin its session"
+    );
+    drop(req_lease);
     assert_eq!(h.core.lease_count(&session_id, LeaseKind::Request), 0);
     assert_unloads_when_idle(&h.core, &session_id).await;
 }

@@ -98,6 +98,7 @@ async fn only_the_local_socket_gets_the_report_key() {
         disconnected: Arc::default(),
         attach_store: store,
         remote: Default::default(),
+        config_stamp: Default::default(),
     };
     let endpoint = ipc::Endpoint::new(paths.socket_path());
     let listener = ipc::bind(&endpoint).unwrap();
@@ -136,6 +137,9 @@ async fn only_the_local_socket_gets_the_report_key() {
         model: Some(ModelRoute::new("mock", "mock-model")),
         effort: None,
         mode: None,
+        profile: None,
+        max_turns: None,
+        max_budget_usd: None,
     };
     assert!(matches!(
         ask(&mut local, 3, Request::Attach(local_attach), "\0").await,
@@ -158,6 +162,9 @@ async fn only_the_local_socket_gets_the_report_key() {
                 model: Some(ModelRoute::new("mock", "mock-model")),
                 effort: None,
                 mode: None,
+                profile: None,
+                max_turns: None,
+                max_budget_usd: None,
             };
             assert!(matches!(
                 ask(&mut remote, 3, Request::Attach(attach), &id).await,

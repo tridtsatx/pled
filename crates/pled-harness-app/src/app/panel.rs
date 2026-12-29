@@ -277,7 +277,11 @@ pub fn fold_load_panel_reply<T: TranscriptRender, D>(
             items, has_more, ..
         }) => {
             if shown {
-                state.panel.agent_transcript.reset(items, has_more);
+                if let PanelTarget::Agent(ref id) = target {
+                    state.panel.agent_transcript_for(id).reset(items, has_more);
+                } else {
+                    state.panel.agent_transcript.reset(items, has_more);
+                }
             }
         }
         Ok(Reply::TaskOutput {
@@ -308,6 +312,119 @@ pub fn fold_load_panel_reply<T: TranscriptRender, D>(
         }
         _ => {}
     }
+    vec![]
+}
+
+/// `Action::LoadAgentHistory`: fetch the next older page of the subagent
+/// currently shown in the detail panel.
+pub fn load_older_agent_history<T: TranscriptRender, D, F: Send + 'static>(
+    state: &mut ClientState<T, D>,
+    client: &Arc<Client>,
+    bg_tx: &mpsc::UnboundedSender<BgResponse<F>>,
+) {
+    if state.meta.is_none() || state.awaiting_snapshot {
+        return;
+    }
+    let Some(PanelTarget::Agent(agent)) = state.panel.target.clone() else {
+        return;
+    };
+    let Some((has_more, loading, before_seq)) = state
+        .panel
+        .owned_agent_transcript(&agent)
+        .map(|tr| (tr.has_more_history, tr.loading_history, tr.oldest_seq()))
+    else {
+        return;
+    };
+    if !has_more || loading {
+        return;
+    }
+    let context = state.session_context();
+    let client_context = client.event_context();
+    if client_context.session.is_none() {
+        return;
+    }
+    let limit = state.config.session.history_page;
+    log::debug!(
+        "agent history page requested: agent={agent}, before_seq={before_seq:?}, limit={limit}"
+    );
+    state.panel.agent_transcript_for(&agent).loading_history = true;
+    let cl = Arc::clone(client);
+    let tx = bg_tx.clone();
+    tokio::spawn(async move {
+        let result = cl
+            .request_session_for(
+                client_context.clone(),
+                Request::GetHistory {
+                    agent: agent.clone(),
+                    before_seq,
+                    limit,
+                },
+            )
+            .await;
+        let _ = tx.send(BgResponse::LoadAgentHistoryReply {
+            context,
+            client_context,
+            agent,
+            before_seq,
+            result,
+        });
+    });
+}
+
+/// `BgResponse::LoadAgentHistoryReply`: prepend older subagent transcript items
+/// without duplicates, preserving `has_more`.
+pub fn fold_load_older_agent_history_reply<T: TranscriptRender, D>(
+    state: &mut ClientState<T, D>,
+    context: SessionContext,
+    client_context: ClientEventContext,
+    agent: AgentId,
+    before_seq: Option<u64>,
+    result: Result<Reply, pled_harness_client::ClientError>,
+) -> Vec<Action> {
+    if !session_reply_is_current(state, &context, &client_context) {
+        return Vec::new();
+    }
+    if state.panel.target.as_ref() != Some(&PanelTarget::Agent(agent.clone())) {
+        return Vec::new();
+    }
+    let Some(tr) = state.panel.owned_agent_transcript_mut(&agent) else {
+        return Vec::new();
+    };
+    if tr.oldest_seq() != before_seq {
+        tr.loading_history = false;
+        return Vec::new();
+    }
+    let error = match result {
+        Ok(Reply::History {
+            items, has_more, ..
+        }) => {
+            log::debug!(
+                "agent history page loaded: agent={agent}, {} items, has_more={has_more}",
+                items.len()
+            );
+            tr.prepend(items, has_more);
+            return Vec::new();
+        }
+        Ok(Reply::Error { message }) => {
+            tr.loading_history = false;
+            Some(message)
+        }
+        Err(err) => {
+            tr.loading_history = false;
+            Some(err.to_string())
+        }
+        Ok(other) => {
+            log::warn!("agent history page request returned an unexpected reply: {other:?}");
+            tr.loading_history = false;
+            None
+        }
+    };
+    state.push_toast(
+        ToastLevel::Error,
+        t!("app-panel-load-error-title"),
+        error,
+        Instant::now(),
+    );
     vec![]
 }
 
@@ -347,3 +464,7 @@ pub fn fold_load_history_reply<T: TranscriptRender, D>(
     }
     vec![]
 }
+
+#[cfg(test)]
+#[path = "panel_tests.rs"]
+mod panel_tests;

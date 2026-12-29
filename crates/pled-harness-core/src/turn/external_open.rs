@@ -4,11 +4,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use pled_harness_mcp::server::HttpMcpHub;
 use pled_harness_transport::{
     LoopTransport, McpServerSpec, SessionSpec, SystemPrompt, TransportError, TransportSession,
     UserInput,
 };
-use pled_harness_types::{Effort, ModelRoute, Role, ToolDefinition};
+use pled_harness_types::{AntigravityMcpTransport, Effort, ModelRoute, Role, ToolDefinition};
 use tokio_util::sync::CancellationToken;
 
 use super::external_helpers::{
@@ -53,6 +54,7 @@ pub(super) async fn ensure_external_session(
     system_static: &str,
     system_dynamic: &str,
     tools_def: &[ToolDefinition],
+    native_web_search_tool: Option<&'static str>,
 ) -> EnsureOutcome {
     agent.commit_pending_user_messages();
 
@@ -70,7 +72,8 @@ pub(super) async fn ensure_external_session(
     }
     let effective_route = ModelRoute::new(transport.id(), effective_model.clone());
 
-    let stable_hash = stable_prompt_and_tools_hash(system_static, tools_def);
+    let native_web_search = native_web_search_tool.is_some();
+    let stable_hash = stable_prompt_and_tools_hash(system_static, tools_def, native_web_search);
     let dynamic_hash = dynamic_prompt_hash(system_dynamic);
 
     let mut guard = agent.external.lock().await;
@@ -146,29 +149,37 @@ pub(super) async fn ensure_external_session(
         if same_transport {
             // Clear persisted id so we do not resume a stale external session with
             // the old model, stable prompt, or tool allowlist.
-            agent.set_persisted_external_session(None);
-            let _ = session
-                .store
-                .set_agent_external_session(&session.id, &agent.id(), None)
-                .await;
+            clear_persisted_external_session(session, agent).await;
         }
     }
 
-    // Open lazily: snapshot history to compute either `resume` or `seed`.
+    // Open lazily: snapshot history to compute `fork_from`, `resume`, or `seed`.
     let (summary, rows) = {
         let hist = agent.history.lock().unwrap_or_else(|p| p.into_inner());
         (hist.summary.clone(), hist.rows())
     };
     let (prior_rows, current_rows) = split_prior_and_current(&rows);
-    let persisted = agent.persisted_external_session();
-    let resume = persisted
-        .filter(|ext| ext.transport == transport.id())
-        .map(|ext| ext.external_id);
-    let seed = if resume.is_some() {
+    let persisted = agent
+        .persisted_external_session()
+        .filter(|ext| ext.transport == transport.id());
+    let fork_from = persisted
+        .as_ref()
+        .and_then(|ext| ext.fork_source_id().map(ToString::to_string));
+    let resume = if fork_from.is_some() {
         None
     } else {
+        persisted
+            .as_ref()
+            .and_then(|ext| ext.resume_id().map(ToString::to_string))
+    };
+    let build_seed = || {
         let window = crate::compaction::context_window(session, &effective_route);
         build_history_seed(summary.as_deref(), prior_rows, seed_token_cap(window))
+    };
+    let seed = if fork_from.is_some() || resume.is_some() {
+        None
+    } else {
+        build_seed()
     };
     let input = if current_rows.is_empty() {
         UserInput {
@@ -179,63 +190,93 @@ pub(super) async fn ensure_external_session(
         messages_to_user_input(current_rows)
     };
 
-    let mcp = match TransportMcpEndpoint::start(transport.id(), tools_def.to_vec()) {
+    let mcp_transport = session.config.transports.antigravity.mcp_transport;
+    let http_hub = resolve_http_mcp_hub(session, transport.id(), mcp_transport).await;
+    let mcp = match TransportMcpEndpoint::start_with_http(
+        transport.id(),
+        tools_def.to_vec(),
+        http_hub,
+        mcp_transport,
+    ) {
         Ok(mcp) => mcp,
         Err(err) => return EnsureOutcome::Failed(format!("failed to start MCP endpoint: {err}")),
     };
 
     let mut dynamic_prompt = system_dynamic.to_string();
-    append_wire_tool_note(&mut dynamic_prompt, provider);
+    append_wire_tool_note(&mut dynamic_prompt, provider, native_web_search_tool);
 
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("pled"));
-    let spec = SessionSpec {
-        cwd: session.meta().cwd,
-        model: effective_model.clone(),
-        effort: Some(effective_effort),
-        system: SystemPrompt {
-            stable: system_static.to_string(),
-            dynamic: dynamic_prompt,
-        },
-        mcp: McpServerSpec {
-            command: exe,
-            args: vec![
-                "mcp-bridge".to_string(),
-                "--socket".to_string(),
-                mcp.socket_path().to_string_lossy().into_owned(),
-            ],
-            tools: tools_def.iter().map(|t| t.name.clone()).collect(),
-        },
-        resume,
+    let cwd = session.meta().cwd;
+    let tool_names: Vec<String> = tools_def.iter().map(|t| t.name.clone()).collect();
+    let spec = build_session_spec(
+        cwd.clone(),
+        &effective_model,
+        effective_effort,
+        system_static,
+        &dynamic_prompt,
+        &mcp,
+        tool_names.clone(),
+        native_web_search,
+        resume.clone(),
+        fork_from.clone(),
         seed,
-    };
+    );
 
-    // Spawn `transport.open` so that if cancellation wins the race after the
-    // transport already created a session, we still close it instead of leaking.
-    let transport_for_open = Arc::clone(transport);
-    let mut open_task = tokio::spawn(async move { transport_for_open.open(spec).await });
-    let open_res = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => {
+    let ext_session = match open_with_cancel(transport, spec, cancel).await {
+        OpenAttempt::Opened(s) => s,
+        OpenAttempt::Interrupted => {
             mcp.shutdown().await;
-            tokio::spawn(async move {
-                if let Ok(Ok(session)) = open_task.await {
-                    session.close().await;
-                }
-            });
             return EnsureOutcome::Interrupted;
         }
-        res = &mut open_task => res,
-    };
-
-    let ext_session: Arc<dyn TransportSession> = match open_res {
-        Ok(Ok(boxed)) => Arc::from(boxed),
-        Ok(Err(err)) => {
-            mcp.shutdown().await;
-            return EnsureOutcome::Failed(err.to_string());
-        }
-        Err(join_err) => {
-            mcp.shutdown().await;
-            return EnsureOutcome::Failed(format!("transport open task failed: {join_err}"));
+        OpenAttempt::Failed(err) => {
+            let should_fallback_fork = fork_from.is_some()
+                && matches!(
+                    err,
+                    TransportError::Unsupported(_)
+                        | TransportError::SessionNotFound(_)
+                        | TransportError::Remote(_)
+                );
+            let should_reseed_resume =
+                resume.is_some() && matches!(err, TransportError::SessionNotFound(_));
+            if !should_fallback_fork && !should_reseed_resume {
+                mcp.shutdown().await;
+                return EnsureOutcome::Failed(err.to_string());
+            }
+            if let Some(parent_id) = fork_from.as_deref() {
+                log::warn!(
+                    "native fork from {parent_id} failed on {}: {err}; clearing pending_fork and reseeding once",
+                    transport.id()
+                );
+            } else if let Some(ext_id) = resume.as_deref() {
+                log::warn!(
+                    "external session {ext_id} not found on {}: clearing and reseeding once",
+                    transport.id()
+                );
+            }
+            clear_persisted_external_session(session, agent).await;
+            let fresh_spec = build_session_spec(
+                cwd,
+                &effective_model,
+                effective_effort,
+                system_static,
+                &dynamic_prompt,
+                &mcp,
+                tool_names,
+                native_web_search,
+                None,
+                None,
+                build_seed(),
+            );
+            match open_with_cancel(transport, fresh_spec, cancel).await {
+                OpenAttempt::Opened(s) => s,
+                OpenAttempt::Interrupted => {
+                    mcp.shutdown().await;
+                    return EnsureOutcome::Interrupted;
+                }
+                OpenAttempt::Failed(retry_err) => {
+                    mcp.shutdown().await;
+                    return EnsureOutcome::Failed(retry_err.to_string());
+                }
+            }
         }
     };
 
@@ -247,6 +288,8 @@ pub(super) async fn ensure_external_session(
 
     if let Some(ext_id) = ext_session.external_id() {
         persist_external_id_if_changed(session, agent, transport.id(), ext_id).await;
+    } else if fork_from.is_some() {
+        clear_persisted_external_session(session, agent).await;
     }
 
     *guard = Some(ExternalState::new(
@@ -267,4 +310,149 @@ pub(super) async fn ensure_external_session(
         input,
         model_route: effective_route,
     })
+}
+
+/// Clear the persisted external session reference in memory and SQLite.
+pub(super) async fn clear_persisted_external_session(session: &Session, agent: &Agent) {
+    agent.set_persisted_external_session(None);
+    if let Err(err) = session
+        .store
+        .set_agent_external_session(&session.id, &agent.id(), None)
+        .await
+    {
+        log::warn!(
+            "failed to clear persisted external session: session={} agent={}: {err}",
+            session.id,
+            agent.id()
+        );
+    }
+}
+
+pub(super) fn last_assistant_text(agent: &Agent) -> Option<String> {
+    let answer = agent
+        .history
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .messages
+        .iter()
+        .rev()
+        .find(|m| m.role == Role::Assistant)
+        .cloned()?;
+    answer.content.iter().find_map(|block| match block {
+        pled_harness_types::ContentBlock::Text { text } if !text.is_empty() => Some(text.clone()),
+        _ => None,
+    })
+}
+
+pub(super) fn maybe_spawn_external_title(
+    session: &Arc<Session>,
+    agent: &Arc<Agent>,
+    provider: &Arc<dyn pled_harness_provider::Provider>,
+    model: &str,
+) {
+    if !agent.id().is_main()
+        || session
+            .meta
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .name
+            .is_some()
+    {
+        return;
+    }
+    if let Some(text) = last_assistant_text(agent) {
+        crate::naming::maybe_spawn_title(session, agent, provider, model, &text);
+    }
+}
+
+async fn resolve_http_mcp_hub(
+    session: &Session,
+    transport_id: &str,
+    mcp_transport: AntigravityMcpTransport,
+) -> Option<Arc<HttpMcpHub>> {
+    if transport_id != pled_harness_transport::ANTIGRAVITY_ID
+        || mcp_transport == AntigravityMcpTransport::Stdio
+    {
+        return None;
+    }
+    let core = session.idle_watch.core()?;
+    core.http_mcp_hub().await.ok()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_session_spec(
+    cwd: PathBuf,
+    model: &str,
+    effort: Effort,
+    system_static: &str,
+    dynamic_prompt: &str,
+    mcp: &TransportMcpEndpoint,
+    tools: Vec<String>,
+    native_web_search: bool,
+    resume: Option<String>,
+    fork_from: Option<String>,
+    seed: Option<String>,
+) -> SessionSpec {
+    let exe = std::env::current_exe()
+        .map(|p| pled_harness_exec::resolve_pled_exe(&p))
+        .unwrap_or_else(|_| PathBuf::from(if cfg!(windows) { "pled.exe" } else { "pled" }));
+    SessionSpec {
+        cwd,
+        model: model.to_string(),
+        effort: Some(effort),
+        system: SystemPrompt {
+            stable: system_static.to_string(),
+            dynamic: dynamic_prompt.to_string(),
+        },
+        mcp: McpServerSpec {
+            command: exe,
+            args: vec![
+                "mcp-bridge".to_string(),
+                "--socket".to_string(),
+                mcp.socket_path().to_string_lossy().into_owned(),
+            ],
+            tools,
+            http: mcp.http_endpoint().cloned(),
+        },
+        native_web_search,
+        resume,
+        fork_from,
+        seed,
+    }
+}
+
+enum OpenAttempt {
+    Opened(Arc<dyn TransportSession>),
+    Interrupted,
+    Failed(TransportError),
+}
+
+/// Spawn `transport.open` so that if cancellation wins the race after the
+/// transport already created a session, we still close it instead of leaking.
+async fn open_with_cancel(
+    transport: &Arc<dyn LoopTransport>,
+    spec: SessionSpec,
+    cancel: &CancellationToken,
+) -> OpenAttempt {
+    let transport_for_open = Arc::clone(transport);
+    let mut open_task = tokio::spawn(async move { transport_for_open.open(spec).await });
+    let open_res = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            tokio::spawn(async move {
+                if let Ok(Ok(session)) = open_task.await {
+                    session.close().await;
+                }
+            });
+            return OpenAttempt::Interrupted;
+        }
+        res = &mut open_task => res,
+    };
+    match open_res {
+        Ok(Ok(boxed)) => OpenAttempt::Opened(Arc::from(boxed)),
+        Ok(Err(err)) => OpenAttempt::Failed(err),
+        Err(join_err) => OpenAttempt::Failed(TransportError::Protocol(format!(
+            "transport open task failed: {join_err}"
+        ))),
+    }
 }

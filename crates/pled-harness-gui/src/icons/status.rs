@@ -116,24 +116,45 @@ pub fn stop_icon(color: Hsla, size: Pixels) -> impl IntoElement {
 
 /// Draws a warning triangle with an exclamation mark inside `size`.
 pub fn alert_triangle_icon(color: Hsla, size: Pixels) -> impl IntoElement {
-    stroke_icon(color, size, 1.4, |path, ox, oy, s| {
-        path.move_to(point(px(ox + s * 0.50), px(oy + s * 0.16)));
-        path.line_to(point(px(ox + s * 0.86), px(oy + s * 0.82)));
-        path.line_to(point(px(ox + s * 0.14), px(oy + s * 0.82)));
+    stroke_icon(color, size, 1.55, |path, ox, oy, s| {
+        path.move_to(point(px(ox + s * 0.50), px(oy + s * 0.14)));
+        path.line_to(point(px(ox + s * 0.90), px(oy + s * 0.84)));
+        path.line_to(point(px(ox + s * 0.10), px(oy + s * 0.84)));
         path.close();
         add_line(
             path,
             ox + s * 0.50,
-            oy + s * 0.40,
+            oy + s * 0.38,
             ox + s * 0.50,
-            oy + s * 0.58,
+            oy + s * 0.57,
         );
         add_line(
             path,
             ox + s * 0.50,
-            oy + s * 0.69,
+            oy + s * 0.70,
             ox + s * 0.50,
-            oy + s * 0.72,
+            oy + s * 0.71,
+        );
+    })
+}
+
+/// Draws a circular info glyph (`i` inside a circle) inside `size`.
+pub fn info_icon(color: Hsla, size: Pixels) -> impl IntoElement {
+    stroke_icon(color, size, 1.4, |path, ox, oy, s| {
+        add_circle(path, ox + s * 0.50, oy + s * 0.50, s * 0.36);
+        add_line(
+            path,
+            ox + s * 0.50,
+            oy + s * 0.45,
+            ox + s * 0.50,
+            oy + s * 0.70,
+        );
+        add_line(
+            path,
+            ox + s * 0.50,
+            oy + s * 0.31,
+            ox + s * 0.50,
+            oy + s * 0.32,
         );
     })
 }

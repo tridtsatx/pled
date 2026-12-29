@@ -81,7 +81,8 @@ pub(crate) fn render_pages_from_pdf(
         let png = render_single_page_png(page, &cache, &interp, &render_settings)?;
         let prepared = pled_harness_image::prepare(&png)
             .map_err(|e| PdfError::Render(format!("prepare rendered page {page_num}: {e}")))?;
-        let rendered = RenderedPage::from_prepared(format!("page {page_num}"), page_num, &prepared);
+        let rendered =
+            crate::protocol::payload_from_prepared(format!("page {page_num}"), page_num, &prepared);
         if budget.admit(&rendered) {
             out.pages.push(rendered);
         } else {

@@ -11,7 +11,9 @@ impl Core {
     /// [`Self::handle`] for a request from `caller`, which decides the paths `StatPaths` and
     /// `ReadPath` serve (`crate::path_read`).
     pub async fn handle_from(&self, id: &SessionId, req: Request, caller: Caller) -> Reply {
-        if let Some(reply) = self.handle_global(&req).await {
+        if !matches!(req, Request::ListPermissionRules { .. })
+            && let Some(reply) = self.handle_global(&req).await
+        {
             return reply;
         }
         // Only handlers with a mutation and an await before publication need an owner.

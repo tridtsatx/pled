@@ -109,6 +109,9 @@ impl AppModel {
             self.core.session.cancel_deferred_work();
             hooks::clear_list_loading(&mut self.core);
         }
+        if self.core.session.has_retry_request() {
+            self.drain_failed_retries(true, now, update);
+        }
 
         let Some(client) = self.client.clone() else {
             return;
@@ -201,9 +204,31 @@ impl AppModel {
         }
         mark_bg_dirty(&bg, update);
 
+        let succeeded_msg_id = match &bg {
+            pled_harness_app::app::BgResponse::UserMessageDone {
+                ticket,
+                result: Ok(Reply::Ok),
+                ..
+            } => match &ticket.request {
+                Request::UserMessage { message_id, .. } => message_id.clone(),
+                _ => None,
+            },
+            pled_harness_app::app::BgResponse::UserMessageStepDone {
+                request: Request::UserMessage { message_id, .. },
+                result: Ok(Reply::Ok),
+                ..
+            } => message_id.clone(),
+            _ => None,
+        };
         let ctx = self.hook_context();
         let (actions, effects) = hooks::handle_core_bg_response(bg, &mut self.core, ctx);
         self.apply_hook_effects(effects, update);
+        if succeeded_msg_id.is_some() {
+            let _ = self.take_in_flight_draft(succeeded_msg_id.as_deref());
+        }
+        if self.core.session.has_retry_request() {
+            self.drain_failed_retries(false, now, update);
+        }
 
         if update.sessions && !self.core.sessions.is_empty() {
             let known: HashSet<SessionId> =
@@ -430,11 +455,18 @@ impl AppModel {
             } => {
                 self.fold_voice_level(stream_id, level, bytes, update);
             }
+            GuiBgResponse::VoiceVad {
+                stream_id,
+                silence_progress,
+                end_of_utterance,
+            } => {
+                self.fold_voice_vad(stream_id, silence_progress, end_of_utterance, update, cx);
+            }
             GuiBgResponse::VoiceChunkFailed { stream_id, message } => {
                 self.fold_voice_chunk_failed(stream_id, message, now, update);
             }
             GuiBgResponse::VoiceFinished { stream_id, result } => {
-                self.fold_voice_finished(stream_id, result, now, update);
+                self.fold_voice_finished(stream_id, result, now, update, cx);
             }
             GuiBgResponse::SetupApplied {
                 reports,
@@ -548,6 +580,7 @@ impl AppModel {
         if effects.left_session || effects.context_cleared {
             self.clear_fetched();
             self.peek_cache.clear();
+            self.in_flight_drafts.clear();
             update.session_reset = true;
             update.transcript = true;
             update.rail = true;
@@ -590,6 +623,7 @@ impl AppModel {
             update.settings = true;
         }
         if !effects.alerts.is_empty() {
+            update.pending_alerts.extend(effects.alerts);
             update.toasts = true;
         }
     }

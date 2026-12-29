@@ -86,6 +86,10 @@ const DOCS: &[Doc] = &[
     ),
     file_doc!("plans", "the `plan` tool versus Plan mode, plan reminders"),
     file_doc!("extending", "hooks, style-guard rules, plugins"),
+    file_doc!(
+        "lua-plugins",
+        "Lua plugin sandbox, permissions, `pled.*` API, `pled plugins check`"
+    ),
     file_doc!("interface", "the pled CLI, slash commands, key bindings"),
     file_doc!(
         "tools",

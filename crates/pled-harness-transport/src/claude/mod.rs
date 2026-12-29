@@ -33,6 +33,9 @@ mod claude_tests;
 /// all sessions of one [`ClaudeTransport`].
 pub const DEFAULT_MAX_LIVE: usize = 2;
 
+/// Built-in Claude Code tool kept enabled when [`SessionSpec::native_web_search`] is `true`.
+pub const NATIVE_WEB_SEARCH_TOOL: &str = "WebSearch";
+
 /// Configuration for [`ClaudeTransport`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClaudeConfig {
@@ -91,7 +94,16 @@ impl LoopTransport for ClaudeTransport {
         models::static_models()
     }
 
+    fn native_web_search_tool(&self) -> Option<&'static str> {
+        Some(NATIVE_WEB_SEARCH_TOOL)
+    }
+
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn TransportSession>, TransportError> {
+        if spec.fork_from.is_some() {
+            return Err(TransportError::Unsupported(
+                "claude transport does not support native session/fork",
+            ));
+        }
         let key = self.pool.register(spec);
         Ok(Box::new(session::ClaudeSession::new(
             Arc::clone(&self.pool),

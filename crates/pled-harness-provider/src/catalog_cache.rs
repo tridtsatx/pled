@@ -34,7 +34,9 @@ mod catalog_nowait_tests;
 /// v7: static builtin fallback models are no longer merged into live catalogs.
 /// v8: earlier Codex rows guessed vision even when the catalog stated otherwise.
 /// v9: a removed local price override must not survive as a provider's stated rate.
-pub const CATALOG_CACHE_VERSION: u32 = 9;
+/// v10: earlier entries cached `qwen-audio-3.0-*` with wrong kinds/audio flags (TTS and
+/// realtime marked `supports_audio`, ASR downgraded from `stt` to `chat`).
+pub const CATALOG_CACHE_VERSION: u32 = 10;
 pub const DEFAULT_MAX_MODELS_PER_PROVIDER: usize = 500;
 pub const DEFAULT_CATALOG_TTL_SECS: u64 = 86400;
 /// Provider HTTP clients bound connect only — without this a server that

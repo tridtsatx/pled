@@ -8,6 +8,7 @@ pub(crate) mod clear;
 pub(crate) mod clone;
 pub(crate) mod cron;
 pub(crate) mod message;
+pub(crate) mod provider_usage;
 pub(crate) mod search;
 pub(crate) mod session;
 pub(crate) mod state;
@@ -22,6 +23,10 @@ pub use message::{
     load_message_admissions_page, load_messages, load_messages_after, load_messages_before,
     load_unresolved_message_admissions, mark_message_admission_running,
     mark_message_admission_terminal, max_message_seq, search,
+};
+pub use provider_usage::{
+    LocalProviderRollup, LocalUsageBreakdown, usage_breakdown, usage_breakdown_since,
+    usage_period_since_ms, usage_rollup_since,
 };
 pub use search::search_sessions;
 pub use session::{
@@ -44,6 +49,40 @@ pub use tool_inspection::ToolInspectionRecord;
 pub struct ExternalSessionRef {
     pub transport: String,
     pub external_id: String,
+    /// Deferred native fork: on first open of this agent, call `SessionSpec::fork_from`
+    /// with this parent external id instead of `resume`, then persist the new child id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_fork: Option<String>,
+}
+
+impl ExternalSessionRef {
+    pub fn new(transport: impl Into<String>, external_id: impl Into<String>) -> Self {
+        Self {
+            transport: transport.into(),
+            external_id: external_id.into(),
+            pending_fork: None,
+        }
+    }
+
+    pub fn pending_fork(
+        transport: impl Into<String>,
+        parent_external_id: impl Into<String>,
+    ) -> Self {
+        Self {
+            transport: transport.into(),
+            external_id: String::new(),
+            pending_fork: Some(parent_external_id.into()),
+        }
+    }
+
+    pub fn resume_id(&self) -> Option<&str> {
+        (self.pending_fork.is_none() && !self.external_id.is_empty())
+            .then_some(self.external_id.as_str())
+    }
+
+    pub fn fork_source_id(&self) -> Option<&str> {
+        self.pending_fork.as_deref().filter(|s| !s.is_empty())
+    }
 }
 
 /// An agent's restore state beyond its `AgentInfo` (see [`agent_restore`]).

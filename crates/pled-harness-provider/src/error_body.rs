@@ -45,8 +45,13 @@ pub(crate) fn parse_body(body: &str) -> (Option<Value>, String) {
     }
     let parsed = serde_json::from_str::<Value>(trimmed).ok();
     let extracted = parsed.as_ref().and_then(extract_message);
+    let fallback = if matches!(&parsed, Some(Value::Object(m)) if m.is_empty()) {
+        "(empty JSON error body)"
+    } else {
+        trimmed
+    };
     let message = truncate_chars(
-        extracted.as_deref().unwrap_or(trimmed),
+        extracted.as_deref().unwrap_or(fallback),
         MAX_ERROR_BODY_CHARS,
     );
     (parsed, message)

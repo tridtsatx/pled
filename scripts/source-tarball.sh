@@ -113,11 +113,13 @@ if [ "$verify" = 1 ]; then
     (
         cd "$stage/check/pled-harness"
         cargo metadata --locked --format-version 1 > /dev/null
-        cargo build --release --locked -p pled-harness --bin pled
-        said="$("$CARGO_TARGET_DIR/release/pled" --version)"
-        case " $said " in
-            *" $version "*) echo "source-tarball: verified ($said)" ;;
-            *) die "built binary says '$said', expected version $version" ;;
-        esac
+        cargo build --release --locked -p pled-harness -p pled-daemon -p pled-doc-worker
+        for bin in pled pled-daemon pled-doc-worker; do
+            said="$("$CARGO_TARGET_DIR/release/$bin" --version)"
+            case " $said " in
+                *" $version "*) echo "source-tarball: verified ($said)" ;;
+                *) die "built $bin says '$said', expected version $version" ;;
+            esac
+        done
     )
 fi

@@ -68,13 +68,20 @@ impl AgentPeek {
 
     fn render_entry(&self, ix: usize, entry: &PeekEntry, theme: &Theme) -> AnyElement {
         let live = self.works();
+        let agent_id = &self.data.info.id;
         match entry {
-            PeekEntry::Tool(row) => ToolRow::new(("peek-tool", ix), (**row).clone())
-                .live(live)
-                .into_any_element(),
-            PeekEntry::ToolGroup(group) => GroupRow::new(("peek-group", ix), group.clone())
-                .live(live)
-                .into_any_element(),
+            PeekEntry::Tool(row) => {
+                let id = format!("peek-tool-{agent_id}-{}-{ix}", row.id);
+                ToolRow::new(gpui::ElementId::Name(id.into()), (**row).clone())
+                    .live(live)
+                    .into_any_element()
+            }
+            PeekEntry::ToolGroup(group) => {
+                let id = format!("peek-group-{agent_id}-{}-{ix}", group.id);
+                GroupRow::new(gpui::ElementId::Name(id.into()), group.clone())
+                    .live(live)
+                    .into_any_element()
+            }
             PeekEntry::Message { kind, text, .. } => {
                 let (text_color, italic) = match kind {
                     PeekMessageKind::Assistant => (theme.fg, false),
@@ -132,7 +139,13 @@ impl AgentPeek {
         }
     }
 
-    pub(super) fn render_peek_body(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_peek_body(
+        &self,
+        viewport_w: f32,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let peek_w = (viewport_w - 24.0).clamp(260.0, 420.0);
         let entity_id = cx.entity_id();
         let info = &self.data.info;
         let live = info.status.is_live();
@@ -243,91 +256,100 @@ impl AgentPeek {
                     .max_h(px(260.0))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll_handle)
-                    .p(theme.spacing.s6)
-                    .flex()
-                    .flex_col()
-                    .gap(theme.spacing.s2)
-                    .when(self.omitted_count > 0, |this| {
-                        let omitted = self.omitted_count;
-                        this.child(
-                            div()
-                                .px(theme.spacing.s8)
-                                .py(theme.spacing.s2)
-                                .font_family(theme.fonts.mono.clone())
-                                .text_size(theme.font_sizes.fs_11)
-                                .text_color(theme.fg_faint)
-                                .child(t!("overlay-peek-earlier-rows", count = omitted)),
-                        )
-                    })
-                    .when(rows.is_empty() && !active, |this| {
-                        this.child(
-                            div()
-                                .px(theme.spacing.s8)
-                                .py(theme.spacing.s6)
-                                .text_size(theme.font_sizes.fs_12)
-                                .text_color(theme.fg_faint)
-                                .child(t!("overlay-peek-empty")),
-                        )
-                    })
-                    .children(rows)
-                    .when(active, |this| {
-                        let activity = info
-                            .activity
-                            .as_deref()
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned)
-                            .unwrap_or_else(|| t!("overlay-peek-working"));
-                        this.child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(theme.spacing.s6)
-                                .px(theme.spacing.s8)
-                                .py(theme.spacing.s4)
-                                .text_size(theme.font_sizes.fs_12)
-                                .text_color(theme.fg_dim)
-                                .when(self.works(), |this| {
-                                    this.child(spinner(
-                                        "peek-activity-spinner",
-                                        theme.accent,
-                                        px(12.0),
-                                    ))
-                                })
-                                .child(div().min_w_0().truncate().child(format!("{activity}…"))),
-                        )
-                    })
-                    .when_some(
-                        info.summary.as_ref().filter(|s| {
-                            !s.trim().is_empty() && info.status == AgentStatus::Finished
-                        }),
-                        |this, summary| {
-                            this.child(
-                                div()
-                                    .px(theme.spacing.s8)
-                                    .py(theme.spacing.s4)
-                                    .text_size(theme.font_sizes.fs_12)
-                                    .text_color(theme.fg)
-                                    .line_clamp(3)
-                                    .child(t!("overlay-peek-result", summary = summary)),
+                    .child(
+                        div()
+                            .w_full()
+                            .p(theme.spacing.s6)
+                            .flex()
+                            .flex_col()
+                            .gap(theme.spacing.s2)
+                            .when(self.omitted_count > 0, |this| {
+                                let omitted = self.omitted_count;
+                                this.child(
+                                    div()
+                                        .px(theme.spacing.s8)
+                                        .py(theme.spacing.s2)
+                                        .font_family(theme.fonts.mono.clone())
+                                        .text_size(theme.font_sizes.fs_11)
+                                        .text_color(theme.fg_faint)
+                                        .child(t!("overlay-peek-earlier-rows", count = omitted)),
+                                )
+                            })
+                            .when(rows.is_empty() && !active, |this| {
+                                this.child(
+                                    div()
+                                        .px(theme.spacing.s8)
+                                        .py(theme.spacing.s6)
+                                        .text_size(theme.font_sizes.fs_12)
+                                        .text_color(theme.fg_faint)
+                                        .child(t!("overlay-peek-empty")),
+                                )
+                            })
+                            .children(rows)
+                            .when(active, |this| {
+                                let activity = info
+                                    .activity
+                                    .as_deref()
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| t!("overlay-peek-working"));
+                                this.child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(theme.spacing.s6)
+                                        .px(theme.spacing.s8)
+                                        .py(theme.spacing.s4)
+                                        .text_size(theme.font_sizes.fs_12)
+                                        .text_color(theme.fg_dim)
+                                        .when(self.works(), |this| {
+                                            this.child(spinner(
+                                                "peek-activity-spinner",
+                                                theme.accent,
+                                                px(12.0),
+                                            ))
+                                        })
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(format!("{activity}…")),
+                                        ),
+                                )
+                            })
+                            .when_some(
+                                info.summary.as_ref().filter(|s| {
+                                    !s.trim().is_empty() && info.status == AgentStatus::Finished
+                                }),
+                                |this, summary| {
+                                    this.child(
+                                        div()
+                                            .px(theme.spacing.s8)
+                                            .py(theme.spacing.s4)
+                                            .text_size(theme.font_sizes.fs_12)
+                                            .text_color(theme.fg)
+                                            .line_clamp(3)
+                                            .child(t!("overlay-peek-result", summary = summary)),
+                                    )
+                                },
                             )
-                        },
-                    )
-                    .when_some(
-                        info.error
-                            .as_ref()
-                            .filter(|e| !e.trim().is_empty() && info.status == AgentStatus::Failed),
-                        |this, err| {
-                            this.child(
-                                div()
-                                    .px(theme.spacing.s8)
-                                    .py(theme.spacing.s4)
-                                    .text_size(theme.font_sizes.fs_12)
-                                    .text_color(theme.red)
-                                    .line_clamp(3)
-                                    .child(t!("overlay-peek-error", error = err)),
-                            )
-                        },
+                            .when_some(
+                                info.error.as_ref().filter(|e| {
+                                    !e.trim().is_empty() && info.status == AgentStatus::Failed
+                                }),
+                                |this, err| {
+                                    this.child(
+                                        div()
+                                            .px(theme.spacing.s8)
+                                            .py(theme.spacing.s4)
+                                            .text_size(theme.font_sizes.fs_12)
+                                            .text_color(theme.red)
+                                            .line_clamp(3)
+                                            .child(t!("overlay-peek-error", error = err)),
+                                    )
+                                },
+                            ),
                     ),
             )
             .child(Scrollbar::vertical(
@@ -372,6 +394,7 @@ impl AgentPeek {
             div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .gap(theme.spacing.s6)
                 .px(theme.spacing.s12)
@@ -426,7 +449,7 @@ impl AgentPeek {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .flex_col()
-            .w(px(420.0))
+            .w(px(peek_w))
             .child(header)
             .when(!self.data.task.trim().is_empty(), |this| {
                 this.child(task_line)

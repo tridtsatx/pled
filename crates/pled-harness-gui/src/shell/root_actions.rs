@@ -15,7 +15,11 @@ use pled_harness_types::{AgentId, ToastLevel, VoiceInputMode};
 use crate::app::{AppUpdate, EvictionNotice};
 use crate::overlays::models::{ModelPicker, ModelPickerEvent, ModelUseFor};
 use crate::overlays::palette::{CommandPalette, CommandPaletteEvent};
+use crate::overlays::paste_editor::{PasteEditorEvent, PasteEditorOverlay};
 use crate::overlays::peek::{AgentPeek, AgentPeekEvent};
+use crate::overlays::prompt_history::{
+    MAX_PROMPT_HISTORY_ENTRIES, PromptHistoryEvent, PromptHistoryOverlay,
+};
 use crate::overlays::sessions::{SessionSwitcher, SessionSwitcherEvent};
 use crate::overlays::shortcuts::{ShortcutsSheet, ShortcutsSheetEvent};
 use crate::views::pick_first_run_chat_model;
@@ -24,15 +28,16 @@ use crate::voice::VoiceTrigger;
 use super::eviction_dialog::{EvictionDialog, EvictionDialogEvent};
 use super::keymap::{
     CycleEffort, CycleMode, EscapeOutcome, NewSession, OpenContextView, OpenModelPicker,
-    OpenPalette, OpenSessions, OpenSettings, OpenShortcuts, Quit, StopOrEscape, ToggleLastTool,
-    ToggleRail, ToggleSidebar, ToggleVoice,
+    OpenPalette, OpenSessions, OpenSettings, OpenShortcuts, OpenUsage, Quit, StopOrEscape,
+    ToggleLastTool, ToggleRail, ToggleSidebar, ToggleVoice,
 };
+use super::rail_find::{RailFindKeyAction, handle_rail_find_key};
 
 const VOICE_HOLD_THRESHOLD_MS: u64 = 350;
 use super::layout::{ActiveDrawer, ActiveView, RailDetail};
 use super::overlays::{
-    ActiveOverlay, build_agent_peek_data, build_model_picker_input, build_palette_items,
-    build_session_entries,
+    ActiveOverlay, apply_session_spoilers, build_agent_peek_data, build_palette_items,
+    build_session_entries, mask_spoilered_palette_items,
 };
 use super::root::Shell;
 use super::session_logic::{NewSessionAction, decide_new_session_action};
@@ -112,6 +117,19 @@ impl Shell {
             self.close_full_view(window, cx);
         } else {
             self.open_context_view(window, cx);
+        }
+    }
+
+    pub(super) fn on_open_usage(
+        &mut self,
+        _: &OpenUsage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_view == ActiveView::Usage {
+            self.close_full_view(window, cx);
+        } else {
+            self.open_usage_view(window, cx);
         }
     }
 
@@ -202,10 +220,51 @@ impl Shell {
     pub(super) fn capture_root_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let ks = &event.keystroke;
+        // Capture phase runs before Composer/TextInput call `stop_propagation()`, so chords like
+        // Shift+Left or Shift+Tab taint an in-flight Shift tap and clear stale double-Esc arming.
+        self.double_shift.on_other_key();
+        if !ks.key.eq_ignore_ascii_case("escape") {
+            self.reset_escape_arming(cx);
+        }
+        if self.overlay.is_none()
+            && self.rail_detail.is_some()
+            && self.rail_detail_focus.contains_focused(window, cx)
+        {
+            let key = ks.key.to_ascii_lowercase();
+            let secondary = ks.modifiers.control || ks.modifiers.platform;
+            match handle_rail_find_key(
+                self.rail_find.is_open(),
+                &key,
+                ks.modifiers.shift,
+                secondary,
+            ) {
+                RailFindKeyAction::Open => {
+                    self.open_rail_find(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                RailFindKeyAction::Next => {
+                    self.step_rail_find(1, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                RailFindKeyAction::Prev => {
+                    self.step_rail_find(-1, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                RailFindKeyAction::Close => {
+                    self.close_rail_find(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                RailFindKeyAction::Ignore => {}
+            }
+        }
         let is_alt_v = ks.key.eq_ignore_ascii_case("v")
             && ks.modifiers.alt
             && !ks.modifiers.control
@@ -327,6 +386,14 @@ impl Shell {
     }
 
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if matches!(
+            self.overlay,
+            Some(ActiveOverlay::PasteEditor(_) | ActiveOverlay::PromptHistory(_))
+        ) {
+            self.close_overlay(window, cx);
+            self.reset_escape_arming(cx);
+            return true;
+        }
         if self.report_dialog.is_some() {
             self.close_report_dialog(window, cx);
             self.reset_escape_arming(cx);
@@ -342,12 +409,27 @@ impl Shell {
             self.reset_escape_arming(cx);
             return true;
         }
-        if self.cli_dialog.is_some() {
-            // The dialog owns Esc while focused (it refuses while the password prompt is out).
+        if let Some(cli) = &self.cli_dialog {
+            if cli.read(cx).can_close_on_escape() {
+                self.close_cli_dialog(window, cx);
+                self.reset_escape_arming(cx);
+            }
             return true;
         }
-        if self.session_menu.is_some() || self.message_jump.is_some() {
-            // Both own their Esc while focused; a stray one must not stop the turn.
+        if self.session_menu.is_some() {
+            self.session_menu = None;
+            self.session_menu_sub = None;
+            self.focus_active_surface(window, cx);
+            self.reset_escape_arming(cx);
+            cx.notify();
+            return true;
+        }
+        if self.message_jump.is_some() {
+            self.message_jump = None;
+            self.message_jump_sub = None;
+            self.focus_active_surface(window, cx);
+            self.reset_escape_arming(cx);
+            cx.notify();
             return true;
         }
         if self.app.read(cx).voice.is_active() {
@@ -356,42 +438,44 @@ impl Shell {
             self.reset_escape_arming(cx);
             return true;
         }
-        if !self.sidebar_selection.is_empty() {
-            self.sidebar_selection.clear();
-            self.reset_escape_arming(cx);
-            cx.notify();
-            return true;
+        let mut dismissed = false;
+        if self.overlay.is_some() {
+            self.close_overlay(window, cx);
+            dismissed = true;
         }
-        if self.transcript.read(cx).is_find_open() {
+        if !dismissed {
+            dismissed = self
+                .transcript
+                .update(cx, |t, cx| t.close_lightbox_if_open(window, cx));
+        }
+        if !dismissed {
+            dismissed = self
+                .composer
+                .update(cx, |c, cx| c.close_lightbox_if_open(window, cx));
+        }
+        if !dismissed && self.transcript.read(cx).is_find_open() {
             self.transcript.update(cx, |t, cx| t.close_find(window, cx));
             self.focus_composer(window, cx);
-            self.reset_escape_arming(cx);
-            return true;
-        }
-        if self
-            .transcript
-            .update(cx, |t, cx| t.close_lightbox_if_open(window, cx))
-        {
-            self.reset_escape_arming(cx);
-            return true;
-        }
-        let mut dismissed = self
-            .composer
-            .update(cx, |c, cx| c.close_lightbox_if_open(window, cx));
-        if !dismissed && self.overlay.is_some() {
-            self.close_overlay(window, cx);
             dismissed = true;
         }
         if !dismissed {
             dismissed = self.composer.update(cx, |c, cx| c.dismiss_menu_if_open(cx));
         }
+        if !dismissed && !self.sidebar_selection.is_empty() {
+            self.sidebar_selection.clear();
+            cx.notify();
+            dismissed = true;
+        }
+        if !dismissed && self.rail_find.is_open() {
+            self.close_rail_find(window, cx);
+            dismissed = true;
+        }
+        if !dismissed && self.rail_detail.is_some() {
+            self.close_rail_detail(window, cx);
+            dismissed = true;
+        }
         if !dismissed && self.drawer.take().is_some() {
-            if window.focused(cx).is_none()
-                && self.active_view == ActiveView::Chat
-                && self.first_run.is_none()
-            {
-                self.focus_composer(window, cx);
-            }
+            self.focus_active_surface(window, cx);
             cx.notify();
             dismissed = true;
         }
@@ -615,6 +699,7 @@ impl Shell {
         let prior = self.capture_pre_overlay_focus(window, cx);
         self.app.update(cx, |app, _| app.ensure_file_index());
         let mut items = build_palette_items(self.app.read(cx));
+        mask_spoilered_palette_items(&mut items, &self.session_spoilers);
         items.extend(self.connect_remote_palette_item());
         let palette = cx.new(|cx| CommandPalette::with_query(items, query, window, cx));
         let sub = cx.subscribe_in(
@@ -638,6 +723,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_model_picker_for_kind(initial_query, None, window, cx);
+    }
+
+    pub(super) fn open_model_picker_for_kind(
+        &mut self,
+        initial_query: Option<String>,
+        initial_kind: Option<pled_harness_types::ModelKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let prior = self.capture_pre_overlay_focus(window, cx);
         self.app.update(cx, |app, cx| {
             if app.core.models.is_empty() {
@@ -647,7 +742,11 @@ impl Shell {
                 app.list_auth(cx);
             }
         });
-        let input = build_model_picker_input(self.app.read(cx), initial_query);
+        let input = super::overlays::build_model_picker_input_with_kind(
+            self.app.read(cx),
+            initial_query,
+            initial_kind,
+        );
         let picker = cx.new(|cx| ModelPicker::new(input, window, cx));
         let sub = cx.subscribe_in(
             &picker,
@@ -762,7 +861,8 @@ impl Shell {
     pub(super) fn open_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prior = self.capture_pre_overlay_focus(window, cx);
         self.app.update(cx, |app, cx| app.list_sessions(cx));
-        let entries = build_session_entries(self.app.read(cx));
+        let mut entries = build_session_entries(self.app.read(cx));
+        apply_session_spoilers(&mut entries, &self.session_spoilers);
         let switcher = cx.new(|cx| SessionSwitcher::new(entries, window, cx));
         let sub = cx.subscribe_in(
             &switcher,
@@ -783,6 +883,14 @@ impl Shell {
                     });
                 }
                 SessionSwitcherEvent::Delete(id) => {
+                    if this.session_spoilers.prune(std::slice::from_ref(id)) {
+                        this.app
+                            .read(cx)
+                            .persist_session_spoilers(this.session_spoilers.clone());
+                    }
+                    this.composer.update(cx, |composer, _| {
+                        composer.remove_session_draft(id);
+                    });
                     this.app
                         .update(cx, |app, cx| app.delete_session(id.clone(), cx));
                 }
@@ -790,6 +898,100 @@ impl Shell {
             },
         );
         self.set_overlay(ActiveOverlay::Sessions(switcher), Some(sub), prior, cx);
+    }
+
+    pub(super) fn open_paste_editor(
+        &mut self,
+        chip_id: u64,
+        filename: String,
+        initial_text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prior = self.capture_pre_overlay_focus(window, cx);
+        let editor =
+            cx.new(|cx| PasteEditorOverlay::new(chip_id, filename, initial_text, window, cx));
+        let sub = cx.subscribe_in(
+            &editor,
+            window,
+            |this, _, ev: &PasteEditorEvent, window, cx| match ev {
+                PasteEditorEvent::Saved { chip_id, text } => {
+                    let (chip_id, text) = (*chip_id, text.clone());
+                    this.close_overlay(window, cx);
+                    this.composer.update(cx, |composer, cx| {
+                        composer.update_pasted_text(chip_id, text, cx);
+                    });
+                }
+                PasteEditorEvent::Unwrapped { chip_id } => {
+                    let chip_id = *chip_id;
+                    this.close_overlay(window, cx);
+                    this.composer.update(cx, |composer, cx| {
+                        composer.unwrap_pasted_text(chip_id, cx);
+                    });
+                }
+                PasteEditorEvent::Removed { chip_id } => {
+                    let chip_id = *chip_id;
+                    this.close_overlay(window, cx);
+                    this.composer.update(cx, |composer, cx| {
+                        composer.remove_attachment_by_id(chip_id, cx);
+                    });
+                }
+                PasteEditorEvent::Closed => {
+                    this.close_overlay(window, cx);
+                    this.composer
+                        .update(cx, |composer, cx| composer.close_paste_editor(cx));
+                }
+            },
+        );
+        self.set_overlay(ActiveOverlay::PasteEditor(editor), Some(sub), prior, cx);
+    }
+
+    pub(super) fn open_prompt_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.overlay, Some(ActiveOverlay::PromptHistory(_))) {
+            self.close_overlay(window, cx);
+            return;
+        }
+        let (history_file, cwd) = {
+            let app = self.app.read(cx);
+            (app.core.paths.history_file(), app.core.cwd())
+        };
+        let weak = cx.weak_entity();
+        cx.spawn_in(window, async move |_, cx| {
+            let oldest_first: Vec<String> = cx
+                .background_spawn(async move {
+                    let mut entries = pled_harness_app::state::history_store::load_entries(
+                        &history_file,
+                        &cwd,
+                        MAX_PROMPT_HISTORY_ENTRIES,
+                    );
+                    entries.reverse();
+                    entries.into_iter().map(|entry| entry.text).collect()
+                })
+                .await;
+            let _ = weak.update_in(cx, |this, window, cx| {
+                let prior = this.capture_pre_overlay_focus(window, cx);
+                let modal =
+                    cx.new(|cx| PromptHistoryOverlay::from_oldest_first(oldest_first, window, cx));
+                let sub = cx.subscribe_in(
+                    &modal,
+                    window,
+                    |this, _, ev: &PromptHistoryEvent, window, cx| match ev {
+                        PromptHistoryEvent::Selected(text) => {
+                            let text = text.clone();
+                            this.close_overlay(window, cx);
+                            this.composer
+                                .update(cx, |composer, cx| composer.insert_text(&text, cx));
+                            this.focus_composer(window, cx);
+                        }
+                        PromptHistoryEvent::Closed => {
+                            this.close_overlay(window, cx);
+                        }
+                    },
+                );
+                this.set_overlay(ActiveOverlay::PromptHistory(modal), Some(sub), prior, cx);
+            });
+        })
+        .detach();
     }
 
     pub(super) fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -839,7 +1041,7 @@ impl Shell {
             |this, _, ev: &AgentPeekEvent, window, cx| match ev {
                 AgentPeekEvent::Open(id) => {
                     this.close_overlay(window, cx);
-                    this.open_rail_detail(RailDetail::Agent(id.clone()), cx);
+                    this.open_rail_detail(RailDetail::Agent(id.clone()), window, cx);
                 }
                 AgentPeekEvent::Stop(id) => {
                     this.app
@@ -897,11 +1099,16 @@ impl Shell {
 
     pub(super) fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_peek = matches!(self.overlay, Some(ActiveOverlay::AgentPeek { .. }));
+        let was_paste_editor = matches!(self.overlay, Some(ActiveOverlay::PasteEditor(_)));
         self.overlay = None;
         self.overlay_sub = None;
         self.reset_confirm_armed = false;
         if was_peek {
             self.app.update(cx, |app, cx| app.close_agent_peek(cx));
+        }
+        if was_paste_editor {
+            self.composer
+                .update(cx, |composer, cx| composer.close_paste_editor(cx));
         }
         if let Some(saved_focus) = self.focus_stack.pop_close() {
             match saved_focus {

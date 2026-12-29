@@ -59,3 +59,46 @@ fn an_expired_toast_does_not_absorb_a_new_one() {
     assert_eq!(s.toasts.len(), 2);
     assert_eq!(s.toasts[1].count, 1);
 }
+
+#[test]
+fn info_and_success_expire_before_warn_and_error() {
+    let mut s = state();
+    let t0 = Instant::now();
+    s.push_toast(ToastLevel::Success, "ok".into(), None, t0);
+    s.push_toast(ToastLevel::Warn, "low mem".into(), None, t0);
+    assert_eq!(
+        s.next_toast_expiry(),
+        Some(t0 + Duration::from_secs(TOAST_TTL_SECS))
+    );
+    assert!(!s.prune_expired_toasts(t0 + Duration::from_secs(TOAST_TTL_SECS - 1)));
+    assert_eq!(s.toasts.len(), 2);
+
+    assert!(s.prune_expired_toasts(t0 + Duration::from_secs(TOAST_TTL_SECS)));
+    assert_eq!(s.toasts.len(), 1);
+    assert_eq!(s.toasts[0].level, ToastLevel::Warn);
+    assert_eq!(
+        s.next_toast_expiry(),
+        Some(t0 + Duration::from_secs(TOAST_ERROR_TTL_SECS))
+    );
+    assert!(!s.prune_expired_toasts(t0 + Duration::from_secs(TOAST_ERROR_TTL_SECS - 1)));
+    assert!(s.prune_expired_toasts(t0 + Duration::from_secs(TOAST_ERROR_TTL_SECS)));
+    assert!(s.toasts.is_empty());
+    assert_eq!(s.next_toast_expiry(), None);
+}
+
+#[test]
+fn in_flight_login_toast_never_auto_expires() {
+    let mut s = state();
+    let t0 = Instant::now();
+    s.push_toast_inner(
+        ToastLevel::Info,
+        "signing in".into(),
+        Some("waiting".into()),
+        Some("openai".into()),
+        t0,
+    );
+    assert_eq!(s.toasts[0].expires_at(), None);
+    assert_eq!(s.next_toast_expiry(), None);
+    assert!(!s.prune_expired_toasts(t0 + Duration::from_secs(3600)));
+    assert_eq!(s.toasts.len(), 1);
+}

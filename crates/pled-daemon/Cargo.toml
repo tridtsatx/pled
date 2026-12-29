@@ -1,0 +1,54 @@
+[package]
+name = "pled-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Headless Pled Harness daemon and backend CLI workers (serve, acp, plugins, import, calibrate, measurements, shell-worker)"
+
+[[bin]]
+name = "pled-daemon"
+path = "src/main.rs"
+
+[dependencies]
+pled-harness-types = { workspace = true }
+pled-harness-sys = { workspace = true }
+pled-harness-config = { workspace = true }
+pled-harness-client = { workspace = true }
+pled-harness-daemon = { workspace = true }
+pled-harness-store = { workspace = true }
+pled-harness-plugin = { workspace = true }
+pled-harness-import = { workspace = true }
+pled-harness-outline = { workspace = true }
+pled-harness-symbols = { workspace = true }
+pled-harness-provider = { workspace = true }
+pled-harness-calibrate = { workspace = true }
+pled-harness-transport = { workspace = true }
+pled-harness-telemetry = { workspace = true }
+pled-harness-acp = { workspace = true, optional = true }
+pled-harness-shell = { workspace = true }
+pled-harness-exec = { workspace = true }
+clap = { workspace = true, features = ["color", "string"] }
+anyhow = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "net", "io-util", "io-std", "time"] }
+serde_json = { workspace = true }
+log = { workspace = true }
+libc = { workspace = true }
+tempfile = { workspace = true }
+mimalloc = { version = "0.1", optional = true, default-features = false }
+libmimalloc-sys = { workspace = true, optional = true }
+pled-harness-workspace-hack.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows-sys = { workspace = true, features = ["Win32_System_Environment"] }
+
+[features]
+default = ["acp", "mimalloc"]
+acp = ["dep:pled-harness-acp"]
+lang-extra = ["pled-harness-outline/lang-extra", "pled-harness-symbols/lang-extra"]
+mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]

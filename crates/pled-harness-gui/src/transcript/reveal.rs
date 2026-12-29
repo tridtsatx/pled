@@ -145,14 +145,15 @@ fn ceil_boundary(text: &str, mut ix: usize) -> usize {
 
 /// The text a timeline entry reveals gradually: a live thought, or the stream of a
 /// write whose card shows its newest lines.
-fn streaming_text(kind: &TimelineEntryKind, turn_active: bool) -> Option<(u64, &str)> {
+fn streaming_text(
+    kind: &TimelineEntryKind,
+    turn_active: bool,
+    streaming_thought: Option<u64>,
+) -> Option<(u64, &str)> {
     match kind {
-        TimelineEntryKind::Thinking {
-            cell_id,
-            text,
-            complete,
-            ..
-        } => (!complete && turn_active).then_some((*cell_id, text.as_str())),
+        TimelineEntryKind::Thinking { cell_id, text, .. } => {
+            (streaming_thought == Some(*cell_id)).then_some((*cell_id, text.as_str()))
+        }
         TimelineEntryKind::Tool { cell_id, row, .. } => row
             .awaits_diff(turn_active)
             .then_some((*cell_id, row.output.as_str())),
@@ -178,8 +179,10 @@ impl TranscriptView {
     pub(super) fn track_reveals(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let mut live = HashSet::new();
+        let streaming_thought = self.thinking.streaming();
         for entry in &self.entries {
-            let Some((id, text)) = streaming_text(&entry.kind, self.turn_active) else {
+            let Some((id, text)) = streaming_text(&entry.kind, self.turn_active, streaming_thought)
+            else {
                 continue;
             };
             live.insert(id);
@@ -234,9 +237,10 @@ impl TranscriptView {
         let moved = if on_screen {
             let entries = &self.entries;
             let turn_active = self.turn_active;
+            let streaming_thought = self.thinking.streaming();
             self.reveal.advance(now, |id| {
                 entries.iter().rev().find_map(|entry| {
-                    streaming_text(&entry.kind, turn_active)
+                    streaming_text(&entry.kind, turn_active, streaming_thought)
                         .and_then(|(cell, text)| (cell == id).then_some(text))
                 })
             })
@@ -257,9 +261,11 @@ impl TranscriptView {
 
     /// Re-measures the rows of `cell_ids` (their height follows the revealed text).
     fn remeasure_cells(&mut self, cell_ids: &[u64]) {
+        let streaming_thought = self.thinking.streaming();
         for &id in cell_ids {
             if let Some(ix) = self.entries.iter().rposition(|entry| {
-                streaming_text(&entry.kind, self.turn_active).is_some_and(|(cell, _)| cell == id)
+                streaming_text(&entry.kind, self.turn_active, streaming_thought)
+                    .is_some_and(|(cell, _)| cell == id)
             }) {
                 self.list_state.remeasure_items(ix..ix + 1);
             }

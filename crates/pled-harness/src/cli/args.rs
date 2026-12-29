@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use clap::builder::styling::{AnsiColor, Effects, Styles};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueHint};
 
-use super::{DocAction, I18nAction, ServiceAction, SetupAction};
+use super::{DocAction, I18nAction, ServiceAction, SetupAction, ShellArg};
 
 pub const HELP_TEMPLATE: &str = "\x20▄▄▄▄▄
 █ ▀ ██
@@ -37,10 +37,11 @@ pub fn cli_styles() -> Styles {
 )]
 pub struct Cli {
     /// Prompt to send immediately upon launch.
+    #[arg(value_hint = ValueHint::Other)]
     pub prompt: Option<String>,
 
     /// Resume an existing session by ID.
-    #[arg(short = 's', long = "session", alias = "resume", value_name = "ID")]
+    #[arg(short = 's', long = "session", alias = "resume", value_name = "ID", value_hint = ValueHint::Other)]
     pub session: Option<String>,
 
     /// Continue the most recent session whose directory is exactly this one
@@ -49,23 +50,23 @@ pub struct Cli {
     pub continue_latest: bool,
 
     /// Model override in provider/model format (e.g. bubna/gemini-3.8-flash).
-    #[arg(long, value_name = "MODEL")]
+    #[arg(long, value_name = "MODEL", value_hint = ValueHint::Other)]
     pub model: Option<String>,
 
-    /// Reasoning effort override (low, medium, high, max).
-    #[arg(long, value_name = "EFFORT")]
+    /// Reasoning effort override (low, medium, high, xhigh, max).
+    #[arg(long, value_name = "EFFORT", value_hint = ValueHint::Other)]
     pub effort: Option<String>,
 
     /// Permission mode override (build, auto, plan, bypass).
-    #[arg(long, value_name = "MODE")]
+    #[arg(long, value_name = "MODE", value_hint = ValueHint::Other)]
     pub mode: Option<String>,
 
     /// Working directory for the session.
-    #[arg(short = 'C', long, value_name = "DIR")]
+    #[arg(short = 'C', long, value_name = "DIR", value_hint = ValueHint::DirPath)]
     pub dir: Option<PathBuf>,
 
     /// Path to the daemon Unix domain socket.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
     pub socket: Option<PathBuf>,
 
     /// Open the desktop app on another machine's sessions through the relay.
@@ -74,6 +75,7 @@ pub struct Cli {
     #[arg(
         long,
         value_name = "NAME",
+        value_hint = ValueHint::Other,
         num_args = 0..=1,
         conflicts_with_all = ["continue_latest", "model", "effort", "mode", "dir", "socket"]
     )]
@@ -93,7 +95,7 @@ pub enum Command {
         detach: bool,
 
         /// Path to listen on for client connections.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
         socket: Option<PathBuf>,
 
         /// Loopback TCP address (`ip:port`, port `0` allowed) for local pairing/control.
@@ -108,10 +110,11 @@ pub enum Command {
     /// Execute one prompt without opening the desktop app.
     Run {
         /// Prompt to execute; `-` or omitted reads it from stdin until EOF.
+        #[arg(value_hint = ValueHint::Other)]
         prompt: Option<String>,
 
         /// Run the prompt in an existing session by ID.
-        #[arg(short = 's', long = "session", value_name = "ID")]
+        #[arg(short = 's', long = "session", value_name = "ID", value_hint = ValueHint::Other)]
         session: Option<String>,
 
         /// Run the prompt in the most recent session whose directory is exactly this one.
@@ -123,20 +126,118 @@ pub enum Command {
         json: bool,
 
         /// Model override in provider/model format.
-        #[arg(long, value_name = "MODEL")]
+        #[arg(long, value_name = "MODEL", value_hint = ValueHint::Other)]
         model: Option<String>,
 
-        /// Reasoning effort override (low, medium, high, max).
-        #[arg(long, value_name = "EFFORT")]
+        /// Reasoning effort override (low, medium, high, xhigh, max).
+        #[arg(long, value_name = "EFFORT", value_hint = ValueHint::Other)]
         effort: Option<String>,
 
         /// Permission mode override (build, auto, plan, bypass).
-        #[arg(long, value_name = "MODE")]
+        #[arg(long, value_name = "MODE", value_hint = ValueHint::Other)]
         mode: Option<String>,
 
         /// Working directory for execution.
-        #[arg(short = 'C', long, value_name = "DIR")]
+        #[arg(short = 'C', long, value_name = "DIR", value_hint = ValueHint::DirPath)]
         dir: Option<PathBuf>,
+
+        /// Maximum number of turns allowed for a new session.
+        #[arg(long = "max-turns", value_name = "N")]
+        max_turns: Option<u32>,
+
+        /// Maximum budget in USD allowed for a new session.
+        #[arg(long = "max-budget-usd", value_name = "USD")]
+        max_budget_usd: Option<f64>,
+
+        /// Overall wall-clock timeout in seconds.
+        #[arg(long, value_name = "SECS")]
+        timeout: Option<u64>,
+
+        /// Attach a file or folder path to the prompt (repeatable).
+        #[arg(long = "attach", value_name = "PATH", value_hint = ValueHint::AnyPath)]
+        attach: Vec<PathBuf>,
+
+        /// Validate the final assistant JSON output against a Draft-7 schema file or inline JSON.
+        #[arg(long = "output-schema", value_name = "PATH_OR_JSON", value_hint = ValueHint::FilePath)]
+        output_schema: Option<String>,
+
+        /// Prompt profile override for a new session (full, standard, compact, minimal, freehand).
+        #[arg(long, value_name = "VARIANT", value_hint = ValueHint::Other)]
+        profile: Option<String>,
+
+        /// Use the minimal `freehand` prompt profile for a new session.
+        #[arg(long, conflicts_with = "profile")]
+        freehand: bool,
+    },
+
+    /// Generate one or more images from a text prompt.
+    Image {
+        /// Text prompt describing the image.
+        #[arg(value_hint = ValueHint::Other)]
+        prompt: String,
+
+        /// Model override in provider/model format.
+        #[arg(long, value_name = "MODEL", value_hint = ValueHint::Other)]
+        model: Option<String>,
+
+        /// Output image dimensions (e.g. 1024x1024).
+        #[arg(long, value_name = "SIZE", value_hint = ValueHint::Other)]
+        size: Option<String>,
+
+        /// Output aspect ratio (e.g. 16:9).
+        #[arg(long = "aspect-ratio", value_name = "RATIO", value_hint = ValueHint::Other)]
+        aspect_ratio: Option<String>,
+
+        /// Number of images to generate.
+        #[arg(long, value_name = "N")]
+        count: Option<u8>,
+
+        /// Reference image path or URL (repeatable).
+        #[arg(long = "ref", value_name = "PATH_OR_URL", value_hint = ValueHint::Other)]
+        reference_images: Vec<String>,
+
+        /// Destination file path or directory.
+        #[arg(long = "out", value_name = "PATH", value_hint = ValueHint::AnyPath)]
+        output_path: Option<String>,
+
+        /// Emit the result as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Generate a video from a text prompt.
+    Video {
+        /// Text prompt describing the video.
+        #[arg(value_hint = ValueHint::Other)]
+        prompt: String,
+
+        /// Model override in provider/model format.
+        #[arg(long, value_name = "MODEL", value_hint = ValueHint::Other)]
+        model: Option<String>,
+
+        /// Output video dimensions (e.g. 1280x720).
+        #[arg(long, value_name = "SIZE", value_hint = ValueHint::Other)]
+        size: Option<String>,
+
+        /// Output aspect ratio (e.g. 16:9).
+        #[arg(long = "aspect-ratio", value_name = "RATIO", value_hint = ValueHint::Other)]
+        aspect_ratio: Option<String>,
+
+        /// Video duration in seconds.
+        #[arg(long = "duration", value_name = "SECS")]
+        duration_secs: Option<u32>,
+
+        /// Reference image path or URL (repeatable).
+        #[arg(long = "ref", value_name = "PATH_OR_URL", value_hint = ValueHint::Other)]
+        reference_images: Vec<String>,
+
+        /// Destination file path or directory.
+        #[arg(long = "out", value_name = "PATH", value_hint = ValueHint::AnyPath)]
+        output_path: Option<String>,
+
+        /// Emit the result as JSON.
+        #[arg(long)]
+        json: bool,
     },
 
     // Developer tool, like calibrate. Read-only JSONL; no daemon connection.
@@ -214,7 +315,7 @@ pub enum Command {
     /// Sign in to a model provider.
     Login {
         /// Provider identifier to sign in to (e.g. devin, openai).
-        #[arg(long, value_name = "ID")]
+        #[arg(long, value_name = "ID", value_hint = ValueHint::Other)]
         provider: Option<String>,
 
         /// List available providers and their status.
@@ -231,7 +332,7 @@ pub enum Command {
         action: Option<SetupAction>,
 
         /// Setup file path or https:// URL to apply.
-        #[arg(value_name = "FILE|URL", required = true)]
+        #[arg(value_name = "FILE|URL", value_hint = ValueHint::FilePath, required = true)]
         source: Option<String>,
 
         /// Apply without asking, replacing an existing default model too.
@@ -259,7 +360,7 @@ pub enum Command {
 
         /// Where the record, profile and summary go (default: `calibration/` in the state
         /// directory).
-        #[arg(long, value_name = "DIR")]
+        #[arg(long, value_name = "DIR", value_hint = ValueHint::DirPath)]
         out: Option<PathBuf>,
 
         /// Prompt size of the cache scenarios, in tokens.
@@ -298,7 +399,6 @@ pub enum Command {
     },
 
     /// Run as an ACP (Agent Client Protocol) agent over stdio.
-    #[cfg(feature = "acp")]
     Acp,
 
     /// Remote control from a terminal: pair a phone with this machine, list and revoke devices.
@@ -310,11 +410,11 @@ pub enum Command {
     /// Send an anonymous, privacy-checked bug report (or preview the exact payload with `--dry-run`).
     Bugreport {
         /// Short summary of the bug.
-        #[arg(short = 't', long, value_name = "TEXT")]
+        #[arg(short = 't', long, value_name = "TEXT", value_hint = ValueHint::Other)]
         title: Option<String>,
 
         /// Bug description; `-` or omitted reads piped stdin until EOF.
-        #[arg(short = 'd', long, value_name = "TEXT")]
+        #[arg(short = 'd', long, value_name = "TEXT", value_hint = ValueHint::Other)]
         description: Option<String>,
 
         /// Bug category.
@@ -337,6 +437,7 @@ pub enum Command {
     /// Send anonymous feature or improvement feedback (or preview with `--dry-run`).
     Feedback {
         /// Feedback message; `-` or omitted reads piped stdin until EOF.
+        #[arg(value_hint = ValueHint::Other)]
         message: Option<String>,
 
         /// Feedback category.
@@ -359,6 +460,13 @@ pub enum Command {
         action: ServiceAction,
     },
 
+    /// Generate shell completion scripts (`sh`, `bash`, `zsh`, `fish`, `powershell`, `elvish`).
+    Completions {
+        /// Target shell (`sh`, `bash`, `zsh`, `fish`, `powershell`, `elvish`).
+        #[arg(value_enum)]
+        shell: ShellArg,
+    },
+
     /// Open a `pled://` link the desktop handed over (registered as the URL handler by the
     /// installers): a pairing link opens the remote window with its code.
     #[command(hide = true, name = "open-url")]
@@ -371,7 +479,7 @@ pub enum Command {
     #[command(hide = true, name = "mcp-bridge")]
     McpBridge {
         /// Path to the MCP Unix domain socket.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
         socket: PathBuf,
     },
 
@@ -409,6 +517,7 @@ pub enum SessionsAction {
     /// Delete a session and its saved state by ID.
     Delete {
         /// Identifier of the session to delete.
+        #[arg(value_hint = ValueHint::Other)]
         id: String,
     },
 }
@@ -514,6 +623,7 @@ pub enum RemoteAction {
     /// Forget a paired device and end its session.
     Revoke {
         /// The device's name or id (see `pled remote devices`).
+        #[arg(value_hint = ValueHint::Other)]
         device: String,
     },
 
@@ -530,7 +640,7 @@ pub enum RemoteAction {
         name: String,
 
         /// Where the device identity is kept (default: the state directory).
-        #[arg(long, value_name = "FILE")]
+        #[arg(long, value_name = "FILE", value_hint = ValueHint::FilePath)]
         identity: Option<PathBuf>,
 
         /// Seconds to keep printing events after the session list.
@@ -549,9 +659,11 @@ pub enum McpAction {
     /// a session; what the model reads instead of a tool schema).
     Describe {
         /// Server name.
+        #[arg(value_hint = ValueHint::Other)]
         server: String,
 
         /// Tool name; omitted lists the server's tools.
+        #[arg(value_hint = ValueHint::Other)]
         tool: Option<String>,
     },
 
@@ -559,19 +671,22 @@ pub enum McpAction {
     /// JSON arguments come from --json, else from stdin.
     Call {
         /// Server name.
+        #[arg(value_hint = ValueHint::Other)]
         server: String,
 
         /// Tool name.
+        #[arg(value_hint = ValueHint::Other)]
         tool: String,
 
         /// Arguments as a JSON object; without it they are read from stdin.
-        #[arg(long, value_name = "JSON")]
+        #[arg(long, value_name = "JSON", value_hint = ValueHint::Other)]
         json: Option<String>,
     },
 
     /// Add or update an MCP server configuration.
     Add {
         /// Name of the MCP server.
+        #[arg(value_hint = ValueHint::Other)]
         name: String,
 
         /// Command and arguments to run (for stdio transport).
@@ -579,15 +694,15 @@ pub enum McpAction {
         cmd: Option<String>,
 
         /// SSE / HTTP endpoint URL (for http transport).
-        #[arg(long, conflicts_with = "cmd")]
+        #[arg(long, value_hint = ValueHint::Url, conflicts_with = "cmd")]
         url: Option<String>,
 
         /// HTTP header in K=V format (repeatable, for http transport).
-        #[arg(long = "header", value_name = "K=V")]
+        #[arg(long = "header", value_name = "K=V", value_hint = ValueHint::Other)]
         headers: Vec<String>,
 
         /// Environment variable in K=V format (repeatable, for stdio transport).
-        #[arg(long = "env", value_name = "K=V")]
+        #[arg(long = "env", value_name = "K=V", value_hint = ValueHint::Other)]
         env: Vec<String>,
 
         /// Start server on first tool call instead of session start.
@@ -602,7 +717,22 @@ pub enum McpAction {
     /// Remove an MCP server configuration.
     Remove {
         /// Name of the MCP server to remove.
+        #[arg(value_hint = ValueHint::Other)]
         name: String,
+    },
+
+    /// Start interactive OAuth login for an HTTP MCP server.
+    Auth {
+        /// Name of the MCP server to authenticate.
+        #[arg(value_hint = ValueHint::Other)]
+        server: String,
+    },
+
+    /// Clear stored OAuth tokens for an MCP server.
+    Logout {
+        /// Name of the MCP server to sign out of.
+        #[arg(value_hint = ValueHint::Other)]
+        server: String,
     },
 }
 
@@ -610,4 +740,11 @@ pub enum McpAction {
 pub enum PluginsAction {
     /// List loaded plugins.
     List,
+
+    /// Statically validate a plugin directory without executing Lua code.
+    Check {
+        /// Plugin directory to validate (defaults to the current directory).
+        #[arg(value_name = "DIR", value_hint = ValueHint::DirPath)]
+        dir: Option<PathBuf>,
+    },
 }

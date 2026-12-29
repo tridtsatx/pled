@@ -58,6 +58,7 @@ fn test_apply_mcp_new_and_same() {
             timeout_secs: 60,
             mode: None,
             description: None,
+            oauth: None,
         },
     };
 
@@ -124,6 +125,7 @@ lazy = true
             timeout_secs: 60,
             mode: None,
             description: None,
+            oauth: None,
         },
     };
 

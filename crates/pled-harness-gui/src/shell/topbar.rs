@@ -15,11 +15,11 @@ use crate::icons::{
 };
 use crate::rate_limits::{
     bar_color_for_pct, format_compact_window, format_rate_utilization_pct,
-    rate_utilization_fraction, tightest_window,
+    rate_utilization_fraction, tightest_window_for_model,
 };
 use crate::theme::ActiveTheme as _;
 use crate::views::empty_session::derive_project_name;
-use crate::widgets::{Chip, ChipTone, IconButton};
+use crate::widgets::{Chip, ChipTone, IconButton, Spoiler, spoiler_seed, spoiler_width_px};
 
 use super::UiCallback;
 pub use super::context_popover::render_context_popover;
@@ -49,12 +49,18 @@ pub struct TopBarModel<'a> {
     pub meter_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Output speed (`"85 tok/s"`), see `usage_meters::topbar_tps`.
     pub tps: Option<String>,
-    /// The active provider's subscription windows; the tightest one is shown.
+    /// The active provider's subscription windows; the tightest one for `active_model_id` is shown.
     pub rate_limits: &'a [RateWindowInfo],
+    /// Active session model ID used to pick the matching quota pool for `rate_limits`.
+    pub active_model_id: Option<&'a str>,
     /// `Update 1.2.0`: a newer release exists (or one was just installed). `None` hides the chip.
     pub update_chip: Option<String>,
     /// Beginner Mode hides the git branch chip, context/speed meters, and rail toggle.
     pub beginner_mode: bool,
+    /// When `true`, mask the session title with a static Telegram-style spoiler cloud.
+    pub title_spoilered: bool,
+    /// Deterministic seed for the topbar spoiler cloud.
+    pub title_spoiler_seed: u64,
 }
 
 impl<'a> TopBarModel<'a> {
@@ -81,8 +87,11 @@ impl<'a> TopBarModel<'a> {
                 meter_bounds,
                 tps: None,
                 rate_limits: &[],
+                active_model_id: Some(meta.model.model.as_str()),
                 update_chip: None,
                 beginner_mode: false,
+                title_spoilered: false,
+                title_spoiler_seed: spoiler_seed(meta.id.as_str()),
             },
             None => Self {
                 project: None,
@@ -97,8 +106,11 @@ impl<'a> TopBarModel<'a> {
                 meter_bounds,
                 tps: None,
                 rate_limits: &[],
+                active_model_id: None,
                 update_chip: None,
                 beginner_mode: false,
+                title_spoilered: false,
+                title_spoiler_seed: 0,
             },
         }
     }
@@ -179,6 +191,7 @@ pub fn render_topbar(model: TopBarModel<'_>, actions: TopBarActions, cx: &App) -
                         .flex_row()
                         .items_center()
                         .gap(theme.spacing.s6)
+                        .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .when(model.layout.show_project_crumb, |this| {
@@ -198,16 +211,33 @@ pub fn render_topbar(model: TopBarModel<'_>, actions: TopBarActions, cx: &App) -
                                 )
                             })
                         })
-                        .child(
-                            div()
+                        .child({
+                            let title_chars = model.title.chars().count();
+                            let title_el = div()
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
                                 .text_size(theme.font_sizes.fs_13)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.fg_strong)
-                                .child(model.title),
-                        ),
+                                .child(model.title);
+                            if model.title_spoilered {
+                                let desired_w =
+                                    spoiler_width_px(title_chars, model.title_spoiler_seed);
+                                Spoiler::new(
+                                    ("topbar-spoiler", model.title_spoiler_seed),
+                                    model.title_spoiler_seed,
+                                    desired_w,
+                                    px(15.0),
+                                    theme.fg_strong,
+                                    title_el,
+                                )
+                                .fill_width(true)
+                                .into_any_element()
+                            } else {
+                                title_el.into_any_element()
+                            }
+                        }),
                 )
                 .when(
                     model.layout.show_branch_chip && !model.beginner_mode,
@@ -317,19 +347,27 @@ pub fn render_topbar(model: TopBarModel<'_>, actions: TopBarActions, cx: &App) -
                                         .child(elapsed),
                                 )
                             })
-                            .when_some(model.tps, |d, tps| {
-                                d.child(sep()).child(
-                                    div()
-                                        .id("topbar-tps")
-                                        .font_family(theme.fonts.mono.clone())
-                                        .text_size(theme.font_sizes.fs_12)
-                                        .text_color(theme.fg_dim)
-                                        .whitespace_nowrap()
-                                        .child(tps),
+                            .when(!model.layout.meter_compact, |d| {
+                                d.when_some(model.tps, |d, tps| {
+                                    d.child(sep()).child(
+                                        div()
+                                            .id("topbar-tps")
+                                            .font_family(theme.fonts.mono.clone())
+                                            .text_size(theme.font_sizes.fs_12)
+                                            .text_color(theme.fg_dim)
+                                            .whitespace_nowrap()
+                                            .child(tps),
+                                    )
+                                })
+                                .when_some(
+                                    tightest_window_for_model(
+                                        model.rate_limits,
+                                        model.active_model_id,
+                                    ),
+                                    |d, window| {
+                                        d.child(sep()).child(render_limit_meter(window, theme))
+                                    },
                                 )
-                            })
-                            .when_some(tightest_window(model.rate_limits), |d, window| {
-                                d.child(sep()).child(render_limit_meter(window, theme))
                             })
                             .child(
                                 canvas(

@@ -162,3 +162,29 @@ impl Session {
         }
     }
 }
+
+/// Persist a non-zero [`crate::ledger::LedgerMetricsDelta`] in the session's
+/// bounded `measurements` log (respects the 8192-record cap per session).
+pub(crate) async fn record_ledger_metrics(
+    session: &Session,
+    agent: &Agent,
+    delta: crate::ledger::LedgerMetricsDelta,
+) {
+    if delta.is_empty() {
+        return;
+    }
+    let record = serde_json::json!({
+        "type": "ledger",
+        "at_ms": pled_harness_types::now_ms(),
+        "disjoint_passes": delta.disjoint_passes,
+        "conflict_retries": delta.conflict_retries,
+        "delta_tokens_saved": delta.delta_tokens_saved,
+    });
+    if let Err(error) = session
+        .store
+        .record_decision(&session.id, &agent.id(), record)
+        .await
+    {
+        log::warn!("failed to persist ledger metrics: {error}");
+    }
+}

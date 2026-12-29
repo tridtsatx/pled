@@ -3,12 +3,15 @@
 //! Verified against live captures from Claude Code 2.1.326 (`eventsB.jsonl`,
 //! `eventsC.jsonl`).
 
+use std::collections::HashSet;
+
 use pled_harness_types::{CallId, StopReason, StreamEvent, Usage};
 use serde_json::Value;
 
 use super::control;
 use super::wire::{
-    extract_result_error, map_stop_reason, parse_rate_windows, parse_result_usage, strip_mcp_prefix,
+    decode_user_native_results, extract_result_error, extract_tool_result_text, is_mcp_tool_name,
+    map_stop_reason, parse_rate_windows, parse_result_usage, strip_mcp_prefix,
 };
 use crate::{TransportError, TransportEvent};
 
@@ -103,6 +106,7 @@ pub(crate) struct EventDecoder {
     last_emitted_session_id: Option<String>,
     message_end_emitted: bool,
     request_usage: PendingRequestUsage,
+    native_tool_ids: HashSet<String>,
 }
 
 impl EventDecoder {
@@ -111,6 +115,7 @@ impl EventDecoder {
             last_emitted_session_id,
             message_end_emitted: false,
             request_usage: PendingRequestUsage::default(),
+            native_tool_ids: HashSet::new(),
         }
     }
 
@@ -139,8 +144,12 @@ impl EventDecoder {
             "stream_event" => self.decode_stream_event(&value),
             // Partial messages (`--include-partial-messages`) already emit every
             // block via `stream_event`; ignore `assistant` snapshots to avoid duplicates.
-            "assistant" | "user" => Ok(DecodedLine::Continue {
+            "assistant" => Ok(DecodedLine::Continue {
                 events: Vec::new(),
+                session_id: None,
+            }),
+            "user" => Ok(DecodedLine::Continue {
+                events: decode_user_native_results(&value, &mut self.native_tool_ids),
                 session_id: None,
             }),
             "rate_limit_event" => Ok(self.decode_rate_limit(&value)),
@@ -230,7 +239,9 @@ impl EventDecoder {
                     events.push(TransportEvent::Stream(StreamEvent::Usage(usage)));
                 }
             }
-            "content_block_start" => decode_block_start(event, &mut events),
+            "content_block_start" => {
+                decode_block_start(event, &mut events, &mut self.native_tool_ids)
+            }
             "content_block_delta" => decode_block_delta(event, &mut events),
             "message_delta" => {
                 if let Some(u) = event.get("usage") {
@@ -330,7 +341,11 @@ fn block_index(event: &Value) -> u32 {
         .unwrap_or(0)
 }
 
-fn decode_block_start(event: &Value, events: &mut Vec<TransportEvent>) {
+fn decode_block_start(
+    event: &Value,
+    events: &mut Vec<TransportEvent>,
+    native_tool_ids: &mut HashSet<String>,
+) {
     let index = block_index(event);
     let Some(cb) = event.get("content_block") else {
         return;
@@ -372,19 +387,37 @@ fn decode_block_start(event: &Value, events: &mut Vec<TransportEvent>) {
                 }));
             }
         }
-        Some("tool_use") => {
+        Some("tool_use" | "server_tool_use") => {
             let id = cb
                 .get("id")
                 .and_then(Value::as_str)
                 .map(CallId::new)
                 .unwrap_or_else(CallId::generate);
             let raw_name = cb.get("name").and_then(Value::as_str).unwrap_or_default();
+            let is_server = cb.get("type").and_then(Value::as_str) == Some("server_tool_use");
+            if is_server || !is_mcp_tool_name(raw_name) {
+                native_tool_ids.insert(id.as_str().to_string());
+            }
             let name = strip_mcp_prefix(raw_name);
             events.push(TransportEvent::Stream(StreamEvent::ToolCallStart {
                 index,
                 id,
                 name,
             }));
+        }
+        Some("web_search_tool_result") => {
+            if let Some(id) = cb.get("tool_use_id").and_then(Value::as_str)
+                && native_tool_ids.remove(id)
+            {
+                let content = cb.get("content");
+                let is_error = content.and_then(|c| c.get("type")).and_then(Value::as_str)
+                    == Some("web_search_tool_result_error");
+                events.push(TransportEvent::NativeToolResult {
+                    call_id: CallId::new(id),
+                    output: extract_tool_result_text(content),
+                    is_error,
+                });
+            }
         }
         _ => {}
     }

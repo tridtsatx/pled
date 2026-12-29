@@ -8,6 +8,14 @@ const BUNDLED_SKILLS: &[(&str, &str)] = &[
         include_str!("../bundled/office-documents/SKILL.md"),
     ),
     ("bug-report", include_str!("../bundled/bug-report/SKILL.md")),
+    (
+        "adapt-plugin",
+        include_str!("../bundled/adapt-plugin/SKILL.md"),
+    ),
+    (
+        "media-generation",
+        include_str!("../bundled/media-generation/SKILL.md"),
+    ),
 ];
 
 impl SkillRegistry {

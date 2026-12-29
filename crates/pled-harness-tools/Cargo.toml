@@ -28,8 +28,7 @@ pled-harness-types = { workspace = true }
 pled-harness-sys = { workspace = true }
 pled-harness-config = { workspace = true }
 pled-harness-image = { workspace = true }
-pled-harness-office = { workspace = true }
-pled-harness-pdf = { workspace = true }
+pled-harness-doc-types = { workspace = true }
 pled-harness-docworker = { workspace = true }
 pled-harness-skills = { workspace = true }
 pled-harness-scan = { workspace = true }
@@ -70,8 +69,8 @@ pled-harness-workspace-hack.workspace = true
 
 [dev-dependencies]
 pled-harness-tools = { path = ".", features = ["fake-mcp"] }
+pled-harness-office = { workspace = true }
 image = { workspace = true }
 pdf-writer = { workspace = true }
-ctor = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 pretty_assertions = { workspace = true }
