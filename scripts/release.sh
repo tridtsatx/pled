@@ -229,14 +229,20 @@ build() { # level phase [profile arg]; prints the profile output directory
     # wrapper generated before the shim existed would keep calling zig directly.
     if [ -n "$extra_features" ]; then
         local pkg_env=()
+        local pled_flags="$flags"
         local norm_features=",${extra_features// /,},"
-        case "$norm_features" in *,webview,*) pkg_env=(PKG_CONFIG_ALLOW_CROSS=1) ;; esac
+        case "$norm_features" in
+            *,webview,*)
+                pkg_env=(PKG_CONFIG_ALLOW_CROSS=1)
+                pled_flags="$flags -C link-arg=-Wl,--allow-shlib-undefined"
+                ;;
+        esac
         env "${pkg_env[@]}" \
             PLED_REAL_ZIG="$real_zig" CARGO_ZIGBUILD_ZIG_PATH="$repo_root/scripts/zig-cc-shim.sh" \
             CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
             TARGET_CFLAGS="$c_profile_flags" TARGET_CXXFLAGS="$c_profile_flags" \
             PLED_BUILD_VARIANT="$level" PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
-            RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
+            RUSTFLAGS="$pled_flags" cargo zigbuild --locked --profile "$PROFILE" \
             -p pled-harness "${feat_args[@]}" \
             --target "$TRIPLE.$GLIBC_FLOOR" --target-dir "$dir" >&2 || return 1
         PLED_REAL_ZIG="$real_zig" CARGO_ZIGBUILD_ZIG_PATH="$repo_root/scripts/zig-cc-shim.sh" \
