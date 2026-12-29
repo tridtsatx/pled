@@ -194,6 +194,23 @@ pub fn append_message(
     Ok(())
 }
 
+/// Update only `content_json` for an existing message without touching `text` (so FTS
+/// triggers do not fire). Used when stamping `meta.effort_before` on an unsent message.
+pub fn update_message_json(
+    conn: &mut Connection,
+    session: &SessionId,
+    agent: &AgentId,
+    seq: u64,
+    msg: &Message,
+) -> Result<(), StoreError> {
+    let content_json = serde_json::to_string(msg)?;
+    conn.execute(
+        "UPDATE messages SET content_json = ?4 WHERE session_id = ?1 AND agent_id = ?2 AND seq = ?3;",
+        params![session.as_str(), agent.as_str(), seq as i64, content_json],
+    )?;
+    Ok(())
+}
+
 pub fn append_user_message(
     conn: &mut Connection,
     session: &SessionId,

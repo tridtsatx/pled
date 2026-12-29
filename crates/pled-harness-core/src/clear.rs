@@ -199,6 +199,7 @@ async fn clear_locked(session: &Arc<Session>) -> Result<(), CoreError> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
+    main.clear_effort_tracking();
     *main
         .history_before_turn
         .lock()

@@ -435,6 +435,18 @@ impl AppModel {
         self.dispatch_ui_action(Action::Send(Request::SetEffort { effort }), cx);
     }
 
+    /// Changes cache-safe automatic reasoning effort mode (`off` | `decider` | `self_tool`).
+    pub fn set_auto_effort(
+        &mut self,
+        mode: pled_harness_types::AutoEffortMode,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_beginner_mode() {
+            return;
+        }
+        self.dispatch_ui_action(Action::Send(Request::SetAutoEffort { mode }), cx);
+    }
+
     /// Cycles reasoning effort across the model's supported levels (or `Effort::ALL`).
     pub fn cycle_effort(&mut self, cx: &mut Context<Self>) {
         if self.is_beginner_mode() {

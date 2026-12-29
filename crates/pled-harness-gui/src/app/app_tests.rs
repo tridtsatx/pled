@@ -690,6 +690,7 @@ fn clean_install_no_model_enters_onboarding_requests_auth_and_models_and_persist
             updated_at_ms: 1,
             model: route.clone(),
             effort: Effort::High,
+            auto_effort: pled_harness_types::AutoEffortMode::Off,
             mode: Mode::Build,
             first_prompt: None,
             zdr: false,

@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use pled_harness_types::{AgentInfo, Effort, Mode, ModelFlags, ModelRoute, ZdrMode};
+use pled_harness_types::{
+    AgentInfo, AutoEffortMode, Effort, Mode, ModelFlags, ModelRoute, ZdrMode,
+};
 
 use super::Session;
 use crate::CoreError;
@@ -48,6 +50,25 @@ impl Session {
         };
         if old_model != route {
             self.refresh_efforts(&route);
+            let agents: Vec<Arc<Agent>> = self
+                .agents
+                .read()
+                .unwrap_or_else(|p| p.into_inner())
+                .values()
+                .filter(|a| {
+                    let info = a.info();
+                    info.id.is_main() || (info.status.is_live() && info.model == old_model)
+                })
+                .cloned()
+                .collect();
+            for agent in agents {
+                agent.clear_effort_tracking();
+                agent
+                    .history
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clear_effort_markers();
+            }
         }
 
         self.update_agent_infos(|info| {
@@ -71,6 +92,13 @@ impl Session {
         let clamped = self.clamp_effort_for(&route, current).await;
         if clamped != current {
             self.set_effort_locked(clamped).await;
+        }
+        if self.meta().auto_effort.is_enabled() && !self.supports_effort_updates_sync(&route) {
+            {
+                let mut meta = self.meta.write().unwrap_or_else(|p| p.into_inner());
+                meta.auto_effort = AutoEffortMode::Off;
+            }
+            self.touch();
         }
 
         // Synchronize live/persisted external CLI sessions for agents that moved
@@ -150,6 +178,26 @@ impl Session {
     pub async fn set_effort(&self, effort: Effort) {
         let _settings_guard = self.settings_lock.lock().await;
         self.set_effort_locked(effort).await;
+    }
+
+    /// Enable or disable cache-safe automatic reasoning effort (`decider` or `self_tool`).
+    pub async fn set_auto_effort(&self, mode: AutoEffortMode) -> Result<(), CoreError> {
+        let _settings_guard = self.settings_lock.lock().await;
+        if mode.is_enabled() {
+            let route = self.meta().model;
+            let provider = self.resolve_model(&route).await?;
+            if !provider.supports_effort_updates(&route.model) {
+                return Err(CoreError::Invalid(format!(
+                    "auto effort requires cache-safe mid-conversation effort updates, which {route} does not support"
+                )));
+            }
+        }
+        {
+            let mut meta = self.meta.write().unwrap_or_else(|p| p.into_inner());
+            meta.auto_effort = mode;
+        }
+        self.touch();
+        Ok(())
     }
 
     async fn set_effort_locked(&self, effort: Effort) {

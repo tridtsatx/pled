@@ -22,11 +22,20 @@ pub(super) fn cache_marker() -> Value {
     serde_json::json!({ "type": "ephemeral" })
 }
 
+enum WireMsg {
+    Turn {
+        role: &'static str,
+        content: Vec<Value>,
+    },
+    EffortUpdate(Value),
+}
+
 /// Wire messages under construction: consecutive same-role turns become one message
 /// (the API wants alternating roles), and `ends` records where each source message's
-/// last block landed, for [`mark_breakpoints`].
+/// last block landed, for [`mark_breakpoints`]. Standalone effort-update system
+/// messages never merge into user/assistant turns.
 pub(super) struct Merged {
-    msgs: Vec<(&'static str, Vec<Value>)>,
+    msgs: Vec<WireMsg>,
     ends: Vec<Option<Pos>>,
 }
 
@@ -38,16 +47,42 @@ impl Merged {
         }
     }
 
+    /// Insert a standalone mid-conversation effort update; skips index 0 and replaces an
+    /// immediately preceding effort update so two consecutive updates are never sent.
+    pub(super) fn push_effort_update(&mut self, effort: &str) {
+        if self.msgs.is_empty() {
+            return;
+        }
+        let msg = serde_json::json!({
+            "role": "system",
+            "content": [],
+            "output_config": { "effort": effort },
+        });
+        if matches!(self.msgs.last(), Some(WireMsg::EffortUpdate(_))) {
+            if let Some(last) = self.msgs.last_mut() {
+                *last = WireMsg::EffortUpdate(msg);
+            }
+        } else {
+            self.msgs.push(WireMsg::EffortUpdate(msg));
+        }
+    }
+
     /// Add the blocks of source message `src`; a message without blocks leaves no trace.
     pub(super) fn push(&mut self, role: &'static str, content: Vec<Value>, src: usize) {
         if content.is_empty() {
             return;
         }
         match self.msgs.last_mut() {
-            Some((last_role, blocks)) if *last_role == role => blocks.extend(content),
-            _ => self.msgs.push((role, content)),
+            Some(WireMsg::Turn {
+                role: last_role,
+                content: blocks,
+            }) if *last_role == role => blocks.extend(content),
+            _ => self.msgs.push(WireMsg::Turn { role, content }),
         }
-        if let Some((_, blocks)) = self.msgs.last() {
+        if let Some(WireMsg::Turn {
+            content: blocks, ..
+        }) = self.msgs.last()
+        {
             self.ends[src] = Some((self.msgs.len() - 1, blocks.len() - 1));
         }
     }
@@ -55,20 +90,32 @@ impl Merged {
     /// The wire messages (a trailing assistant turn gets a `Continue.` user turn: the
     /// API refuses to end on one) and the end position of each source message.
     pub(super) fn finish(mut self) -> (Vec<Value>, Vec<Option<Pos>>) {
-        if self
-            .msgs
-            .last()
-            .is_some_and(|(role, _)| *role == "assistant")
-        {
-            self.msgs.push((
-                "user",
-                vec![serde_json::json!({ "type": "text", "text": "Continue." })],
-            ));
+        while matches!(self.msgs.last(), Some(WireMsg::EffortUpdate(_))) {
+            self.msgs.pop();
+        }
+        if self.msgs.last().is_some_and(|m| {
+            matches!(
+                m,
+                WireMsg::Turn {
+                    role: "assistant",
+                    ..
+                }
+            )
+        }) {
+            self.msgs.push(WireMsg::Turn {
+                role: "user",
+                content: vec![serde_json::json!({ "type": "text", "text": "Continue." })],
+            });
         }
         let wire = self
             .msgs
             .into_iter()
-            .map(|(role, content)| serde_json::json!({ "role": role, "content": content }))
+            .map(|m| match m {
+                WireMsg::Turn { role, content } => {
+                    serde_json::json!({ "role": role, "content": content })
+                }
+                WireMsg::EffortUpdate(val) => val,
+            })
             .collect();
         (wire, self.ends)
     }
@@ -118,12 +165,10 @@ pub(super) fn mark_breakpoints(
     requested: &[usize],
     used: u32,
 ) {
-    let Some(last) = messages
-        .last()
-        .and_then(|m| m.get("content"))
-        .and_then(Value::as_array)
-        .map(|c| (messages.len() - 1, c.len().saturating_sub(1)))
-    else {
+    let Some(last) = messages.iter().enumerate().rev().find_map(|(ix, m)| {
+        let content = m.get("content").and_then(Value::as_array)?;
+        (!content.is_empty()).then_some((ix, content.len() - 1))
+    }) else {
         return;
     };
     let room = ANTHROPIC_MAX_BREAKPOINTS.saturating_sub(used + 1) as usize;

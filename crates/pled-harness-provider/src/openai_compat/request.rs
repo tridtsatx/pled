@@ -83,6 +83,37 @@ impl OpenAiCompat {
         // clear placeholder.
         let vision = self.vision_for(&req.model)
             && self.cfg.compat.image_transport == ImageTransport::DataUrl;
+        let effort_wire = crate::effort_updates::effort_update_wire(
+            &self.id,
+            &self.cfg.base_url,
+            self.cfg.effective_dialect(),
+            &req.model,
+        );
+        let reasoning_on = model_cfg
+            .and_then(|m| m.reasoning)
+            .or(self.cfg.reasoning)
+            .unwrap_or_else(|| {
+                effort_wire
+                    == Some(crate::effort_updates::EffortUpdateWire::OpenRouterChatConfigUpdate)
+                    || self.compat.heuristic_reasoning(&req.model)
+            });
+        let wire = match self.compat.reasoning_wire(&req.model) {
+            // `thinking_mode = "always"` asks for the field even where the
+            // endpoint's quirks say nothing: fall back to the plain OpenAI one.
+            ReasoningWire::Unsupported if self.cfg.compat.thinking_mode == ThinkingMode::Always => {
+                ReasoningWire::ReasoningEffort
+            }
+            wire => wire,
+        };
+        let live_updates = self.cfg.compat.sends_thinking_for(reasoning_on)
+            && effort_wire
+                == Some(crate::effort_updates::EffortUpdateWire::OpenRouterChatConfigUpdate)
+            && crate::effort_updates::has_effort_updates(&req.messages);
+        let map_effort =
+            |effort: pled_harness_types::Effort| match self.cfg.effort_map.get(effort.as_str()) {
+                Some(override_val) => override_val.clone(),
+                None => Compat::effort_str(wire, effort).to_string(),
+            };
         // Images returned by tools: chat completions cannot carry them in `tool`
         // messages, so they follow the whole run of tool results as one user message.
         let mut pending_tool_images: Vec<Value> = Vec::new();
@@ -92,6 +123,29 @@ impl OpenAiCompat {
                 messages.push(tool_images_message(std::mem::take(
                     &mut pending_tool_images,
                 )));
+            }
+            if live_updates && let Some(upd) = msg.meta.effort_before {
+                if !pending_tool_images.is_empty() {
+                    messages.push(tool_images_message(std::mem::take(
+                        &mut pending_tool_images,
+                    )));
+                }
+                let item = serde_json::json!({
+                    "role": "system",
+                    "content": "",
+                    "configuration_update": { "reasoning": { "effort": map_effort(upd.to) } },
+                });
+                if messages
+                    .last()
+                    .and_then(|v| v.get("configuration_update"))
+                    .is_some()
+                {
+                    if let Some(last) = messages.last_mut() {
+                        *last = item;
+                    }
+                } else {
+                    messages.push(item);
+                }
             }
             wire_start.push(messages.len());
             match msg.role {
@@ -276,28 +330,16 @@ impl OpenAiCompat {
             );
         }
 
-        let reasoning_on = model_cfg
-            .and_then(|m| m.reasoning)
-            .or(self.cfg.reasoning)
-            .unwrap_or_else(|| self.compat.heuristic_reasoning(&req.model));
         if self.cfg.compat.sends_thinking_for(reasoning_on) {
-            let wire = match self.compat.reasoning_wire(&req.model) {
-                // `thinking_mode = "always"` asks for the field even where the
-                // endpoint's quirks say nothing: fall back to the plain OpenAI one.
-                ReasoningWire::Unsupported
-                    if self.cfg.compat.thinking_mode == ThinkingMode::Always =>
-                {
-                    ReasoningWire::ReasoningEffort
-                }
-                wire => wire,
-            };
-            let effort = req
+            let fallback_effort = req
                 .effort
                 .unwrap_or(self.defaults.effort.unwrap_or_default());
-            let effort_str = match self.cfg.effort_map.get(effort.as_str()) {
-                Some(override_val) => override_val.clone(),
-                None => Compat::effort_str(wire, effort).to_string(),
+            let effort = if live_updates {
+                crate::effort_updates::pinned_initial_effort(&req.messages, fallback_effort)
+            } else {
+                fallback_effort
             };
+            let effort_str = map_effort(effort);
             match wire {
                 ReasoningWire::Unsupported => {}
                 ReasoningWire::ReasoningEffort | ReasoningWire::ReasoningEffortTiered => {

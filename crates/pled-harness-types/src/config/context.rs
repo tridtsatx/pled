@@ -83,6 +83,8 @@ impl Default for ContextConfig {
 pub struct SessionConfig {
     /// Model used to name the session after the first reply; default: session model.
     pub title_model: Option<String>,
+    /// Model used to pick reasoning effort before each turn in `decider` auto-effort mode.
+    pub effort_decider_model: Option<String>,
     /// Transcript items sent in a snapshot / history page.
     pub history_page: u32,
     /// When the main agent stops on its own while the session plan still has
@@ -97,6 +99,7 @@ impl Default for SessionConfig {
     fn default() -> Self {
         Self {
             title_model: None,
+            effort_decider_model: None,
             history_page: 200,
             plan_reminders: true,
             plan_reminders_max: 3,

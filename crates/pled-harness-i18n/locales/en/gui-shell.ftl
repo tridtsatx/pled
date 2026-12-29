@@ -169,6 +169,13 @@ shell-context-pruned-earlier = { $count ->
 
 ## Effort popover.
 shell-effort-popover-title = Reasoning effort
+shell-effort-mode-manual = Manual
+shell-effort-mode-decider = Auto (Decider)
+shell-effort-mode-tool = Auto (Tool)
+shell-effort-auto-unsupported = Auto effort requires a model with cache-safe mid-conversation effort updates.
+shell-effort-auto-decider-hint = A lightweight model picks reasoning effort before each turn without busting the prompt cache.
+shell-effort-auto-tool-hint = The active model can adjust its own reasoning effort mid-conversation via the set_effort tool.
+shell-effort-live-cache-hint = Changing effort mid-conversation keeps your prompt cache warm on this model.
 
 ## Eviction notice dialog.
 shell-eviction-dont-show = Don't show again
@@ -268,6 +275,15 @@ shell-rail-file-open-folder = Open folder
 shell-rail-file-open-browser = Open in browser
 shell-rail-file-preview = Preview
 shell-rail-file-open-editor = Open in editor
+shell-rail-webview-back = Back
+shell-rail-webview-forward = Forward
+shell-rail-webview-reload = Reload
+shell-rail-webview-devtools = DevTools
+shell-rail-webview-source = Source
+shell-rail-webview-open-browser = Open in browser
+shell-rail-webview-loading = Loading…
+shell-rail-webview-fallback-feature = Live WebView is not compiled into this build (rebuild with --features webview after installing webkit2gtk-4.1). Showing static screenshot preview.
+shell-rail-webview-fallback-wayland = Live WebView requires an X11/XWayland window handle; native Wayland cannot embed WebKitGTK child views. Showing static screenshot preview.
 shell-rail-file-empty-folder = Empty folder.
 shell-rail-file-not-text = { $name } is not a text file.
 shell-rail-file-empty-file = Empty file.

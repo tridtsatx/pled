@@ -35,6 +35,7 @@ pub mod agent;
 mod attach;
 mod attached;
 pub mod auth;
+pub(crate) mod auto_effort;
 mod cache_profile;
 pub mod clear;
 pub(crate) mod codex_resets;

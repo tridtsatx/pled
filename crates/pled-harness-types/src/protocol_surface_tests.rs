@@ -16,7 +16,7 @@ use crate::fusion::FusionRefusal;
 use crate::mcp_cli::McpCliOp;
 use crate::media::MediaKind;
 use crate::message::{ContentBlock, ImageSource, MessageKind, Role};
-use crate::model::{Effort, ModelKind};
+use crate::model::{AutoEffortMode, Effort, ModelKind};
 use crate::path_read::PathKind;
 use crate::remote::RemoteLinkState;
 use crate::reports::{BugCategory, FeedbackCategory, ReportSource};
@@ -98,6 +98,7 @@ fn surface() -> String {
         ToastLevel => External,
         Mode => External,
         Effort => External,
+        AutoEffortMode => External,
         ModelKind => External,
         CronSchedule => Internal("kind"),
         MonitorCondition => Internal("kind"),

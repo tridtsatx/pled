@@ -216,6 +216,17 @@ pub trait ToolHost: Send + Sync {
         true
     }
 
+    /// Change the calling agent's reasoning effort mid-conversation (`AutoEffortMode::SelfTool`).
+    async fn set_effort(
+        &self,
+        _effort: pled_harness_types::Effort,
+        _reason: Option<String>,
+    ) -> Result<String, ToolError> {
+        Err(ToolError::invalid(
+            "dynamic effort switching is not available here",
+        ))
+    }
+
     // --- UI ---
     /// Stream a bounded preview of in-progress output to the transcript row.
     fn emit_preview(&self, call_id: &CallId, preview: String);

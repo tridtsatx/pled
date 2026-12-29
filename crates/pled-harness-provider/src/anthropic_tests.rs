@@ -1320,3 +1320,68 @@ async fn subscription_looking_tokens_are_plain_api_keys() {
         server.await.unwrap();
     }
 }
+
+#[test]
+fn live_effort_updates_pin_top_level_and_add_beta_header() {
+    let mut headers_cfg = BTreeMap::new();
+    headers_cfg.insert(
+        "anthropic-beta".to_string(),
+        "prompt-caching-2024-07-31".to_string(),
+    );
+    let provider = Anthropic::new(
+        "anthropic",
+        ProviderConfig {
+            base_url: "https://api.anthropic.com".to_string(),
+            headers: headers_cfg,
+            ..ProviderConfig::default()
+        },
+        ProviderDefaults::default(),
+        Some("sk-test".to_string()),
+        BTreeMap::new(),
+    )
+    .expect("provider");
+
+    assert!(provider.supports_effort_updates("claude-opus-5"));
+    assert!(!provider.supports_effort_updates("claude-opus-4-6"));
+
+    let mut u2 = Message::user("second");
+    u2.meta.effort_before = Some(pled_harness_types::EffortUpdate {
+        from: Effort::Low,
+        to: Effort::Max,
+    });
+    let req = CompletionRequest {
+        model: "claude-opus-5".to_string(),
+        messages: shared(vec![
+            Message::user("first"),
+            Message::assistant_text("ok"),
+            u2,
+        ]),
+        effort: Some(Effort::Max),
+        ..CompletionRequest::default()
+    };
+
+    let body = provider.build_body(&req);
+    assert_eq!(body["output_config"]["effort"], "low");
+    assert_eq!(body["messages"][2]["role"], "system");
+    assert_eq!(body["messages"][2]["content"], serde_json::json!([]));
+    assert_eq!(body["messages"][2]["output_config"]["effort"], "max");
+    assert_eq!(body["messages"][3]["role"], "user");
+    // Trailing cache_control must land on the non-empty user message, never content: [].
+    assert!(
+        body["messages"][3]["content"][0]
+            .get("cache_control")
+            .is_some()
+    );
+
+    let hdrs = provider.build_headers_for(&req);
+    let beta = hdrs
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("anthropic-beta"))
+        .map(|(_, v)| v.as_str())
+        .expect("beta header");
+    assert!(beta.contains("prompt-caching-2024-07-31"), "{beta}");
+    assert!(
+        beta.contains(crate::effort_updates::MID_CONVERSATION_OUTPUT_CONFIG_BETA),
+        "{beta}"
+    );
+}

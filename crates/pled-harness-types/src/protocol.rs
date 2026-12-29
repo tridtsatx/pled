@@ -168,19 +168,21 @@ pub const VOICE_PROMPT_MAX_CHARS: usize = 1_000;
 /// local-only remote pairing (`RemoteStartLocalPairing`), and `RemoteStatus.local_listen`;
 /// v37 adds anonymous bug-report and feedback RPCs (`PreviewBugReport`, `SubmitBugReport`,
 /// `SubmitFeedback`, `Reply::BugReportPreview`/`ReportSubmitted`, `BugCategory`,
-/// `FeedbackCategory`, `ReportSource`); v39 adds `ImageSource::Upload` for chunked image uploads.
+/// `FeedbackCategory`, `ReportSource`); v39 adds `ImageSource::Upload` for chunked image uploads;
+/// v40 adds cache-safe auto effort (`SetAutoEffort`, `AutoEffortMode`, `SessionMeta.auto_effort`,
+/// `ModelInfo.supports_effort_updates`).
 ///
 /// A client and a daemon of different builds that agree on this number trust
 /// each other's wire, so a forgotten bump turns into a request the daemon cannot
 /// parse and a client that waits for a reply that never comes. The guard test
 /// next to [`PROTOCOL_SURFACE`] fails when the variant set changes without one.
-pub const PROTOCOL_VERSION: u32 = 39;
+pub const PROTOCOL_VERSION: u32 = 40;
 
 /// `(PROTOCOL_VERSION, hash of the variant names of Request/Reply/Event and of
 /// every enum they carry)` as of the last bump. Changing a variant set fails
 /// `protocol_surface_tests`, whose message gives the new value; bump
 /// [`PROTOCOL_VERSION`] together with it. A new wire enum belongs in that test's list.
-pub const PROTOCOL_SURFACE: (u32, u64) = (39, 0xcddba0eaa61886c5);
+pub const PROTOCOL_SURFACE: (u32, u64) = (40, 0x84b5282e39109143);
 
 /// Message of the `Reply::Error` a daemon sends to a `Hello` with another protocol.
 /// Clients of later builds read `daemon requires N` out of it to talk to an older
@@ -264,6 +266,7 @@ impl Request {
             Request::SetModel(_) => "set_model",
             Request::SetFusion { .. } => "set_fusion",
             Request::SetEffort { .. } => "set_effort",
+            Request::SetAutoEffort { .. } => "set_auto_effort",
             Request::SetMode { .. } => "set_mode",
             Request::SetZdr { .. } => "set_zdr",
             Request::SetModelFlag { .. } => "set_model_flag",

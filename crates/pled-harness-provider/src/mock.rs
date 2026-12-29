@@ -60,6 +60,7 @@ pub struct MockProvider {
     /// What [`Provider::fallback_models`] shows while a live fetch fails.
     fallback: Mutex<Vec<ModelInfo>>,
     prompt_cache_ttl: Mutex<Option<Duration>>,
+    effort_update_wire: Mutex<Option<crate::effort_updates::EffortUpdateWire>>,
     stt_responses: Mutex<VecDeque<Result<String, String>>>,
     stt_stream_events: Mutex<VecDeque<Vec<crate::SttStreamEvent>>>,
 }
@@ -83,6 +84,7 @@ impl MockProvider {
             list_models_error: Mutex::new(None),
             fallback: Mutex::new(Vec::new()),
             prompt_cache_ttl: Mutex::new(None),
+            effort_update_wire: Mutex::new(None),
             stt_responses: Mutex::new(VecDeque::new()),
             stt_stream_events: Mutex::new(VecDeque::new()),
         }
@@ -113,6 +115,23 @@ impl MockProvider {
     pub fn set_prompt_cache_ttl(&self, ttl: Option<Duration>) {
         if let Ok(mut guard) = self.prompt_cache_ttl.lock() {
             *guard = ttl;
+        }
+    }
+
+    /// Enable cache-safe mid-conversation effort updates for tests (using the given wire shape).
+    pub fn with_effort_updates(self, enabled: bool) -> Self {
+        let wire =
+            enabled.then_some(crate::effort_updates::EffortUpdateWire::AnthropicOutputConfig);
+        if let Ok(mut guard) = self.effort_update_wire.lock() {
+            *guard = wire;
+        }
+        self
+    }
+
+    /// Set a specific [`crate::effort_updates::EffortUpdateWire`] for tests.
+    pub fn set_effort_update_wire(&self, wire: Option<crate::effort_updates::EffortUpdateWire>) {
+        if let Ok(mut guard) = self.effort_update_wire.lock() {
+            *guard = wire;
         }
     }
 
@@ -331,6 +350,7 @@ impl Provider for MockProvider {
             // Scripted, so it "sees" anything: image paths are exercised end to end.
             supports_vision: true,
             supported_efforts: None,
+            supports_effort_updates: self.supports_effort_updates(model),
             pricing: None,
             kind: crate::model_meta::kind_from_id(model),
             ..Default::default()
@@ -341,6 +361,10 @@ impl Provider for MockProvider {
 
     fn prompt_cache_ttl(&self, _model: &str) -> Option<Duration> {
         self.prompt_cache_ttl.lock().ok().and_then(|g| *g)
+    }
+
+    fn effort_update_wire(&self, _model: &str) -> Option<crate::effort_updates::EffortUpdateWire> {
+        self.effort_update_wire.lock().ok().and_then(|g| *g)
     }
 
     fn supports_stt(&self) -> bool {

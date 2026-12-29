@@ -52,6 +52,7 @@ pub mod read_outline;
 mod read_pdf;
 pub mod report_status;
 pub mod schedule;
+pub mod set_effort;
 pub mod skill;
 pub mod skill_search;
 pub mod symbols;
@@ -95,6 +96,7 @@ pub fn builtin_tool_list(web: &WebConfig, read: &ReadConfig) -> Vec<Arc<dyn Tool
         Arc::new(webfetch::WebFetchTool::default()),
         Arc::new(websearch::WebSearchTool::with_config(web.clone())),
         Arc::new(report_status::ReportStatusTool::default()),
+        Arc::new(set_effort::SetEffortTool::default()),
         Arc::new(ask_parent::AskParentTool::default()),
         Arc::new(delegate::DelegateTool::default()),
         Arc::new(memory::MemoryTool::default()),

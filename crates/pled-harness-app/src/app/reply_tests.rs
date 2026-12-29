@@ -43,6 +43,7 @@ fn meta(id: &str, parent: Option<&str>, branched_from_seq: Option<u64>) -> Sessi
         updated_at_ms: 2,
         model: ModelRoute::new("mock", "m"),
         effort: Effort::Medium,
+        auto_effort: pled_harness_types::AutoEffortMode::Off,
         mode: Mode::Build,
         first_prompt: None,
         zdr: false,

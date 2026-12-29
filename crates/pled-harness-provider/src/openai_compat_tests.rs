@@ -1165,3 +1165,61 @@ async fn build_body_sends_images_when_only_the_reference_knows_vision() {
     let content = provider.build_body(&req)["messages"][1]["content"].clone();
     assert_eq!(content[1]["type"], "image_url", "{content}");
 }
+
+#[test]
+fn openrouter_live_effort_updates_emit_system_configuration_update() {
+    let provider = OpenAiCompat::new(
+        "openrouter",
+        ProviderConfig {
+            base_url: "https://openrouter.ai/api/v1".to_string(),
+            ..ProviderConfig::default()
+        },
+        ProviderDefaults::default(),
+        Some("or-key".to_string()),
+        BTreeMap::new(),
+    )
+    .expect("openrouter");
+    assert!(provider.supports_effort_updates("anthropic/claude-opus-5.5"));
+    assert!(provider.supports_effort_updates("openai/gpt-6-sol"));
+    assert!(!provider.supports_effort_updates("openai/gpt-5.6-luna"));
+    assert!(!provider.supports_effort_updates("deepseek/deepseek-v4-pro"));
+
+    let mut u2 = Message::user("now think harder");
+    u2.meta.effort_before = Some(pled_harness_types::EffortUpdate {
+        from: Effort::Low,
+        to: Effort::High,
+    });
+    let req = CompletionRequest {
+        model: "openai/gpt-6-sol".to_string(),
+        messages: shared(vec![
+            Message::user("hi"),
+            Message::assistant_text("hello"),
+            u2,
+        ]),
+        effort: Some(Effort::High),
+        ..CompletionRequest::default()
+    };
+    let body = provider.build_body(&req);
+    assert_eq!(body["reasoning"]["effort"], "low");
+    assert_eq!(body["messages"][3]["role"], "system");
+    assert_eq!(body["messages"][3]["content"], "");
+    assert_eq!(
+        body["messages"][3]["configuration_update"]["reasoning"]["effort"],
+        "high"
+    );
+    assert_eq!(body["messages"][4]["role"], "user");
+
+    // Unsupported model on OpenRouter ignores effort_before completely.
+    let unsupported_req = CompletionRequest {
+        model: "deepseek/deepseek-v4-pro".to_string(),
+        ..req
+    };
+    let body2 = provider.build_body(&unsupported_req);
+    assert!(
+        !body2["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .any(|m| m.get("configuration_update").is_some())
+    );
+}

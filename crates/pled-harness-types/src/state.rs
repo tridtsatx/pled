@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::SessionId;
-use crate::model::{Effort, ModelRoute};
+use crate::model::{AutoEffortMode, Effort, ModelRoute};
 
 mod agent;
 mod limits;
@@ -89,6 +89,10 @@ impl Mode {
     }
 }
 
+fn is_auto_effort_off(mode: &AutoEffortMode) -> bool {
+    mode.is_off()
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionMeta {
     pub id: SessionId,
@@ -107,6 +111,9 @@ pub struct SessionMeta {
     pub updated_at_ms: u64,
     pub model: ModelRoute,
     pub effort: Effort,
+    /// Automatic reasoning effort mode (`off` | `decider` | `self_tool`), active only on cache-safe models.
+    #[serde(default, skip_serializing_if = "is_auto_effort_off")]
+    pub auto_effort: AutoEffortMode,
     pub mode: Mode,
     /// First user prompt, used as the title before the model names the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,6 +163,7 @@ impl SessionMeta {
             updated_at_ms: 0,
             model,
             effort: Effort::default(),
+            auto_effort: AutoEffortMode::Off,
             mode: Mode::default(),
             first_prompt: None,
             zdr: false,

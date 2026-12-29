@@ -112,6 +112,11 @@ pub struct Shell {
     pub(super) rail_find_input: Entity<InlineInput>,
     pub(super) rail_file_view: Option<super::root_rail_file::RailFileViewState>,
     pub(super) rail_file_copied: Option<super::root_rail_file::RailFileCopied>,
+    /// Live WebView slot docked inside `RailDetail::WebPreview` (wrapped in `Rc<RefCell>` so
+    /// GPUI `canvas` paint callbacks can sync bounds without re-entering entity borrows).
+    pub(super) live_webview: Rc<RefCell<Option<crate::webview::LiveWebView>>>,
+    /// Foreground GTK pump task; active ONLY while `live_webview` is open and active.
+    pub(super) webview_pump_task: Option<Task<()>>,
     /// Rail cards the user collapsed; outlives the overview, which a detail replaces.
     pub(super) rail_collapsed: RailCollapsed,
     pub(super) task_filter: TaskLogFilter,
@@ -317,6 +322,7 @@ impl Shell {
             let wid = window.window_handle().window_id();
             crate::notifications::dismiss_for_window(wid, cx);
             crate::notifications::unregister_window_handler(wid, cx);
+            this.close_live_webview();
             this.app.update(cx, |app, _| app.shutdown());
         }));
         subscriptions.push(cx.on_focus_lost(window, |this, window, cx| {
@@ -432,6 +438,8 @@ impl Shell {
             rail_find_input,
             rail_file_view: None,
             rail_file_copied: None,
+            live_webview: Rc::new(RefCell::new(None)),
+            webview_pump_task: None,
             rail_collapsed: RailCollapsed::default(),
             task_filter: TaskLogFilter::All,
             double_shift: DoubleShiftDetector::default(),
@@ -661,6 +669,7 @@ impl Shell {
             self.clear_rail_file_view();
             self.rail_scroll.set_offset(point(px(0.0), px(0.0)));
             self.rail_detail_scroll.set_offset(point(px(0.0), px(0.0)));
+            self.close_live_webview();
             self.peek_anchors.borrow_mut().clear();
             self.reset_confirm_armed = false;
             self.message_jump = None;
@@ -901,7 +910,7 @@ impl Shell {
                     }
                 })
                 .unwrap_or_else(|| app.core.effort());
-            crate::format::format_composer_effort_label(clamped).to_owned()
+            crate::format::format_composer_effort_badge(clamped, app.core.auto_effort())
         } else {
             String::new()
         };

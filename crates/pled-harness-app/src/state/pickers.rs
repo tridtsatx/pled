@@ -219,6 +219,17 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         self.supported_efforts().is_none_or(|l| l.contains(&effort))
     }
 
+    /// Whether the current route supports cache-safe mid-conversation effort updates.
+    pub fn supports_effort_updates(&self) -> bool {
+        let Some(route) = self.meta.as_ref().map(|m| &m.model) else {
+            return false;
+        };
+        self.models
+            .iter()
+            .find(|m| &m.route == route)
+            .is_some_and(|m| m.supports_effort_updates)
+    }
+
     /// Switch the session to `route` as one ordered sequence that stops at
     /// the first refusal: `SetModel` when the route changes, `SetEffort` when
     /// `effort` differs from the session's, then `SetZdr(true)` for the Alt+Z

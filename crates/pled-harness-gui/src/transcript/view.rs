@@ -44,6 +44,8 @@ use super::web_previews::WebPreviews;
 pub enum TranscriptViewEvent {
     SelectionContextMenu(SelectionContextMenuEvent),
     LinkClicked(SharedString),
+    /// Open `url` in the live WebView preview in the Activity rail.
+    PreviewUrl(String),
     /// A local file path to open (attached file chip or PDF/Office `Open`).
     OpenFile(PathBuf),
     PermissionDecision {

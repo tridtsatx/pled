@@ -29,6 +29,7 @@ pub mod deepgram;
 pub mod devin;
 pub mod dialect;
 mod effort_fallback;
+pub mod effort_updates;
 pub mod elevenlabs;
 pub mod error_body;
 pub mod family;
@@ -464,6 +465,15 @@ pub trait Provider: Send + Sync {
     /// one; `None` falls back to the session's configured effort.
     fn default_effort(&self, _model: &str) -> Option<Effort> {
         None
+    }
+    /// Cache-safe mid-conversation effort wire format supported by `model`, if any.
+    fn effort_update_wire(&self, _model: &str) -> Option<effort_updates::EffortUpdateWire> {
+        None
+    }
+    /// Whether `model` supports changing reasoning effort mid-conversation without
+    /// busting the prompt cache.
+    fn supports_effort_updates(&self, model: &str) -> bool {
+        self.effort_update_wire(model).is_some()
     }
     /// External agent-loop transport when this provider runs its loop inside a
     /// vendor CLI (Claude Code, Antigravity) instead of HTTP [`Self::complete`].

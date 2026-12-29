@@ -171,9 +171,17 @@ registry-roles-compaction-desc = Класс модели для сводки п�
 registry-roles-sidekick-label = Класс модели-напарника
 registry-roles-sidekick-desc = Класс модели-напарника в Devin Fusion, если вы не выбрали модель сами
 
+# roles-effort-decider
+registry-roles-effort-decider-label = Класс модели выбора усилий
+registry-roles-effort-decider-desc = Класс модели для выбора уровня рассуждений перед каждым запросом в режиме авто (решатель), если session.effort_decider_model пуст
+
 # session-title-model
 registry-session-title-model-label = Модель для заголовков сессий
 registry-session-title-model-desc = Модель, которая придумывает название сессии после первого ответа
+
+# session-effort-decider-model
+registry-session-effort-decider-model-label = Модель выбора усилий
+registry-session-effort-decider-model-desc = Модель, которая подбирает уровень рассуждений перед каждым запросом в режиме авто (решатель)
 
 # context-compaction-model
 registry-context-compaction-model-label = Модель для сжатия

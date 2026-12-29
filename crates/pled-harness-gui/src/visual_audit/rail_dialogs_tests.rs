@@ -65,7 +65,7 @@ fn rail_detail_actions() -> RailDetailActions {
         on_file_view_mode: Rc::new(|_, _, _| {}),
         on_file_copy_content: Rc::new(|_, _| {}),
         on_file_copy_path: Rc::new(|_, _| {}),
-        on_preview: Rc::new(|_, _, _| {}),
+        on_preview: Rc::new(|_, _, _, _| {}),
         on_open_link: Rc::new(|_, _, _| {}),
         on_load_older_agent: Some(Rc::new(|_, _, _| {})),
     }
@@ -635,6 +635,7 @@ impl Render for RailDetailBoard {
                     file_path_copied: false,
                     remote_host: None,
                     file_preview: None,
+                    webview: None,
                     steer_input: self.steer_input.clone(),
                     focus_handle: self.focus.clone(),
                     scroll_handle: self.scroll.clone(),

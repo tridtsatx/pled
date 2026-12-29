@@ -264,7 +264,21 @@ impl Session {
             .read()
             .unwrap_or_else(|p| p.into_inner())
             .snapshot();
-        narrow(tools, pin.edit, pin.hints, pin.prompt)
+        let tools = narrow(tools, pin.edit, pin.hints, pin.prompt);
+        let allow_set_effort = self.meta().auto_effort
+            == pled_harness_types::AutoEffortMode::SelfTool
+            && self.supports_effort_updates_sync(&agent.info().model);
+        if allow_set_effort {
+            tools
+        } else {
+            tools.without(pled_harness_tools::builtin::set_effort::NAME)
+        }
+    }
+
+    pub(crate) fn supports_effort_updates_sync(&self, route: &ModelRoute) -> bool {
+        self.providers
+            .get(&route.provider)
+            .is_some_and(|p| p.supports_effort_updates(&route.model))
     }
 }
 

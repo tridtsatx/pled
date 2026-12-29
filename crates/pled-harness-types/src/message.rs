@@ -182,6 +182,15 @@ pub enum MessageKind {
     SystemReminder,
 }
 
+/// Cache-safe mid-conversation effort change emitted immediately before the message carrying it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EffortUpdate {
+    /// Effort active before this update (the first update in history pins the request's top-level effort).
+    pub from: crate::model::Effort,
+    /// New effort taking effect at this point in history.
+    pub to: crate::model::Effort,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MessageMeta {
@@ -202,6 +211,9 @@ pub struct MessageMeta {
     /// `<attachment …/>` lines closing the message's text; the clients show them as chips.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<crate::FileRef>,
+    /// Cache-safe mid-conversation effort transition to emit on the wire immediately before this message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_before: Option<EffortUpdate>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

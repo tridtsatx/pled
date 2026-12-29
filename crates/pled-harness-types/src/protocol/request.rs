@@ -11,7 +11,7 @@ use crate::ids::{
     AgentId, CallId, CronJobId, MonitorId, PermissionId, QuestionId, SessionId, TaskId,
 };
 use crate::message::ImageSource;
-use crate::model::{Effort, ModelFlags, ModelRoute};
+use crate::model::{AutoEffortMode, Effort, ModelFlags, ModelRoute};
 use crate::question::QuestionAnswer;
 use crate::schedule::CronSchedule;
 use crate::state::{Mode, PermissionDecision};
@@ -107,6 +107,10 @@ pub enum Request {
     },
     SetEffort {
         effort: Effort,
+    },
+    /// Enable or disable cache-safe automatic reasoning effort for the session.
+    SetAutoEffort {
+        mode: AutoEffortMode,
     },
     SetMode {
         mode: Mode,

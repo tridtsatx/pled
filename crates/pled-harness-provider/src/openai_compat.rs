@@ -404,6 +404,7 @@ impl Provider for OpenAiCompat {
                     .then(|| self.compat.model_ladder(model))
                     .flatten()
             }),
+            supports_effort_updates: self.supports_effort_updates(model),
             pricing,
             kind,
             ..ModelInfo::default()
@@ -538,6 +539,26 @@ impl Provider for OpenAiCompat {
         let cfg = self.cfg.models.iter().find(|m| m.id == model);
         self.replay_for(model, cfg, cfg.is_none_or(|m| m.tools_or(true)))
             .is_some()
+    }
+
+    fn effort_update_wire(&self, model: &str) -> Option<crate::effort_updates::EffortUpdateWire> {
+        let wire = crate::effort_updates::effort_update_wire(
+            &self.id,
+            &self.cfg.base_url,
+            self.cfg.effective_dialect(),
+            model,
+        )?;
+        let model_cfg = self.cfg.models.iter().find(|m| m.id == model);
+        // Every model in the OpenRouter effort-update allowlist is a reasoning model;
+        // respect explicit `reasoning = false` or `thinking_mode = never`.
+        let reasoning_on = model_cfg
+            .and_then(|m| m.reasoning)
+            .or(self.cfg.reasoning)
+            .unwrap_or(true);
+        if !self.cfg.compat.sends_thinking_for(reasoning_on) {
+            return None;
+        }
+        Some(wire)
     }
 
     fn prompt_cache_ttl(&self, model: &str) -> Option<Duration> {

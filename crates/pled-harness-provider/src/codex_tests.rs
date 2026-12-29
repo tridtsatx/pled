@@ -1630,3 +1630,41 @@ fn test_codex_model_info_vision_and_efforts() {
     );
     assert_eq!(provider.model_info("gpt-5.1-codex").supported_efforts, None);
 }
+
+#[test]
+fn codex_live_effort_updates_emit_configuration_update_and_pin_effort() {
+    let provider = Codex::new(
+        "openai",
+        ProviderConfig {
+            base_url: "https://api.openai.com/v1".to_string(),
+            ..ProviderConfig::default()
+        },
+        ProviderDefaults::default(),
+        Some(CodexAuth::api_key("key")),
+        BTreeMap::new(),
+    )
+    .expect("valid");
+    assert!(provider.supports_effort_updates("gpt-6-sol"));
+    assert!(!provider.supports_effort_updates("gpt-6-sol-pro"));
+
+    let mut u2 = Message::user("hard question");
+    u2.meta.effort_before = Some(pled_harness_types::EffortUpdate {
+        from: Effort::Low,
+        to: Effort::High,
+    });
+    let req = CompletionRequest {
+        model: "gpt-6-sol".to_string(),
+        messages: shared(vec![
+            Message::user("hi"),
+            Message::assistant_text("hello"),
+            u2,
+        ]),
+        effort: Some(Effort::High),
+        ..CompletionRequest::default()
+    };
+    let body = provider.build_body(&req);
+    assert_eq!(body["reasoning"]["effort"], "low");
+    assert_eq!(body["input"][2]["type"], "configuration_update");
+    assert_eq!(body["input"][2]["reasoning"]["effort"], "high");
+    assert_eq!(body["input"][3]["role"], "user");
+}

@@ -59,6 +59,7 @@ fn attached_paths_are_stored_alone_and_beside_a_pair() {
     let both = SessionExtras {
         fusion: Some(pick()),
         attached: vec!["/x".to_owned()],
+        ..SessionExtras::default()
     };
     let back = SessionExtras::from_json(both.to_json().as_deref());
     assert_eq!(back.fusion, Some(pick()));
@@ -90,4 +91,54 @@ async fn a_stored_session_keeps_what_was_attached_to_it() {
     // Never sent to a client: the wire form leaves it out.
     let wire = serde_json::to_value(&loaded).expect("json");
     assert!(wire.get("attached").is_none(), "{wire}");
+}
+
+#[tokio::test]
+async fn a_stored_session_keeps_auto_effort_and_update_message_json_works() {
+    use pled_harness_types::{
+        AgentId, AutoEffortMode, Effort, EffortUpdate, Message, SessionId, SessionMeta,
+    };
+
+    let store = crate::Store::open_in_memory().expect("store");
+    let mut meta = SessionMeta::new(
+        SessionId::new("ses_auto_effort"),
+        std::path::PathBuf::from("/work"),
+        ModelRoute::new("anthropic", "claude-opus-5"),
+    );
+    meta.auto_effort = AutoEffortMode::Decider;
+    store.upsert_session(&meta).await.expect("save");
+
+    let loaded = store
+        .get_session(&meta.id)
+        .await
+        .expect("load")
+        .expect("there");
+    assert_eq!(loaded.auto_effort, AutoEffortMode::Decider);
+
+    let mut msg = Message::user("hello world");
+    store
+        .append_message(&meta.id, &AgentId::main(), 0, &msg)
+        .await
+        .expect("append");
+    msg.meta.effort_before = Some(EffortUpdate {
+        from: Effort::Medium,
+        to: Effort::High,
+    });
+    store
+        .update_message_json(&meta.id, &AgentId::main(), 0, std::sync::Arc::new(msg))
+        .await
+        .expect("update_message_json");
+
+    let rows = store
+        .load_messages(&meta.id, &AgentId::main())
+        .await
+        .expect("load messages");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].message.meta.effort_before,
+        Some(EffortUpdate {
+            from: Effort::Medium,
+            to: Effort::High,
+        })
+    );
 }

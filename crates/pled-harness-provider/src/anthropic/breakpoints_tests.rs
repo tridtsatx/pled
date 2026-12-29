@@ -199,3 +199,45 @@ fn an_assistant_turn_left_empty_by_the_cut_disappears() {
     assert_eq!(body["messages"].as_array().unwrap().len(), 1);
     assert_eq!(body["messages"][0]["role"], "user");
 }
+
+#[test]
+fn effort_update_never_lands_at_index_zero_or_trails_empty_message() {
+    use pled_harness_types::EffortUpdate;
+
+    let mut first = Message::user("hi");
+    first.meta.effort_before = Some(EffortUpdate {
+        from: Effort::Low,
+        to: Effort::High,
+    });
+    let mut trailing_empty = assistant(vec![thinking("stripped")]);
+    trailing_empty.meta.effort_before = Some(EffortUpdate {
+        from: Effort::High,
+        to: Effort::Max,
+    });
+    let req = CompletionRequest {
+        model: "claude-opus-5".to_string(),
+        system_static: "Sys".to_string(),
+        messages: shared(vec![
+            first,
+            assistant(vec![ContentBlock::Text { text: "ok".into() }]),
+            trailing_empty,
+            Message::user("after"),
+        ]),
+        history_cut_at: Some(0),
+        ..Default::default()
+    };
+    let body = super::request::build_body_for(
+        "anthropic",
+        "https://api.anthropic.com",
+        &req,
+        true,
+        Effort::Medium,
+        false,
+        None,
+    );
+    let msgs = body["messages"].as_array().unwrap();
+    assert_eq!(msgs[0]["role"], "user");
+    assert_eq!(msgs.last().unwrap()["role"], "user");
+    assert_eq!(msgs.last().unwrap()["content"][0]["text"], "after");
+    assert!(msgs.iter().all(|m| m["role"] != "system"));
+}

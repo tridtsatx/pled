@@ -125,6 +125,10 @@ pub fn set_session_pinned(
     })
 }
 
+fn is_auto_effort_off(mode: &pled_harness_types::AutoEffortMode) -> bool {
+    mode.is_off()
+}
+
 /// What `meta_json` holds: the session fields that have no column of their own.
 /// Absent keys read as `None`, so rows written before a key existed load unchanged.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -134,6 +138,9 @@ struct SessionExtras {
     /// Canonical paths the user attached (`SessionMeta::attached`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     attached: Vec<String>,
+    /// Automatic reasoning effort mode (`SessionMeta::auto_effort`).
+    #[serde(default, skip_serializing_if = "is_auto_effort_off")]
+    auto_effort: pled_harness_types::AutoEffortMode,
 }
 
 impl SessionExtras {
@@ -141,12 +148,13 @@ impl SessionExtras {
         Self {
             fusion: meta.fusion.clone(),
             attached: meta.attached.clone(),
+            auto_effort: meta.auto_effort,
         }
     }
 
     /// `None` (SQL NULL) when there is nothing to store.
     fn to_json(&self) -> Option<String> {
-        if self.fusion.is_none() && self.attached.is_empty() {
+        if self.fusion.is_none() && self.attached.is_empty() && self.auto_effort.is_off() {
             return None;
         }
         serde_json::to_string(self).ok()
@@ -201,6 +209,7 @@ fn row_to_session_meta(row: &rusqlite::Row) -> Result<SessionMeta, rusqlite::Err
         updated_at_ms: updated_at as u64,
         model,
         effort,
+        auto_effort: extras.auto_effort,
         mode,
         first_prompt,
         zdr,

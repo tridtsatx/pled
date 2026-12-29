@@ -492,7 +492,12 @@ async fn run_compaction(
             .into_iter()
             .filter(|(seq, _)| upto_seq.is_none_or(|upto| *seq > upto))
             .map(|(seq, message)| {
-                let message = rewritten.get(&seq).cloned().unwrap_or(message);
+                let mut message = rewritten.get(&seq).cloned().unwrap_or(message);
+                if message.meta.effort_before.is_some() {
+                    let mut updated = (*message).clone();
+                    updated.meta.effort_before = None;
+                    message = Arc::new(updated);
+                }
                 (seq, message)
             })
             .collect::<Vec<_>>();
@@ -505,6 +510,7 @@ async fn run_compaction(
         hist.message_seqs = keep.into_iter().map(|(seq, _)| seq).collect();
         // The prompt is rewritten: nothing of the old prefix is cached any more.
         hist.forget_wire();
+        agent.clear_effort_tracking();
         hist.estimated_tokens = history_tokens(hist.summary.as_deref(), &hist.messages);
     }
     drop(_message_guard);

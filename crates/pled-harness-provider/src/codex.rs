@@ -195,6 +195,7 @@ impl Codex {
                 .unwrap_or_else(|| model_heuristic_reasoning(model)),
             supports_vision: vision::resolve(model, model_cfg, declared, vision::heuristic_vision),
             supported_efforts: model_cfg.and_then(|m| m.efforts.clone()),
+            supports_effort_updates: self.supports_effort_updates(model),
             pricing: self.pricing.get(model).copied(),
             kind: crate::model_meta::kind_from_id(model),
             ..ModelInfo::default()
@@ -490,6 +491,18 @@ impl Provider for Codex {
             "chatgpt.com" | "api.openai.com" => Some(crate::prompt_cache::openai_ttl(model)),
             _ => None,
         }
+    }
+
+    fn effort_update_wire(&self, model: &str) -> Option<crate::effort_updates::EffortUpdateWire> {
+        if !reasoning_enabled_for(&self.cfg, model) {
+            return None;
+        }
+        crate::effort_updates::effort_update_wire(
+            &self.id,
+            &self.endpoint(),
+            pled_harness_types::ProviderDialect::Codex,
+            model,
+        )
     }
 
     /// The Responses wire replays the encrypted reasoning items of the history whenever

@@ -172,9 +172,17 @@ registry-roles-compaction-desc = Model tier for the compaction summary, when con
 registry-roles-sidekick-label = Sidekick Tier
 registry-roles-sidekick-desc = Model tier of the Devin Fusion sidekick when you do not pick one yourself
 
+# roles.effort_decider
+registry-roles-effort-decider-label = Effort Decider Tier
+registry-roles-effort-decider-desc = Model tier for selecting reasoning effort before each turn in decider auto-effort mode, when session.effort_decider_model is empty
+
 # session.title_model
 registry-session-title-model-label = Session Title Model
 registry-session-title-model-desc = Model used to name sessions after first reply
+
+# session.effort_decider_model
+registry-session-effort-decider-model-label = Effort Decider Model
+registry-session-effort-decider-model-desc = Model used to pick reasoning effort before each turn in decider auto-effort mode
 
 # context.compaction_model
 registry-context-compaction-model-label = Compaction Model

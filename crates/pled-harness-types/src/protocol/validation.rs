@@ -233,7 +233,10 @@ impl Request {
                 }
                 None => Ok(()),
             },
-            Self::SetEffort { .. } | Self::SetMode { .. } | Self::SetZdr { .. } => Ok(()),
+            Self::SetEffort { .. }
+            | Self::SetAutoEffort { .. }
+            | Self::SetMode { .. }
+            | Self::SetZdr { .. } => Ok(()),
             Self::SetModelFlag { model, .. } => check_chars("model flag", model, TITLE_MAX_CHARS),
             Self::StopAgent { agent } => check_id("stopped agent", agent.as_str()),
             Self::SteerAgent { agent, text, .. } => {

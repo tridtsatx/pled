@@ -80,6 +80,7 @@ pub(super) async fn stub_injected_messages(
                     .unwrap_or(0),
             );
             hist.forget_wire();
+            agent.clear_effort_tracking();
         }
     }
     if let Some(seq) = first_seq {

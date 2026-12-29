@@ -1,0 +1,1 @@
+Adjust reasoning effort for upcoming work without invalidating the prompt cache. Raise effort for deep debugging, subtle concurrency, or architecture decisions; lower it for mechanical edits, simple lookups, or routine follow-ups. On OpenAI Responses the new effort takes effect on the next model step; on Anthropic Messages and OpenRouter it takes effect on the next user turn.

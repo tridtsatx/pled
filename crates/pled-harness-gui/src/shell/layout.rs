@@ -23,7 +23,7 @@ pub const RAIL_DETAIL_DEFAULT_W_PX: f32 = 440.0;
 pub const RAIL_MIN_W_PX: f32 = 240.0;
 
 /// Widest the Activity rail may be dragged to.
-pub const RAIL_MAX_W_PX: f32 = 640.0;
+pub const RAIL_MAX_W_PX: f32 = 960.0;
 
 /// Width the center column keeps when the rail grows or the window shrinks; below
 /// `RAIL_MIN_W_PX + CENTER_MIN_W_PX` the rail stays at its minimum and the center takes
@@ -70,6 +70,11 @@ pub enum RailDetail {
     ToolOutput(CallId),
     /// A file or folder a link named, read-only (`FileViewer`): the path as the link had it.
     File(String),
+    /// Live WebView preview of `url` (optional `source_file` jumps back to `RailDetail::File`).
+    WebPreview {
+        url: String,
+        source_file: Option<String>,
+    },
 }
 
 /// Pure width-driven docking and chrome responsiveness layout computed from viewport width.

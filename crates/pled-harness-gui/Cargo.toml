@@ -47,10 +47,15 @@ libc = { workspace = true }
 default = ["standalone"]
 # The `pled-harness` desktop window: `pled_harness_gui::run`, the platform backends and their libraries.
 standalone = ["dep:gpui_platform"]
+# Experimental embedded live WebView preview in the Activity rail (Linux X11/XWayland + WebKitGTK 4.1).
+webview = ["standalone", "dep:wry", "dep:gtk", "dep:raw-window-handle"]
 
 # Linux: both display servers, embedded fonts only (the platform text system loads no system fonts).
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, optional = true, features = ["wayland", "x11", "no-system-fonts"] }
+wry = { version = "0.57.0", optional = true, default-features = false, features = ["os-webview", "x11", "devtools"] }
+gtk = { version = "0.18", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
 
 # macOS: `font-kit` is what gpui_macos renders text with (without it no text is drawn);
 # `runtime_shaders` compiles the Metal shaders at startup, so the build needs no full Xcode (`xcrun metal`).

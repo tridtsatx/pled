@@ -20,6 +20,7 @@ pub(crate) mod rail_output;
 mod rail_resize;
 pub(crate) mod rail_task_diff;
 pub(crate) mod rail_task_meter;
+mod rail_webview;
 pub(crate) mod report_dialog;
 pub(crate) mod reset_panel;
 pub(crate) mod reset_popover_block;

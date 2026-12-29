@@ -129,10 +129,41 @@ impl Anthropic {
         headers
     }
 
+    pub fn build_headers_for(&self, req: &CompletionRequest) -> Vec<(String, String)> {
+        let mut headers = self.build_headers();
+        if request::uses_live_effort_updates(
+            &self.id,
+            &self.cfg.base_url,
+            req,
+            self.reasoning_enabled_for(&req.model),
+        ) {
+            let beta = crate::effort_updates::MID_CONVERSATION_OUTPUT_CONFIG_BETA;
+            if let Some((_, val)) = headers
+                .iter_mut()
+                .find(|(k, _)| k.eq_ignore_ascii_case("anthropic-beta"))
+            {
+                let already_present = val.split(',').any(|part| part.trim() == beta);
+                if !already_present {
+                    if val.trim().is_empty() {
+                        *val = beta.to_string();
+                    } else {
+                        val.push(',');
+                        val.push_str(beta);
+                    }
+                }
+            } else {
+                headers.push(("anthropic-beta".to_string(), beta.to_string()));
+            }
+        }
+        headers
+    }
+
     pub fn build_body(&self, req: &CompletionRequest) -> Value {
         let pin = self.cfg.models.iter().find(|m| m.id == req.model);
         let declared = vision::cached(&self.catalog_cache, &req.model);
-        request::build_body(
+        request::build_body_for(
+            &self.id,
+            &self.cfg.base_url,
             req,
             self.reasoning_enabled_for(&req.model),
             self.defaults.effort.unwrap_or_default(),
@@ -327,9 +358,25 @@ impl Provider for Anthropic {
         true
     }
 
+    fn effort_update_wire(&self, model: &str) -> Option<crate::effort_updates::EffortUpdateWire> {
+        if !self.reasoning_enabled_for(model)
+            || types::model_thinking_wire(model) != types::ThinkingWire::Adaptive
+        {
+            return None;
+        }
+        let wire = crate::effort_updates::effort_update_wire(
+            &self.id,
+            &self.cfg.base_url,
+            pled_harness_types::ProviderDialect::Anthropic,
+            model,
+        );
+        (wire == Some(crate::effort_updates::EffortUpdateWire::AnthropicOutputConfig))
+            .then_some(crate::effort_updates::EffortUpdateWire::AnthropicOutputConfig)
+    }
+
     async fn complete(&self, req: CompletionRequest) -> Result<EventStream, ProviderError> {
         let url = self.build_url();
-        let headers = self.build_headers();
+        let headers = self.build_headers_for(&req);
         let body = self.build_body(&req);
         let max_retries = self.defaults.max_retries;
 
@@ -442,6 +489,7 @@ impl Anthropic {
                 types::model_supports_vision,
             ),
             supported_efforts: model_cfg.and_then(|m| m.efforts.clone()),
+            supports_effort_updates: self.supports_effort_updates(model),
             pricing,
             kind: crate::model_meta::kind_from_id(model),
             ..ModelInfo::default()

@@ -102,6 +102,52 @@ impl fmt::Display for Effort {
     }
 }
 
+/// Automatic reasoning effort mode, active only on models that support cache-safe
+/// mid-conversation effort updates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoEffortMode {
+    #[default]
+    Off,
+    /// A fast/cheap decision model chooses effort before each user turn.
+    Decider,
+    /// The active model itself adjusts effort via the `set_effort` tool.
+    SelfTool,
+}
+
+impl AutoEffortMode {
+    pub fn is_off(self) -> bool {
+        matches!(self, Self::Off)
+    }
+
+    pub fn is_enabled(self) -> bool {
+        !self.is_off()
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Decider => "decider",
+            Self::SelfTool => "self_tool",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" | "manual" => Some(Self::Off),
+            "decider" | "auto" => Some(Self::Decider),
+            "self_tool" | "self" | "tool" => Some(Self::SelfTool),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for AutoEffortMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// `provider/model`. The provider is a key in `[providers.<key>]` of the config.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelRoute {
@@ -430,6 +476,9 @@ pub struct ModelInfo {
     /// build cached the list under.
     #[serde(default, alias = "efforts", skip_serializing_if = "Option::is_none")]
     pub supported_efforts: Option<Vec<Effort>>,
+    /// Whether this route supports mid-conversation effort updates without busting the prompt cache.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_effort_updates: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pricing: Option<Pricing>,
     /// Whose price `pricing` is; see [`PriceKind`].

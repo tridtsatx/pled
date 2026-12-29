@@ -389,6 +389,13 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         self.meta.as_ref().map(|m| m.effort).unwrap_or_default()
     }
 
+    pub fn auto_effort(&self) -> pled_harness_types::AutoEffortMode {
+        self.meta
+            .as_ref()
+            .map(|m| m.auto_effort)
+            .unwrap_or_default()
+    }
+
     pub fn model(&self) -> Option<&ModelRoute> {
         self.meta.as_ref().map(|m| &m.model)
     }

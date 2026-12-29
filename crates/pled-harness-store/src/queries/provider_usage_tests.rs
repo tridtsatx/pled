@@ -345,6 +345,7 @@ async fn store_async_usage_breakdown_works_end_to_end() {
         updated_at_ms: 100,
         model: ModelRoute::new("openai", "gpt-5"),
         effort: Effort::Medium,
+        auto_effort: pled_harness_types::AutoEffortMode::default(),
         mode: pled_harness_types::Mode::Build,
         first_prompt: None,
         zdr: false,

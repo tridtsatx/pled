@@ -137,6 +137,12 @@ impl Core {
                 session.set_effort(effort).await;
                 Reply::Ok
             }
+            Request::SetAutoEffort { mode } => match session.set_auto_effort(mode).await {
+                Ok(()) => Reply::Ok,
+                Err(e) => Reply::Error {
+                    message: e.to_string(),
+                },
+            },
             Request::SetMode { mode } => {
                 session.set_mode(mode);
                 Reply::Ok

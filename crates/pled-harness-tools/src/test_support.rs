@@ -186,6 +186,8 @@ pub struct StubToolHost {
     pub attached: Vec<std::path::PathBuf>,
     /// What `upload_root` answers.
     pub upload_root: Option<std::path::PathBuf>,
+    /// Calls handed to `set_effort`.
+    pub effort_calls: Mutex<Vec<(pled_harness_types::Effort, Option<String>)>>,
 }
 
 impl Default for StubToolHost {
@@ -207,6 +209,7 @@ impl Default for StubToolHost {
             supports_vision: true,
             attached: Vec::new(),
             upload_root: None,
+            effort_calls: Mutex::new(Vec::new()),
         }
     }
 }
@@ -222,6 +225,18 @@ impl ToolHost for StubToolHost {
 
     fn upload_root(&self) -> Option<std::path::PathBuf> {
         self.upload_root.clone()
+    }
+
+    async fn set_effort(
+        &self,
+        effort: pled_harness_types::Effort,
+        reason: Option<String>,
+    ) -> Result<String, ToolError> {
+        self.effort_calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push((effort, reason));
+        Ok(format!("effort set to {effort}"))
     }
 
     async fn request_permission(&self, draft: PermissionDraft) -> crate::host::PermissionOutcome {

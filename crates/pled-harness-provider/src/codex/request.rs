@@ -67,6 +67,22 @@ pub(super) fn build_body(
     } else {
         cfg.base_url.trim()
     };
+    let live_updates = reasoning_on
+        && crate::effort_updates::effort_update_wire(
+            "codex",
+            url,
+            pled_harness_types::ProviderDialect::Codex,
+            &req.model,
+        ) == Some(crate::effort_updates::EffortUpdateWire::OpenAiResponsesConfigUpdate)
+        && crate::effort_updates::has_effort_updates(&req.messages);
+    let map_effort = |effort: Effort| match cfg.effort_map.get(effort.as_str()) {
+        Some(override_val) => override_val.clone(),
+        None => match effort {
+            Effort::Low => "low".to_string(),
+            Effort::Medium => "medium".to_string(),
+            Effort::High | Effort::XHigh | Effort::Max => "high".to_string(),
+        },
+    };
     let scope = std::cell::OnceCell::new();
 
     let mut input = Vec::new();
@@ -74,6 +90,27 @@ pub(super) fn build_body(
     for (index, msg) in req.messages.iter().enumerate() {
         if msg.role != Role::Tool && !pending_tool_images.is_empty() {
             input.push(tool_images_item(std::mem::take(&mut pending_tool_images)));
+        }
+        if live_updates && let Some(upd) = msg.meta.effort_before {
+            if !pending_tool_images.is_empty() {
+                input.push(tool_images_item(std::mem::take(&mut pending_tool_images)));
+            }
+            let item = serde_json::json!({
+                "type": "configuration_update",
+                "reasoning": { "effort": map_effort(upd.to) },
+            });
+            if input
+                .last()
+                .and_then(|v| v.get("type"))
+                .and_then(Value::as_str)
+                == Some("configuration_update")
+            {
+                if let Some(last) = input.last_mut() {
+                    *last = item;
+                }
+            } else {
+                input.push(item);
+            }
         }
         match msg.role {
             Role::User => {
@@ -271,15 +308,13 @@ pub(super) fn build_body(
             "include".into(),
             serde_json::json!(["reasoning.encrypted_content"]),
         );
-        let effort = req.effort.unwrap_or(defaults.effort.unwrap_or_default());
-        let effort_str = match cfg.effort_map.get(effort.as_str()) {
-            Some(override_val) => override_val.clone(),
-            None => match effort {
-                Effort::Low => "low".to_string(),
-                Effort::Medium => "medium".to_string(),
-                Effort::High | Effort::XHigh | Effort::Max => "high".to_string(),
-            },
+        let fallback_effort = req.effort.unwrap_or(defaults.effort.unwrap_or_default());
+        let effort = if live_updates {
+            crate::effort_updates::pinned_initial_effort(&req.messages, fallback_effort)
+        } else {
+            fallback_effort
         };
+        let effort_str = map_effort(effort);
         body.insert(
             "reasoning".to_string(),
             serde_json::json!({

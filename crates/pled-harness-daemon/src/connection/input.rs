@@ -170,6 +170,7 @@ pub(super) async fn handshake<R: AsyncBufRead + Unpin>(
     control: &ServerControl,
     writer_finished: &CancellationToken,
     wire: &WireSender,
+    is_remote: bool,
 ) -> Option<ClientHello> {
     match read_handshake_line(reader, input, &control.shutdown, writer_finished).await {
         HandshakeRead::Line => {}
@@ -235,7 +236,13 @@ pub(super) async fn handshake<R: AsyncBufRead + Unpin>(
             .await;
         return None;
     };
-    if hello.protocol != PROTOCOL_VERSION {
+    // Local clients must match PROTOCOL_VERSION strictly so upgrade/rollback replacement works.
+    // Remote clients (Web RC / Android RC on v39) remain compatible across additive v40 fields.
+    let accepted_protocol = if hello.protocol == PROTOCOL_VERSION {
+        PROTOCOL_VERSION
+    } else if is_remote && hello.protocol == 39 {
+        39
+    } else {
         // Clients of other builds parse this text (`daemon requires N`).
         let message = pled_harness_types::protocol_mismatch_message(hello.protocol);
         log::warn!("{message}");
@@ -243,7 +250,7 @@ pub(super) async fn handshake<R: AsyncBufRead + Unpin>(
             .send_reply(envelope.envelope.id, Reply::Error { message })
             .await;
         return None;
-    }
+    };
     if let Err(error) = envelope.validate() {
         log::warn!("protocol error: Hello failed validation: {error}");
         let _ = wire
@@ -266,7 +273,7 @@ pub(super) async fn handshake<R: AsyncBufRead + Unpin>(
             env.id,
             Reply::Hello {
                 daemon_version: control.app_version.clone(),
-                protocol: PROTOCOL_VERSION,
+                protocol: accepted_protocol,
                 pid: control.pid,
                 host_name: control.host_name.clone(),
             },

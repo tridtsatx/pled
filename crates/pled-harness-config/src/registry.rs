@@ -344,6 +344,7 @@ pub static SETTINGS: &[SettingEntry] = &[
 
     // session
     SettingEntry { dotted_key: "session.title_model", label: "Session Title Model", description: "Model used to name sessions after first reply", section: "session", default_value: "", kind: SettingKind::String, apply: ApplyMode::NextTurn },
+    SettingEntry { dotted_key: "session.effort_decider_model", label: "Effort Decider Model", description: "Model used to pick reasoning effort before each turn in decider auto-effort mode", section: "session", default_value: "", kind: SettingKind::String, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "session.history_page", label: "History Page Size", description: "Transcript items per historical page load", section: "session", default_value: "200", kind: SettingKind::Integer { min: 1, max: 5000 }, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "session.plan_reminders", label: "Plan Reminders", description: "Remind the agent to continue when it stops with open plan items", section: "session", default_value: "true", kind: SettingKind::Bool, apply: ApplyMode::NextTurn },
     SettingEntry { dotted_key: "session.plan_reminders_max", label: "Plan Reminders Max", description: "Most plan reminders per user message", section: "session", default_value: "3", kind: SettingKind::Integer { min: 1, max: 10 }, apply: ApplyMode::NextTurn },
@@ -430,6 +431,7 @@ pub static SETTINGS: &[SettingEntry] = &[
 
     // roles, privacy, gui (registry_models.rs)
     models::ENTRIES[0], models::ENTRIES[1], models::ENTRIES[2], models::ENTRIES[3], models::ENTRIES[4],
+    models::ENTRIES[5],
 
     // model tier profiles (registry_profiles.rs)
     profiles::ENTRIES[0], profiles::ENTRIES[1], profiles::ENTRIES[2], profiles::ENTRIES[3],

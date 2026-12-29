@@ -26,7 +26,7 @@ const fn role(
 }
 
 /// Every row of these sections, in registry order.
-pub(super) const ENTRIES: [SettingEntry; 5] = [
+pub(super) const ENTRIES: [SettingEntry; 6] = [
     role(
         "roles.subagent",
         "Subagent Tier",
@@ -51,6 +51,12 @@ pub(super) const ENTRIES: [SettingEntry; 5] = [
         "Model tier of the Devin Fusion sidekick when you do not pick one yourself",
         "standard",
     ),
+    role(
+        "roles.effort_decider",
+        "Effort Decider Tier",
+        "Model tier for selecting reasoning effort before each turn in decider auto-effort mode, when session.effort_decider_model is empty",
+        "nano",
+    ),
     SettingEntry {
         dotted_key: "privacy.zdr_only",
         label: "ZDR Only",
@@ -70,6 +76,7 @@ pub(super) fn read(config: &Config, dotted_key: &str) -> Option<String> {
         "roles.title" => Some(roles.title.as_str().to_string()),
         "roles.compaction" => Some(roles.compaction.as_str().to_string()),
         "roles.sidekick" => Some(roles.sidekick.as_str().to_string()),
+        "roles.effort_decider" => Some(roles.effort_decider.as_str().to_string()),
         "privacy.zdr_only" => Some(config.privacy.zdr_only.to_string()),
         "gui.theme" => Some(config.gui.theme_name().to_string()),
         _ => None,
@@ -83,6 +90,9 @@ pub(super) fn apply(config: &mut Config, dotted_key: &str, value: &toml::Value) 
         ("roles.title", toml::Value::String(s)) => set_role(&mut config.roles.title, s),
         ("roles.compaction", toml::Value::String(s)) => set_role(&mut config.roles.compaction, s),
         ("roles.sidekick", toml::Value::String(s)) => set_role(&mut config.roles.sidekick, s),
+        ("roles.effort_decider", toml::Value::String(s)) => {
+            set_role(&mut config.roles.effort_decider, s)
+        }
         ("privacy.zdr_only", toml::Value::Boolean(b)) => config.privacy.zdr_only = *b,
         ("gui.theme", toml::Value::String(s)) => {
             config.gui.theme = Some(s.trim().to_string()).filter(|name| !name.is_empty());

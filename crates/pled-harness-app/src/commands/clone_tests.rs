@@ -24,6 +24,7 @@ fn state_with_session() -> ClientState {
         updated_at_ms: 1,
         model: ModelRoute::new("mock", "m"),
         effort: Effort::Medium,
+        auto_effort: pled_harness_types::AutoEffortMode::Off,
         mode: Mode::Build,
         first_prompt: None,
         zdr: false,

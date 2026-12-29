@@ -286,6 +286,7 @@ fn request_needs_session(req: &Request) -> bool {
         | Request::SetModel(_)
         | Request::SetFusion { .. }
         | Request::SetEffort { .. }
+        | Request::SetAutoEffort { .. }
         | Request::SetMode { .. }
         | Request::SetZdr { .. }
         | Request::SetModelFlag { .. }

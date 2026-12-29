@@ -242,23 +242,26 @@ impl ProviderRegistry {
         // per provider, not once per model.
         let mut sources = BTreeMap::new();
         for model in models.iter_mut() {
-            let provider = model.route.provider.as_str();
-            let cfg = configs.get(provider);
-            if let Some(price) = pricing.get(&model.route.model) {
-                model.pricing = Some(*price);
-                model.price_kind = PriceKind::Api;
-            }
-            let (source, policy) = if let Some(&known) = sources.get(provider) {
-                known
-            } else {
-                let source = index.as_ref().map_or(PriceSource::None, |index| {
-                    PriceSource::of(provider, cfg.map(|c| c.base_url.as_str()), index)
-                });
-                let handle = self.get(provider);
-                let policy = self.zdr_facts(provider, cfg, handle.as_deref()).policy();
-                sources.insert(provider.to_owned(), (source, policy));
-                (source, policy)
+            let (source, policy) = {
+                let provider = model.route.provider.as_str();
+                let cfg = configs.get(provider);
+                if let Some(price) = pricing.get(&model.route.model) {
+                    model.pricing = Some(*price);
+                    model.price_kind = PriceKind::Api;
+                }
+                if let Some(&known) = sources.get(provider) {
+                    known
+                } else {
+                    let source = index.as_ref().map_or(PriceSource::None, |index| {
+                        PriceSource::of(provider, cfg.map(|c| c.base_url.as_str()), index)
+                    });
+                    let handle = self.get(provider);
+                    let policy = self.zdr_facts(provider, cfg, handle.as_deref()).policy();
+                    sources.insert(provider.to_owned(), (source, policy));
+                    (source, policy)
+                }
             };
+            let cfg = configs.get(model.route.provider.as_str());
             if let Some(index) = &index {
                 let pins = Pins::of(cfg, &model.route.model);
                 crate::reference::enrich::enrich(model, index, source, pins);
@@ -280,6 +283,9 @@ impl ProviderRegistry {
                     crate::learned_efforts::global().get(&model.route.provider, &model.route.model);
             }
             model.privacy.zdr = policy.resolve(entry.and_then(|m| m.zdr), model.privacy.zdr);
+            if let Some(handle) = self.get(&model.route.provider) {
+                model.supports_effort_updates = handle.supports_effort_updates(&model.route.model);
+            }
         }
         self.measured.apply(models);
         crate::tier::assign(models, |route| {

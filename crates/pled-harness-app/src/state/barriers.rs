@@ -35,6 +35,7 @@ impl RequestBarrier {
             Request::SetModel(_)
             | Request::SetFusion { .. }
             | Request::SetEffort { .. }
+            | Request::SetAutoEffort { .. }
             | Request::SetMode { .. }
             | Request::SetZdr { .. } => Some(Self::Settings),
             Request::Hello(_)

@@ -186,6 +186,13 @@ shell-context-pruned-earlier = { $count ->
 
 ## Всплывающее окно уровня рассуждений.
 shell-effort-popover-title = Уровень рассуждений
+shell-effort-mode-manual = Вручную
+shell-effort-mode-decider = Авто (решатель)
+shell-effort-mode-tool = Авто (инструмент)
+shell-effort-auto-unsupported = Авто-уровень требует модель с поддержкой смены уровня рассуждений без сброса кэша.
+shell-effort-auto-decider-hint = Быстрая модель подбирает уровень рассуждений перед каждым запросом без сброса кэша.
+shell-effort-auto-tool-hint = Текущая модель сама меняет уровень рассуждений в ходе диалога через инструмент set_effort.
+shell-effort-live-cache-hint = Смена уровня рассуждений в ходе диалога сохраняет кэш промпта на этой модели.
 
 ## Диалог приостановки неактивной CLI-сессии.
 shell-eviction-dont-show = Больше не показывать
@@ -290,6 +297,15 @@ shell-rail-file-open-folder = Открыть папку
 shell-rail-file-open-browser = Открыть в браузере
 shell-rail-file-preview = Предпросмотр
 shell-rail-file-open-editor = Открыть в редакторе
+shell-rail-webview-back = Назад
+shell-rail-webview-forward = Вперёд
+shell-rail-webview-reload = Обновить
+shell-rail-webview-devtools = Инспектор
+shell-rail-webview-source = Код
+shell-rail-webview-open-browser = Открыть в браузере
+shell-rail-webview-loading = Загрузка…
+shell-rail-webview-fallback-feature = Интерактивный WebView не включён в эту сборку (пересоберите с --features webview после установки webkit2gtk-4.1). Показан статичный предпросмотр.
+shell-rail-webview-fallback-wayland = Интерактивному WebView нужен оконный handle X11/XWayland; нативный Wayland не поддерживает встраивание WebKitGTK. Показан статичный предпросмотр.
 shell-rail-file-empty-folder = Папка пуста.
 shell-rail-file-not-text = { $name } не текстовый файл.
 shell-rail-file-empty-file = Файл пуст.

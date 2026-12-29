@@ -304,7 +304,9 @@ fn outside_buttons(
                     Button::new("rail-file-preview", t!("shell-rail-file-preview"))
                         .small()
                         .ghost()
-                        .on_click(move |_, window, cx| on_preview(url.clone(), window, cx)),
+                        .on_click(move |_, window, cx| {
+                            on_preview(url.clone(), Some(path.clone()), window, cx)
+                        }),
                 ]
             }
             FileKind::Pdf

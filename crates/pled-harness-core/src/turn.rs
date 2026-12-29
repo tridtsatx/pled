@@ -185,6 +185,7 @@ pub(crate) async fn run_turn(
     let mut recovery = request::Recovery::default();
     let mut turn_opened = false;
     let mut stop_continuations: u32 = 0;
+    let mut first_step_of_user_turn = admission.is_some();
 
     loop {
         if cancel.is_cancelled() {
@@ -376,6 +377,16 @@ pub(crate) async fn run_turn(
         if agent.take_pending_external_route().is_some() {
             agent.reset_external_session(&session).await;
         }
+        let is_fresh_user_turn = std::mem::take(&mut first_step_of_user_turn);
+        let (effective_effort, committed_effort) = crate::auto_effort::prepare_step_effort(
+            &session,
+            &agent,
+            &cancel,
+            &provider,
+            &model_route,
+            is_fresh_user_turn,
+        )
+        .await;
         // From here on the provider has seen every message in it: none is rewritten
         // until the next compaction (`History::withdraw`, the wire order in `for_model`).
         let history_msgs = agent
@@ -383,6 +394,7 @@ pub(crate) async fn run_turn(
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .for_request();
+        agent.set_last_sent_effort(committed_effort);
         // What the provider caches from here on: the idle keep-warm re-sends it.
         let served_route = answering_route(provider.as_ref(), &model_route);
         // Both read the economy's state as of the previous request: before `note_request`.
@@ -398,7 +410,7 @@ pub(crate) async fn run_turn(
             system_dynamic,
             messages: history_msgs,
             tools: tools_def,
-            effort: Some(agent_info.effort),
+            effort: Some(effective_effort),
             max_output_tokens: None,
             cache_key: Some(thread_cache_key(&session.id, &agent.id())),
             wait_observer: provider_wait_observer(&session, &agent, &model_route.provider),

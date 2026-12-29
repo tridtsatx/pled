@@ -122,6 +122,20 @@ pub fn run(mut opts: GuiOptions) -> Result<(), GuiError> {
     let environment = {
         let mut environment = gpui::GraphicalEnvironment::detect();
         environment.activation_token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
+        #[cfg(feature = "webview")]
+        if environment
+            .x11_display
+            .as_ref()
+            .is_some_and(|v| !v.is_empty())
+            && std::env::var_os("PLED_WEBVIEW_WAYLAND").is_none()
+        {
+            gtk::gdk::set_allowed_backends("x11");
+            if gtk::init().is_ok() {
+                environment.wayland_display = None;
+            } else {
+                log::warn!("gtk init failed; live webview disabled");
+            }
+        }
         environment
     };
     CONNECTING_DISPLAY.set(true);

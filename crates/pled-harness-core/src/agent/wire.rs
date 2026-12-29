@@ -35,6 +35,39 @@ impl History {
         self.rewritten = true;
     }
 
+    /// Stamp or clear `meta.effort_before` on an unsent message (`index >= wire_len`).
+    /// Returns `(seq, new_message)` when changed so the caller persists it.
+    pub(crate) fn stamp_effort_before(
+        &mut self,
+        index: usize,
+        update: Option<pled_harness_types::EffortUpdate>,
+    ) -> Option<(u64, Arc<Message>)> {
+        if index < self.wire_len {
+            return None;
+        }
+        let existing = self.messages.get(index)?;
+        if existing.meta.effort_before == update {
+            return None;
+        }
+        let mut updated = (**existing).clone();
+        updated.meta.effort_before = update;
+        let arc = Arc::new(updated);
+        self.messages[index] = arc.clone();
+        let seq = *self.message_seqs.get(index)?;
+        Some((seq, arc))
+    }
+
+    /// Remove `meta.effort_before` from every message in history (e.g. on model switch).
+    pub(crate) fn clear_effort_markers(&mut self) {
+        for msg in &mut self.messages {
+            if msg.meta.effort_before.is_some() {
+                let mut updated = (**msg).clone();
+                updated.meta.effort_before = None;
+                *msg = Arc::new(updated);
+            }
+        }
+    }
+
     /// Take messages out of the model's view. `cancelled`: the user withdrew them.
     /// `deferred`: they belong to a turn that has not started (a queued message
     /// folded in early) and come back when it does. A message the provider has not

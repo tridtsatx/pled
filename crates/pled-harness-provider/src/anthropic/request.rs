@@ -8,8 +8,29 @@ use serde_json::Value;
 use super::breakpoints::{Merged, cache_marker, dropped_thinking, mark_breakpoints};
 use super::types::{DEFAULT_MAX_OUTPUT_TOKENS, ThinkingWire, effort_wire, model_thinking_wire};
 use crate::CompletionRequest;
+use crate::effort_updates::{
+    EffortUpdateWire, effort_update_wire, has_effort_updates, pinned_initial_effort,
+};
 
-/// Build the JSON payload for an Anthropic Messages API request.
+/// Whether `req` will emit mid-conversation `output_config.effort` updates on the wire.
+pub(super) fn uses_live_effort_updates(
+    provider_id: &str,
+    base_url: &str,
+    req: &CompletionRequest,
+    reasoning_enabled: bool,
+) -> bool {
+    reasoning_enabled
+        && model_thinking_wire(&req.model) == ThinkingWire::Adaptive
+        && effort_update_wire(
+            provider_id,
+            base_url,
+            pled_harness_types::ProviderDialect::Anthropic,
+            &req.model,
+        ) == Some(EffortUpdateWire::AnthropicOutputConfig)
+        && has_effort_updates(&req.messages)
+}
+
+/// Build the JSON payload for an Anthropic Messages API request (default direct endpoint).
 ///
 /// Prompt caching is prefix based (`tools`, `system`, `messages` in that order), so
 /// breakpoints are set at the end of the system prompt (tools plus the static and the
@@ -21,6 +42,26 @@ use crate::CompletionRequest;
 /// `supports_vision` decides whether `ContentBlock::Image` becomes a base64
 /// `image` block or degrades to the `[image file: …]` text placeholder.
 pub fn build_body(
+    req: &CompletionRequest,
+    reasoning_enabled: bool,
+    default_effort: Effort,
+    supports_vision: bool,
+    extra_body: Option<&Value>,
+) -> Value {
+    build_body_for(
+        "anthropic",
+        "",
+        req,
+        reasoning_enabled,
+        default_effort,
+        supports_vision,
+        extra_body,
+    )
+}
+
+pub(super) fn build_body_for(
+    provider_id: &str,
+    base_url: &str,
     req: &CompletionRequest,
     reasoning_enabled: bool,
     default_effort: Effort,
@@ -54,7 +95,13 @@ pub fn build_body(
         body.insert("system".to_string(), Value::Array(system_blocks));
     }
 
-    let (mut messages, ends) = build_messages(&req.messages, supports_vision, req.history_cut_at);
+    let live_updates = uses_live_effort_updates(provider_id, base_url, req, reasoning_enabled);
+    let (mut messages, ends) = build_messages(
+        &req.messages,
+        supports_vision,
+        req.history_cut_at,
+        live_updates.then_some(req.model.as_str()),
+    );
     mark_breakpoints(
         &mut messages,
         &ends,
@@ -79,7 +126,12 @@ pub fn build_body(
     }
 
     if reasoning_enabled {
-        let effort = req.effort.unwrap_or(default_effort);
+        let fallback_effort = req.effort.unwrap_or(default_effort);
+        let effort = if live_updates {
+            pinned_initial_effort(&req.messages, fallback_effort)
+        } else {
+            fallback_effort
+        };
         // An id the heuristic does not know is a model newer than it: adaptive.
         match model_thinking_wire(&req.model) {
             ThinkingWire::Budget => {
@@ -133,10 +185,14 @@ fn build_messages(
     messages: &[Arc<pled_harness_types::Message>],
     supports_vision: bool,
     cut: Option<usize>,
+    live_effort_model: Option<&str>,
 ) -> (Vec<Value>, Vec<Option<super::breakpoints::Pos>>) {
     let no_thinking = dropped_thinking(messages, cut);
     let mut merged = Merged::new(messages.len());
     for (src, msg) in messages.iter().enumerate() {
+        let pending_effort = live_effort_model
+            .zip(msg.meta.effort_before)
+            .map(|(model, upd)| effort_wire(model, upd.to));
         match msg.role {
             Role::User => {
                 let mut content = Vec::new();
@@ -175,6 +231,11 @@ fn build_messages(
                             }));
                         }
                     }
+                }
+                if !content.is_empty()
+                    && let Some(eff) = pending_effort
+                {
+                    merged.push_effort_update(eff);
                 }
                 merged.push("user", content, src);
             }
@@ -228,6 +289,11 @@ fn build_messages(
                         }
                     }
                 }
+                if !content.is_empty()
+                    && let Some(eff) = pending_effort
+                {
+                    merged.push_effort_update(eff);
+                }
                 merged.push("assistant", content, src);
             }
             Role::Tool => {
@@ -277,11 +343,19 @@ fn build_messages(
                         }
                     }
                 }
+                if !content.is_empty()
+                    && let Some(eff) = pending_effort
+                {
+                    merged.push_effort_update(eff);
+                }
                 merged.push("user", content, src);
             }
             Role::System => {
                 let text = msg.text();
                 if !text.is_empty() {
+                    if let Some(eff) = pending_effort {
+                        merged.push_effort_update(eff);
+                    }
                     merged.push(
                         "user",
                         vec![serde_json::json!({

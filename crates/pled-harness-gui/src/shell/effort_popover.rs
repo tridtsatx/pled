@@ -9,10 +9,13 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Bounds, ElementId, FontWeight, Pixels, div, px};
 use pled_harness_i18n::t;
-use pled_harness_types::Effort;
+use pled_harness_types::{AutoEffortMode, Effort};
 
 use crate::theme::ActiveTheme as _;
-use crate::widgets::{EffortLevel, EffortSlider, Popover, PopoverAlign, PopoverSide};
+use crate::widgets::tooltip::text_tooltip;
+use crate::widgets::{
+    Button, ButtonVariant, EffortLevel, EffortSlider, Popover, PopoverAlign, PopoverSide,
+};
 
 use super::{UiArgCallback, UiCallback};
 
@@ -45,11 +48,15 @@ pub(super) fn pick_changes(confirmed: Effort, pending: Option<Effort>, next: Eff
 ///
 /// `on_select` must not close the popover: the slider reports on mouse-down, which is
 /// also the start of a drag.
+#[allow(clippy::too_many_arguments)]
 pub fn render_effort_popover(
     anchor: Bounds<Pixels>,
     current: Effort,
+    auto_effort: AutoEffortMode,
+    supports_effort_updates: bool,
     supported: Option<&[Effort]>,
     on_select: UiArgCallback<Effort>,
+    on_select_auto: UiArgCallback<AutoEffortMode>,
     on_close: UiCallback,
 ) -> AnyElement {
     let efforts: Vec<Effort> = match supported {
@@ -76,6 +83,7 @@ pub fn render_effort_popover(
         let selected = efforts.iter().position(|e| *e == shown).unwrap_or(0);
 
         let on_pick = on_select.clone();
+        let on_auto_for_slider = on_select_auto.clone();
         let pick_state = pending.clone();
         let efforts_cb = efforts.clone();
         let slider = EffortSlider::new("composer-effort-slider", levels.clone(), selected)
@@ -83,6 +91,9 @@ pub fn render_effort_popover(
                 let Some(&eff) = efforts_cb.get(idx) else {
                     return;
                 };
+                if auto_effort.is_enabled() {
+                    on_auto_for_slider(AutoEffortMode::Off, window, cx);
+                }
                 if !pick_changes(current, pick_state.read(cx).0, eff) {
                     return;
                 }
@@ -93,9 +104,42 @@ pub fn render_effort_popover(
                 on_pick(eff, window, cx);
             });
 
+        let mode_btn = |id: &'static str, mode: AutoEffortMode, label: String| {
+            let needs_cache_safe = mode.is_enabled();
+            let disabled = needs_cache_safe && !supports_effort_updates;
+            let active = auto_effort == mode;
+            let on_mode = on_select_auto.clone();
+            let btn = Button::new(id, label)
+                .small()
+                .variant(ButtonVariant::Secondary)
+                .active(active)
+                .disabled(disabled)
+                .on_click(move |_, window, cx| {
+                    on_mode(mode, window, cx);
+                });
+            if disabled {
+                div()
+                    .id((id, 1usize))
+                    .tooltip(text_tooltip(gpui::SharedString::from(t!(
+                        "shell-effort-auto-unsupported"
+                    ))))
+                    .child(btn)
+                    .into_any_element()
+            } else {
+                btn.into_any_element()
+            }
+        };
+
+        let hint = match auto_effort {
+            AutoEffortMode::Off if supports_effort_updates => t!("shell-effort-live-cache-hint"),
+            AutoEffortMode::Off => t!("shell-effort-auto-unsupported"),
+            AutoEffortMode::Decider => t!("shell-effort-auto-decider-hint"),
+            AutoEffortMode::SelfTool => t!("shell-effort-auto-tool-hint"),
+        };
+
         let theme = cx.theme();
         div()
-            .w(px(320.0))
+            .w(px(340.0))
             .p(theme.spacing.s12)
             .flex()
             .flex_col()
@@ -108,7 +152,35 @@ pub fn render_effort_popover(
                     .text_color(theme.fg_strong)
                     .child(t!("shell-effort-popover-title")),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap(theme.spacing.s4)
+                    .child(mode_btn(
+                        "effort-mode-manual",
+                        AutoEffortMode::Off,
+                        t!("shell-effort-mode-manual"),
+                    ))
+                    .child(mode_btn(
+                        "effort-mode-decider",
+                        AutoEffortMode::Decider,
+                        t!("shell-effort-mode-decider"),
+                    ))
+                    .child(mode_btn(
+                        "effort-mode-tool",
+                        AutoEffortMode::SelfTool,
+                        t!("shell-effort-mode-tool"),
+                    )),
+            )
             .child(slider)
+            .child(
+                div()
+                    .text_size(theme.font_sizes.fs_11)
+                    .text_color(theme.fg_faint)
+                    .child(hint),
+            )
     })
     .preferred_side(PopoverSide::Top)
     .preferred_align(PopoverAlign::End)

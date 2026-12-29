@@ -5,7 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, RwLock};
 
 use pled_harness_tools::ToolRegistry;
-use pled_harness_types::{AgentId, AgentInfo, AgentStatus, TurnId, TurnStop, Usage};
+use pled_harness_types::{AgentId, AgentInfo, AgentStatus, Effort, TurnId, TurnStop, Usage};
 #[cfg(test)]
 use pled_harness_types::{Message, Role};
 use tokio_util::sync::CancellationToken;
@@ -156,6 +156,8 @@ pub struct Agent {
     /// Model/effort switch requested while an external turn was running; applied
     /// before the next `send` (or cleared when switching to an API provider).
     pending_external_route: Mutex<Option<external::PendingExternalRoute>>,
+    /// Effort sent on the last request of the current wire prefix (cache-safe auto effort).
+    last_sent_effort: Mutex<Option<Effort>>,
 }
 
 /// What the agent's activity reads while its model streams prose or reasoning (native
@@ -221,6 +223,7 @@ impl Agent {
             external: tokio::sync::Mutex::new(None),
             persisted_external: Mutex::new(None),
             pending_external_route: Mutex::new(None),
+            last_sent_effort: Mutex::new(None),
         }
     }
     /// Mark this agent as freshly spawned, which starts the clock the turn loop
@@ -290,6 +293,7 @@ impl Agent {
             external: tokio::sync::Mutex::new(None),
             persisted_external: Mutex::new(None),
             pending_external_route: Mutex::new(None),
+            last_sent_effort: Mutex::new(None),
         }
     }
     /// Generation of the current history.
@@ -445,6 +449,27 @@ impl Agent {
 
     pub(crate) fn clear_error(&self) {
         self.info.write().unwrap_or_else(|p| p.into_inner()).error = None;
+    }
+
+    pub(crate) fn last_sent_effort(&self) -> Option<Effort> {
+        *self
+            .last_sent_effort
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub(crate) fn set_last_sent_effort(&self, effort: Effort) {
+        *self
+            .last_sent_effort
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(effort);
+    }
+
+    pub(crate) fn clear_effort_tracking(&self) {
+        *self
+            .last_sent_effort
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
     }
 }
 

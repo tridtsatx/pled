@@ -215,6 +215,19 @@ pub fn format_composer_effort_label(effort: Effort) -> String {
     crate::overlays::models::localized_effort_name(effort)
 }
 
+/// Formats the composer effort badge including active auto-effort mode (`"Auto · High"`, `"Tool · High"`).
+pub fn format_composer_effort_badge(
+    effort: Effort,
+    auto: pled_harness_types::AutoEffortMode,
+) -> String {
+    let label = format_composer_effort_label(effort);
+    match auto {
+        pled_harness_types::AutoEffortMode::Off => label,
+        pled_harness_types::AutoEffortMode::Decider => format!("Auto · {label}"),
+        pled_harness_types::AutoEffortMode::SelfTool => format!("Tool · {label}"),
+    }
+}
+
 /// Resolves the Activity panel's agent subtitle so the main agent displays its live
 /// provider wait reason (retry backoff or queued slot) instead of stale `"thinking"`.
 pub fn main_agent_activity_label(

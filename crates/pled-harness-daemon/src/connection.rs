@@ -223,8 +223,15 @@ async fn serve_connection_inner<R, W>(
         writer_finished.clone(),
     );
     let dropped_events = Arc::new(AtomicUsize::new(0));
-    let Some(hello) =
-        input::handshake(&mut reader, &mut input, &control, &writer_finished, &wire).await
+    let Some(hello) = input::handshake(
+        &mut reader,
+        &mut input,
+        &control,
+        &writer_finished,
+        &wire,
+        origin.is_remote(),
+    )
+    .await
     else {
         stop_wire_writer(wire, writer_handle).await;
         return;

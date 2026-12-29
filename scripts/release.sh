@@ -64,6 +64,7 @@ readonly WIN_TRIPLE=x86_64-pc-windows-msvc
 readonly MUSL_FEATURES=acp,mimalloc
 # Libraries a dist binary may list as NEEDED; anything else (xcb, xkbcommon, ...) is a bug.
 readonly ALLOWED_NEEDED='libgcc_s.so.1|libm.so.6|libc.so.6|ld-linux-x86-64.so.2|libdl.so.2|libpthread.so.0|librt.so.1|libutil.so.1'
+readonly ALLOWED_NEEDED_WEBVIEW="${ALLOWED_NEEDED}|libwebkit2gtk-4.1.so.0|libjavascriptcoregtk-4.1.so.0|libsoup-3.0.so.0|libgtk-3.so.0|libgdk-3.so.0|libpangocairo-1.0.so.0|libpango-1.0.so.0|libcairo-gobject.so.2|libcairo.so.2|libgdk_pixbuf-2.0.so.0|libatk-1.0.so.0|libharfbuzz.so.0|libgio-2.0.so.0|libgobject-2.0.so.0|libgmodule-2.0.so.0|libglib-2.0.so.0|libz.so.1|libX11.so.6"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 base="$(realpath -m "${CARGO_TARGET_DIR:-$repo_root/target}")"
@@ -226,14 +227,34 @@ build() { # level phase [profile arg]; prints the profile output directory
     unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
     # Own wrapper cache: cargo-zigbuild bakes the zig command into cached linker wrappers, and a
     # wrapper generated before the shim existed would keep calling zig directly.
-    PLED_REAL_ZIG="$real_zig" CARGO_ZIGBUILD_ZIG_PATH="$repo_root/scripts/zig-cc-shim.sh" \
-        CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
-        TARGET_CFLAGS="$c_profile_flags" TARGET_CXXFLAGS="$c_profile_flags" \
-        PLED_BUILD_VARIANT="$level" PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
-        RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
-        -p pled-harness -p pled-daemon -p pled-doc-worker \
-        "${feat_args[@]}" \
-        --target "$TRIPLE.$GLIBC_FLOOR" --target-dir "$dir" >&2 || return 1
+    if [ -n "$extra_features" ]; then
+        local pkg_env=()
+        local norm_features=",${extra_features// /,},"
+        case "$norm_features" in *,webview,*) pkg_env=(PKG_CONFIG_ALLOW_CROSS=1) ;; esac
+        env "${pkg_env[@]}" \
+            PLED_REAL_ZIG="$real_zig" CARGO_ZIGBUILD_ZIG_PATH="$repo_root/scripts/zig-cc-shim.sh" \
+            CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
+            TARGET_CFLAGS="$c_profile_flags" TARGET_CXXFLAGS="$c_profile_flags" \
+            PLED_BUILD_VARIANT="$level" PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
+            RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
+            -p pled-harness "${feat_args[@]}" \
+            --target "$TRIPLE.$GLIBC_FLOOR" --target-dir "$dir" >&2 || return 1
+        PLED_REAL_ZIG="$real_zig" CARGO_ZIGBUILD_ZIG_PATH="$repo_root/scripts/zig-cc-shim.sh" \
+            CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
+            TARGET_CFLAGS="$c_profile_flags" TARGET_CXXFLAGS="$c_profile_flags" \
+            PLED_BUILD_VARIANT="$level" PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
+            RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
+            -p pled-daemon -p pled-doc-worker \
+            --target "$TRIPLE.$GLIBC_FLOOR" --target-dir "$dir" >&2 || return 1
+    else
+        PLED_REAL_ZIG="$real_zig" CARGO_ZIGBUILD_ZIG_PATH="$repo_root/scripts/zig-cc-shim.sh" \
+            CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
+            TARGET_CFLAGS="$c_profile_flags" TARGET_CXXFLAGS="$c_profile_flags" \
+            PLED_BUILD_VARIANT="$level" PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
+            RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
+            -p pled-harness -p pled-daemon -p pled-doc-worker \
+            --target "$TRIPLE.$GLIBC_FLOOR" --target-dir "$dir" >&2 || return 1
+    fi
     echo "$dir/$TRIPLE/$PROFILE"
 }
 
@@ -257,7 +278,12 @@ verify() { # level binary
     local level="$1" bin="$2" needed glibc
     needed="$(readelf -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
     local unexpected
-    unexpected="$(grep -vxE "$ALLOWED_NEEDED" <<<"$needed" || true)"
+    local allowed="$ALLOWED_NEEDED"
+    if [ "$(basename "$bin")" = "pled" ]; then
+        local norm_features=",${extra_features// /,},"
+        case "$norm_features" in *,webview,*) allowed="$ALLOWED_NEEDED_WEBVIEW" ;; esac
+    fi
+    unexpected="$(grep -vxE "$allowed" <<<"$needed" || true)"
     [ -z "$unexpected" ] || die "$level: unexpected NEEDED libraries: $(tr '\n' ' ' <<<"$unexpected")"
 
     glibc="$(objdump -T "$bin" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)"

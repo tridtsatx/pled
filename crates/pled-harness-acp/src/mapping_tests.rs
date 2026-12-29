@@ -997,6 +997,7 @@ fn test_cancel_notification_maps_to_interrupt() {
         | Request::SetModel(_)
         | Request::SetFusion { .. }
         | Request::SetEffort { .. }
+        | Request::SetAutoEffort { .. }
         | Request::SetMode { .. }
         | Request::SetZdr { .. }
         | Request::SetModelFlag { .. }

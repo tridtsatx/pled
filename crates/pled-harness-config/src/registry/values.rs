@@ -225,6 +225,13 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "mcp.mode" => Some(config.mcp.mode.as_str().to_string()),
         "mcp.cli_threshold_tokens" => Some(config.mcp.cli_threshold_tokens.to_string()),
         "session.title_model" => Some(config.session.title_model.clone().unwrap_or_default()),
+        "session.effort_decider_model" => Some(
+            config
+                .session
+                .effort_decider_model
+                .clone()
+                .unwrap_or_default(),
+        ),
         "session.history_page" => Some(config.session.history_page.to_string()),
         "session.plan_reminders" => Some(config.session.plan_reminders.to_string()),
         "session.plan_reminders_max" => Some(config.session.plan_reminders_max.to_string()),

@@ -62,9 +62,8 @@ impl TranscriptView {
             }),
             preview: Rc::new(move |url, _, cx| {
                 if let Some(view) = weak_preview.upgrade() {
-                    view.update(cx, |this, cx| {
-                        this.web_previews
-                            .update(cx, |previews, cx| previews.shoot(url, cx));
+                    view.update(cx, |_, cx| {
+                        cx.emit(TranscriptViewEvent::PreviewUrl(url));
                     });
                 }
             }),

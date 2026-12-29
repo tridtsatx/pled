@@ -363,6 +363,12 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
                 config.session.title_model = if s.is_empty() { None } else { Some(s.clone()) };
             }
         }
+        "session.effort_decider_model" => {
+            if let toml::Value::String(s) = value {
+                config.session.effort_decider_model =
+                    if s.is_empty() { None } else { Some(s.clone()) };
+            }
+        }
         "session.history_page" => {
             if let toml::Value::Integer(n) = value {
                 config.session.history_page = *n as u32;

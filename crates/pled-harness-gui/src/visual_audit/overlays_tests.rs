@@ -12,10 +12,10 @@ use gpui::{
 };
 use pled_harness_app::model_catalog::Flags;
 use pled_harness_types::{
-    AgentId, AgentInfo, AgentKind, AgentStatus, AuthState, CallId, Effort, FUSION_MODEL_ID,
-    FusionPick, ModelFlags, ModelInfo, ModelKind, ModelRoute, ModelTier, ProviderAuthInfo,
-    RateWindowInfo, ResetCredit, ResetCredits, ToastLevel, ToolStatus, TranscriptItem,
-    TranscriptKind, UsageTotals,
+    AgentId, AgentInfo, AgentKind, AgentStatus, AuthState, AutoEffortMode, CallId, Effort,
+    FUSION_MODEL_ID, FusionPick, ModelFlags, ModelInfo, ModelKind, ModelRoute, ModelTier,
+    ProviderAuthInfo, RateWindowInfo, ResetCredit, ResetCredits, ToastLevel, ToolStatus,
+    TranscriptItem, TranscriptKind, UsageTotals,
 };
 
 use crate::lightbox::{LightboxContent, render_lightbox};
@@ -110,7 +110,18 @@ impl Render for PopoverHost {
             PopoverKind::Effort { current } => {
                 let anchor = Bounds::new(point(px(300.0), px(260.0)), size(px(110.0), px(28.0)));
                 let on_select = Rc::new(|_: Effort, _: &mut Window, _: &mut gpui::App| {});
-                render_effort_popover(anchor, *current, None, on_select, noop)
+                let on_select_auto =
+                    Rc::new(|_: AutoEffortMode, _: &mut Window, _: &mut gpui::App| {});
+                render_effort_popover(
+                    anchor,
+                    *current,
+                    AutoEffortMode::Off,
+                    false,
+                    None,
+                    on_select,
+                    on_select_auto,
+                    noop,
+                )
             }
         };
         div().relative().size_full().bg(theme.bg).child(popover)

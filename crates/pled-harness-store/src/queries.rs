@@ -22,7 +22,7 @@ pub use message::{
     get_message_admission, load_message_admissions, load_message_admissions_for_session,
     load_message_admissions_page, load_messages, load_messages_after, load_messages_before,
     load_unresolved_message_admissions, mark_message_admission_running,
-    mark_message_admission_terminal, max_message_seq, search,
+    mark_message_admission_terminal, max_message_seq, search, update_message_json,
 };
 pub use provider_usage::{
     LocalProviderRollup, LocalUsageBreakdown, RouteUsageBucket, usage_breakdown,

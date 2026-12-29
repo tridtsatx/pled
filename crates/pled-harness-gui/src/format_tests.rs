@@ -125,6 +125,21 @@ fn formats_composer_model_and_effort_labels() {
         en.get("overlay-models-effort-medium", &[])
             .expect("effort-medium")
     );
+    let high = en
+        .get("overlay-models-effort-high", &[])
+        .expect("effort-high");
+    assert_eq!(
+        format_composer_effort_badge(Effort::High, pled_harness_types::AutoEffortMode::Off),
+        high
+    );
+    assert_eq!(
+        format_composer_effort_badge(Effort::High, pled_harness_types::AutoEffortMode::Decider),
+        format!("Auto · {high}")
+    );
+    assert_eq!(
+        format_composer_effort_badge(Effort::High, pled_harness_types::AutoEffortMode::SelfTool),
+        format!("Tool · {high}")
+    );
 }
 
 #[test]

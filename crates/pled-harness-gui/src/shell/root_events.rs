@@ -332,25 +332,31 @@ impl Shell {
     ) {
         // The panel target is what the daemon-side panel loads; the output viewer has its own
         // reads and no panel, so opening it lets go of the one a previous detail held.
+        let keeps_webview = matches!(detail, RailDetail::WebPreview { .. });
+        if !keeps_webview {
+            self.close_live_webview();
+        }
         let target = match &detail {
             RailDetail::Agent(id) => Some(PanelTarget::Agent(id.clone())),
             RailDetail::Task(id) => Some(PanelTarget::Task(id.clone())),
             RailDetail::FileDiff(path) => Some(PanelTarget::FileDiff { path: path.clone() }),
-            RailDetail::ToolOutput(_) | RailDetail::File(_) => None,
+            RailDetail::ToolOutput(_) | RailDetail::File(_) | RailDetail::WebPreview { .. } => None,
         };
         let output_call = match &detail {
             RailDetail::ToolOutput(call_id) => Some(call_id.clone()),
             RailDetail::Agent(_)
             | RailDetail::Task(_)
             | RailDetail::FileDiff(_)
-            | RailDetail::File(_) => None,
+            | RailDetail::File(_)
+            | RailDetail::WebPreview { .. } => None,
         };
         let file = match &detail {
             RailDetail::File(path) => Some(path.clone()),
             RailDetail::Agent(_)
             | RailDetail::Task(_)
             | RailDetail::FileDiff(_)
-            | RailDetail::ToolOutput(_) => None,
+            | RailDetail::ToolOutput(_)
+            | RailDetail::WebPreview { .. } => None,
         };
         let has_file = file.is_some();
         self.rail_detail = Some(detail);
@@ -384,7 +390,121 @@ impl Shell {
         cx.notify();
     }
 
+    pub(super) fn open_web_preview(
+        &mut self,
+        url: String,
+        source_file: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rail_pref = true;
+        self.open_rail_detail(
+            RailDetail::WebPreview {
+                url: url.clone(),
+                source_file: source_file.clone(),
+            },
+            window,
+            cx,
+        );
+        if !crate::webview::is_allowed_preview_url(&url) {
+            self.close_live_webview();
+            *self.live_webview.borrow_mut() =
+                Some(crate::webview::LiveWebView::open(url, source_file, window));
+            cx.notify();
+            return;
+        }
+        let reuse = {
+            let mut slot = self.live_webview.borrow_mut();
+            if let Some(wv) = slot.as_mut()
+                && wv.is_active()
+            {
+                if wv.navigate(&url) {
+                    wv.set_source_file(source_file.clone());
+                }
+                true
+            } else {
+                false
+            }
+        };
+        if !reuse {
+            let wv = crate::webview::LiveWebView::open(url.clone(), source_file, window);
+            let active = wv.is_active();
+            *self.live_webview.borrow_mut() = Some(wv);
+            if active {
+                self.start_webview_pump(cx);
+            } else {
+                self.webview_pump_task = None;
+                let previews = self.transcript.read(cx).web_previews().clone();
+                previews.update(cx, |previews, cx| previews.shoot(url, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_live_webview(&mut self) {
+        self.webview_pump_task = None;
+        if let Some(mut wv) = self.live_webview.borrow_mut().take() {
+            wv.shutdown();
+        }
+    }
+
+    fn start_webview_pump(&mut self, cx: &mut Context<Self>) {
+        if self.webview_pump_task.is_some() {
+            return;
+        }
+        let slot = std::rc::Rc::clone(&self.live_webview);
+        self.webview_pump_task = Some(cx.spawn(async move |this, cx| {
+            let mut last_url = String::new();
+            let mut last_loading = false;
+            loop {
+                let sleep_ms = {
+                    let guard = slot.borrow();
+                    match guard.as_ref() {
+                        Some(wv) if wv.is_active() => {
+                            if wv.is_visible() {
+                                16
+                            } else {
+                                250
+                            }
+                        }
+                        Some(_) | None => break,
+                    }
+                };
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(sleep_ms))
+                    .await;
+                let (keep_going, changed) = {
+                    let guard = slot.borrow();
+                    match guard.as_ref() {
+                        Some(wv) if wv.is_active() => {
+                            if !wv.is_visible() {
+                                (true, false)
+                            } else {
+                                wv.pump();
+                                let url = wv.current_url();
+                                let loading = wv.is_loading();
+                                let changed = url != last_url || loading != last_loading;
+                                last_url = url;
+                                last_loading = loading;
+                                (true, changed)
+                            }
+                        }
+                        Some(_) | None => (false, false),
+                    }
+                };
+                if !keep_going {
+                    break;
+                }
+                if changed {
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }
+            }
+            let _ = this.update(cx, |shell, _| shell.webview_pump_task = None);
+        }));
+    }
+
     pub(super) fn close_rail_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_live_webview();
         self.rail_detail = None;
         self.rail_find.close();
         self.rail_find_input
@@ -527,6 +647,7 @@ impl Shell {
                     .and_then(|v| v.page())
                     .map(|p| vec![p.text.clone()])
                     .unwrap_or_default(),
+                RailDetail::WebPreview { .. } => Vec::new(),
             }
         };
         self.rail_find
@@ -641,6 +762,9 @@ impl Shell {
                 self.open_selection_menu(menu_ev, window, cx);
             }
             TranscriptViewEvent::LinkClicked(url) => self.open_link(url, window, cx),
+            TranscriptViewEvent::PreviewUrl(url) => {
+                self.open_web_preview(url.clone(), None, window, cx);
+            }
             TranscriptViewEvent::OpenFile(path) => self.open_abs_file(path, window, cx),
             TranscriptViewEvent::PermissionDecision {
                 id,
@@ -1002,6 +1126,7 @@ impl Shell {
             }
             UiCommand::Quit => cx.quit(),
             UiCommand::SessionLeft => {
+                self.close_live_webview();
                 self.rail_detail = None;
                 self.clear_rail_file_view();
                 cx.notify();

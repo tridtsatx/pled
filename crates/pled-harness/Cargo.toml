@@ -65,6 +65,8 @@ embed-resource = "3"
 [features]
 default = ["gui", "mimalloc"]
 gui = ["dep:pled-harness-gui"]
+# Experimental embedded live WebView preview (Linux X11/XWayland + WebKitGTK 4.1).
+webview = ["gui", "pled-harness-gui/webview"]
 # Compatibility no-ops: ACP and extra tree-sitter grammars now live in `pled-daemon`.
 acp = []
 lang-extra = []

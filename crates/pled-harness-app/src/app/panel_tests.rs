@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use pled_harness_client::{ClientError, ClientEventContext};
 use pled_harness_types::{
-    AgentId, Config, Effort, Mode, ModelRoute, Reply, SessionId, SessionMeta, TranscriptItem,
-    TranscriptKind,
+    AgentId, AutoEffortMode, Config, Effort, Mode, ModelRoute, Reply, SessionId, SessionMeta,
+    TranscriptItem, TranscriptKind,
 };
 
 use super::{begin_panel_load, fold_load_older_agent_history_reply, fold_load_panel_reply};
@@ -22,6 +22,7 @@ fn make_state(agent: &AgentId) -> (ClientState, ClientEventContext) {
         updated_at_ms: 1,
         model: ModelRoute::new("mock", "m"),
         effort: Effort::Medium,
+        auto_effort: AutoEffortMode::default(),
         mode: Mode::Build,
         first_prompt: None,
         zdr: false,

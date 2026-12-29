@@ -73,7 +73,8 @@ impl Base {
 /// `Session::offered_tools` narrows them.
 fn base(tier: ModelTier) -> Base {
     let profile = ModelProfile::builtin(tier);
-    let main = pled_harness_tools::orchestrator_tools(&daemon_tools(), false);
+    let main = pled_harness_tools::orchestrator_tools(&daemon_tools(), false)
+        .without(pled_harness_tools::builtin::set_effort::NAME);
     let defs = crate::profile::offered(main, &profile).definitions();
     // Not in the system prompt any more, but still in every request: the history's
     // first `<state_update>` (`state_update::compose`).

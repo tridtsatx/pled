@@ -409,6 +409,7 @@ async fn open_session_unlocked(
                 updated_at_ms: now,
                 model: model_route.clone(),
                 effort,
+                auto_effort: pled_harness_types::AutoEffortMode::Off,
                 mode,
                 first_prompt: None,
                 zdr: false,

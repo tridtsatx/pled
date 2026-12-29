@@ -78,6 +78,7 @@ pub(super) fn allowed_for_origin(request: &Request, origin: &ConnectionOrigin) -
         | Request::SetModel(_)
         | Request::SetFusion { .. }
         | Request::SetEffort { .. }
+        | Request::SetAutoEffort { .. }
         | Request::StopAgent { .. }
         | Request::SteerAgent { .. }
         | Request::GetToolCall { .. }

@@ -61,8 +61,8 @@ pub struct RailDetailActions {
     pub on_file_view_mode: UiArgCallback<FileViewMode>,
     pub on_file_copy_content: UiCallback,
     pub on_file_copy_path: UiCallback,
-    /// Takes a screenshot of a page (an HTML file's `file://` URL).
-    pub on_preview: UiArgCallback<String>,
+    /// Opens a live preview of `(url, optional_source_file)` in the Activity rail.
+    pub on_preview: UiArg2Callback<String, Option<String>>,
     /// Follows a link (an entry of a listed folder).
     pub on_open_link: UiArgCallback<String>,
     /// Requests older transcript history for the viewed subagent (`load_older_agent_history`).
@@ -88,8 +88,10 @@ pub struct RailDetailModel<'a> {
     pub file_path_copied: bool,
     /// The host a remote window drives (its files are there).
     pub remote_host: Option<&'a str>,
-    /// The screenshot of the viewed HTML file, when one was asked for.
+    /// The screenshot of the viewed HTML file (or fallback WebView shot), when one was asked for.
     pub file_preview: Option<PreviewState>,
+    /// Live WebView state when [`RailDetail::WebPreview`] is open.
+    pub webview: Option<super::rail_webview::WebViewPanelState>,
     pub steer_input: Entity<InlineInput>,
     pub focus_handle: FocusHandle,
     pub scroll_handle: ScrollHandle,
@@ -125,6 +127,11 @@ pub fn render_rail_detail(
         RailDetail::File(path) => {
             file_name(model.file.map_or(path.as_str(), FileViewer::path)).to_owned()
         }
+        RailDetail::WebPreview { url, source_file } => source_file
+            .as_deref()
+            .map(file_name)
+            .unwrap_or(url.as_str())
+            .to_owned(),
     };
     let on_back = actions.on_back.clone();
 
@@ -139,6 +146,13 @@ pub fn render_rail_detail(
         RailDetail::FileDiff(path) => render_file_diff_detail(path, &model, cx),
         RailDetail::ToolOutput(_) => render_output_detail(&model, &actions, cx),
         RailDetail::File(_) => render_file_detail(&model, &actions, cx),
+        RailDetail::WebPreview { url, source_file } => super::rail_webview::render_webview_detail(
+            url,
+            source_file.as_deref(),
+            &model,
+            &actions,
+            cx,
+        ),
     };
 
     div()
@@ -179,7 +193,8 @@ pub fn render_rail_detail(
                         RailDetail::Agent(_)
                         | RailDetail::Task(_)
                         | RailDetail::ToolOutput(_)
-                        | RailDetail::File(_) => div()
+                        | RailDetail::File(_)
+                        | RailDetail::WebPreview { .. } => div()
                             .truncate()
                             .text_color(theme.fg_strong)
                             .child(single_line_label(&title)),

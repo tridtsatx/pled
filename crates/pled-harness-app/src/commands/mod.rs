@@ -145,6 +145,18 @@ pub fn execute<T: TranscriptRender, D>(
                     .position(|e| *e == state.effort())
                     .unwrap_or(1);
                 vec![CommandEffect::Ui(UiCommand::EffortPicker { current_index })]
+            } else if let Some(auto_mode) = pled_harness_types::AutoEffortMode::parse(&arg) {
+                if auto_mode.is_enabled() && !state.supports_effort_updates() {
+                    state.push_notice_with_level(
+                        ToastLevel::Warn,
+                        t!("shell-effort-auto-unsupported"),
+                    );
+                    vec![]
+                } else {
+                    vec![CommandEffect::Action(Action::Send(
+                        Request::SetAutoEffort { mode: auto_mode },
+                    ))]
+                }
             } else if let Some(eff) = Effort::parse(&arg) {
                 if !state.effort_supported(eff) {
                     state.push_notice_with_level(

@@ -70,6 +70,8 @@ pub struct RolesConfig {
     pub compaction: RoleTier,
     /// Fusion's sidekick model.
     pub sidekick: RoleTier,
+    /// Fast model that selects reasoning effort before each turn in `decider` auto-effort mode.
+    pub effort_decider: RoleTier,
 }
 
 impl Default for RolesConfig {
@@ -79,6 +81,7 @@ impl Default for RolesConfig {
             title: RoleTier::Nano,
             compaction: RoleTier::Flash,
             sidekick: RoleTier::Standard,
+            effort_decider: RoleTier::Nano,
         }
     }
 }

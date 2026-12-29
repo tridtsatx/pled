@@ -23,6 +23,8 @@ pub(crate) enum SideRequest {
     /// A generated session title, including an attempt whose answer was discarded.
     Title,
     Explain,
+    /// An automatic reasoning-effort classification call before a fresh user turn.
+    EffortDecider,
 }
 
 /// Partial events are cumulative snapshots of one request, not token deltas.
@@ -78,6 +80,10 @@ impl Session {
             }
             SideRequest::Title => (pled_harness_types::TITLE_TURN_PREFIX, "title"),
             SideRequest::Explain => (pled_harness_types::IDLE_REQUEST_TURN_PREFIX, "explain"),
+            SideRequest::EffortDecider => (
+                pled_harness_types::IDLE_REQUEST_TURN_PREFIX,
+                "effort_decider",
+            ),
         };
         let request = kind != SideRequest::SummaryTotal;
         let call = self.measure_call(route, usage, work, request, observation);

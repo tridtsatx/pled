@@ -41,6 +41,20 @@ impl Store {
             .await
     }
 
+    /// Update only `content_json` for an existing message (leaving FTS `text` untouched).
+    pub async fn update_message_json(
+        &self,
+        session: &SessionId,
+        agent: &AgentId,
+        seq: u64,
+        msg: Arc<Message>,
+    ) -> Result<(), StoreError> {
+        let session = session.clone();
+        let agent = agent.clone();
+        self.call(move |conn| queries::update_message_json(conn, &session, &agent, seq, &msg))
+            .await
+    }
+
     pub async fn append_user_message(
         &self,
         session: &SessionId,

@@ -174,7 +174,12 @@ impl Shell {
             return self.wrap_rail_with_resize_handle(overview, cx);
         };
 
-        let detail_el = self.render_rail_detail_element(detail, px(layout.rail_detail_w), cx);
+        let detail_el = self.render_rail_detail_element(
+            detail,
+            px(layout.rail_detail_w),
+            self.webview_should_show(layout),
+            cx,
+        );
         if layout.rail_split {
             let overview = self.wrap_rail_with_resize_handle(overview, cx);
             let detail_el = self.wrap_detail_with_resize_handle(detail_el, cx);
@@ -191,15 +196,32 @@ impl Shell {
         }
     }
 
+    fn webview_should_show(&self, layout: &DockLayout) -> bool {
+        matches!(self.rail_detail, Some(RailDetail::WebPreview { .. }))
+            && self.active_view == ActiveView::Chat
+            && self.first_run.is_none()
+            && layout.rail_docked
+            && self.overlay.is_none()
+            && self.drawer.is_none()
+            && self.eviction_dialog.is_none()
+            && self.cli_dialog.is_none()
+            && self.setup_dialog.is_none()
+            && self.report_dialog.is_none()
+            && self.session_menu.is_none()
+            && self.message_jump.is_none()
+    }
+
     fn render_rail_detail_element(
         &self,
         detail: &RailDetail,
         width: Pixels,
+        webview_visible: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let file_preview = self.rail_file_preview(cx);
+        let file_preview = self.rail_file_preview(detail, cx);
         let file_view = self.rail_file_view.as_ref().map(|st| st.view.clone());
         let (file_content_copied, file_path_copied) = self.rail_file_copy_flags(cx);
+        let webview = self.rail_webview_state(detail, webview_visible, cx);
         let app = self.app.read(cx);
         let w_back = cx.weak_entity();
         let w_stop = cx.weak_entity();
@@ -235,6 +257,7 @@ impl Shell {
                 file_path_copied,
                 remote_host: app.remote().map(|host| host.name()),
                 file_preview,
+                webview,
                 steer_input: self.steer_input.clone(),
                 focus_handle: self.rail_detail_focus.clone(),
                 scroll_handle: self.rail_detail_scroll.clone(),
@@ -340,11 +363,10 @@ impl Shell {
                         shell.update(cx, |this, cx| this.copy_rail_file_path(cx));
                     }
                 }),
-                on_preview: Rc::new(move |url, _, cx| {
+                on_preview: Rc::new(move |url, source_file, window, cx| {
                     if let Some(shell) = w_preview.upgrade() {
                         shell.update(cx, |this, cx| {
-                            let previews = this.transcript.read(cx).web_previews().clone();
-                            previews.update(cx, |previews, cx| previews.shoot(url, cx));
+                            this.open_web_preview(url, source_file, window, cx);
                         });
                     }
                 }),
@@ -366,16 +388,107 @@ impl Shell {
         )
     }
 
-    /// The screenshot state of the HTML file the rail's viewer shows, if one was asked for.
-    fn rail_file_preview(&self, cx: &mut Context<Self>) -> Option<PreviewState> {
-        let app = self.app.read(cx);
-        let page = app.file_viewer.as_ref()?.page()?;
-        if app.remote().is_some() || file_kind(&page.path) != FileKind::Html {
-            return None;
-        }
-        let url = file_url(&page.path);
+    /// The screenshot state of the viewed HTML file (or fallback WebView preview), if asked for.
+    fn rail_file_preview(
+        &self,
+        detail: &RailDetail,
+        cx: &mut Context<Self>,
+    ) -> Option<PreviewState> {
+        let url = match detail {
+            RailDetail::WebPreview { url, .. } => url.clone(),
+            RailDetail::Agent(_)
+            | RailDetail::Task(_)
+            | RailDetail::FileDiff(_)
+            | RailDetail::ToolOutput(_)
+            | RailDetail::File(_) => {
+                let app = self.app.read(cx);
+                let page = app.file_viewer.as_ref()?.page()?;
+                if app.remote().is_some() || file_kind(&page.path) != FileKind::Html {
+                    return None;
+                }
+                file_url(&page.path)
+            }
+        };
         let previews = self.transcript.read(cx).web_previews().clone();
         previews.update(cx, |previews, _| previews.state(&url))
+    }
+
+    fn rail_webview_state(
+        &self,
+        detail: &RailDetail,
+        visible: bool,
+        cx: &gpui::App,
+    ) -> Option<super::rail_webview::WebViewPanelState> {
+        let RailDetail::WebPreview { url, source_file } = detail else {
+            return None;
+        };
+        let (shown_url, shown_source, loading, status) = {
+            let slot = self.live_webview.borrow();
+            match slot.as_ref() {
+                Some(wv) => (
+                    wv.current_url(),
+                    wv.source_file()
+                        .map(str::to_owned)
+                        .or_else(|| source_file.clone()),
+                    wv.is_loading(),
+                    wv.status().clone(),
+                ),
+                None => (
+                    url.clone(),
+                    source_file.clone(),
+                    false,
+                    crate::webview::WebViewStatus::Fallback(pled_harness_i18n::t!(
+                        "shell-rail-webview-fallback-feature"
+                    )),
+                ),
+            }
+        };
+        let slot_bounds = Rc::clone(&self.live_webview);
+        let slot_back = Rc::clone(&self.live_webview);
+        let slot_fwd = Rc::clone(&self.live_webview);
+        let slot_reload = Rc::clone(&self.live_webview);
+        let slot_devtools = Rc::clone(&self.live_webview);
+        let previews_fallback = self.transcript.read(cx).web_previews().clone();
+        Some(super::rail_webview::WebViewPanelState {
+            url: shown_url,
+            source_file: shown_source,
+            loading,
+            status,
+            visible,
+            on_bounds: Rc::new(move |bounds, visible, window, _| {
+                if let Some(wv) = slot_bounds.borrow_mut().as_mut() {
+                    wv.sync_bounds(
+                        crate::webview::WebViewBounds::from_gpui(bounds, window.scale_factor()),
+                        visible,
+                    );
+                }
+            }),
+            on_back_nav: Rc::new(move |_, _| {
+                if let Some(wv) = slot_back.borrow().as_ref() {
+                    wv.go_back();
+                }
+            }),
+            on_forward_nav: Rc::new(move |_, _| {
+                if let Some(wv) = slot_fwd.borrow().as_ref() {
+                    wv.go_forward();
+                }
+            }),
+            on_reload: Rc::new(move |_, _| {
+                if let Some(wv) = slot_reload.borrow().as_ref() {
+                    wv.reload();
+                }
+            }),
+            on_devtools: Rc::new(move |_, _| {
+                if let Some(wv) = slot_devtools.borrow().as_ref() {
+                    wv.toggle_devtools();
+                }
+            }),
+            on_shoot_fallback: Rc::new(move |target_url, _, cx| {
+                if crate::webview::is_allowed_preview_url(&target_url) {
+                    previews_fallback.update(cx, |previews, cx| previews.shoot(target_url, cx));
+                }
+            }),
+        })
     }
 
     fn render_center_pane(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -475,12 +588,17 @@ impl Shell {
             ActiveOverlay::EffortPopover { anchor } => {
                 let app = self.app.read(cx);
                 let current = app.core.effort();
+                let auto_effort = app.core.auto_effort();
+                let supports_effort_updates = app.core.supports_effort_updates();
                 let supported = app.core.supported_efforts().map(|s| s.to_vec());
                 let w_sel = cx.weak_entity();
+                let w_auto = cx.weak_entity();
                 let w_close = cx.weak_entity();
                 Some(render_effort_popover(
                     *anchor,
                     current,
+                    auto_effort,
+                    supports_effort_updates,
                     supported.as_deref(),
                     // Keep the popover open: the slider reports on mouse-down, which
                     // also starts a drag; Esc / click outside close it.
@@ -488,6 +606,13 @@ impl Shell {
                         if let Some(shell) = w_sel.upgrade() {
                             shell.update(cx, |this, cx| {
                                 this.app.update(cx, |app, cx| app.set_effort(eff, cx));
+                            });
+                        }
+                    }),
+                    Rc::new(move |mode, _window, cx| {
+                        if let Some(shell) = w_auto.upgrade() {
+                            shell.update(cx, |this, cx| {
+                                this.app.update(cx, |app, cx| app.set_auto_effort(mode, cx));
                             });
                         }
                     }),
@@ -663,6 +788,9 @@ impl Render for Shell {
 
         let overlay_el = self.render_active_overlay(cx);
         self.ensure_toast_timer(cx);
+        if let Some(wv) = self.live_webview.borrow_mut().as_mut() {
+            wv.set_visible(self.webview_should_show(&layout));
+        }
         let toasts_el = self.render_toasts_element(cx);
         let eviction_el = self.eviction_dialog.clone().map(|d| d.into_any_element());
         let cli_el = self.cli_dialog.clone().map(|d| d.into_any_element());

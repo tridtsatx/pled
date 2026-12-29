@@ -171,6 +171,7 @@ pub(crate) async fn stub_results(
     // The prompt changed from the first replaced result on: nothing of it is cached for sure.
     hist.forget_wire();
     drop(hist);
+    agent.clear_effort_tracking();
     if let Some(seq) = first_seq {
         // The provider's reasoning after `seq` no longer matches (`economy::mid_edit_point`),
         // and the next response tells how much of the kept prefix its cache still had

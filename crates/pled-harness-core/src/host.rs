@@ -87,6 +87,58 @@ impl ToolHost for SessionHost {
         }
     }
 
+    async fn set_effort(
+        &self,
+        effort: pled_harness_types::Effort,
+        reason: Option<String>,
+    ) -> Result<String, ToolError> {
+        if self.session.meta().auto_effort != pled_harness_types::AutoEffortMode::SelfTool {
+            return Err(ToolError::invalid(
+                "auto effort self-adjustment is disabled for this session",
+            ));
+        }
+        let agent = self
+            .owner_agent()
+            .ok_or_else(|| ToolError::invalid("calling agent no longer exists"))?;
+        let route = agent.info().model;
+        let provider = self
+            .session
+            .providers
+            .resolve(&route)
+            .await
+            .map_err(|e| ToolError::invalid(e.to_string()))?;
+        let Some(wire) = provider.effort_update_wire(&route.model) else {
+            return Err(ToolError::invalid(format!(
+                "model {route} does not support cache-safe mid-conversation effort updates"
+            )));
+        };
+        let clamped = self.session.clamp_effort_for(&route, effort).await;
+        if agent.id().is_main() {
+            self.session.set_effort(clamped).await;
+        } else {
+            let info = {
+                let mut info = agent.info.write().unwrap_or_else(|p| p.into_inner());
+                info.effort = clamped;
+                info.clone()
+            };
+            self.session.publish_agent(&agent, info).await;
+        }
+        let timing = if wire.applies_next_user_turn() {
+            "next user turn"
+        } else {
+            "next step"
+        };
+        let clamped_note = if clamped != effort {
+            format!(" (clamped from {effort})")
+        } else {
+            String::new()
+        };
+        let reason_note = reason.map(|r| format!(": {r}")).unwrap_or_default();
+        Ok(format!(
+            "Reasoning effort set to {clamped}{clamped_note} (takes effect on {timing}){reason_note}."
+        ))
+    }
+
     async fn request_permission(&self, draft: PermissionDraft) -> PermissionOutcome {
         self.request_permission_inner(draft, false).await
     }

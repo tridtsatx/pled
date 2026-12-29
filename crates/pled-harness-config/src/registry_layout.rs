@@ -120,8 +120,8 @@ pub static LAYOUT: &[SettingsGroup] = &[
 
     group(Model, "Defaults", &["provider.default", "provider.effort", "ui.new_session_model", "ui.new_session_custom_model", "provider.allowed_models"]),
     group(Model, "Fusion", &["ui.fusion"]),
-    group(Model, "Role defaults", &["roles.subagent", "roles.title", "roles.compaction", "roles.sidekick"]),
-    group(Model, "Helper models", &["session.title_model", "context.compaction_model", "permissions.explain_model"]),
+    group(Model, "Role defaults", &["roles.subagent", "roles.title", "roles.compaction", "roles.sidekick", "roles.effort_decider"]),
+    group(Model, "Helper models", &["session.title_model", "session.effort_decider_model", "context.compaction_model", "permissions.explain_model"]),
     group(Model, "Frontier profile", &["profiles.frontier.prompt", "profiles.frontier.edit", "profiles.frontier.whole_file_lines", "profiles.frontier.pruning", "profiles.frontier.keep_turns", "profiles.frontier.compact_ceiling", "profiles.frontier.default_effort", "profiles.frontier.counter_line"]),
     group(Model, "Standard profile", &["profiles.standard.prompt", "profiles.standard.edit", "profiles.standard.whole_file_lines", "profiles.standard.pruning", "profiles.standard.keep_turns", "profiles.standard.compact_ceiling", "profiles.standard.default_effort", "profiles.standard.counter_line"]),
     group(Model, "Flash profile", &["profiles.flash.prompt", "profiles.flash.edit", "profiles.flash.whole_file_lines", "profiles.flash.pruning", "profiles.flash.keep_turns", "profiles.flash.compact_ceiling", "profiles.flash.default_effort", "profiles.flash.counter_line"]),
