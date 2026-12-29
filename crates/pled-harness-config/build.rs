@@ -16,7 +16,11 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
-    let semver = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let semver = std::env::var("PLED_RELEASE_VERSION")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| std::env::var("CARGO_PKG_VERSION").unwrap_or_default());
     let commit = git(&["rev-parse", "--short", "HEAD"]).filter(|hash| !hash.is_empty());
     let build = commit.map(|hash| {
         // A new commit, checkout or `git add` reruns this; an unstaged edit
@@ -42,9 +46,12 @@ fn main() {
     });
     let (app, display) = match &build {
         Some(build) => (format!("{semver}+{build}"), format!("{semver} ({build})")),
-        None => (semver.clone(), semver),
+        None => (semver.clone(), semver.clone()),
     };
+    println!("cargo:rustc-env=PLED_RELEASE_VERSION={semver}");
     println!("cargo:rustc-env=PLED_APP_VERSION={app}");
     println!("cargo:rustc-env=PLED_DISPLAY_VERSION={display}");
+    println!("cargo:rerun-if-env-changed=PLED_RELEASE_VERSION");
+    println!("cargo:rerun-if-env-changed=PLED_BUILD_CHANNEL");
     println!("cargo:rerun-if-changed=build.rs");
 }

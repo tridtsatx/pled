@@ -26,6 +26,10 @@ const SAME_AS_ENGLISH_OK: &[&str] = &[
     // Placeables only: `{ $size } · { $kind }`, the same in both languages.
     "composer-attach-meta",
     "shell-sidebar-daemon-version",
+    "usage-stat-active-ratio",
+    // Channel names matching the config values `nightly` / `stable`.
+    "settings-update-chip-nightly",
+    "settings-update-chip-rollback",
     // Developer jargon Russian developers write in English (daemon, skills, diff, commit,
     // worktree, tokens, prompt, vision), plus feature and mode names that are also config
     // values (Remote, Shell, Build/Auto/Plan/Bypass, Frontier/Standard/Flash/Nano) and the

@@ -20,14 +20,22 @@ pub mod variant;
 
 use std::time::Duration;
 
-pub use install::{Installed, Progress, install, install_with_progress, old_paths, remove_old};
-pub use listing::{Release, WINDOWS_SETUP_SUFFIX, fetch_listing, newest};
+pub use install::{
+    Installed, Progress, install, install_for_channel, install_with_progress,
+    install_with_progress_for_channel, old_paths, remove_old,
+};
+pub use listing::{
+    Release, WINDOWS_SETUP_SUFFIX, artifact_url, channel_downloads_base, fetch_listing,
+    fetch_listing_for, newest, newest_for_channel, parse_for_channel,
+};
 pub use state::{CHECK_INTERVAL_SECS, CheckState};
 pub use target::{NotReplaceable, replaceable_exe};
 pub use variant::{own_variant, windows_variant};
 
-/// The running version (`1.1.0`), the one releases are compared with.
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The running version (`1.3.1` or `1.3.1-nightly.20261229`), the one releases are compared with.
+pub const CURRENT_VERSION: &str = pled_harness_config::RELEASE_VERSION;
+/// The release channel baked into this binary.
+pub const CURRENT_CHANNEL: pled_harness_types::UpdateChannel = pled_harness_config::BUILD_CHANNEL;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// A transfer that makes no progress for this long fails.

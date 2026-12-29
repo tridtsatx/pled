@@ -47,7 +47,7 @@ pub use runtime::*;
 pub use telemetry::{DEFAULT_TELEMETRY_URL, TelemetryConfig};
 pub use tools::*;
 pub use ui::*;
-pub use update::{DEFAULT_UPDATE_BASE_URL, UpdateConfig};
+pub use update::{DEFAULT_UPDATE_BASE_URL, UpdateChannel, UpdateConfig};
 pub use voice::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

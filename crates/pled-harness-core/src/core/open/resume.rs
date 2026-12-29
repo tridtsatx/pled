@@ -38,7 +38,39 @@ pub(super) async fn resume_session(
         .await
         .unwrap_or_default();
 
-    let usage = core.deps.store.usage_totals(&session_id).await?;
+    let mut usage = core.deps.store.usage_totals(&session_id).await?;
+    if usage.unpriced_requests > 0
+        && let Some(ref_index) = core.providers().reference().snapshot()
+        && let Ok(routes) = core.deps.store.session_unbilled_routes(&session_id).await
+    {
+        let mut est_total = 0.0_f64;
+        let mut priced_requests = 0_u32;
+        for bucket in routes {
+            let (provider, model) = bucket
+                .route
+                .split_once('/')
+                .unwrap_or(("unknown", bucket.route.as_str()));
+            let Some(pricing) = ref_index.reference_api_price(provider, model) else {
+                continue;
+            };
+            let u = pled_harness_types::Usage {
+                input_tokens: bucket.input_tokens,
+                output_tokens: bucket.output_tokens,
+                cache_read_tokens: bucket.cache_read_tokens,
+                cache_write_tokens: bucket.cache_write_tokens,
+                reasoning_tokens: 0,
+            };
+            let cost = pricing.prices_at(0).cost_usd(&u);
+            if cost.is_finite() && cost > 0.0 {
+                est_total += cost;
+                priced_requests = priced_requests.saturating_add(bucket.unpriced_requests);
+            }
+        }
+        if est_total > 0.0 {
+            usage.estimated_api_cost_usd = Some(est_total);
+            usage.unpriced_requests = usage.unpriced_requests.saturating_sub(priced_requests);
+        }
+    }
 
     let mut stored_agents = core.deps.store.agents_with_restore(&session_id).await?;
     let persisted_tasks = core.deps.store.list_tasks(&session_id).await?;

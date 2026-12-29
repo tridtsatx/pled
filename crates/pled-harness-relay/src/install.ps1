@@ -3,8 +3,8 @@
 #   irm https://pled.sh | iex
 #   iex "& {$(irm https://pled.sh)} [install|update|uninstall] [--yes] [--purge]"
 #   (not [scriptblock]::Create: ConstrainedLanguage refuses it)
-# Environment: PLED_INSTALL_BASE (downloads, default https://pled.sh), PLED_VARIANT
-# (windows-v3|windows-v2), PLED_VERSION (default: the newest published), PLED_INSTALL_DIR
+# Environment: PLED_INSTALL_BASE (downloads, default https://pled.sh), PLED_CHANNEL (stable|nightly),
+# PLED_VARIANT (windows-v3|windows-v2), PLED_VERSION (default: the newest published), PLED_INSTALL_DIR
 # (default %LOCALAPPDATA%\Programs\Pled), PLED_DESKTOP (1: always add the Start-menu shortcut and the pled:// link handler,
 # 0: never; default: add it, since a Windows session always has a desktop).
 # Needs no admin: the binary goes under %LOCALAPPDATA% and PATH is the user's (HKCU:\Environment).
@@ -17,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Set by Read-Args / Main; the env overrides are read in Main, never at parse time.
 $script:BASE = 'https://pled.sh'
+$script:CHANNEL = 'stable'
 $script:CMD = 'install'
 $script:YES = $false
 $script:PURGE = $false
@@ -62,21 +63,30 @@ Commands:
                Installed apps entry (also: remove, delete)
 
 Options:
-  --yes        answer yes to every question
-  --purge      with uninstall: delete only known Pled Harness settings and data
-  -h, --help   show this text
+  --channel <name>  release channel: stable (default) or nightly
+  --yes             answer yes to every question
+  --purge           with uninstall: delete only known Pled Harness settings and data
+  -h, --help        show this text
 
-Environment: PLED_INSTALL_DIR, PLED_INSTALL_BASE, PLED_VARIANT, PLED_VERSION, PLED_DESKTOP.
+Environment: PLED_INSTALL_DIR, PLED_INSTALL_BASE, PLED_CHANNEL, PLED_VARIANT, PLED_VERSION, PLED_DESKTOP.
 '@ | Write-Host
 }
 
-# Fills CMD, YES and PURGE; anything unknown prints the usage and exits 2.
+# Fills CMD, CHANNEL, YES and PURGE; anything unknown prints the usage and exits 2.
 function Read-Args([string[]]$ArgList) {
     $given = 0
-    foreach ($a in $ArgList) {
+    for ($i = 0; $i -lt $ArgList.Count; $i++) {
+        $a = $ArgList[$i]
         switch -Regex ($a) {
             '^(install|update)$' { $script:CMD = $a; $given++; continue }
             '^(uninstall|remove|delete)$' { $script:CMD = 'uninstall'; $given++; continue }
+            '^--channel$' {
+                if ($i + 1 -ge $ArgList.Count) { Say '--channel needs stable or nightly'; Show-Usage; exit 2 }
+                $i++
+                $script:CHANNEL = $ArgList[$i].ToLowerInvariant()
+                continue
+            }
+            '^--channel=(.+)$' { $script:CHANNEL = $Matches[1].ToLowerInvariant(); continue }
             '^--yes$' { $script:YES = $true; continue }
             '^--purge$' { $script:PURGE = $true; continue }
             '^(-h|--help)$' { Show-Usage; exit 0 }
@@ -84,6 +94,9 @@ function Read-Args([string[]]$ArgList) {
         }
     }
     if ($given -gt 1) { Say 'one command at a time'; Show-Usage; exit 2 }
+    if ($script:CHANNEL -notin 'stable', 'nightly') {
+        Say "unknown channel: $script:CHANNEL (expected stable or nightly)"; Show-Usage; exit 2
+    }
     if ($script:PURGE -and $script:CMD -ne 'uninstall') {
         Say '--purge goes with uninstall'; Show-Usage; exit 2
     }
@@ -168,17 +181,36 @@ function Read-Listing([string]$Json) {
 }
 
 # Splits pled-harness-<version>-x86_64-windows-<variant>.(zip|exe) into @(version, variant), the variant
-# as the installer names it (windows-v3): @() otherwise.
-function Split-Name([string]$Name) {
-    if ($Name -match '^pled-harness-([0-9][0-9.]*)-x86_64-windows-(v[0-9]+)\.(zip|exe)$') {
-        return , @($Matches[1], "windows-$($Matches[2])")
+# as the installer names it (windows-v3): @() otherwise. Filters by channel when specified.
+function Split-Name([string]$Name, [string]$Channel = '') {
+    if ($Name -match '^pled-harness-([0-9][0-9.]*(?:-nightly\.[0-9]+(?:\.[0-9A-Za-z]+)?)?)-x86_64-windows-(v[0-9]+)\.(zip|exe)$') {
+        $ver = $Matches[1]
+        $isNightly = $ver -like '*-nightly.*'
+        if ($Channel -eq 'nightly' -and -not $isNightly) { return @() }
+        if ($Channel -eq 'stable' -and $isNightly) { return @() }
+        return , @($ver, "windows-$($Matches[2])")
     }
     return @()
 }
 
-# $true when dotted version $A is newer than $B (numeric per part, missing parts are 0).
+# Splits a version string into (coreParts, nightlyStampParts_or_empty).
+function Split-VersionParts([string]$V) {
+    $core = $V
+    $nightly = @()
+    if ($V -match '^([0-9.]+)-nightly\.([0-9]+)(?:\.([0-9A-Za-z]+))?$') {
+        $core = $Matches[1]
+        $nightly = @($Matches[2])
+        if ($Matches[3]) { $nightly += $Matches[3] }
+    }
+    return , @(@($core -split '\.'), $nightly)
+}
+
+# $true when version $A is newer than $B (numeric per part; nightly sorts after stable of same core,
+# comparing all stamp parts, matching pled-harness-types::update).
 function Test-Newer([string]$A, [string]$B) {
-    $x = @($A -split '\.'); $y = @($B -split '\.')
+    $pa = Split-VersionParts $A
+    $pb = Split-VersionParts $B
+    $x = $pa[0]; $y = $pb[0]
     $n = $x.Count
     if ($y.Count -gt $n) { $n = $y.Count }
     for ($i = 0; $i -lt $n; $i++) {
@@ -186,14 +218,29 @@ function Test-Newer([string]$A, [string]$B) {
         $yi = if ($i -lt $y.Count) { [int]('0' + $y[$i]) } else { 0 }
         if ($xi -ne $yi) { return $xi -gt $yi }
     }
+    $na = $pa[1]; $nb = $pb[1]
+    if ($na.Count -eq 0 -and $nb.Count -eq 0) { return $false }
+    if ($na.Count -gt 0 -and $nb.Count -eq 0) { return $true }
+    if ($na.Count -eq 0 -and $nb.Count -gt 0) { return $false }
+    $sn = $na.Count
+    if ($nb.Count -gt $sn) { $sn = $nb.Count }
+    for ($i = 0; $i -lt $sn; $i++) {
+        $sa = if ($i -lt $na.Count) { [string]$na[$i] } else { '0' }
+        $sb = if ($i -lt $nb.Count) { [string]$nb[$i] } else { '0' }
+        if ($sa -match '^[0-9]+$' -and $sb -match '^[0-9]+$') {
+            if ([int64]$sa -ne [int64]$sb) { return [int64]$sa -gt [int64]$sb }
+        } elseif ($sa -ne $sb) {
+            return ([string]::CompareOrdinal($sa, $sb) -gt 0)
+        }
+    }
     return $false
 }
 
-# The highest version listed for $Variant, or ''.
+# The highest version listed for $Variant on the active channel, or ''.
 function Newest-Version($Files, [string]$Variant) {
     $best = ''
     foreach ($f in $Files) {
-        $pair = Split-Name ([string]$f.name)
+        $pair = Split-Name ([string]$f.name) $script:CHANNEL
         if ($pair.Count -ne 2 -or $pair[1] -ne $Variant) { continue }
         if ($best -eq '' -or (Test-Newer $pair[0] $best)) { $best = $pair[0] }
     }
@@ -222,14 +269,29 @@ function Get-Sha256([string]$Path) {
     Die "cannot compute the sha256 of $Path"
 }
 
+function Get-DownloadPrefix {
+    if ($script:CHANNEL -eq 'nightly') { return "$script:BASE/download/nightly" }
+    return "$script:BASE/download"
+}
+
+function Get-ListingUrl {
+    if ($script:CHANNEL -eq 'nightly') { return "$script:BASE/download/nightly/" }
+    return "$script:BASE/downloads.json"
+}
+
+function Fetch-ListingJson([string]$Url) {
+    return (Invoke-WebRequest -UseBasicParsing -Headers @{ Accept = 'application/json' } -Uri $Url).Content
+}
+
 # Downloads $File into $TMP and checks it against its .sha256; stops on any difference.
 function Get-File([string]$File) {
+    $prefix = Get-DownloadPrefix
     $size = Listed-Size $script:FILES $File
     $sizeText = if ($null -eq $size) { '' } else { '{0:N1} MiB' -f ($size / 1MB) }
-    try { Fetch-File "$script:BASE/download/$File" $script:TMP }
+    try { Fetch-File "$prefix/$File" $script:TMP }
     catch { Die "download of $File failed: $($_.Exception.Message)" }
     Ok 'Download' "$File $sizeText"
-    try { $sumfile = Fetch-Text "$script:BASE/download/$File.sha256" }
+    try { $sumfile = Fetch-Text "$prefix/$File.sha256" }
     catch { Die "download of $File.sha256 failed: $($_.Exception.Message)" }
     $expected = ($sumfile.Trim() -split '\s+')[0].ToLowerInvariant()
     if ($expected -notmatch '^[0-9a-f]{64}$') { Die "$File.sha256 is not a sha256 digest" }
@@ -277,11 +339,12 @@ function Assert-Harness([string]$Path) {
     if (-not (Test-Harness $Path)) { Die "refusing to use ${Path}: not a Pled Harness installation" }
 }
 
-# The version pled.exe at $Path reports ("pled 1.2.0" -> "1.2.0"), '' when it cannot run.
+# The version pled.exe at $Path reports ("pled 1.2.0" or "pled 1.3.1-nightly.20261229+abc" -> base version), '' when it cannot run.
 function Installed-Version([string]$Path) {
     try { $line = & $Path --version 2>$null | Select-Object -First 1 } catch { return '' }
     if (-not $line) { return '' }
-    return (($line -split '\s+')[1] -split '[^0-9.]')[0]
+    $tok = (($line -split '\s+')[1] -split '\+')[0]
+    return ($tok -split '[^0-9A-Za-z.-]')[0]
 }
 
 # Hands the Windows side to the installed binary: user PATH, Start-menu shortcut, pled://
@@ -345,11 +408,12 @@ function Do-Install {
     else { Ok 'Build' 'no AVX2 -> v2 baseline build' }
 
     # 2. The version: pinned, or the newest the listing has for this variant.
+    $listingUrl = Get-ListingUrl
     if (-not $script:VERSION) {
-        try { $script:FILES = Read-Listing (Fetch-Text "$script:BASE/downloads.json") }
-        catch { Die "cannot read $script:BASE/downloads.json: $($_.Exception.Message)" }
+        try { $script:FILES = Read-Listing (Fetch-ListingJson $listingUrl) }
+        catch { Die "cannot read ${listingUrl}: $($_.Exception.Message)" }
         $script:VERSION = Newest-Version $script:FILES $variant
-        $found = 'newest published'
+        $found = if ($script:CHANNEL -eq 'nightly') { 'newest nightly' } else { 'newest published' }
         # No AVX2 build published (yet): the baseline build runs on every x86_64 CPU, and
         # pled update moves to the AVX2 build once one appears.
         if (-not $script:VERSION -and $variant -eq 'windows-v3' -and -not $env:PLED_VARIANT) {
@@ -360,7 +424,7 @@ function Do-Install {
     } else {
         $found = 'pinned by PLED_VERSION'
         # Only for the download size; a pinned version works without the listing.
-        try { $script:FILES = Read-Listing (Fetch-Text "$script:BASE/downloads.json") } catch { $script:FILES = @() }
+        try { $script:FILES = Read-Listing (Fetch-ListingJson $listingUrl) } catch { $script:FILES = @() }
     }
     if (-not $script:VERSION) { Die "no pled build for $variant is published at $script:BASE" }
     if ($script:VERSION -match '[^0-9A-Za-z._-]') { Die "bad version: $script:VERSION" }
@@ -388,10 +452,11 @@ function Do-Install {
         Assert-Harness $dest
         $curv = Installed-Version $dest
         if ($curv) { Ok 'Installed' "pled $curv" } else { Ok 'Installed' $dest }
+        $curCh = if ($curv -like '*-nightly.*') { 'nightly' } else { 'stable' }
         if (-not $curv) {
             Warn "cannot read the version of $dest; installing $script:VERSION over it"
-        } elseif ($env:PLED_VERSION) {
-            # A pinned version is installed unless it is the one already there.
+        } elseif ($env:PLED_VERSION -or $curCh -ne $script:CHANNEL) {
+            # A pinned version or channel switch is installed unless it is the exact version already there.
             if ($curv -eq $script:VERSION) { Hint "pled $curv is up to date"; return }
         } elseif (-not (Test-Newer $script:VERSION $curv)) {
             Hint "pled $curv is up to date"; return
@@ -523,9 +588,12 @@ function Do-Uninstall {
 
 function Main([string[]]$ArgList) {
     Enable-Tls12
+    # Read PLED_CHANNEL before CLI args so explicit --channel always wins over the environment.
+    if ($env:PLED_CHANNEL) { $script:CHANNEL = $env:PLED_CHANNEL.ToLowerInvariant() }
     Read-Args $ArgList
     if ($env:PLED_INSTALL_BASE) { $script:BASE = $env:PLED_INSTALL_BASE }
     $script:BASE = $script:BASE.TrimEnd('/')
+    if ($script:CHANNEL -notin 'stable', 'nightly') { Die 'PLED_CHANNEL must be stable or nightly' }
     if ($env:PLED_VERSION) { $script:VERSION = $env:PLED_VERSION }
     if ($env:PLED_INSTALL_DIR) { $script:INSTALL_DIR = $env:PLED_INSTALL_DIR }
     if ($null -ne $env:PLED_DESKTOP) { $script:DESKTOP = $env:PLED_DESKTOP }

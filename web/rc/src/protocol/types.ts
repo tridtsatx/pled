@@ -169,6 +169,7 @@ export interface UsageTotals {
   turns: number;
   warm_pings: number;
   cost_usd?: number;
+  estimated_api_cost_usd?: number;
   unpriced_requests?: number;
   context_tokens: number;
   context_window?: number;

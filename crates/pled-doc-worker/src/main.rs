@@ -47,7 +47,10 @@ fn main() {
     init_allocator();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() == 1 && matches!(args[0].as_str(), "--version" | "-V") {
-        println!("pled-doc-worker {}", env!("CARGO_PKG_VERSION"));
+        let ver = option_env!("PLED_RELEASE_VERSION")
+            .filter(|v| !v.is_empty())
+            .unwrap_or(env!("CARGO_PKG_VERSION"));
+        println!("pled-doc-worker {ver}");
         std::process::exit(0);
     }
     // Accept either no args (direct spawn) or `doc-worker` (delegated from `pled`).

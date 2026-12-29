@@ -383,7 +383,12 @@ impl TranscriptView {
         let mut next_entries = build_timeline(&build_input);
         if !self.dismissed_notices.is_empty() {
             next_entries.retain(|e| {
-                !matches!(e.kind, TimelineEntryKind::Notice { cell_id, .. } if self.dismissed_notices.contains(&cell_id))
+                !matches!(
+                    e.kind,
+                    TimelineEntryKind::Notice { cell_id, .. }
+                        | TimelineEntryKind::WarnBlock { cell_id, .. }
+                        if self.dismissed_notices.contains(&cell_id)
+                )
             });
         }
 

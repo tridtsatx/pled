@@ -105,18 +105,6 @@ fn loss_on_a_filtered_stream_still_resyncs() {
     assert_eq!(state.take_resync_request(now), Some(Request::GetSnapshot));
 }
 
-fn warn_notices(state: &ClientState) -> Vec<String> {
-    state
-        .transcript
-        .cells
-        .iter()
-        .filter_map(|cell| match &cell.kind {
-            crate::state::CellKind::WarnBlock(text) => Some(text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
 fn empty_snapshot(state: &ClientState, seq: u64) -> pled_harness_types::SessionSnapshot {
     pled_harness_types::SessionSnapshot {
         meta: state.meta.clone().expect("attached"),
@@ -140,11 +128,19 @@ fn empty_snapshot(state: &ClientState, seq: u64) -> pled_harness_types::SessionS
     }
 }
 
-/// The notice rides on `Connected`, but the snapshot after it resets the
-/// transcript; it must land after that reset, once.
+/// Daemon version-change notices arrive as transient auto-dismissing toasts rather
+/// than permanent `WarnBlock` cells, survive the snapshot following `Connected`,
+/// are not duplicated, and expire after their TTL.
 #[test]
-fn daemon_version_notice_survives_the_snapshot_that_follows_connected() {
+fn daemon_version_notice_is_an_auto_dismissing_toast_not_a_warn_block() {
+    use std::time::Duration;
+
+    use pled_harness_types::ToastLevel;
+
+    use crate::state::TOAST_TTL_SECS;
+
     let mut state = attached_state();
+    let t0 = Instant::now();
     let change = pled_harness_client::DaemonVersionChange {
         daemon_version: "0.4.1".into(),
         daemon_protocol: 13,
@@ -159,19 +155,86 @@ fn daemon_version_notice_survives_the_snapshot_that_follows_connected() {
             pid: 7,
             version_change: Some(change),
         },
-        Instant::now(),
+        t0,
     ));
-    assert!(warn_notices(&state).is_empty(), "held until the snapshot");
-
-    assert!(state.apply_snapshot(empty_snapshot(&state, 5), Instant::now()));
-    assert_eq!(
-        warn_notices(&state),
-        vec![
-            "daemon was running an older build · restarted it, session reattached\n\
-             0.4.1 → 0.5.0 · protocol 13 → 14"
-                .to_string()
-        ]
+    assert!(
+        state.transcript.cells.is_empty(),
+        "must not push a permanent WarnBlock into the transcript"
     );
-    assert!(state.apply_snapshot(empty_snapshot(&state, 6), Instant::now()));
-    assert!(warn_notices(&state).is_empty(), "shown once, not re-pushed");
+    assert_eq!(state.toasts.len(), 1);
+    let toast = &state.toasts[0];
+    assert_eq!(toast.level, ToastLevel::Info);
+    assert_eq!(
+        toast.title,
+        "daemon was running an older build · restarted it, session reattached"
+    );
+    assert_eq!(
+        toast.detail.as_deref(),
+        Some("0.4.1 → 0.5.0 · protocol 13 → 14")
+    );
+    assert_eq!(
+        toast.auto_dismiss_ttl(),
+        Some(Duration::from_secs(TOAST_TTL_SECS))
+    );
+
+    assert!(state.apply_snapshot(empty_snapshot(&state, 5), t0));
+    assert!(state.transcript.cells.is_empty());
+    assert_eq!(state.toasts.len(), 1, "toast survives snapshot reset");
+
+    assert!(state.apply_snapshot(empty_snapshot(&state, 6), t0));
+    assert!(state.transcript.cells.is_empty());
+    assert_eq!(state.toasts.len(), 1, "shown once, not duplicated");
+
+    assert!(!state.prune_expired_toasts(t0 + Duration::from_secs(TOAST_TTL_SECS - 1)));
+    assert!(state.prune_expired_toasts(t0 + Duration::from_secs(TOAST_TTL_SECS)));
+    assert!(state.toasts.is_empty());
+}
+
+#[test]
+fn daemon_kept_busy_notice_is_an_auto_dismissing_warn_toast() {
+    use std::time::Duration;
+
+    use pled_harness_types::ToastLevel;
+
+    use crate::state::TOAST_ERROR_TTL_SECS;
+
+    let mut state = attached_state();
+    let t0 = Instant::now();
+    let change = pled_harness_client::DaemonVersionChange {
+        daemon_version: "1.2.1".into(),
+        daemon_protocol: 38,
+        client_version: "1.3.0".into(),
+        client_protocol: 39,
+        outcome: pled_harness_client::DaemonOutcome::KeptBusy,
+    };
+    assert!(state.apply_client_event(
+        ClientEvent::Connected {
+            context: context(),
+            daemon_version: "1.2.1".into(),
+            pid: 9,
+            version_change: Some(change),
+        },
+        t0,
+    ));
+    assert!(
+        state.transcript.cells.is_empty(),
+        "must not push a permanent WarnBlock into the transcript"
+    );
+    assert_eq!(state.toasts.len(), 1);
+    let toast = &state.toasts[0];
+    assert_eq!(toast.level, ToastLevel::Warn);
+    assert_eq!(
+        toast.auto_dismiss_ttl(),
+        Some(Duration::from_secs(TOAST_ERROR_TTL_SECS))
+    );
+    let detail = toast.detail.as_deref().expect("detail lines");
+    assert!(detail.contains("1.2.1"));
+    assert!(detail.contains("pled daemon stop"));
+
+    assert!(state.apply_snapshot(empty_snapshot(&state, 5), t0));
+    assert!(state.transcript.cells.is_empty());
+    assert_eq!(state.toasts.len(), 1);
+
+    assert!(state.prune_expired_toasts(t0 + Duration::from_secs(TOAST_ERROR_TTL_SECS)));
+    assert!(state.toasts.is_empty());
 }

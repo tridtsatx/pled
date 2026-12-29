@@ -42,6 +42,7 @@ pub struct ModelPicker {
     pub(super) scopes_scroll: ScrollHandle,
     pub(super) chip_strip_scroll: ScrollHandle,
     pub(super) narrow_scopes_scroll: ScrollHandle,
+    pub(super) simple_providers_scroll: ScrollHandle,
     pub(super) sort_bar_scroll: ScrollHandle,
     /// When the viewport is narrower than `SINGLE_PANE_BELOW_W_PX`, toggles list vs detail.
     pub(super) detail_open_narrow: bool,
@@ -61,6 +62,7 @@ pub struct ModelPicker {
     /// Simple list lines and the state they are laid out from.
     pub(super) simple_items: Vec<SimpleItem>,
     pub(super) simple_expanded: HashSet<String>,
+    pub(super) simple_provider_filter: Option<String>,
     pub(super) simple_cursor: Option<SimpleKey>,
     /// The Fusion row's Lead and Sidekick selectors; only shown on that row.
     pub(super) fusion: FusionSelectors,
@@ -106,6 +108,7 @@ impl ModelPicker {
             scopes_scroll: ScrollHandle::new(),
             chip_strip_scroll: ScrollHandle::new(),
             narrow_scopes_scroll: ScrollHandle::new(),
+            simple_providers_scroll: ScrollHandle::new(),
             sort_bar_scroll: ScrollHandle::new(),
             detail_open_narrow: false,
             detail_for: None,
@@ -121,6 +124,7 @@ impl ModelPicker {
             list_items: Vec::new(),
             simple_items: Vec::new(),
             simple_expanded: HashSet::new(),
+            simple_provider_filter: None,
             simple_cursor: None,
             fusion,
         };

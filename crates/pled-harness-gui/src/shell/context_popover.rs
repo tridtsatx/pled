@@ -3,7 +3,7 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Bounds, FontWeight, Pixels, SharedString, div, px};
-use pled_harness_app::state::stats::session_cost_label;
+use pled_harness_app::state::stats::session_cost_display;
 use pled_harness_i18n::t;
 use pled_harness_types::{RateWindowInfo, UsageTotals};
 
@@ -57,8 +57,13 @@ pub fn render_context_popover(
             .cache_hit_percent()
             .map(|p| format!("{p:.0}%"))
             .unwrap_or_else(|| "—".to_owned());
-        let cost_text = session_cost_label(usage.cost_usd, usage.unpriced_requests, 4)
-            .unwrap_or_else(|| "—".to_owned());
+        let cost_text = session_cost_display(
+            usage.cost_usd,
+            usage.estimated_api_cost_usd,
+            usage.unpriced_requests,
+            4,
+        )
+        .unwrap_or_else(|| "—".to_owned());
 
         let open_ctx = on_open_context.clone();
         let compact = on_compact.clone();

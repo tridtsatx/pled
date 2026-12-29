@@ -25,8 +25,8 @@ pub use message::{
     mark_message_admission_terminal, max_message_seq, search,
 };
 pub use provider_usage::{
-    LocalProviderRollup, LocalUsageBreakdown, usage_breakdown, usage_breakdown_since,
-    usage_period_since_ms, usage_rollup_since,
+    LocalProviderRollup, LocalUsageBreakdown, RouteUsageBucket, usage_breakdown,
+    usage_breakdown_since, usage_period_since_ms, usage_rollup_since,
 };
 pub use search::search_sessions;
 pub use session::{
@@ -35,7 +35,7 @@ pub use session::{
     list_sessions, list_sessions_page, set_generated_title, set_session_archived,
     set_session_branch, set_session_pinned, upsert_session,
 };
-pub use state::{CompactionRecord, SpawnHistory, UsageEntry};
+pub use state::{CompactionRecord, SessionUnbilledRoute, SpawnHistory, UsageEntry};
 pub use state::{
     add_usage, add_usage_for_turn, agent_restore, create_agent_with_history, detach_agent,
     list_agents, list_tasks, load_compaction, load_plan, reassign_task_owner, record_compaction,

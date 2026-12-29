@@ -470,6 +470,13 @@ pub fn apply_to_config(config: &mut Config, dotted_key: &str, value: &toml::Valu
                 config.update.auto = *b;
             }
         }
+        "update.channel" => {
+            if let toml::Value::String(s) = value
+                && let Some(ch) = pled_harness_types::UpdateChannel::parse(s)
+            {
+                config.update.channel = ch;
+            }
+        }
         _ => runtime::apply(config, dotted_key, value),
     }
 }

@@ -17,14 +17,28 @@ use super::{ClientState, Connection, EventHooks, SessionContext, events};
 /// dropped daemon events arms one request, not one per detected seq gap.
 pub const RESYNC_DEBOUNCE_MS: u64 = 500;
 
-/// The [`super::CellKind::WarnBlock`] text (mockup `mockMain` rows 29–30): a
-/// `title · detail` head line, then the gutter lines.
-fn daemon_notice_text(change: &DaemonVersionChange) -> String {
+/// Splits a localized daemon-version notice into `(level, title, detail)` for a
+/// transient, auto-dismissing toast rather than a permanent transcript block.
+fn daemon_version_toast(change: &DaemonVersionChange) -> (ToastLevel, String, Option<String>) {
     let versions = change.versions();
-    match change.outcome {
-        DaemonOutcome::Restarted => t!("app-daemon-restarted", versions = versions),
-        DaemonOutcome::KeptBusy => t!("app-daemon-kept-busy", versions = versions),
-    }
+    let (level, text) = match change.outcome {
+        DaemonOutcome::Restarted => (
+            ToastLevel::Info,
+            t!("app-daemon-restarted", versions = versions),
+        ),
+        DaemonOutcome::KeptBusy => (
+            ToastLevel::Warn,
+            t!("app-daemon-kept-busy", versions = versions),
+        ),
+    };
+    let mut lines = text.lines();
+    let title = lines.next().unwrap_or(&text).trim().to_owned();
+    let rest: Vec<&str> = lines
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let detail = (!rest.is_empty()).then(|| rest.join("\n"));
+    (level, title, detail)
 }
 
 impl<T: TranscriptRender, D> ClientState<T, D> {
@@ -154,7 +168,8 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
                     return false;
                 }
                 if let Some(change) = version_change {
-                    self.daemon_notice = Some(daemon_notice_text(&change));
+                    let (level, title, detail) = daemon_version_toast(&change);
+                    self.push_toast(level, title, detail, now);
                 }
                 // Onboarding has no session to wait for: the picker's attach
                 // brings the first snapshot.
@@ -347,9 +362,6 @@ impl<T: TranscriptRender, D> ClientState<T, D> {
         }
         let has_questions = self.questions.replace(snapshot.pending_questions);
         hooks.on_questions_active(has_questions);
-        if let Some(notice) = self.daemon_notice.take() {
-            self.push_warn_block(notice);
-        }
         self.announce_instructions(snapshot.instructions);
         self.awaiting_snapshot = false;
         self.replay_buffered_session_events(now, hooks);

@@ -23,6 +23,7 @@ fn status(latest: Option<&str>, can_auto: bool, phase: UpdatePhase) -> UpdateSta
         can_auto,
         checked_at: Some(1),
         phase,
+        ..UpdateStatus::default()
     }
 }
 
@@ -146,12 +147,16 @@ fn a_new_release_waits_for_the_turn_and_a_failed_install_does_not_refetch() {
             size: None,
             sha256: None,
         }),
+        run_id: 0,
     };
     assert_eq!(state.step(&config, 1), Step::Idle);
     assert_eq!(state.step(&config, 0), Step::Install);
     assert!(matches!(
         state.begin_install(),
-        super::Run::Install(Some(_))
+        super::Run::Install {
+            pending: Some(_),
+            ..
+        }
     ));
     state.status.phase = UpdatePhase::Failed {
         message: "bad hash".into(),
@@ -219,4 +224,76 @@ fn an_installed_update_is_not_installed_again() {
         },
     );
     assert_eq!(next_step(&config(true, true), &done, false, 0), Step::Idle);
+}
+
+#[tokio::test]
+async fn channel_change_preserves_installing_and_supersedes_stale_check() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut cfg = config(true, false);
+    cfg.provider.proxy = Some("none".into());
+    cfg.update.base_url = format!("http://{}", listener.local_addr().unwrap());
+    let h = Harness::with_config(cfg.clone()).await;
+    {
+        let mut st = h.core.update.lock();
+        st.started = true;
+        st.status.phase = UpdatePhase::Installing;
+        st.status.channel = pled_harness_types::UpdateChannel::Stable;
+    }
+    let mut next_cfg = cfg.clone();
+    next_cfg.update.channel = pled_harness_types::UpdateChannel::Nightly;
+    h.core.update_config_changed(&cfg, &next_cfg);
+    assert_eq!(
+        h.core.update.lock().status.phase,
+        UpdatePhase::Installing,
+        "channel toggle must not clobber an in-flight install"
+    );
+
+    // Now test superseding a slow check via run_id bump.
+    let mut events = h.core.subscribe_global();
+    {
+        let mut st = h.core.update.lock();
+        st.status.phase = UpdatePhase::Checking;
+        st.status.channel = pled_harness_types::UpdateChannel::Nightly;
+        st.run_id = 1;
+    }
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0; 1024];
+        let _ = socket.read(&mut buf).await;
+        let body = r#"{"files":[]}"#;
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = socket.write_all(reply.as_bytes()).await;
+    });
+    h.core.update_config_changed(&next_cfg, &cfg);
+    let done = completion(&mut events).await;
+    assert_eq!(done.channel, pled_harness_types::UpdateChannel::Stable);
+    assert!(h.core.update.lock().run_id >= 2);
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn backup_db_pre_nightly_creates_consistent_sqlite_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("pled.db");
+    let store = pled_harness_store::Store::open(&db_path).unwrap();
+    let sid = pled_harness_types::SessionId::generate();
+    let meta = pled_harness_types::SessionMeta::new(
+        sid,
+        dir.path().to_path_buf(),
+        pled_harness_types::ModelRoute::new("openai", "gpt-4o"),
+    );
+    store.upsert_session(&meta).await.unwrap();
+
+    super::backup_db_pre_nightly(db_path.clone()).await;
+    let backup = dir.path().join("pled.db.pre-nightly");
+    assert!(backup.is_file(), "pre-nightly snapshot must exist");
+    let reopened = pled_harness_store::Store::open(&backup).unwrap();
+    let page = reopened
+        .list_sessions(pled_harness_store::SessionFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(page.len(), 1);
 }

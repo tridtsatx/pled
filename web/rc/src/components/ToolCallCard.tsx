@@ -13,6 +13,7 @@ import {
 } from "@phosphor-icons/react";
 import { formatDuration } from "../protocol/ndjson";
 import type { DiffStat, ToolStatus } from "../protocol/types";
+import { HeaderCopyButton } from "./CopyControls";
 import { DiffView, looksLikeUnifiedDiff } from "./DiffView";
 import { HighlightedCode } from "./Markdown";
 import { PledBrailleSpinner } from "./PledBrailleSpinner";
@@ -85,10 +86,10 @@ function StatusIndicator({ status, exitCode }: { status: ToolStatus; exitCode?: 
           <span className="inline-flex h-5 items-center rounded-sm border border-danger/35 bg-danger-soft px-[7px] font-mono text-[11px] text-danger">
             exit {exitCode}
           </span>
-          <X size={14} className="shrink-0 text-danger" />
+          <X size={13} className="shrink-0 text-danger" />
         </>
       ) : (
-        <Check size={14} className="shrink-0 text-ok" />
+        <Check size={13} className="shrink-0 text-ok" />
       );
     case "error":
       return (
@@ -98,7 +99,7 @@ function StatusIndicator({ status, exitCode }: { status: ToolStatus; exitCode?: 
               exit {exitCode}
             </span>
           )}
-          <X size={14} className="shrink-0 text-danger" />
+          <X size={13} className="shrink-0 text-danger" />
         </>
       );
     case "denied":
@@ -151,57 +152,59 @@ export function ToolCallCard({
     isBash && rawSummary && !rawSummary.startsWith("$") && !rawSummary.startsWith(displayName)
       ? `$ ${rawSummary}`
       : rawSummary;
+  const copyCommand = rawSummary.replace(/^\$\s*/, "");
 
   return (
-    <div className="flex w-full flex-col">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className={`transcript-tool-row flex w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-sm py-0.5 pr-2 pl-1 text-left transition-colors hover:bg-hover sm:flex-nowrap sm:gap-2 sm:py-0 ${
-          open ? "bg-hover" : "bg-transparent"
+    <div
+      className={`flex w-full max-w-full min-w-0 flex-col overflow-hidden rounded-md border ${
+        open ? "border-line bg-surface" : "border-transparent"
+      }`}
+    >
+      <div
+        className={`transcript-tool-row flex min-h-[30px] w-full max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 px-2 py-1 transition-colors hover:bg-hover sm:flex-nowrap sm:gap-2 sm:py-0.5 ${
+          open ? "border-b border-line bg-surface" : "rounded-sm bg-transparent"
         }`}
       >
-        {open ? (
-          <CaretDown size={12} className="shrink-0 text-faint" />
-        ) : (
-          <CaretRight size={12} className="shrink-0 text-faint" />
-        )}
-        <ToolKindIcon name={name} failed={failed} />
-        <span
-          className={`shrink-0 text-[12.5px] font-medium ${
-            status === "running" ? "text-strong" : "text-fg"
-          }`}
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left sm:gap-2"
         >
-          {displayName}
-        </span>
-        {summary && (
-          <span className="transcript-code min-w-0 truncate font-mono text-dim">{summary}</span>
-        )}
-        {diff && (diff.added > 0 || diff.removed > 0) && (
-          <span className="shrink-0 font-mono text-[11px] tabular-nums">
-            <span className="text-ok">+{diff.added}</span>{" "}
-            <span className="text-danger">-{diff.removed}</span>
+          {open ? (
+            <CaretDown size={12} className="shrink-0 text-faint" />
+          ) : (
+            <CaretRight size={12} className="shrink-0 text-faint" />
+          )}
+          <ToolKindIcon name={name} failed={failed} />
+          <span
+            className={`shrink-0 text-[12.5px] font-medium ${
+              status === "running" ? "text-strong" : "text-fg"
+            }`}
+          >
+            {displayName}
           </span>
-        )}
-        <span className="ml-auto flex shrink-0 items-center gap-2">
+          {summary && (
+            <span className="transcript-code max-w-full min-w-0 truncate font-mono text-dim">
+              {summary}
+            </span>
+          )}
+          {diff && (diff.added > 0 || diff.removed > 0) && (
+            <span className="shrink-0 font-mono text-[11px] tabular-nums">
+              <span className="text-ok">+{diff.added}</span>{" "}
+              <span className="text-danger">-{diff.removed}</span>
+            </span>
+          )}
+        </button>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
           {taskId && onOpenTasks && (
-            <span
-              role="button"
-              tabIndex={0}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenTasks();
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.stopPropagation();
-                  onOpenTasks();
-                }
-              }}
-              className="inline-flex h-5 items-center rounded-sm border border-accent-line bg-accent-soft px-[7px] font-mono text-[11px] text-accent-text hover:bg-hover"
+            <button
+              type="button"
+              onClick={onOpenTasks}
+              className="tap inline-flex h-5 items-center rounded-sm border border-accent-line bg-accent-soft px-[7px] font-mono text-[11px] text-accent-text hover:bg-hover"
             >
               task
-            </span>
+            </button>
           )}
           {durationMs !== undefined && (
             <span className="font-mono text-[11px] text-faint tabular-nums">
@@ -209,25 +212,45 @@ export function ToolCallCard({
             </span>
           )}
           <StatusIndicator status={status} exitCode={exitCode} />
-        </span>
-      </button>
+        </div>
+      </div>
+
       {open && (
-        <div className="mt-1 overflow-hidden rounded-md border border-line bg-side">
-          {intent && (
-            <p className="m-0 border-b border-line bg-surface px-3 py-1.5 text-[12px] break-words text-dim">
-              {intent}
-            </p>
+        <div className="space-y-2 p-2">
+          {intent && <p className="m-0 px-1 text-[12px] break-words text-dim">{intent}</p>}
+
+          {isBash && copyCommand && (
+            <div className="flex items-center justify-between gap-2 rounded-sm border border-line bg-side px-2.5 py-1.5">
+              <code className="transcript-code min-w-0 flex-1 truncate font-mono text-strong">
+                $ {copyCommand}
+              </code>
+              <HeaderCopyButton text={copyCommand} ariaLabel="Copy command" iconOnly />
+            </div>
           )}
+
           {body ? (
-            isDiff ? (
-              <DiffView text={body} />
-            ) : (
-              <pre className="transcript-code code-pre m-0 max-h-80 overflow-auto p-3 font-mono text-fg">
-                <HighlightedCode value={body} lang={inferToolLang(name, title, body)} />
-              </pre>
-            )
+            <div className="max-w-full overflow-hidden rounded-sm border border-line bg-side">
+              <div className="flex h-8 items-center justify-between gap-2 border-b border-line px-2.5">
+                <span className="text-[11px] font-medium text-dim">
+                  {isDiff ? "Diff" : "Output"}
+                </span>
+                <HeaderCopyButton text={body} ariaLabel={isDiff ? "Copy diff" : "Copy output"} />
+              </div>
+              {isDiff ? (
+                <DiffView text={body} />
+              ) : (
+                <pre className="transcript-code code-pre m-0 max-h-80 max-w-full overflow-auto px-3 py-2.5 font-mono text-fg">
+                  <HighlightedCode value={body} lang={inferToolLang(name, title, body)} />
+                </pre>
+              )}
+              {exitCode !== undefined && exitCode !== 0 && (
+                <div className="border-t border-line px-2.5 py-1.5 font-mono text-[11px] text-dim">
+                  exit <span className="text-danger">{exitCode}</span>
+                </div>
+              )}
+            </div>
           ) : (
-            <p className="m-0 px-3 py-2 text-[12px] text-faint italic">No output preview.</p>
+            <p className="m-0 px-1 py-1 text-[12px] text-faint italic">No output preview.</p>
           )}
         </div>
       )}

@@ -271,6 +271,8 @@ pub fn render_rate_limit_rows_with_theme(
         theme.spacing.s6
     };
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(gap)
@@ -282,25 +284,37 @@ pub fn render_rate_limit_rows_with_theme(
             let fill_color = bar_color_for_pct(pct, theme);
 
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(3.0))
                 .child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
-                        .gap(theme.spacing.s8)
+                        .gap_x(if compact {
+                            theme.spacing.s4
+                        } else {
+                            theme.spacing.s6
+                        })
+                        .gap_y(px(1.0))
                         .font_family(theme.fonts.mono.clone())
                         .text_size(theme.font_sizes.fs_11)
                         .child(
                             div()
+                                .min_w_0()
                                 .text_color(theme.fg_dim)
                                 .child(SharedString::from(label)),
                         )
                         .child(
                             div()
+                                .min_w_0()
                                 .text_color(if pct >= 85 {
                                     theme.red
                                 } else if pct >= 65 {

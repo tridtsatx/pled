@@ -118,6 +118,11 @@ impl ModelPicker {
                                 ),
                                 ListItem::Row(ix) => {
                                     let row = this.snapshot.rows.get(ix)?;
+                                    let provider = this
+                                        .snapshot
+                                        .providers
+                                        .iter()
+                                        .find(|p| p.id == row.model.route.provider);
                                     let selected = selected_route
                                         .as_ref()
                                         .is_some_and(|r| r == &row.model.route);
@@ -125,6 +130,7 @@ impl ModelPicker {
                                         render_model_row(
                                             ix,
                                             row,
+                                            provider,
                                             selected,
                                             show_provider_prefix,
                                             sort,
@@ -215,13 +221,13 @@ impl Render for ModelPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let viewport = crate::frame::size(window, cx);
+        let viewport_w = f32::from(viewport.width);
         let viewport_h = f32::from(viewport.height);
         if self.view == ModelPickerView::Simple {
             return self
-                .render_simple(viewport_h, &theme, cx)
+                .render_simple(viewport_w, viewport_h, &theme, cx)
                 .into_any_element();
         }
-        let viewport_w = f32::from(viewport.width);
         let modal_h = modal_height(viewport_h, 700.0);
         let compact = is_compact(modal_h);
         let single_pane = is_single_pane(viewport_w);

@@ -63,6 +63,7 @@ impl SimpleKey {
 /// While `searching`, only provider groups with a match remain, every one open, the
 /// best match first. Otherwise: Recent (newest first, capped), Favourites, then each
 /// provider in catalog order, open only when in `expanded`.
+#[cfg(test)]
 pub(super) fn build_simple_items(
     rows: &[FilteredModelRow],
     providers: &[ProviderEntry],
@@ -70,6 +71,26 @@ pub(super) fn build_simple_items(
     expanded: &HashSet<String>,
     searching: bool,
 ) -> Vec<SimpleItem> {
+    build_simple_items_filtered(rows, providers, recent, expanded, searching, None)
+}
+
+pub(super) fn build_simple_items_filtered(
+    rows: &[FilteredModelRow],
+    providers: &[ProviderEntry],
+    recent: &[String],
+    expanded: &HashSet<String>,
+    searching: bool,
+    provider_filter: Option<&str>,
+) -> Vec<SimpleItem> {
+    if let Some(pid) = provider_filter {
+        return (0..rows.len())
+            .filter(|&ix| rows[ix].model.route.provider == pid)
+            .map(|row| SimpleItem::Model {
+                group: SimpleGroup::Provider(pid.to_owned()),
+                row,
+            })
+            .collect();
+    }
     let mut items = Vec::new();
     if !searching {
         let recent_positions: HashMap<String, usize> = recent

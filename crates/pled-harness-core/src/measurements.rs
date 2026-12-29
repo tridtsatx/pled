@@ -123,7 +123,16 @@ impl Session {
         let has_totals = usage.input_tokens != 0 || usage.output_tokens != 0;
         // Only a flat tariff is linear in an external loop's unallocated total.
         let price = (known_route && has_totals)
-            .then(|| self.route_pricing(route))
+            .then(|| {
+                self.route_pricing(route).or_else(|| {
+                    self.providers
+                        .reference()
+                        .snapshot()
+                        .as_deref()
+                        .and_then(|idx| idx.reference_api_price(&route.provider, &route.model))
+                        .map(|pricing| (PriceKind::PlanReference, pricing))
+                })
+            })
             .flatten()
             .filter(|(_, price)| price.steps.is_empty() || (request && usage.input_tokens != 0));
         let (price_source, price_tier, cost_usd) = match price {

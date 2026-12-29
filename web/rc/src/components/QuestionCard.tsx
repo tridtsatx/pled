@@ -28,7 +28,7 @@ export function QuestionCard({
   const canSubmit = selected.length > 0 || freeText.trim().length > 0;
 
   return (
-    <div className="rounded-md border border-line2 bg-raised p-3">
+    <div className="max-w-full min-w-0 overflow-hidden rounded-md border border-line2 bg-raised p-3">
       <div className="flex flex-wrap items-center gap-2">
         <QuestionIcon size={15} className="shrink-0 text-accent-text" />
         {question.header && (
@@ -50,7 +50,7 @@ export function QuestionCard({
               key={idx}
               type="button"
               onClick={() => toggle(idx)}
-              className={`tap flex w-full flex-col items-start rounded-sm border px-3 py-2 text-left ${
+              className={`tap flex min-h-[44px] w-full flex-col items-start rounded-sm border px-3 py-2.5 text-left sm:min-h-0 sm:py-2 ${
                 active
                   ? "border-accent-line bg-sel text-strong"
                   : "border-line bg-surface text-fg hover:border-line2 hover:bg-hover"
@@ -77,10 +77,10 @@ export function QuestionCard({
         value={freeText}
         onChange={(e) => setFreeText(e.target.value)}
         placeholder="Or type a custom answer…"
-        className="mt-2.5 h-7 w-full rounded-sm border border-line2 bg-surface2 px-2 text-[12px] text-strong placeholder:text-faint"
+        className="mt-2.5 h-10 w-full rounded-sm border border-line2 bg-surface2 px-2.5 text-[16px] text-strong placeholder:text-faint sm:h-7 sm:px-2 sm:text-[13px]"
       />
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+      <div className="mt-3 flex flex-wrap items-center gap-2 sm:gap-1.5">
         <button
           type="button"
           disabled={!canSubmit}
@@ -91,14 +91,14 @@ export function QuestionCard({
               cancelled: false,
             })
           }
-          className="tap h-7 rounded-md bg-accent px-3 text-[12px] font-semibold text-accent-ink hover:bg-strong disabled:opacity-40"
+          className="tap h-11 rounded-md bg-accent px-4 text-[13px] font-semibold text-accent-ink hover:bg-strong disabled:opacity-40 sm:h-7 sm:px-3 sm:text-[12px]"
         >
           Submit answer
         </button>
         <button
           type="button"
           onClick={() => onAnswer(question.id, { selected: [], cancelled: true })}
-          className="tap h-7 rounded-md border border-line2 bg-transparent px-3 text-[12px] text-dim hover:border-faint hover:bg-hover hover:text-strong"
+          className="tap h-11 rounded-md border border-line2 bg-transparent px-4 text-[13px] text-dim hover:border-faint hover:bg-hover hover:text-strong sm:h-7 sm:px-3 sm:text-[12px]"
         >
           Cancel
         </button>

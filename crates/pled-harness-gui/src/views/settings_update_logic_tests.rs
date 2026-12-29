@@ -11,6 +11,7 @@ fn status(latest: Option<&str>, can_auto: bool, phase: UpdatePhase) -> UpdateSta
         can_auto,
         checked_at: Some(1_000),
         phase,
+        ..UpdateStatus::default()
     }
 }
 

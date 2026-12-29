@@ -89,6 +89,7 @@ impl AppModel {
             ClientEvent::Connected {
                 daemon_version,
                 pid,
+                version_change,
                 ..
             } => {
                 self.daemon_info.version = Some(daemon_version.clone());
@@ -96,6 +97,9 @@ impl AppModel {
                 self.daemon_info.connect_error = None;
                 update.chrome = true;
                 update.settings = true;
+                if version_change.is_some() {
+                    update.toasts = true;
+                }
             }
             ClientEvent::Disconnected { reason, .. } => {
                 self.daemon_info.connect_error = Some(reason.clone());

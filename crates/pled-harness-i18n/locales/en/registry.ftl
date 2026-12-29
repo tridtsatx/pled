@@ -708,6 +708,10 @@ registry-update-check-desc = Ask the release server for a newer Pled Harness whe
 registry-update-auto-label = Install Updates Automatically
 registry-update-auto-desc = Download, verify and install a newer release over this binary when no turn is running (published builds in a writable directory only). Running Pled Harness keeps the old version until restarted.
 
+# update.channel
+registry-update-channel-label = Update Channel
+registry-update-channel-desc = Track stable releases or opt into nightly builds (early features; you can switch back to stable at any time).
+
 ## Privacy
 
 # telemetry.heartbeat

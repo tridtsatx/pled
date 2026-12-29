@@ -147,11 +147,27 @@ pub(crate) async fn reconcile(
         daemon: daemon_protocol,
         client: PROTOCOL_VERSION,
     };
-    let older = match &daemon_version {
-        Some(version) => version != &opts.app_version && is_older(version, &opts.app_version),
+    let mut should_replace = match &daemon_version {
+        Some(version) => {
+            version != &opts.app_version
+                && (is_older(version, &opts.app_version)
+                    || is_channel_switch(version, &opts.app_version))
+        }
         None => daemon_protocol < PROTOCOL_VERSION,
     };
-    if !older || !opts.spawn_daemon || !opts.replace_outdated_daemon {
+    // On a higher-protocol running daemon (e.g. rolling back from nightly v40 to stable v39),
+    // inspect the running daemon's version string and allow replacing it when idle if it is a
+    // channel switch (nightly <-> stable) or matches an explicit update-pending.json marker.
+    if !should_replace
+        && !same_protocol
+        && opts.spawn_daemon
+        && opts.replace_outdated_daemon
+        && let Ok(status) = daemon_ctl::probe_status(socket, &opts.app_version).await
+    {
+        should_replace = is_channel_switch(&status.version, &opts.app_version)
+            || pending_update_matches(opts, &opts.app_version);
+    }
+    if !should_replace || !opts.spawn_daemon || !opts.replace_outdated_daemon {
         if let Some(version) = &daemon_version
             && version != &opts.app_version
         {
@@ -193,6 +209,7 @@ pub(crate) async fn reconcile(
                 status.protocol
             );
             daemon_ctl::spawn_and_wait(opts, socket).await?;
+            clear_pending_update(opts);
             Ok(Reconciled::Reconnect(Some(change(
                 opts,
                 Some(status.version),
@@ -239,7 +256,46 @@ fn change(
 /// semver, and builds have no order, so another build counts as older. A
 /// higher prefix is never older, and neither is an unknown order (either side
 /// not starting with a number).
+fn is_channel_switch(daemon: &str, client: &str) -> bool {
+    daemon.contains("-nightly.") != client.contains("-nightly.")
+}
+
+fn pending_update_matches(opts: &ClientOptions, client_version: &str) -> bool {
+    let path = opts.paths.state_dir.join("update-pending.json");
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    let Some(target) = val
+        .get("target_version")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return false;
+    };
+    let client_base = client_version.split('+').next().unwrap_or(client_version);
+    target == client_version || target == client_base
+}
+
+fn clear_pending_update(opts: &ClientOptions) {
+    let path = opts.paths.state_dir.join("update-pending.json");
+    let _ = std::fs::remove_file(path);
+}
+
 fn is_older(daemon: &str, client: &str) -> bool {
+    if daemon.contains("-nightly.") && client.contains("-nightly.") {
+        let d_base = daemon.split('+').next().unwrap_or(daemon);
+        let c_base = client.split('+').next().unwrap_or(client);
+        return match (
+            pled_harness_types::parse_nightly_version(d_base),
+            pled_harness_types::parse_nightly_version(c_base),
+        ) {
+            (Some(dk), Some(ck)) if dk == ck => build_of(daemon) != build_of(client),
+            (Some(dk), Some(ck)) => dk < ck,
+            _ => false,
+        };
+    }
     match (version_key(daemon), version_key(client)) {
         (Some(daemon_key), Some(client_key)) if daemon_key == client_key => {
             build_of(daemon) != build_of(client)

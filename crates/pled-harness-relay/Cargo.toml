@@ -27,6 +27,7 @@ bytes = { workspace = true }
 clap = { workspace = true, features = ["env"] }
 futures = { workspace = true }
 log = "0.4"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util", "fs"] }
 tokio-util = { workspace = true }

@@ -12,6 +12,7 @@ description = "Release detection and self-update for pled-harness: listing, 24 h
 
 [dependencies]
 pled-harness-types = { workspace = true }
+pled-harness-config = { workspace = true }
 pled-harness-sys = { workspace = true }
 pled-harness-net = { workspace = true }
 reqwest = { workspace = true }

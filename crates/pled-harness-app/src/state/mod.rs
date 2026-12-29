@@ -220,8 +220,8 @@ pub struct ClientState<T: TranscriptRender = (), D = ()> {
     /// The `-p`/`--prompt` argv text, carried until the startup attach lands
     /// — `BgResponse::AttachFinished` sends it then.
     pub initial_prompt: Option<String>,
-    /// The daemon-build notice of the last `Connected` (spec §1), held until the
-    /// snapshot that follows has reset the transcript, then pushed into it.
+    /// Retained unused for struct compatibility: daemon version notices now arrive as
+    /// transient, auto-dismissing toasts instead of permanent transcript blocks.
     pub daemon_notice: Option<String>,
     pub pending_attach: Option<PendingAttach>,
     pub attach_in_flight: bool,

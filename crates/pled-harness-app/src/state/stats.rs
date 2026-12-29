@@ -11,13 +11,34 @@ mod stats_tests;
 
 /// Keep the unknown part first so a clipped label cannot look like a complete bill.
 pub fn session_cost_label(usd: Option<f64>, unpriced: u32, decimals: usize) -> Option<String> {
-    match (usd, unpriced) {
-        (None, 0) => None,
-        (None, _) => Some(t!("app-stats-cost-unpriced")),
-        (Some(cost), 0) => Some(format!("${cost:.decimals$}")),
-        (Some(cost), _) => Some(t!(
+    session_cost_display(usd, None, unpriced, decimals)
+}
+
+/// Formats session cost combining billed USD, reference API-equivalent estimate, and
+/// any genuinely unpriced requests (models absent from pricing catalogs, e.g. `swe-2-1`).
+pub fn session_cost_display(
+    billed_usd: Option<f64>,
+    estimated_api_usd: Option<f64>,
+    unpriced: u32,
+    decimals: usize,
+) -> Option<String> {
+    let billed = billed_usd.filter(|v| v.is_finite());
+    let est = estimated_api_usd.filter(|v| v.is_finite() && *v > 0.0);
+    match (billed, est, unpriced) {
+        (None, None, 0) => None,
+        (None, None, _) => Some(t!("app-stats-cost-unpriced")),
+        (Some(b), None, 0) => Some(format!("${b:.decimals$}")),
+        (Some(b), None, _) => Some(t!(
             "app-stats-cost-partial",
-            cost = format!("${cost:.decimals$}")
+            cost = format!("${b:.decimals$}")
+        )),
+        (None, Some(e), _) => Some(t!(
+            "app-stats-cost-about-api-compact",
+            cost = format!("${e:.decimals$}")
+        )),
+        (Some(b), Some(e), _) => Some(t!(
+            "app-stats-cost-about-api-compact",
+            cost = format!("${:.decimals$}", b + e)
         )),
     }
 }

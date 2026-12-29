@@ -202,3 +202,52 @@ fn a_zstd_blob_and_plain_json_both_parse() {
     );
     assert!(super::super::parse_blob(&[0x28, 0xb5, 0x2f, 0xfd, 0, 0]).is_err());
 }
+
+#[test]
+fn reference_api_price_resolves_subscriptions_and_excludes_local_and_unknown_models() {
+    let json = r#"{
+      "anthropic": { "models": {
+        "claude-opus-5-5": { "cost": { "input": 4, "output": 20, "cache_read": 0.4 } }
+      }},
+      "alibaba": { "models": {
+        "qwen3.5-plus": { "cost": { "input": 0.8, "output": 2.4 } }
+      }},
+      "openrouter": { "models": {
+        "anthropic/claude-opus-5.5": { "cost": { "input": 5, "output": 25 } }
+      }}
+    }"#;
+    let index = ReferenceIndex::parse(json.as_bytes()).expect("parses");
+
+    assert_eq!(
+        index
+            .reference_api_price("anthropic", "claude-opus-5-5")
+            .map(|p| p.input_per_m),
+        Some(4.0)
+    );
+    assert_eq!(
+        index
+            .reference_api_price("claude-sub", "claude-opus-5-5")
+            .map(|p| p.input_per_m),
+        Some(4.0)
+    );
+    assert_eq!(
+        index
+            .reference_api_price("qwen-sub", "qwen3.5-plus")
+            .map(|p| p.input_per_m),
+        Some(f64::from(0.8_f32))
+    );
+    assert_eq!(
+        index
+            .reference_api_price("devin", "claude-opus-5-5")
+            .map(|p| p.input_per_m),
+        Some(4.0)
+    );
+    // Proprietary model absent from catalog stays genuinely unpriced.
+    assert_eq!(index.reference_api_price("devin", "swe-2-1"), None);
+    // Local providers are never billed or estimated on API pricing.
+    assert_eq!(index.reference_api_price("ollama", "claude-opus-5-5"), None);
+    assert_eq!(
+        index.reference_api_price("lmstudio", "claude-opus-5-5"),
+        None
+    );
+}

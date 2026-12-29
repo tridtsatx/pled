@@ -26,6 +26,7 @@ mod alive;
 pub mod config;
 mod conn;
 mod download;
+mod github;
 mod hub;
 mod landing;
 mod latest;

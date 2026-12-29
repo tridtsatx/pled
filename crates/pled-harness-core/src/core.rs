@@ -493,8 +493,9 @@ impl Core {
             self.deps.tasks.reconfigure_memory(&config.ui);
         }
         if let Ok(mut c) = self.config.write() {
-            *c = Arc::new(config);
+            *c = Arc::new(config.clone());
         }
+        self.update_config_changed(&previous, &config);
         if let Ok(sessions) = self.sessions.read() {
             for session in sessions.values() {
                 session

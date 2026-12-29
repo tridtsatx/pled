@@ -62,7 +62,7 @@ struct PopoverHost {
 
 enum PopoverKind {
     Context {
-        usage: UsageTotals,
+        usage: Box<UsageTotals>,
         model_label: String,
         rate_windows: Vec<RateWindowInfo>,
         reset: Option<ResetPanelView>,
@@ -261,9 +261,8 @@ fn signed_in_provider(id: &str, name: &str) -> ProviderAuthInfo {
 fn rich_model_input(
     view: ModelPickerView,
     query: Option<&str>,
-    select_fusion: bool,
+    selected: Option<ModelRoute>,
 ) -> ModelPickerInput {
-    let fusion_route = ModelRoute::new("devin", FUSION_MODEL_ID);
     let mut flags: Flags = HashMap::new();
     flags.insert(
         "anthropic/claude-sonnet-4-6".to_owned(),
@@ -309,11 +308,8 @@ fn rich_model_input(
         }],
     );
 
-    let current_model = if select_fusion {
-        Some(fusion_route)
-    } else {
-        Some(ModelRoute::new("anthropic", "claude-sonnet-4-6"))
-    };
+    let current_model =
+        selected.or_else(|| Some(ModelRoute::new("anthropic", "claude-sonnet-4-6")));
 
     ModelPickerInput {
         models: vec![
@@ -353,24 +349,32 @@ fn rich_model_input(
                 true,
                 true,
             ),
-            model_info(
-                "anthropic",
-                "claude-sonnet-4-6",
-                "Claude Sonnet 4.6",
-                ModelKind::Chat,
-                Some(ModelTier::Standard),
-                true,
-                true,
-            ),
-            model_info(
-                "openai",
-                "gpt-5-codex",
-                "GPT-5 Codex",
-                ModelKind::Chat,
-                Some(ModelTier::Frontier),
-                true,
-                true,
-            ),
+            {
+                let mut m = model_info(
+                    "anthropic",
+                    "claude-sonnet-4-6",
+                    "Claude Sonnet 4.6",
+                    ModelKind::Chat,
+                    Some(ModelTier::Standard),
+                    true,
+                    true,
+                );
+                m.supports_audio = true;
+                m
+            },
+            {
+                let mut m = model_info(
+                    "openai",
+                    "gpt-5-codex",
+                    "GPT-5 Codex",
+                    ModelKind::Chat,
+                    Some(ModelTier::Frontier),
+                    true,
+                    true,
+                );
+                m.supports_audio = true;
+                m
+            },
             model_info(
                 "openai",
                 "gpt-5-mini",
@@ -624,6 +628,8 @@ fn audit_palette() {
 #[test]
 #[ignore]
 fn audit_model_picker() {
+    let fusion = Some(ModelRoute::new("devin", FUSION_MODEL_ID));
+    let codex = Some(ModelRoute::new("openai", "gpt-5-codex"));
     let cases = [
         (
             "model_picker_simple_dark",
@@ -631,7 +637,7 @@ fn audit_model_picker() {
             None,
             ModelPickerView::Simple,
             None,
-            true,
+            fusion.clone(),
             (1100.0, 760.0),
         ),
         (
@@ -640,7 +646,7 @@ fn audit_model_picker() {
             None,
             ModelPickerView::Simple,
             None,
-            false,
+            None,
             (1100.0, 760.0),
         ),
         (
@@ -649,7 +655,25 @@ fn audit_model_picker() {
             None,
             ModelPickerView::Advanced,
             None,
-            true,
+            fusion.clone(),
+            (1100.0, 760.0),
+        ),
+        (
+            "model_picker_use_for_4_dark",
+            ThemeMode::Dark,
+            None,
+            ModelPickerView::Advanced,
+            None,
+            codex.clone(),
+            (1100.0, 760.0),
+        ),
+        (
+            "model_picker_use_for_4_ru",
+            ThemeMode::Dark,
+            Some("ru"),
+            ModelPickerView::Advanced,
+            None,
+            codex,
             (1100.0, 760.0),
         ),
         (
@@ -658,7 +682,7 @@ fn audit_model_picker() {
             None,
             ModelPickerView::Simple,
             Some("son"),
-            false,
+            None,
             (1100.0, 760.0),
         ),
         (
@@ -667,7 +691,7 @@ fn audit_model_picker() {
             None,
             ModelPickerView::Advanced,
             None,
-            false,
+            None,
             (520.0, 720.0),
         ),
         (
@@ -676,7 +700,7 @@ fn audit_model_picker() {
             Some("ru"),
             ModelPickerView::Simple,
             None,
-            true,
+            fusion,
             (520.0, 720.0),
         ),
         (
@@ -685,16 +709,16 @@ fn audit_model_picker() {
             Some("ru"),
             ModelPickerView::Advanced,
             None,
-            false,
+            None,
             (1100.0, 760.0),
         ),
     ];
-    for (name, mode, lang, view, query, select_fusion, dims) in cases {
+    for (name, mode, lang, view, query, selected, dims) in cases {
         let _guard = lang.map(LocaleGuard::set);
         let mut cx = new_headless(mode);
         let window = cx
             .open_window(size(px(dims.0), px(dims.1)), |window, cx| {
-                let input = rich_model_input(view, query, select_fusion);
+                let input = rich_model_input(view, query, selected);
                 let child = cx.new(|cx| ModelPicker::new(input, window, cx));
                 cx.new(|_| EntityHost { child })
             })
@@ -1003,7 +1027,7 @@ fn audit_popovers() {
             .open_window(size(px(460.0), px(520.0)), |_window, cx| {
                 cx.new(|_| PopoverHost {
                     kind: PopoverKind::Context {
-                        usage: sample_context_usage(high),
+                        usage: Box::new(sample_context_usage(high)),
                         model_label: model.to_owned(),
                         rate_windows: sample_rate_windows(),
                         reset: sample_reset_view(armed),

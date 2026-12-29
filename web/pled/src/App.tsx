@@ -208,8 +208,8 @@ function Core() {
         <Reveal>
           <h2 className="text-3xl font-semibold tracking-tight text-balance text-strong md:text-4xl">Same agent underneath.</h2>
           <p className="mt-3 max-w-[62ch] text-dim">
-            Start a task in the desktop app, review it in the editor, approve it from your phone.
-            One daemon keeps your sessions in sync across clients.
+            Start a task in the desktop app, review it in the editor, approve it from{" "}
+            <a className="link" href="/rc">your phone</a>. One daemon keeps your sessions in sync across clients.
           </p>
         </Reveal>
         <Reveal delay={0.08} className="mt-12">

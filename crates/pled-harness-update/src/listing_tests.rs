@@ -226,3 +226,43 @@ async fn read_capped_enforces_byte_cap_and_read_deadline() {
     );
     assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
 }
+
+#[test]
+fn nightly_names_reject_plus_and_invalid_chars() {
+    use pled_harness_types::UpdateChannel;
+    assert_eq!(
+        super::listing::parse_name_for_channel(
+            "pled-harness-1.3.1-nightly.20261229-x86_64-linux-v3.tar.gz",
+            UpdateChannel::Nightly
+        ),
+        Some(("1.3.1-nightly.20261229".into(), "v3".into()))
+    );
+    assert_eq!(
+        super::listing::parse_name_for_channel(
+            "pled-harness-1.3.1-nightly.20261229+deadbeef-x86_64-linux-v3.tar.gz",
+            UpdateChannel::Nightly
+        ),
+        None
+    );
+    assert_eq!(
+        super::listing::parse_name_for_channel(
+            "pled-harness-1.3.1-nightly.20261229%20x-x86_64-linux-v3.tar.gz",
+            UpdateChannel::Nightly
+        ),
+        None
+    );
+    assert_eq!(
+        super::listing::parse_name_for_channel(
+            "pled-harness-1.3.1-x86_64-linux-v3.tar.gz",
+            UpdateChannel::Nightly
+        ),
+        None
+    );
+    assert_eq!(
+        super::listing::parse_name_for_channel(
+            "pled-harness-1.3.1-nightly.20261229-x86_64-linux-v3.tar.gz",
+            UpdateChannel::Stable
+        ),
+        None
+    );
+}

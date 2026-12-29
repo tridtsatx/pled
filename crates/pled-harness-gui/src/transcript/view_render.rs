@@ -801,7 +801,18 @@ impl TranscriptView {
                 )
             }
             TimelineEntryKind::WarnBlock { cell_id, text } => {
-                render_warn_block_cell(*cell_id, text, cx)
+                let id = *cell_id;
+                let weak_dismiss = weak.clone();
+                render_warn_block_cell(
+                    id,
+                    text,
+                    move |_, cx| {
+                        if let Some(view) = weak_dismiss.upgrade() {
+                            view.update(cx, |this, cx| this.dismiss_notice(id, cx));
+                        }
+                    },
+                    cx,
+                )
             }
             TimelineEntryKind::BackgroundResult { cell_id, result } => {
                 render_background_result_cell(*cell_id, result, cx)
@@ -907,9 +918,14 @@ impl TranscriptView {
 
     pub(super) fn dismiss_notice(&mut self, cell_id: u64, cx: &mut Context<Self>) {
         self.dismissed_notices.insert(cell_id);
-        if let Some(ix) = self.entries.iter().position(
-            |e| matches!(e.kind, TimelineEntryKind::Notice { cell_id: id, .. } if id == cell_id),
-        ) {
+        if let Some(ix) = self.entries.iter().position(|e| {
+            matches!(
+                e.kind,
+                TimelineEntryKind::Notice { cell_id: id, .. }
+                    | TimelineEntryKind::WarnBlock { cell_id: id, .. }
+                    if id == cell_id
+            )
+        }) {
             self.entries.remove(ix);
             self.list_state.splice(ix..ix + 1, 0);
             cx.notify();

@@ -33,6 +33,17 @@ fn a_newer_version_is_never_replaced_whatever_the_build() {
 }
 
 #[test]
+fn channel_switch_detects_nightly_vs_stable() {
+    assert!(is_channel_switch("1.4.0-nightly.20261229+abc", "1.3.1+def"));
+    assert!(is_channel_switch("1.3.1+def", "1.3.1-nightly.20261229+abc"));
+    assert!(!is_channel_switch("1.3.1+def", "1.4.0+xyz"));
+    assert!(!is_channel_switch(
+        "1.3.1-nightly.20261228+a",
+        "1.3.1-nightly.20261229+b"
+    ));
+}
+
+#[test]
 fn display_names_both_builds_and_the_remedy() {
     let mut change = DaemonVersionChange {
         daemon_version: "0.4.1".into(),
@@ -51,4 +62,47 @@ fn display_names_both_builds_and_the_remedy() {
     assert!(busy.contains("is busy"), "{busy}");
     assert!(busy.contains("`pled daemon stop`"), "{busy}");
     assert!(!busy.contains('\n'), "one line for stderr and logs: {busy}");
+}
+
+#[test]
+fn nightly_versions_compare_stamps_and_builds() {
+    assert!(is_older(
+        "1.3.1-nightly.20261228+a",
+        "1.3.1-nightly.20261229+b"
+    ));
+    assert!(is_older(
+        "1.3.1-nightly.20261229.1+a",
+        "1.3.1-nightly.20261229.2+a"
+    ));
+    assert!(is_older(
+        "1.3.1-nightly.20261229+a",
+        "1.3.1-nightly.20261229+b"
+    ));
+    assert!(!is_older(
+        "1.3.1-nightly.20261229+a",
+        "1.3.1-nightly.20261229+a"
+    ));
+    assert!(!is_older(
+        "1.3.1-nightly.20261230+a",
+        "1.3.1-nightly.20261229+b"
+    ));
+}
+
+#[test]
+fn pending_update_marker_matches_and_clears() {
+    let dir = tempfile::tempdir().expect("dir");
+    let opts = ClientOptions::new(
+        pled_harness_config::Paths::under(dir.path()),
+        "1.3.1+abcdef",
+    );
+    let marker = opts.paths.state_dir.join("update-pending.json");
+    std::fs::create_dir_all(&opts.paths.state_dir).expect("mkdir");
+    std::fs::write(&marker, r#"{"target_version":"1.3.1","channel":"stable"}"#).expect("write");
+
+    assert!(pending_update_matches(&opts, "1.3.1+abcdef"));
+    assert!(pending_update_matches(&opts, "1.3.1"));
+    assert!(!pending_update_matches(&opts, "1.3.2+abcdef"));
+
+    clear_pending_update(&opts);
+    assert!(!marker.exists());
 }

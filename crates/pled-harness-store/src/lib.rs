@@ -26,11 +26,11 @@ mod txn;
 pub use queries::{
     AdmissionCursor, AgentRestore, CompactionRecord, ExternalSessionRef, LocalProviderRollup,
     LocalUsageBreakdown, MessageAdmission, MessageAdmissionPage, MessageAdmissionResult,
-    MessageAdmissionState, MessagePage, MessageRow, PinOutcome, SearchHit, SessionCursor,
-    SessionFilter, SessionPage, SpawnHistory, TaskAdmission, TaskAdmissionResult,
-    ToolInspectionRecord,
+    MessageAdmissionState, MessagePage, MessageRow, PinOutcome, RouteUsageBucket, SearchHit,
+    SessionCursor, SessionFilter, SessionPage, SessionUnbilledRoute, SpawnHistory, TaskAdmission,
+    TaskAdmissionResult, ToolInspectionRecord,
 };
-pub use worker::Store;
+pub use worker::{Store, backup_sqlite_to};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {

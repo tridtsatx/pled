@@ -106,6 +106,10 @@ fn main() {
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
         pled_harness_update::remove_old(&exe);
+        if let Some(dir) = exe.parent() {
+            pled_harness_update::remove_old(&dir.join("pled-daemon.exe"));
+            pled_harness_update::remove_old(&dir.join("pled-doc-worker.exe"));
+        }
         cli::refresh_install_record();
     }
     login_env::apply_at_startup();

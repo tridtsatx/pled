@@ -259,6 +259,27 @@ pub(super) fn render_narrow_scope_row(
                     label,
                 } => {
                     let active = *scope == target;
+                    let provider_meta = match &target {
+                        ModelScope::Provider(pid) => {
+                            snapshot.providers.iter().find(|p| &p.id == pid)
+                        }
+                        _ => None,
+                    };
+                    let icon_color = if active {
+                        theme.accent_text
+                    } else {
+                        theme.fg_dim
+                    };
+                    let count = match &target {
+                        ModelScope::Provider(pid) => snapshot
+                            .rows
+                            .iter()
+                            .filter(|r| &r.model.route.provider == pid)
+                            .count()
+                            .into(),
+                        ModelScope::All => Some(snapshot.rows.len()),
+                        _ => None,
+                    };
                     chip.border_color(if active {
                         theme.accent_line
                     } else {
@@ -274,11 +295,26 @@ pub(super) fn render_narrow_scope_row(
                     } else {
                         theme.fg_dim
                     })
+                    .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .when(!active, |this| this.hover(|s| s.bg(theme.hover)))
                     .on_click(cx.listener(move |this, _, _window, cx| {
                         this.set_scope(target.clone(), cx);
                     }))
+                    .children(provider_meta.map(|p| provider_icon(p, icon_color, px(13.0))))
                     .child(label)
+                    .when_some(count, |d, n| {
+                        d.child(
+                            div()
+                                .font_family(theme.fonts.mono.clone())
+                                .text_size(theme.font_sizes.fs_11)
+                                .text_color(if active {
+                                    theme.accent_text
+                                } else {
+                                    theme.fg_faint
+                                })
+                                .child(n.to_string()),
+                        )
+                    })
                 }
                 CompactScopeItem::AddProvider => chip
                     .border_dashed()
@@ -294,7 +330,9 @@ pub(super) fn render_narrow_scope_row(
         })
         .collect();
 
-    chip_strip("mpx-narrow-scopes", false, scroll)
+    chip_strip("mpx-narrow-scopes", true, scroll)
+        .w_full()
+        .items_center()
         .gap(theme.spacing.s6)
         .pb(theme.spacing.s6)
         .children(chips)

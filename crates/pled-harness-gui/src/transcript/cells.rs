@@ -312,8 +312,13 @@ pub fn render_notice_cell(
         .into_any_element()
 }
 
-/// Renders a multi-line client warning block (e.g. older daemon build notice).
-pub fn render_warn_block_cell(cell_id: u64, text: &str, cx: &App) -> AnyElement {
+/// Renders a multi-line client warning block (e.g. older daemon build notice) with an explicit close button.
+pub fn render_warn_block_cell(
+    cell_id: u64,
+    text: &str,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let mut lines = text.lines();
     let head = lines.next().unwrap_or(text).to_owned();
@@ -351,6 +356,23 @@ pub fn render_warn_block_cell(cell_id: u64, text: &str, cx: &App) -> AnyElement 
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.yellow)
                         .child(head),
+                )
+                .child(
+                    div()
+                        .id(("transcript-warn-block-close", cell_id))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(20.0))
+                        .rounded(theme.radii.sm)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(theme.hover))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(move |_, window, cx| on_dismiss(window, cx))
+                        .child(x_icon(theme.fg_dim, px(12.0))),
                 ),
         )
         .when(!rest.is_empty(), |this| {

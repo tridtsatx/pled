@@ -6,7 +6,8 @@ use pled_harness_types::ModelRoute;
 
 use super::picker::ModelPicker;
 use super::simple_logic::{
-    SimpleGroup, SimpleKey, build_simple_items, provider_to_reveal, resolve_cursor, step_cursor,
+    SimpleGroup, SimpleKey, build_simple_items_filtered, provider_to_reveal, resolve_cursor,
+    step_cursor,
 };
 use super::types::{ModelPickerEvent, ModelPickerView};
 
@@ -19,12 +20,22 @@ impl ModelPicker {
     /// Lays the Simple list out again from the snapshot and keeps the cursor on a stop.
     pub(super) fn rebuild_simple_items(&mut self) {
         let searching = self.simple_searching();
-        self.simple_items = build_simple_items(
+        if let Some(pid) = self.simple_provider_filter.as_deref()
+            && !self
+                .snapshot
+                .providers
+                .iter()
+                .any(|p| p.id == pid && p.is_listed())
+        {
+            self.simple_provider_filter = None;
+        }
+        self.simple_items = build_simple_items_filtered(
             &self.snapshot.rows,
             &self.snapshot.providers,
             &self.input.recent_models,
             &self.simple_expanded,
             searching,
+            self.simple_provider_filter.as_deref(),
         );
         let preferred = self
             .selected_route
@@ -109,6 +120,21 @@ impl ModelPicker {
         self.set_simple_cursor(SimpleKey::Provider(provider.to_owned()), cx);
         let open = !self.simple_expanded.contains(provider);
         self.set_group_open(provider, open, cx);
+    }
+
+    pub(super) fn set_simple_provider_filter(
+        &mut self,
+        provider: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.simple_provider_filter == provider {
+            return;
+        }
+        self.simple_provider_filter = provider;
+        self.simple_cursor = None;
+        self.rebuild_simple_items();
+        self.scroll_to_selected();
+        cx.notify();
     }
 
     /// A click on a model line.

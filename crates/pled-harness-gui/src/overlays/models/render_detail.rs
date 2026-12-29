@@ -1,7 +1,7 @@
 //! Detail pane rendering for the currently highlighted model in [`super::ModelPicker`].
 
 use gpui::prelude::*;
-use gpui::{AnyElement, FontFeatures, FontWeight, ScrollHandle, div, px};
+use gpui::{AnyElement, FontFeatures, FontWeight, KeyDownEvent, ScrollHandle, div, px};
 use pled_harness_app::model_catalog::strip_efforts;
 use pled_harness_i18n::t;
 use pled_harness_types::{Effort, ModelKind, RateWindowInfo};
@@ -9,7 +9,7 @@ use pled_harness_types::{Effort, ModelKind, RateWindowInfo};
 use crate::icons::{arrow_left_icon, brand_icon, star_icon};
 use crate::rate_limits::render_rate_limit_rows_with_theme;
 use crate::theme::Theme;
-use crate::widgets::{Button, EffortSlider, Scrollbar, SegmentedControl, SegmentedOption};
+use crate::widgets::{Button, EffortSlider, Scrollbar};
 
 use super::format::{
     clamp_effort_for_model, effort_description, effort_levels_for_model, localized_effort_name,
@@ -435,11 +435,51 @@ fn render_use_for_section(
     } else {
         allowed[0]
     };
-    let options = allowed
-        .iter()
-        .copied()
-        .map(|slot| SegmentedOption::new(slot, slot.label()))
-        .collect();
+    let selected_index = allowed.iter().position(|slot| *slot == active).unwrap_or(0);
+    let focus_shadow = theme.focus_ring_shadow();
+
+    let buttons = allowed.iter().copied().enumerate().map(|(ix, slot)| {
+        let is_selected = slot == active;
+        let (bg, border, fg, weight) = if is_selected {
+            (
+                theme.raised,
+                theme.accent_line,
+                theme.fg_strong,
+                FontWeight::SEMIBOLD,
+            )
+        } else {
+            (theme.surface, theme.line, theme.fg_dim, FontWeight::NORMAL)
+        };
+
+        div()
+            .id(("mpx-use-for-opt", ix))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .h(theme.components.tab.height)
+            .px(theme.spacing.s8)
+            .rounded(theme.components.tab.radius)
+            .border(theme.borders.thin)
+            .border_color(border)
+            .bg(bg)
+            .text_color(fg)
+            .text_size(theme.components.tab.font_size)
+            .font_weight(weight)
+            .whitespace_nowrap()
+            .focusable()
+            .cursor_pointer()
+            .when(!is_selected, |el| {
+                el.hover(|s| s.bg(theme.hover).text_color(theme.fg))
+            })
+            .focus_visible(|s| s.shadow(vec![focus_shadow.clone()]))
+            .on_click(cx.listener(move |this, _, _window, cx| {
+                if !is_selected {
+                    this.set_use_for(slot, cx);
+                }
+            }))
+            .child(slot.label())
+    });
 
     div()
         .flex()
@@ -453,11 +493,31 @@ fn render_use_for_section(
                 .child(t!("overlay-models-detail-use-for")),
         )
         .child(
-            SegmentedControl::new("mpx-use-for", options, active)
-                .full_width(true)
-                .on_change(cx.listener(|this, next: &ModelUseFor, _window, cx| {
-                    this.set_use_for(*next, cx);
-                })),
+            div()
+                .id("mpx-use-for")
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(theme.spacing.s4)
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _window, cx| {
+                    if allowed.is_empty() {
+                        return;
+                    }
+                    let next = match event.keystroke.key.as_str() {
+                        "left" => selected_index.checked_sub(1).unwrap_or(allowed.len() - 1),
+                        "right" => (selected_index + 1) % allowed.len(),
+                        "home" => 0,
+                        "end" => allowed.len() - 1,
+                        _ => return,
+                    };
+                    if next != selected_index {
+                        cx.stop_propagation();
+                        this.set_use_for(allowed[next], cx);
+                    }
+                }))
+                .children(buttons),
         )
         .child(
             div()

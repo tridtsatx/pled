@@ -1,7 +1,7 @@
 //! Canonical GUI formatters for token counts, topbar meter summaries, model/effort
 //! display names, and GUI-specific slash command metadata.
 
-use pled_harness_app::state::stats::session_cost_label;
+use pled_harness_app::state::stats::session_cost_display;
 use pled_harness_app::state::wait::PendingWait;
 use pled_harness_i18n::{key, t, tr};
 use pled_harness_types::model::prettify_model_name;
@@ -103,6 +103,7 @@ impl MeterSummaryParts {
             && usage.context_tokens == 0
             && usage.turns == 0
             && usage.unpriced_requests == 0
+            && usage.estimated_api_cost_usd.is_none()
         {
             return None;
         }
@@ -124,10 +125,11 @@ impl MeterSummaryParts {
                     .map(|p| format!("{:.0}%", p.round()))
             })
             .flatten();
-        let cost = session_cost_label(
+        let cost = session_cost_display(
             usage
                 .cost_usd
                 .filter(|usd| *usd > 0.0 || usage.unpriced_requests > 0),
+            usage.estimated_api_cost_usd,
             usage.unpriced_requests,
             2,
         );

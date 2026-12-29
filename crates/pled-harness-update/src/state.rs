@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use pled_harness_types::UpdateChannel;
 use serde::{Deserialize, Serialize};
 
 /// The server is asked at most this often.
@@ -19,6 +20,9 @@ pub struct CheckState {
     /// The newest version for this variant the server listed then.
     #[serde(default)]
     pub latest: Option<String>,
+    /// Channel that produced the saved check.
+    #[serde(default)]
+    pub channel: UpdateChannel,
 }
 
 impl CheckState {

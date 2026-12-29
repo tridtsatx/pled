@@ -95,7 +95,8 @@ mod overrides;
 #[cfg(test)]
 pub use args::PluginsAction;
 pub use args::{
-    Cli, Command, DaemonAction, McpAction, RemoteAction, SessionsAction, UpdateVariant,
+    Cli, Command, DaemonAction, McpAction, RemoteAction, SessionsAction, UpdateChannelArg,
+    UpdateVariant,
 };
 pub use overrides::{
     apply_attach_options, build_attach, override_requests, parse_effort_override,
@@ -354,7 +355,11 @@ pub fn main(cli: Cli) -> anyhow::Result<()> {
                 .context(t!("cli-client-logger-failed"))?;
             setup_cmd::run(action, source, yes, socket, paths, &config)
         }
-        Some(Command::Update { check, variant }) => update_cmd::run(check, variant, &config),
+        Some(Command::Update {
+            check,
+            variant,
+            channel,
+        }) => update_cmd::run(check, variant, channel, &paths, &config),
         Some(Command::Daemon { action }) => {
             pled_harness_config::logging::init_file_logger(&paths.client_log(), log_level)
                 .context(t!("cli-client-logger-failed"))?;

@@ -121,7 +121,7 @@ pub(super) fn render_top_bar(
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(140.0))
+                        .min_w(px(96.0))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -184,9 +184,9 @@ pub(super) fn chip_strip(
         .flex_row()
         .when(!compact, |d| d.flex_wrap())
         .when(compact, |d| {
-            d.overflow_x_scroll()
-                .track_scroll(scroll)
-                .on_scroll(crate::widgets::scrollbar::contain_scroll_x(scroll.clone()))
+            d.overflow_x_scroll().track_scroll(scroll).on_scroll(
+                crate::widgets::scrollbar::scroll_x_with_wheel(scroll.clone()),
+            )
         })
 }
 
@@ -298,7 +298,9 @@ pub(super) fn render_sort_bar(
                 .min_w_0()
                 .overflow_x_scroll()
                 .track_scroll(scroll)
-                .on_scroll(crate::widgets::scrollbar::contain_scroll_x(scroll.clone()))
+                .on_scroll(crate::widgets::scrollbar::scroll_x_with_wheel(
+                    scroll.clone(),
+                ))
                 .child(
                     SegmentedControl::new("mpx-sort", options, sort).on_change(cx.listener(
                         |this, next: &ModelSort, _window, cx| {

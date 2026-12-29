@@ -3,9 +3,9 @@
 # sha256 and installs it. Also updates, builds from source and uninstalls. On macOS (Apple Silicon)
 # it installs `Pled Harness.app` from the published .dmg and links `pled` into the bin dir.
 #   curl -fsSL https://pled.sh | sh
-#   curl -fsSL https://pled.sh | sh -s -- [install|update|uninstall] [--build] [--peek] [--yes] [--purge]
-# Environment: PLED_INSTALL_BASE (downloads, default https://pled.sh), PLED_VARIANT
-# (v4|v3|musl, Linux only), PLED_VERSION (default: the newest published), PLED_INSTALL_DIR
+#   curl -fsSL https://pled.sh | sh -s -- [install|update|uninstall] [--channel stable|nightly] [--build] [--peek] [--yes] [--purge]
+# Environment: PLED_INSTALL_BASE (downloads, default https://pled.sh), PLED_CHANNEL (stable|nightly),
+# PLED_VARIANT (v4|v3|musl, Linux only), PLED_VERSION (default: the newest published), PLED_INSTALL_DIR
 # (default /usr/local/bin as root, else ~/.local/bin; on macOS the app goes to /Applications as
 # root, else ~/Applications), PLED_DESKTOP (GUI builds only: 1 adds a launcher entry,
 # 0 skips it; default: when a graphical session is visible or the applications dir exists).
@@ -14,6 +14,7 @@
 set -eu
 
 BASE=${PLED_INSTALL_BASE:-https://pled.sh}
+CHANNEL=${PLED_CHANNEL:-stable}
 TMP='' FLAGS='' LISTING='' LIBC='' PROG='' BDIR='' STAGE='' MNT='' MAC=0 ANDROID=0
 APPNAME='Pled Harness.app'
 CMD=install BUILD=0 PEEK=0 YES=0 PURGE=0 REMOVED=0
@@ -21,12 +22,26 @@ CMD=install BUILD=0 PEEK=0 YES=0 PURGE=0 REMOVED=0
 # gets the plain "pled-install: ..." lines. All output goes to stderr (stdout may be the pipe).
 FANCY=0 BLD='' DIM='' RED='' GRN='' YEL='' RST='' HIDE='' SHOW=''
 G_OK='+' G_BAD='x' G_WARN='!' BAR_ON='#' BAR_OFF='-' ARROW='->' DOT='-' BARW=30
-# The awk comparison "is dotted version a newer than b", shared by the listing and update checks.
+# The awk comparison "is version a newer than b", handling optional -nightly.<stamp> suffixes.
 AWK_GT='
     function gt(a, b,   x, y, n, m, i) {
         n = split(a, x, "."); m = split(b, y, ".")
         if (m > n) n = m
         for (i = 1; i <= n; i++) if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0
+        return 0
+    }
+    function cmp_ver(a, b,   ap, bp, an, bn) {
+        an = split(a, ap, "-nightly."); bn = split(b, bp, "-nightly.")
+        if (gt(ap[1], bp[1])) return 1
+        if (gt(bp[1], ap[1])) return -1
+        if (an > 1 && bn > 1) {
+            if (gt(ap[2], bp[2])) return 1
+            if (gt(bp[2], ap[2])) return -1
+        } else if (an > 1) {
+            return 1
+        } else if (bn > 1) {
+            return -1
+        }
         return 0
     }'
 
@@ -73,27 +88,35 @@ Commands:
   uninstall    remove pled and its launcher entry or app (also: remove, delete)
 
 Options:
-  --build      build from source instead of downloading (install, update)
-  --peek       show this script first and ask before running it
-  --yes        answer yes to every question
-  --purge      with uninstall: delete only known Pled Harness settings and data
-  -h, --help   show this text
+  --channel <name>  release channel: stable (default) or nightly
+  --build           build from source instead of downloading (install, update)
+  --peek            show this script first and ask before running it
+  --yes             answer yes to every question
+  --purge           with uninstall: delete only known Pled Harness settings and data
+  -h, --help        show this text
 
 Examples:
   curl -fsSL https://pled.sh | sh
   curl -fsSL https://pled.sh | sh -s -- update
+  curl -fsSL https://pled.sh | sh -s -- update --channel nightly
   curl -fsSL https://pled.sh | sh -s -- --peek
   curl -fsSL https://pled.sh | sh -s -- install --build
   curl -fsSL https://pled.sh | sh -s -- uninstall --purge
 
-Environment: PLED_INSTALL_DIR, PLED_INSTALL_BASE, PLED_VARIANT, PLED_VERSION, PLED_DESKTOP.
+Environment: PLED_INSTALL_DIR, PLED_INSTALL_BASE, PLED_CHANNEL, PLED_VARIANT, PLED_VERSION, PLED_DESKTOP.
 EOF
 }
 
-# Sets CMD, BUILD, PEEK, YES, PURGE; anything unknown prints the usage and exits 2.
+# Sets CMD, BUILD, PEEK, YES, PURGE, CHANNEL; anything unknown prints the usage and exits 2.
 parse_args() {
     given=''
+    expect_channel=0
     for arg in "$@"; do
+        if [ "$expect_channel" = 1 ]; then
+            CHANNEL=$arg
+            expect_channel=0
+            continue
+        fi
         case $arg in
             install | update) CMD=$arg; given="$given $arg" ;;
             uninstall | remove | delete) CMD=uninstall; given="$given $arg" ;;
@@ -101,10 +124,14 @@ parse_args() {
             --peek) PEEK=1 ;;
             --yes) YES=1 ;;
             --purge) PURGE=1 ;;
+            --channel) expect_channel=1 ;;
+            --channel=*) CHANNEL=${arg#--channel=} ;;
             -h | --help) usage; exit 0 ;;
             *) say "unknown argument: $arg"; usage >&2; exit 2 ;;
         esac
     done
+    [ "$expect_channel" = 0 ] || { say "--channel needs stable or nightly"; usage >&2; exit 2; }
+    case $CHANNEL in stable | nightly) ;; *) say "unknown channel: $CHANNEL (stable or nightly)"; exit 2 ;; esac
     set -- $given
     if [ "$#" -gt 1 ]; then say "one command at a time: $given"; usage >&2; exit 2; fi
     if [ "$BUILD" = 1 ] && [ "$CMD" = uninstall ]; then say "--build goes with install or update"; usage >&2; exit 2; fi
@@ -241,25 +268,30 @@ newest_version() {
         android) pre='pled-harness-' post='-aarch64-android' ;;
         *) pre='pled-harness-' post="-x86_64-linux-$1" ;;
     esac
+    if [ "$CHANNEL" = nightly ]; then
+        ver_re='[0-9][0-9.]*-nightly\.[0-9][0-9.]*'
+    else
+        ver_re='[0-9][0-9.]*'
+    fi
     {
         printf '%s\n' "$LISTING" |
-            grep -o "\"name\" *: *\"$pre[0-9][0-9.]*$post\"" |
-            sed "s/.*\"$pre\([0-9][0-9.]*\)$post\".*/\1/"
+            grep -o "\"name\" *: *\"$pre$ver_re$post\"" |
+            sed "s/.*\"$pre\($ver_re\)$post\".*/\1/"
         case $1 in
-            src | macos | android) ;;
+            src | macos) ;;
             *)
                 printf '%s\n' "$LISTING" |
-                    grep -o "\"name\" *: *\"$pre[0-9][0-9.]*$post\\.tar\\.gz\"" |
-                    sed "s/.*\"$pre\([0-9][0-9.]*\)$post\\.tar\\.gz\".*/\1/"
+                    grep -o "\"name\" *: *\"$pre$ver_re$post\\.tar\\.gz\"" |
+                    sed "s/.*\"$pre\($ver_re\)$post\\.tar\\.gz\".*/\1/"
                 ;;
         esac
     } | awk "$AWK_GT"'
-        best == "" || gt($0, best) { best = $0 }
+        best == "" || cmp_ver($0, best) > 0 { best = $0 }
         END { print best }'
 }
 
-# True when dotted version $1 is newer than $2.
-is_newer() { awk -v a="$1" -v b="$2" "$AWK_GT"' BEGIN { exit !gt(a, b) }'; }
+# True when version $1 is newer than $2 (supports optional -nightly.<stamp>).
+is_newer() { awk -v a="$1" -v b="$2" "$AWK_GT"' BEGIN { exit !(cmp_ver(a, b) > 0) }'; }
 
 sha256_of() {
     if command -v sha256sum >/dev/null 2>&1; then
@@ -326,10 +358,15 @@ get_file() {
     file=$1
     # The size comes from the listing's "name":"...","size":N entry; without it the bar is a spinner.
     total=$(printf '%s\n' "$LISTING" | grep -o "\"name\" *: *\"$file\" *, *\"size\" *: *[0-9]*" | sed 's/.*[^0-9]//')
-    download "$BASE/download/$file" "$TMP" "$total" || die "download of $file failed"
+    if [ "$CHANNEL" = nightly ]; then
+        dl_prefix="$BASE/download/nightly"
+    else
+        dl_prefix="$BASE/download"
+    fi
+    download "$dl_prefix/$file" "$TMP" "$total" || die "download of $file failed"
     fsize "$TMP"; mib "$SZ"
     ok Download "$file $DOT $MIB MiB"
-    sumfile=$(fetch "$BASE/download/$file.sha256") || die "download of $file.sha256 failed"
+    sumfile=$(fetch "$dl_prefix/$file.sha256") || die "download of $file.sha256 failed"
     expected=$(printf '%s\n' "$sumfile" | awk 'NR == 1 { print $1 }' | tr 'A-F' 'a-f')
     case $expected in
         '' | *[!0-9a-f]*) die "$file.sha256 is not a sha256 digest" ;;
@@ -790,12 +827,20 @@ do_install() {
     version=${PLED_VERSION:-}
     found_by="pinned by PLED_VERSION"
     if [ -z "$version" ]; then
-        LISTING=$(fetch "$BASE/downloads.json") || die "cannot read $BASE/downloads.json"
+        if [ "$CHANNEL" = nightly ]; then
+            LISTING=$(fetch "$BASE/download/nightly/") || die "cannot read $BASE/download/nightly/"
+        else
+            LISTING=$(fetch "$BASE/downloads.json") || die "cannot read $BASE/downloads.json"
+        fi
         version=$(newest_version "$src")
-        found_by="newest published"
+        found_by="newest published ($CHANNEL)"
     elif [ "$FANCY" = 1 ]; then
         # Only for the download size; a pinned version works without the listing.
-        LISTING=$(fetch "$BASE/downloads.json" 2>/dev/null) || LISTING=''
+        if [ "$CHANNEL" = nightly ]; then
+            LISTING=$(fetch "$BASE/download/nightly/" 2>/dev/null) || LISTING=''
+        else
+            LISTING=$(fetch "$BASE/downloads.json" 2>/dev/null) || LISTING=''
+        fi
     fi
     case $version in
         '') die "no pled $( [ "$BUILD" = 1 ] && echo source || echo "build for $variant") is published at $BASE" ;;
@@ -804,7 +849,15 @@ do_install() {
     is_bundle=0
     if [ "$BUILD" = 1 ]; then name=pled-harness-$version-src
     elif [ "$MAC" = 1 ]; then name=pled-harness-$version-aarch64-macos.dmg
-    elif [ "$ANDROID" = 1 ]; then name=pled-harness-$version-aarch64-android
+    elif [ "$ANDROID" = 1 ]; then
+        bare=pled-harness-$version-aarch64-android
+        bundle=$bare.tar.gz
+        if printf '%s\n' "$LISTING" | grep -q "\"name\" *: *\"$bundle\""; then
+            name=$bundle
+            is_bundle=1
+        else
+            name=$bare
+        fi
     else
         bare=pled-harness-$version-x86_64-linux-$variant
         bundle=$bare.tar.gz
@@ -829,13 +882,16 @@ do_install() {
         check_destination "$dest"
         cur=$("$dest" --version </dev/null 2>/dev/null | head -n 1) || cur=''
         curv=$(printf '%s\n' "$cur" | awk '{ print $2 }')
-        curv=${curv%%[!0-9.]*}
+        curv=${curv%%+*}
+        curv=${curv%%[!0-9A-Za-z.-]*}
         ok Installed "${cur:-$dest}"
+        cur_ch=stable
+        case $curv in *-nightly.*) cur_ch=nightly ;; esac
         current=0
         if [ -z "$curv" ]; then
             warn "cannot read the version of $dest; installing $version over it"
-        elif [ -n "${PLED_VERSION:-}" ]; then
-            # A pinned version is installed unless it is the one already there (downgrades allowed).
+        elif [ -n "${PLED_VERSION:-}" ] || [ "$cur_ch" != "$CHANNEL" ]; then
+            # A pinned version or channel switch is installed unless it is the exact version already there.
             [ "$curv" != "$version" ] || current=1
         else
             is_newer "$version" "$curv" || current=1
@@ -1046,10 +1102,10 @@ profile_dir() {
         config) purge_items "$3" config.toml config.toml.bak config.toml.migrated providers.toml \
             keybindings.toml memory.md memory.db memory.db-wal memory.db-shm memory.db-journal \
             locales/ skills/ commands/ agents/ ;;
-        data) purge_items "$3" pled.db pled.db-wal pled.db-shm pled.db-journal images/ antigravity/ ;;
+        data) purge_items "$3" pled.db pled.db-wal pled.db-shm pled.db-journal pled.db.pre-nightly images/ antigravity/ ;;
         state) purge_items "$3" auth.json prefs.toml gui_prefs.json \
             daemon.log daemon.log.1 client.log client.log.1 acp.log acp.log.1 history.jsonl \
-            dns-pick.json update.json http1-hosts.json remote-device.json telemetry-id telemetry-state.json \
+            dns-pick.json update.json update-pending.json http1-hosts.json remote-device.json telemetry-id telemetry-state.json \
             telemetry-crashes.json heartbeat-token render-metrics.json gui-render-metrics.json \
             tasks/ tool-output/ remote/ remotes/ calibration/ ;;
         cache)
@@ -1172,6 +1228,7 @@ windows_handoff() {
     command -v powershell.exe >/dev/null 2>&1 ||
         die "powershell.exe not found; run this in PowerShell: irm https://pled.sh | iex"
     wargs=$CMD
+    if [ "$CHANNEL" != stable ]; then wargs="$wargs --channel $CHANNEL"; fi
     if [ "$YES" = 1 ]; then wargs="$wargs --yes"; fi
     if [ "$PURGE" = 1 ]; then wargs="$wargs --purge"; fi
     hint "Windows detected; handing over to install.ps1 in PowerShell"

@@ -28,7 +28,7 @@ export function PermissionCard({
   const isDiff = looksLikeUnifiedDiff(request.detail);
 
   return (
-    <div className="rounded-md border border-warn/40 bg-raised p-3">
+    <div className="max-w-full min-w-0 overflow-hidden rounded-md border border-warn/40 bg-raised p-3">
       <div className="flex flex-wrap items-center gap-2">
         <ShieldWarning size={15} className="shrink-0 text-warn" />
         <span className="text-[13px] font-semibold text-strong">Permission required</span>
@@ -44,11 +44,11 @@ export function PermissionCard({
 
       <div className="mt-2 font-mono text-[12.5px] break-words text-strong">{request.title}</div>
       {request.detail && (
-        <div className="mt-2 max-h-60 overflow-auto rounded-md border border-line">
+        <div className="mt-2 max-h-60 max-w-full overflow-auto rounded-md border border-line">
           {isDiff ? (
             <DiffView text={request.detail} />
           ) : (
-            <pre className="m-0 bg-side p-2.5 font-mono text-[12px] leading-[19px] text-fg whitespace-pre-wrap break-words">
+            <pre className="m-0 max-w-full overflow-x-auto bg-side p-2.5 font-mono text-[12px] leading-[19px] text-fg whitespace-pre-wrap break-words">
               {request.detail}
             </pre>
           )}
@@ -67,36 +67,36 @@ export function PermissionCard({
       )}
 
       {showDeny && (
-        <div className="mt-2.5 flex gap-2">
+        <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
           <input
             type="text"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="Optional denial reason sent to the model…"
-            className="h-7 min-w-0 flex-1 rounded-sm border border-line2 bg-surface2 px-2 text-[12px] text-strong placeholder:text-faint"
+            className="h-10 min-w-0 flex-1 rounded-sm border border-line2 bg-surface2 px-2.5 text-[16px] text-strong placeholder:text-faint sm:h-7 sm:px-2 sm:text-[13px]"
           />
           <button
             type="button"
             onClick={() => onReply(request.id, "deny", reason)}
-            className="tap h-7 rounded-md border border-danger/45 bg-danger-soft px-3 text-[12px] font-medium text-danger hover:border-danger"
+            className="tap h-11 shrink-0 rounded-md border border-danger/45 bg-danger-soft px-4 text-[13px] font-medium text-danger hover:border-danger sm:h-7 sm:px-3 sm:text-[12px]"
           >
             Confirm Deny
           </button>
         </div>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+      <div className="mt-3 flex flex-wrap items-center gap-2 sm:gap-1.5">
         <button
           type="button"
           onClick={() => onReply(request.id, "allow_once")}
-          className="tap h-7 rounded-md bg-accent px-3 text-[12px] font-semibold text-accent-ink hover:bg-strong"
+          className="tap h-11 rounded-md bg-accent px-4 text-[13px] font-semibold text-accent-ink hover:bg-strong sm:h-7 sm:px-3 sm:text-[12px]"
         >
           Allow once
         </button>
         <button
           type="button"
           onClick={() => onReply(request.id, "allow_session")}
-          className="tap h-7 rounded-md border border-line2 bg-transparent px-3 text-[12px] text-fg hover:border-faint hover:bg-hover hover:text-strong"
+          className="tap h-10 rounded-md border border-line2 bg-transparent px-3 text-[12.5px] text-fg hover:border-faint hover:bg-hover hover:text-strong sm:h-7 sm:text-[12px]"
         >
           Allow session
         </button>
@@ -105,7 +105,7 @@ export function PermissionCard({
             type="button"
             onClick={() => onReply(request.id, "allow_project")}
             title={`Persist rule: ${request.project_rule}`}
-            className="tap h-7 rounded-md border border-accent-line bg-accent-soft px-3 text-[12px] text-accent-text hover:bg-hover"
+            className="tap h-10 rounded-md border border-accent-line bg-accent-soft px-3 text-[12.5px] text-accent-text hover:bg-hover sm:h-7 sm:text-[12px]"
           >
             Allow project
           </button>
@@ -114,7 +114,7 @@ export function PermissionCard({
           <button
             type="button"
             onClick={() => setShowDeny(true)}
-            className="tap h-7 rounded-md border border-danger/45 bg-transparent px-3 text-[12px] text-danger hover:border-danger hover:bg-danger-soft"
+            className="tap h-10 rounded-md border border-danger/45 bg-transparent px-3 text-[12.5px] text-danger hover:border-danger hover:bg-danger-soft sm:h-7 sm:text-[12px]"
           >
             Deny
           </button>
@@ -127,9 +127,9 @@ export function PermissionCard({
               setExplainAsked(true);
               onExplain(request.id);
             }}
-            className="tap ml-auto inline-flex h-7 items-center gap-1 rounded-md border border-line2 bg-transparent px-2.5 text-[12px] text-dim hover:border-faint hover:bg-hover hover:text-strong disabled:opacity-50"
+            className="tap inline-flex h-10 items-center gap-1 rounded-md border border-line2 bg-transparent px-3 text-[12.5px] text-dim hover:border-faint hover:bg-hover hover:text-strong disabled:opacity-50 sm:ml-auto sm:h-7 sm:px-2.5 sm:text-[12px]"
           >
-            <Info size={12} />
+            <Info size={13} />
             {explainAsked ? "Explaining…" : "Explain"}
           </button>
         )}

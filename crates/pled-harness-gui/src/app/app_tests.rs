@@ -1318,3 +1318,100 @@ fn failed_upload_and_user_message_restore_full_draft_and_drain_retries() {
     drop(model);
     rt.shutdown();
 }
+
+#[test]
+fn connected_version_change_sets_toast_update_and_leaves_session_empty() {
+    use std::path::PathBuf;
+
+    use pled_harness_client::{
+        ClientEvent, ClientEventContext, DaemonOutcome, DaemonVersionChange,
+    };
+    use pled_harness_config::Paths;
+    use pled_harness_types::{Plan, SessionId, SessionMeta, SessionSnapshot, ToastLevel};
+
+    use super::{AppModel, AppUpdate, BridgeRuntime};
+
+    let mut rt = BridgeRuntime::start().expect("bridge runtime");
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let mut model = AppModel::new(
+        Config::default(),
+        Paths::under(scratch.path()),
+        PathBuf::from("/workspace"),
+        rt.handle().clone(),
+    );
+    let session_id = SessionId::new("ses_upd");
+    let meta = SessionMeta::new(
+        session_id.clone(),
+        PathBuf::from("/workspace"),
+        pled_harness_types::ModelRoute::new("openai", "gpt-5"),
+    );
+    model.core.session.meta = Some(meta.clone());
+    model.core.event_connection_epoch = 1;
+    model.core.event_session_epoch = 1;
+    model.core.awaiting_snapshot = false;
+
+    let ctx = ClientEventContext {
+        connection_epoch: 1,
+        session_epoch: 1,
+        session: Some(session_id),
+    };
+    let now = Instant::now();
+    let mut update = AppUpdate::default();
+    model.fold_client_event(
+        ClientEvent::Connected {
+            context: ctx.clone(),
+            daemon_version: "1.3.0".to_owned(),
+            pid: 42,
+            version_change: Some(DaemonVersionChange {
+                daemon_version: "1.2.1".to_owned(),
+                daemon_protocol: 38,
+                client_version: "1.3.0".to_owned(),
+                client_protocol: 39,
+                outcome: DaemonOutcome::Restarted,
+            }),
+        },
+        now,
+        &mut update,
+    );
+    assert!(update.toasts, "version change must trigger toast timer");
+    assert_eq!(model.core.toasts.len(), 1);
+    assert_eq!(model.core.toasts[0].level, ToastLevel::Info);
+    assert!(model.core.toasts[0].auto_dismiss_ttl().is_some());
+    assert!(model.core.session.transcript.cells.is_empty());
+    assert!(model.is_empty_session());
+
+    let mut snap_update = AppUpdate::default();
+    model.fold_client_event(
+        ClientEvent::Snapshot {
+            context: ctx,
+            snapshot: Box::new(SessionSnapshot {
+                meta,
+                agents: Vec::new(),
+                next_agent: None,
+                plan: Plan::default(),
+                tasks: Vec::new(),
+                usage: Default::default(),
+                transcript: Vec::new(),
+                has_more_history: false,
+                pending_permissions: Vec::new(),
+                pending_questions: Vec::new(),
+                turn_active: false,
+                active_turn: None,
+                terminal_turn: None,
+                terminal_error: None,
+                cron_jobs: Vec::new(),
+                monitors: Vec::new(),
+                instructions: Default::default(),
+                seq: 1,
+            }),
+        },
+        now,
+        &mut snap_update,
+    );
+    assert!(model.core.session.transcript.cells.is_empty());
+    assert!(model.is_empty_session());
+    assert_eq!(model.core.toasts.len(), 1);
+
+    drop(model);
+    rt.shutdown();
+}

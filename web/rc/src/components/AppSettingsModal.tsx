@@ -32,7 +32,7 @@ function ResetButton({ onClick, label }: { onClick: () => void; label: string })
       type="button"
       onClick={onClick}
       aria-label={`Reset ${label}`}
-      className="tap h-6 shrink-0 rounded-sm px-2 text-[11.5px] text-dim hover:bg-hover hover:text-strong"
+      className="tap h-10 shrink-0 rounded-sm px-3 text-[12px] text-dim hover:bg-hover hover:text-strong sm:h-6 sm:px-2 sm:text-[11.5px]"
     >
       Reset
     </button>
@@ -108,7 +108,7 @@ function SegmentedControl<T extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       onKeyDown={handleKeyDown}
-      className="inline-flex shrink-0 items-center gap-px rounded-md border border-line bg-surface p-[2px]"
+      className="inline-flex max-w-full shrink-0 items-center gap-px overflow-x-auto rounded-md border border-line bg-surface p-[2px]"
     >
       {options.map((opt) => {
         const selected = opt.value === value;
@@ -122,7 +122,7 @@ function SegmentedControl<T extends string>({
             onClick={() => {
               if (!selected) onChange(opt.value);
             }}
-            className={`h-6 cursor-pointer whitespace-nowrap rounded-sm border px-2.5 text-[12px] transition-colors motion-reduce:transition-none ${
+            className={`h-10 cursor-pointer whitespace-nowrap rounded-sm border px-3 text-[12.5px] transition-colors motion-reduce:transition-none sm:h-6 sm:px-2.5 sm:text-[12px] ${
               selected
                 ? "border-line bg-raised font-semibold text-strong"
                 : "border-transparent bg-transparent font-normal text-dim hover:text-fg"
@@ -160,12 +160,12 @@ function StepperControl({
         disabled={value <= min}
         onClick={() => onChange(value - step)}
         aria-label={`Decrease ${label}`}
-        className="flex h-6 w-6 items-center justify-center rounded-sm text-fg transition-colors hover:bg-hover hover:text-strong disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent motion-reduce:transition-none"
+        className="flex h-10 w-10 items-center justify-center rounded-sm text-fg transition-colors hover:bg-hover hover:text-strong disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent motion-reduce:transition-none sm:h-6 sm:w-6"
       >
-        <Minus size={12} />
+        <Minus size={14} />
       </button>
       <span
-        className="min-w-[50px] px-1.5 text-center font-mono text-[12px] text-strong tabular-nums"
+        className="min-w-[54px] px-1.5 text-center font-mono text-[12.5px] text-strong tabular-nums sm:min-w-[50px] sm:text-[12px]"
         aria-live="polite"
       >
         {value}
@@ -176,9 +176,9 @@ function StepperControl({
         disabled={value >= max}
         onClick={() => onChange(value + step)}
         aria-label={`Increase ${label}`}
-        className="flex h-6 w-6 items-center justify-center rounded-sm text-fg transition-colors hover:bg-hover hover:text-strong disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent motion-reduce:transition-none"
+        className="flex h-10 w-10 items-center justify-center rounded-sm text-fg transition-colors hover:bg-hover hover:text-strong disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent motion-reduce:transition-none sm:h-6 sm:w-6"
       >
-        <Plus size={12} />
+        <Plus size={14} />
       </button>
     </div>
   );
@@ -200,15 +200,20 @@ function PledSwitch({
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={`flex h-[17px] w-[30px] shrink-0 cursor-pointer items-center rounded-md border p-[2px] transition-colors motion-reduce:transition-none ${
-        checked ? "border-accent bg-accent" : "border-line2 bg-line2"
-      }`}
+      className="inline-flex h-10 min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-md sm:h-auto sm:min-w-0"
     >
       <span
-        className={`h-[11px] w-[11px] rounded-xs transition-transform duration-150 ease-out motion-reduce:transition-none ${
-          checked ? "translate-x-[13px] bg-accent-ink" : "translate-x-0 bg-dim"
+        aria-hidden="true"
+        className={`flex h-[20px] w-[36px] items-center rounded-md border p-[2px] transition-colors motion-reduce:transition-none sm:h-[17px] sm:w-[30px] ${
+          checked ? "border-accent bg-accent" : "border-line2 bg-line2"
         }`}
-      />
+      >
+        <span
+          className={`h-[14px] w-[14px] rounded-xs transition-transform duration-150 ease-out motion-reduce:transition-none sm:h-[11px] sm:w-[11px] ${
+            checked ? "translate-x-[16px] bg-accent-ink sm:translate-x-[13px]" : "translate-x-0 bg-dim"
+          }`}
+        />
+      </span>
     </button>
   );
 }
@@ -225,7 +230,7 @@ function LivePreviewCard({ settings }: { settings: AppearanceSettings }) {
         data-density={settings.density}
         data-wrap-code={String(settings.wrapCode)}
         style={vars}
-        className="rounded-md border border-line bg-bg p-3"
+        className="max-w-full min-w-0 overflow-hidden rounded-md border border-line bg-bg p-3"
       >
         <div className="transcript-stack flex flex-col">
           <div className="transcript-user-block rounded-md bg-surface">
@@ -300,13 +305,14 @@ export function AppSettingsModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
+        e.stopImmediatePropagation();
         onClose();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open, onClose]);
 
   if (!open) return null;
@@ -315,7 +321,7 @@ export function AppSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--scrim)] sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -324,10 +330,10 @@ export function AppSettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="app-settings-title"
-        className="flex max-h-[90dvh] w-full max-w-[600px] flex-col overflow-hidden rounded-lg border border-line2 bg-raised shadow-[var(--shadow-modal)]"
+        className="flex max-h-[92dvh] w-full max-w-[600px] flex-col overflow-hidden rounded-t-lg border border-line2 bg-raised pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-modal)] sm:max-h-[90dvh] sm:rounded-lg sm:pb-0"
       >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <div>
+        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+          <div className="min-w-0">
             <h2 id="app-settings-title" className="m-0 text-[14px] font-semibold text-strong">
               Settings
             </h2>
@@ -338,10 +344,10 @@ export function AppSettingsModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong"
+            className="tap flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong sm:h-7 sm:w-7"
             aria-label="Close settings dialog"
           >
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
 
@@ -503,7 +509,7 @@ export function AppSettingsModal({
             <button
               type="button"
               onClick={resetAll}
-              className="tap h-7 rounded-md border border-line2 bg-transparent px-2.5 text-[12px] text-fg hover:border-faint hover:bg-hover hover:text-strong"
+              className="tap h-11 rounded-md border border-line2 bg-transparent px-3 text-[12.5px] text-fg hover:border-faint hover:bg-hover hover:text-strong sm:h-7 sm:px-2.5 sm:text-[12px]"
             >
               Reset appearance to defaults
             </button>
@@ -513,7 +519,7 @@ export function AppSettingsModal({
           <button
             type="button"
             onClick={onClose}
-            className="tap ml-auto h-7 rounded-md bg-accent px-3 text-[12px] font-semibold text-accent-ink hover:bg-strong"
+            className="tap ml-auto h-11 rounded-md bg-accent px-4 text-[13px] font-semibold text-accent-ink hover:bg-strong sm:h-7 sm:px-3 sm:text-[12px]"
           >
             Done
           </button>

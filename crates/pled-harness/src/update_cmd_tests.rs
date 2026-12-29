@@ -65,9 +65,17 @@ async fn check_prints_both_versions_and_does_not_install() {
     )
     .await;
     let mut out = Vec::new();
-    update(true, Some(UpdateVariant::V3), &config_for(base), &mut out)
-        .await
-        .unwrap();
+    let paths = pled_harness_config::Paths::under(std::path::Path::new("/tmp/pled-test-update"));
+    update(
+        true,
+        Some(UpdateVariant::V3),
+        None,
+        &paths,
+        &config_for(base),
+        &mut out,
+    )
+    .await
+    .unwrap();
     let text = String::from_utf8(out).unwrap();
     assert!(text.contains("current: "), "{text}");
     assert!(text.contains("latest:  99.0.0"), "{text}");
@@ -78,7 +86,8 @@ async fn check_prints_both_versions_and_does_not_install() {
 async fn a_variant_nobody_published_is_not_an_error() {
     let base = listing_server(r#"{"files":[]}"#).await;
     let mut out = Vec::new();
-    update(true, None, &config_for(base), &mut out)
+    let paths = pled_harness_config::Paths::under(std::path::Path::new("/tmp/pled-test-update"));
+    update(true, None, None, &paths, &config_for(base), &mut out)
         .await
         .unwrap();
     let text = String::from_utf8(out).unwrap();
@@ -96,8 +105,16 @@ async fn the_current_version_is_up_to_date() {
         Box::leak(format!(r#"{{"files":[{{"name":"{name}"}}]}}"#).into_boxed_str());
     let base = listing_server(json).await;
     let mut out = Vec::new();
-    update(false, Some(UpdateVariant::V3), &config_for(base), &mut out)
-        .await
-        .unwrap();
+    let paths = pled_harness_config::Paths::under(std::path::Path::new("/tmp/pled-test-update"));
+    update(
+        false,
+        Some(UpdateVariant::V3),
+        None,
+        &paths,
+        &config_for(base),
+        &mut out,
+    )
+    .await
+    .unwrap();
     assert!(String::from_utf8(out).unwrap().contains("up to date"));
 }

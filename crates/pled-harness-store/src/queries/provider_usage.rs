@@ -38,8 +38,30 @@ const ROLLUP_SELECT: &str = "\
     SUM(u.cost_usd), \
     COUNT(u.cost_usd)";
 
+const UNBILLED_SELECT: &str = "\
+    COALESCE(SUM(CASE WHEN u.cost_usd IS NULL THEN u.input ELSE 0 END), 0), \
+    COALESCE(SUM(CASE WHEN u.cost_usd IS NULL THEN u.output ELSE 0 END), 0), \
+    COALESCE(SUM(CASE WHEN u.cost_usd IS NULL THEN u.cache_read ELSE 0 END), 0), \
+    COALESCE(SUM(CASE WHEN u.cost_usd IS NULL THEN u.cache_write ELSE 0 END), 0)";
+
 const ROUTE_EXPR: &str = "COALESCE(NULLIF(u.route, ''), NULLIF(u.economy_route, ''), \
     NULLIF(a.model, ''), NULLIF(s.model, ''), 'unknown')";
+
+/// Per-route unbilled token slice alongside its full rollup, used by `Core::usage_overview`
+/// to compute retroactive API-equivalent estimates without bumping `SCHEMA_VERSION`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RouteUsageBucket {
+    pub day: String,
+    pub cwd: String,
+    pub route: String,
+    pub provider: String,
+    pub model: String,
+    pub totals: UsageRollup,
+    pub unbilled_input: u64,
+    pub unbilled_output: u64,
+    pub unbilled_cache_read: u64,
+    pub unbilled_cache_write: u64,
+}
 
 /// Local SQLite spend and token totals for a single provider key.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,6 +80,12 @@ pub struct LocalUsageBreakdown {
     pub projects: Vec<ProjectUsageRow>,
     pub models: Vec<ModelUsageRow>,
     pub daily: Vec<DailyUsagePoint>,
+    /// Route-grouped buckets for the selected period (`day` + `route`).
+    pub day_routes: Vec<RouteUsageBucket>,
+    /// Route-grouped buckets for the selected period (`cwd` + `route`).
+    pub project_routes: Vec<RouteUsageBucket>,
+    /// Route-grouped buckets across up to 365 trailing local calendar days for the heatmap.
+    pub heatmap_day_routes: Vec<RouteUsageBucket>,
 }
 
 /// Compute the inclusive epoch-ms lower bound for `period` relative to `now_ms`.
@@ -109,7 +137,10 @@ pub fn usage_breakdown(
     now_ms: u64,
 ) -> Result<LocalUsageBreakdown, StoreError> {
     let since_ms = usage_period_since_ms(conn, period, now_ms)?;
-    usage_breakdown_since(conn, period, since_ms)
+    let mut breakdown = usage_breakdown_since(conn, period, since_ms)?;
+    let heatmap_since = now_ms.saturating_sub(365 * MS_PER_DAY);
+    breakdown.heatmap_day_routes = query_day_routes(conn, Some(heatmap_since))?;
+    Ok(breakdown)
 }
 
 /// Aggregate local usage totals and breakdowns starting at an explicit `since_ms`.
@@ -122,6 +153,8 @@ pub fn usage_breakdown_since(
     let (providers, models) = query_models_and_providers(conn, since_ms)?;
     let projects = query_projects(conn, since_ms)?;
     let daily = query_daily(conn, since_ms)?;
+    let day_routes = query_day_routes(conn, since_ms)?;
+    let project_routes = query_project_routes(conn, since_ms)?;
     Ok(LocalUsageBreakdown {
         period,
         since_ms,
@@ -130,7 +163,114 @@ pub fn usage_breakdown_since(
         projects,
         models,
         daily,
+        day_routes,
+        project_routes,
+        heatmap_day_routes: Vec::new(),
     })
+}
+
+fn query_day_routes(
+    conn: &Connection,
+    since_ms: Option<u64>,
+) -> Result<Vec<RouteUsageBucket>, StoreError> {
+    let where_clause = if since_ms.is_some() {
+        "WHERE u.created_at >= ?1 "
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT strftime('%Y-%m-%d', u.created_at / 1000, 'unixepoch', 'localtime') AS day, \
+         {ROUTE_EXPR} AS resolved_route, {ROLLUP_SELECT}, {UNBILLED_SELECT} \
+         FROM usage u \
+         LEFT JOIN sessions s ON s.id = u.session_id \
+         LEFT JOIN agents a ON a.session_id = u.session_id AND a.id = u.agent_id \
+         {where_clause}\
+         GROUP BY day, resolved_route \
+         ORDER BY day DESC, resolved_route ASC \
+         LIMIT 8000;"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let map_row = |row: &Row<'_>| {
+        let day: String = row.get::<_, Option<String>>(0)?.unwrap_or_default();
+        let route: String = row.get(1)?;
+        let totals = read_rollup(row, 2)?;
+        let (provider, model) = split_route(&route);
+        Ok(RouteUsageBucket {
+            day,
+            cwd: String::new(),
+            route,
+            provider,
+            model,
+            totals,
+            unbilled_input: row.get::<_, i64>(11)?.max(0) as u64,
+            unbilled_output: row.get::<_, i64>(12)?.max(0) as u64,
+            unbilled_cache_read: row.get::<_, i64>(13)?.max(0) as u64,
+            unbilled_cache_write: row.get::<_, i64>(14)?.max(0) as u64,
+        })
+    };
+    match since_ms {
+        Some(ms) => {
+            let since_i64 = i64::try_from(ms).unwrap_or(i64::MAX);
+            Ok(stmt
+                .query_map([since_i64], map_row)?
+                .collect::<Result<Vec<_>, _>>()?)
+        }
+        None => Ok(stmt
+            .query_map([], map_row)?
+            .collect::<Result<Vec<_>, _>>()?),
+    }
+}
+
+fn query_project_routes(
+    conn: &Connection,
+    since_ms: Option<u64>,
+) -> Result<Vec<RouteUsageBucket>, StoreError> {
+    let where_clause = if since_ms.is_some() {
+        "WHERE u.created_at >= ?1 "
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT COALESCE(s.cwd, '') AS project_cwd, \
+         {ROUTE_EXPR} AS resolved_route, {ROLLUP_SELECT}, {UNBILLED_SELECT} \
+         FROM usage u \
+         LEFT JOIN sessions s ON s.id = u.session_id \
+         LEFT JOIN agents a ON a.session_id = u.session_id AND a.id = u.agent_id \
+         {where_clause}\
+         GROUP BY project_cwd, resolved_route \
+         ORDER BY SUM(u.cost_usd) DESC, (COALESCE(SUM(u.input), 0) + COALESCE(SUM(u.output), 0)) DESC, project_cwd ASC, resolved_route ASC \
+         LIMIT 4000;"
+    );
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let map_row = |row: &Row<'_>| {
+        let cwd: String = row.get(0)?;
+        let route: String = row.get(1)?;
+        let totals = read_rollup(row, 2)?;
+        let (provider, model) = split_route(&route);
+        Ok(RouteUsageBucket {
+            day: String::new(),
+            cwd,
+            route,
+            provider,
+            model,
+            totals,
+            unbilled_input: row.get::<_, i64>(11)?.max(0) as u64,
+            unbilled_output: row.get::<_, i64>(12)?.max(0) as u64,
+            unbilled_cache_read: row.get::<_, i64>(13)?.max(0) as u64,
+            unbilled_cache_write: row.get::<_, i64>(14)?.max(0) as u64,
+        })
+    };
+    match since_ms {
+        Some(ms) => {
+            let since_i64 = i64::try_from(ms).unwrap_or(i64::MAX);
+            Ok(stmt
+                .query_map([since_i64], map_row)?
+                .collect::<Result<Vec<_>, _>>()?)
+        }
+        None => Ok(stmt
+            .query_map([], map_row)?
+            .collect::<Result<Vec<_>, _>>()?),
+    }
 }
 
 fn query_models_and_providers(
@@ -299,6 +439,8 @@ fn read_rollup(row: &Row<'_>, offset: usize) -> rusqlite::Result<UsageRollup> {
         requests,
         unpriced_requests,
         cost_usd,
+        estimated_api_cost_usd: None,
+        cache_savings_usd: None,
     })
 }
 

@@ -56,6 +56,7 @@ pub struct SessionEntry {
     pub is_current: bool,
     pub turns: Option<u32>,
     pub cost_usd: Option<f64>,
+    pub estimated_api_cost_usd: Option<f64>,
     pub unpriced_requests: u32,
     pub last_messages: Vec<SharedString>,
     pub project_label: Option<String>,
@@ -71,6 +72,7 @@ impl SessionEntry {
             is_current: false,
             turns: None,
             cost_usd: None,
+            estimated_api_cost_usd: None,
             unpriced_requests: 0,
             last_messages: Vec::new(),
             project_label: None,
@@ -94,12 +96,18 @@ impl SessionEntry {
     pub fn usage(mut self, usage: &UsageTotals) -> Self {
         self.turns = Some(usage.turns);
         self.cost_usd = usage.cost_usd;
+        self.estimated_api_cost_usd = usage.estimated_api_cost_usd;
         self.unpriced_requests = usage.unpriced_requests;
         self
     }
 
     pub(super) fn cost_label(&self) -> Option<String> {
-        pled_harness_app::state::stats::session_cost_label(self.cost_usd, self.unpriced_requests, 2)
+        pled_harness_app::state::stats::session_cost_display(
+            self.cost_usd,
+            self.estimated_api_cost_usd,
+            self.unpriced_requests,
+            2,
+        )
     }
 
     /// Supplies trailing message excerpts displayed in the preview pane.

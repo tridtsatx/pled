@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
-use crate::listing::{Release, is_sha256, read_capped};
-use crate::{UpdateError, join};
+use crate::UpdateError;
+use crate::listing::{Release, artifact_url, is_sha256, read_capped};
+use pled_harness_types::UpdateChannel;
 
 /// A release binary is tens of MiB; this is a ceiling against a hostile or broken server.
 const DOWNLOAD_MAX_BYTES: u64 = 1 << 30;
@@ -62,7 +63,19 @@ pub async fn install(
     release: &Release,
     exe: &Path,
 ) -> Result<Installed, UpdateError> {
-    install_with_progress(client, base_url, release, exe, |_| {}, |_| Ok(())).await
+    install_for_channel(client, base_url, UpdateChannel::Stable, release, exe).await
+}
+
+/// Replaces `exe` with `release` downloaded from `channel`.
+pub async fn install_for_channel(
+    client: &reqwest::Client,
+    base_url: &str,
+    channel: UpdateChannel,
+    release: &Release,
+    exe: &Path,
+) -> Result<Installed, UpdateError> {
+    install_with_progress_for_channel(client, base_url, channel, release, exe, |_| {}, |_| Ok(()))
+        .await
 }
 
 /// [`install`], telling `progress` how far it is. `exe` may not exist yet (a first
@@ -73,6 +86,28 @@ pub async fn install_with_progress<E: From<UpdateError>>(
     base_url: &str,
     release: &Release,
     exe: &Path,
+    progress: impl FnMut(Progress) + Send,
+    before_place: impl FnOnce(&Path) -> Result<(), E> + Send,
+) -> Result<Installed, E> {
+    install_with_progress_for_channel(
+        client,
+        base_url,
+        UpdateChannel::Stable,
+        release,
+        exe,
+        progress,
+        before_place,
+    )
+    .await
+}
+
+/// [`install_with_progress`] for an explicit [`UpdateChannel`].
+pub async fn install_with_progress_for_channel<E: From<UpdateError>>(
+    client: &reqwest::Client,
+    base_url: &str,
+    channel: UpdateChannel,
+    release: &Release,
+    exe: &Path,
     mut progress: impl FnMut(Progress) + Send,
     before_place: impl FnOnce(&Path) -> Result<(), E> + Send,
 ) -> Result<Installed, E> {
@@ -81,20 +116,99 @@ pub async fn install_with_progress<E: From<UpdateError>>(
     })?;
     let (primary, companions) = tokio::time::timeout(
         DOWNLOAD_TIMEOUT,
-        download_verified_bundle(client, base_url, release, exe, &mut progress),
+        download_verified_bundle(client, base_url, channel, release, exe, &mut progress),
     )
     .await
     .map_err(|_| UpdateError::Timeout)??;
     progress(Progress::Place);
     before_place(&primary)?;
-    for (name, path) in companions {
-        swap(path, &dir.join(name))?;
-    }
-    swap(primary, exe)?;
+    // For bundle archives, place every binary at its own canonical name inside `dir`
+    // so an update triggered from inside `pled-daemon` never overwrites `pled-daemon`
+    // with `pled` and leaves `pled` untouched.
+    let primary_target = if is_archive_bundle(&release.name) {
+        dir.join(format!("pled{}", std::env::consts::EXE_SUFFIX))
+    } else {
+        exe.to_path_buf()
+    };
+    let mut replacements: Vec<(tempfile::TempPath, PathBuf)> = companions
+        .into_iter()
+        .map(|(name, p)| (p, dir.join(name)))
+        .collect();
+    replacements.push((primary, primary_target.clone()));
+    swap_all(replacements)?;
     Ok(Installed {
         version: release.version.clone(),
-        path: exe.to_path_buf(),
+        path: primary_target,
     })
+}
+
+/// Replaces every `(new_temp, target)` pair and rolls back already-placed targets if a later
+/// rename fails, preventing mixed-version `pled`/`pled-daemon`/`pled-doc-worker` installs.
+pub(crate) fn swap_all(
+    replacements: Vec<(tempfile::TempPath, PathBuf)>,
+) -> Result<(), UpdateError> {
+    if replacements.len() == 1 {
+        let mut iter = replacements.into_iter();
+        let (path, target) = iter.next().expect("len == 1");
+        return swap(path, &target);
+    }
+    let mut backups: Vec<(PathBuf, Option<PathBuf>)> = Vec::with_capacity(replacements.len());
+    for (new_path, target) in replacements {
+        let backup = if target.exists() {
+            let bak = next_backup_path(&target);
+            if let Err(err) = std::fs::rename(&target, &bak) {
+                rollback_backups(&backups);
+                return Err(UpdateError::io(
+                    format!("backing up {}", target.display()),
+                    err,
+                ));
+            }
+            Some(bak)
+        } else {
+            None
+        };
+        if let Err(err) = new_path.persist(&target) {
+            if let Some(bak) = &backup {
+                let _ = std::fs::rename(bak, &target);
+            }
+            rollback_backups(&backups);
+            return Err(UpdateError::io(
+                format!("replacing {}", target.display()),
+                err.error,
+            ));
+        }
+        backups.push((target, backup));
+    }
+    for (_, backup) in backups {
+        if let Some(bak) = backup {
+            let _ = std::fs::remove_file(bak);
+        }
+    }
+    Ok(())
+}
+
+fn next_backup_path(target: &Path) -> PathBuf {
+    for n in 0..=MAX_OLD {
+        let cand = old_path_n(target, n);
+        if !cand.exists() {
+            return cand;
+        }
+    }
+    old_path_n(target, MAX_OLD)
+}
+
+fn rollback_backups(backups: &[(PathBuf, Option<PathBuf>)]) {
+    for (target, backup) in backups.iter().rev() {
+        match backup {
+            Some(bak) => {
+                let _ = std::fs::remove_file(target);
+                let _ = std::fs::rename(bak, target);
+            }
+            None => {
+                let _ = std::fs::remove_file(target);
+            }
+        }
+    }
 }
 
 fn is_archive_bundle(name: &str) -> bool {
@@ -104,18 +218,19 @@ fn is_archive_bundle(name: &str) -> bool {
 async fn download_verified_bundle(
     client: &reqwest::Client,
     base_url: &str,
+    channel: UpdateChannel,
     release: &Release,
     exe: &Path,
     progress: &mut (impl FnMut(Progress) + Send),
 ) -> Result<(tempfile::TempPath, Vec<(String, tempfile::TempPath)>), UpdateError> {
     if !is_archive_bundle(&release.name) {
-        let single = download_verified(client, base_url, release, exe, progress).await?;
+        let single = download_verified(client, base_url, channel, release, exe, progress).await?;
         return Ok((single, Vec::new()));
     }
     let dir = exe.parent().ok_or_else(|| {
         UpdateError::io("locating the binary", std::io::ErrorKind::NotFound.into())
     })?;
-    let expected = expected_sha(client, base_url, release).await?;
+    let expected = expected_sha(client, base_url, channel, release).await?;
     let suffix = if release.name.ends_with(".tar.gz") {
         ".tar.gz"
     } else {
@@ -126,7 +241,15 @@ async fn download_verified_bundle(
         .suffix(suffix)
         .tempfile_in(dir)
         .map_err(|err| UpdateError::io(format!("creating a file in {}", dir.display()), err))?;
-    let digest = download(client, base_url, release, temp.as_file_mut(), progress).await?;
+    let digest = download(
+        client,
+        base_url,
+        channel,
+        release,
+        temp.as_file_mut(),
+        progress,
+    )
+    .await?;
     progress(Progress::Verify);
     if digest != expected {
         return Err(UpdateError::Mismatch(format!(
@@ -162,9 +285,8 @@ async fn download_verified_bundle(
         });
     };
     check_version(&primary, &release.version).await?;
-    let daemon_name = format!("pled-daemon{}", std::env::consts::EXE_SUFFIX);
-    if let Some((_, daemon_path)) = companions.iter().find(|(n, _)| n == &daemon_name) {
-        check_version(daemon_path, &release.version).await?;
+    for (_, companion_path) in &companions {
+        check_version(companion_path, &release.version).await?;
     }
     Ok((primary, companions))
 }
@@ -310,6 +432,7 @@ fn extract_bundle(
 async fn download_verified(
     client: &reqwest::Client,
     base_url: &str,
+    channel: UpdateChannel,
     release: &Release,
     exe: &Path,
     progress: &mut (impl FnMut(Progress) + Send),
@@ -321,7 +444,7 @@ async fn download_verified(
     let dir = exe.parent().ok_or_else(|| {
         UpdateError::io("locating the binary", std::io::ErrorKind::NotFound.into())
     })?;
-    let expected = expected_sha(client, base_url, release).await?;
+    let expected = expected_sha(client, base_url, channel, release).await?;
     // Windows decides by extension whether a file is a program: the temp copy needs `.exe`
     // for the `--version` run below.
     let mut temp = tempfile::Builder::new()
@@ -329,7 +452,15 @@ async fn download_verified(
         .suffix(std::env::consts::EXE_SUFFIX)
         .tempfile_in(dir)
         .map_err(|err| UpdateError::io(format!("creating a file in {}", dir.display()), err))?;
-    let digest = download(client, base_url, release, temp.as_file_mut(), progress).await?;
+    let digest = download(
+        client,
+        base_url,
+        channel,
+        release,
+        temp.as_file_mut(),
+        progress,
+    )
+    .await?;
     progress(Progress::Verify);
     if digest != expected {
         return Err(UpdateError::Mismatch(format!(
@@ -439,12 +570,13 @@ pub fn remove_old(exe: &Path) {
 async fn expected_sha(
     client: &reqwest::Client,
     base_url: &str,
+    channel: UpdateChannel,
     release: &Release,
 ) -> Result<String, UpdateError> {
     if let Some(hex) = &release.sha256 {
         return Ok(hex.clone());
     }
-    let url = join(base_url, &format!("download/{}.sha256", release.name));
+    let url = artifact_url(base_url, channel, &format!("{}.sha256", release.name));
     let response = client.get(url).send().await?;
     if !response.status().is_success() {
         return Err(UpdateError::Status(response.status().as_u16()));
@@ -469,11 +601,12 @@ async fn expected_sha(
 async fn download(
     client: &reqwest::Client,
     base_url: &str,
+    channel: UpdateChannel,
     release: &Release,
     file: &mut std::fs::File,
     progress: &mut (impl FnMut(Progress) + Send),
 ) -> Result<String, UpdateError> {
-    let url = join(base_url, &format!("download/{}", release.name));
+    let url = artifact_url(base_url, channel, &release.name);
     let mut response = client.get(url).send().await?;
     if !response.status().is_success() {
         return Err(UpdateError::Status(response.status().as_u16()));

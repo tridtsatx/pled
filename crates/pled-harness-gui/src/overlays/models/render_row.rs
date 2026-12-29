@@ -161,6 +161,7 @@ pub(super) struct RowDensity {
 pub(super) fn render_model_row(
     ix: usize,
     row: &FilteredModelRow,
+    provider: Option<&super::logic::ProviderEntry>,
     is_selected: bool,
     show_provider_prefix: bool,
     sort: ModelSort,
@@ -257,6 +258,13 @@ pub(super) fn render_model_row(
                         .items_center()
                         .gap(theme.spacing.s8)
                         .min_w_0()
+                        .when_some(provider, |this, p| {
+                            this.child(super::render_scopes::provider_icon(
+                                p,
+                                theme.fg_dim,
+                                px(14.0),
+                            ))
+                        })
                         .child(
                             div()
                                 .min_w_0()
@@ -330,6 +338,17 @@ pub(super) fn render_model_row(
                         .min_w_0()
                         .text_size(theme.font_sizes.fs_12)
                         .text_color(theme.fg_dim)
+                        .when(show_provider_prefix && !density.show_id, |this| {
+                            this.children(provider.map(|p| {
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(120.0))
+                                    .truncate()
+                                    .text_size(theme.font_sizes.fs_11)
+                                    .text_color(theme.fg_faint)
+                                    .child(p.display_name.clone())
+                            }))
+                        })
                         .when(!is_fusion, |this| {
                             this.child(
                                 div()

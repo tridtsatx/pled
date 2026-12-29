@@ -54,6 +54,18 @@ impl RefModel {
             .find(|price| price.host == host)
             .map(HostPrice::pricing)
     }
+
+    fn paid_price_at(&self, host: u16) -> Option<Pricing> {
+        self.prices
+            .iter()
+            .find(|price| price.host == host && !price.tagged && price.is_paid())
+            .or_else(|| {
+                self.prices
+                    .iter()
+                    .find(|price| price.host == host && price.is_paid())
+            })
+            .map(HostPrice::pricing)
+    }
 }
 
 /// USD per million tokens at one host; `f32` keeps ~9k rows small.
@@ -71,6 +83,11 @@ struct HostPrice {
 }
 
 impl HostPrice {
+    fn is_paid(&self) -> bool {
+        (self.input.is_finite() && self.input > 0.0)
+            || (self.output.is_finite() && self.output > 0.0)
+    }
+
     fn pricing(&self) -> Pricing {
         let usd = |v: f32| f64::from(v);
         Pricing {
@@ -134,6 +151,111 @@ impl ReferenceIndex {
         accept: impl Fn(&RefModel) -> bool,
     ) -> Option<identity::Resolved<'_, RefModel>> {
         identity::resolve(model, |key| self.entries.get(key).filter(|e| accept(e)))
+    }
+
+    /// Reference pay-per-token API price for estimating API-equivalent value on
+    /// subscriptions, OAuth logins, CLI transports, or gateways.
+    ///
+    /// Returns `None` for local-only providers (`ollama`, `lmstudio`, etc.) and for
+    /// genuinely unpriced/proprietary models absent from the catalog (e.g. `swe-2-1`).
+    pub fn reference_api_price(&self, provider_id: &str, model_id: &str) -> Option<Pricing> {
+        let lower_provider = provider_id.trim().to_ascii_lowercase();
+        if matches!(
+            lower_provider.as_str(),
+            "ollama" | "lmstudio" | "llama.cpp" | "llamacpp" | "vllm-local"
+        ) {
+            return None;
+        }
+        let resolved = self.resolve_where(model_id, |entry| {
+            entry.prices.iter().any(HostPrice::is_paid)
+        })?;
+        let entry = resolved.entry;
+
+        // 1. First-party host matching the provider itself.
+        if let Some(host_name) = super::enrich::first_party_host(&lower_provider)
+            && let Some(host_idx) = self.host(host_name)
+            && let Some(price) = entry.paid_price_at(host_idx)
+        {
+            return Some(price);
+        }
+
+        // 2. Vendor family hosts inferred from model id.
+        let lower_model = model_id.trim().to_ascii_lowercase();
+        let bare = lower_model.rsplit('/').next().unwrap_or(&lower_model);
+        let family_hosts: &[&str] = if bare.contains("claude") {
+            &["anthropic"]
+        } else if bare.starts_with("gpt")
+            || bare.starts_with("o1")
+            || bare.starts_with("o3")
+            || bare.starts_with("o4")
+            || bare.starts_with("codex")
+            || bare.starts_with("chatgpt")
+        {
+            &["openai"]
+        } else if bare.contains("gemini") {
+            &["google"]
+        } else if bare.contains("grok") {
+            &["xai"]
+        } else if bare.contains("deepseek") {
+            &["deepseek"]
+        } else if bare.contains("qwen") || bare.contains("qwq") {
+            &["alibaba", "alibaba-cn"]
+        } else if bare.contains("glm") {
+            &["zai", "zhipuai"]
+        } else if bare.contains("kimi") || bare.contains("moonshot") {
+            &["moonshotai", "moonshotai-cn"]
+        } else if bare.contains("minimax") {
+            &["minimax", "minimax-cn"]
+        } else if bare.contains("mistral")
+            || bare.contains("codestral")
+            || bare.contains("devstral")
+            || bare.contains("pixtral")
+        {
+            &["mistral"]
+        } else if bare.contains("llama") {
+            &["togetherai", "groq", "fireworks-ai", "deepinfra"]
+        } else {
+            &[]
+        };
+        for host_name in family_hosts {
+            if let Some(host_idx) = self.host(host_name)
+                && let Some(price) = entry.paid_price_at(host_idx)
+            {
+                return Some(price);
+            }
+        }
+
+        // 3. Canonical major API hosts, then any untagged paid host, then any paid host.
+        const PREFERRED: &[&str] = &[
+            "openrouter",
+            "anthropic",
+            "openai",
+            "google",
+            "deepseek",
+            "alibaba",
+            "togetherai",
+            "fireworks-ai",
+            "groq",
+            "cerebras",
+            "xai",
+            "mistral",
+            "moonshotai",
+            "zai",
+            "minimax",
+        ];
+        for host_name in PREFERRED {
+            if let Some(host_idx) = self.host(host_name)
+                && let Some(price) = entry.paid_price_at(host_idx)
+            {
+                return Some(price);
+            }
+        }
+        entry
+            .prices
+            .iter()
+            .find(|price| !price.tagged && price.is_paid())
+            .or_else(|| entry.prices.iter().find(|price| price.is_paid()))
+            .map(HostPrice::pricing)
     }
 
     fn fold(mut hosts: Vec<(String, RawHost)>) -> Self {

@@ -148,6 +148,7 @@ app-export-agent-cancelled = Cancelled.
 
 app-stats-cost-unpriced = unpriced
 app-stats-cost-partial = ? + { $cost }
+app-stats-cost-about-api-compact = ~{ $cost } API
 
 app-stats-verb-munched = Munched
 app-stats-verb-chomped = Chomped

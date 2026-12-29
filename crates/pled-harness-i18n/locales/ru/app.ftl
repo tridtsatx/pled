@@ -170,6 +170,7 @@ app-export-agent-cancelled = Отменено.
 
 app-stats-cost-unpriced = нет цены
 app-stats-cost-partial = часть: { $cost }
+app-stats-cost-about-api-compact = ~{ $cost } по API
 
 app-stats-verb-munched = Схрумкал
 app-stats-verb-chomped = Сжевал

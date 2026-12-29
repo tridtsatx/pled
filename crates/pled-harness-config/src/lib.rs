@@ -45,6 +45,8 @@ pub use watcher::ConfigWatcher;
 use pled_harness_i18n::t;
 use pled_harness_types::{Config, Effort, Mode, ProviderConfig};
 
+/// The release version string used by the updater (`1.3.1` or `1.3.1-nightly.20261229`).
+pub const RELEASE_VERSION: &str = env!("PLED_RELEASE_VERSION");
 /// The version the client sends and the daemon reports: the crate's semver
 /// with the build as semver metadata, `1.1.0+8e7dc6b` (`.dirty` for an
 /// uncommitted tree), or the bare semver when git was unavailable at build
@@ -58,6 +60,15 @@ pub const DISPLAY_VERSION: &str = env!("PLED_DISPLAY_VERSION");
 pub const BUILD_VARIANT: &str = match option_env!("PLED_BUILD_VARIANT") {
     Some(variant) => variant,
     None => "dev",
+};
+/// Build channel baked into this binary (`stable` or `nightly`), set by
+/// `scripts/release.sh` through `PLED_BUILD_CHANNEL`.
+pub const BUILD_CHANNEL: pled_harness_types::UpdateChannel = match option_env!("PLED_BUILD_CHANNEL")
+{
+    Some(ch) if ch.len() == 7 && matches!(ch.as_bytes(), b"nightly") => {
+        pled_harness_types::UpdateChannel::Nightly
+    }
+    _ => pled_harness_types::UpdateChannel::Stable,
 };
 
 #[derive(Debug, thiserror::Error)]

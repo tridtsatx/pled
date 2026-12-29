@@ -215,6 +215,7 @@ fn sample_settings_input(tab: SettingsTab, query: Option<&str>) -> SettingsInput
         can_auto: true,
         checked_at: Some(now - 1_800),
         phase: UpdatePhase::Idle,
+        ..UpdateStatus::default()
     };
 
     let telemetry_status = TelemetryStatus {
@@ -505,20 +506,23 @@ fn sample_context_snapshot(over_threshold: bool) -> ContextSnapshot {
 
 fn sample_usage_overview() -> UsageOverview {
     let now = chrono::Utc::now().timestamp();
+    let today = chrono::Local::now().date_naive();
     let totals = UsageRollup {
-        input_tokens: 4_820_000,
-        output_tokens: 612_000,
-        reasoning_tokens: 248_000,
-        cache_read_tokens: 14_350_000,
+        input_tokens: 14_820_000,
+        output_tokens: 1_612_000,
+        reasoning_tokens: 448_000,
+        cache_read_tokens: 11_350_000,
         cache_write_tokens: 920_000,
         requests: 486,
-        unpriced_requests: 12,
-        cost_usd: Some(28.74),
+        unpriced_requests: 5,
+        cost_usd: Some(14.20),
+        estimated_api_cost_usd: Some(128.40),
+        cache_savings_usd: Some(64.15),
     };
     let providers = vec![
         ProviderUsageRow {
-            provider: "openai".to_owned(),
-            display_name: "OpenAI".to_owned(),
+            provider: "qwen-sub".to_owned(),
+            display_name: "Qwen Token Plan (intl)".to_owned(),
             auth_kind: "oauth".to_owned(),
             signed_in: true,
             rate_windows: vec![
@@ -535,7 +539,7 @@ fn sample_usage_overview() -> UsageOverview {
             ],
             balance: None,
             reset_credits: Some(ResetCredits {
-                provider: "openai".to_owned(),
+                provider: "qwen-sub".to_owned(),
                 supported: true,
                 available: 2,
                 credits: vec![
@@ -551,14 +555,16 @@ fn sample_usage_overview() -> UsageOverview {
             }),
             quota_error: None,
             local: UsageRollup {
-                input_tokens: 2_100_000,
-                output_tokens: 310_000,
-                reasoning_tokens: 180_000,
+                input_tokens: 8_100_000,
+                output_tokens: 910_000,
+                reasoning_tokens: 280_000,
                 cache_read_tokens: 6_400_000,
                 cache_write_tokens: 400_000,
                 requests: 215,
                 unpriced_requests: 0,
-                cost_usd: Some(14.20),
+                cost_usd: None,
+                estimated_api_cost_usd: Some(86.20),
+                cache_savings_usd: Some(41.10),
             },
         },
         ProviderUsageRow {
@@ -577,20 +583,22 @@ fn sample_usage_overview() -> UsageOverview {
             reset_credits: None,
             quota_error: None,
             local: UsageRollup {
-                input_tokens: 1_520_000,
-                output_tokens: 182_000,
-                reasoning_tokens: 68_000,
-                cache_read_tokens: 4_150_000,
+                input_tokens: 3_520_000,
+                output_tokens: 382_000,
+                reasoning_tokens: 118_000,
+                cache_read_tokens: 2_650_000,
                 cache_write_tokens: 220_000,
                 requests: 149,
-                unpriced_requests: 4,
-                cost_usd: Some(6.84),
+                unpriced_requests: 0,
+                cost_usd: Some(14.20),
+                estimated_api_cost_usd: None,
+                cache_savings_usd: Some(12.40),
             },
         },
         ProviderUsageRow {
-            provider: "anthropic".to_owned(),
-            display_name: "Anthropic".to_owned(),
-            auth_kind: "api_key".to_owned(),
+            provider: "claude-sub".to_owned(),
+            display_name: "Claude subscription".to_owned(),
+            auth_kind: "external_cli".to_owned(),
             signed_in: true,
             rate_windows: vec![RateWindowInfo {
                 id: "five_hour".to_owned(),
@@ -601,61 +609,117 @@ fn sample_usage_overview() -> UsageOverview {
             reset_credits: None,
             quota_error: Some("Rate limit header missing from last response".to_owned()),
             local: UsageRollup {
-                input_tokens: 1_200_000,
-                output_tokens: 120_000,
-                reasoning_tokens: 0,
-                cache_read_tokens: 3_800_000,
+                input_tokens: 2_900_000,
+                output_tokens: 280_000,
+                reasoning_tokens: 50_000,
+                cache_read_tokens: 2_300_000,
                 cache_write_tokens: 300_000,
-                requests: 122,
-                unpriced_requests: 8,
-                cost_usd: Some(7.70),
+                requests: 117,
+                unpriced_requests: 0,
+                cost_usd: None,
+                estimated_api_cost_usd: Some(42.20),
+                cache_savings_usd: Some(10.65),
+            },
+        },
+        ProviderUsageRow {
+            provider: "devin".to_owned(),
+            display_name: "Devin".to_owned(),
+            auth_kind: "oauth".to_owned(),
+            signed_in: true,
+            rate_windows: vec![],
+            balance: None,
+            reset_credits: None,
+            quota_error: None,
+            local: UsageRollup {
+                input_tokens: 300_000,
+                output_tokens: 40_000,
+                requests: 5,
+                unpriced_requests: 5,
+                ..UsageRollup::default()
             },
         },
     ];
     let daily: Vec<DailyUsagePoint> = (0..14)
         .map(|i| DailyUsagePoint {
-            day: format!("2026-12-{:02}", 15 + i),
+            day: (today - chrono::Duration::days(13 - i))
+                .format("%Y-%m-%d")
+                .to_string(),
             totals: UsageRollup {
-                input_tokens: 180_000 + (i as u64 * 25_000),
-                output_tokens: 24_000 + (i as u64 * 3_000),
+                input_tokens: 180_000 + (i as u64 * 45_000),
+                output_tokens: 24_000 + (i as u64 * 5_000),
                 reasoning_tokens: 8_000,
-                cache_read_tokens: 520_000,
-                cache_write_tokens: 40_000,
+                cache_read_tokens: 140_000,
+                cache_write_tokens: 20_000,
                 requests: 18 + (i as u64 % 7) * 5,
                 unpriced_requests: 0,
-                cost_usd: Some(0.65 + ((i * 37 % 10) as f64) * 0.32),
+                cost_usd: None,
+                estimated_api_cost_usd: Some(2.40 + ((i * 37 % 10) as f64) * 1.15),
+                cache_savings_usd: Some(0.9),
             },
+        })
+        .collect();
+    let heatmap_daily: Vec<DailyUsagePoint> = (0..220)
+        .filter_map(|i| {
+            let bucket = (i * 17 + (i % 7) * 3) % 11;
+            if bucket < 2 {
+                return None;
+            }
+            let scale = (bucket - 1) as u64;
+            let date = today - chrono::Duration::days(219 - i);
+            Some(DailyUsagePoint {
+                day: date.format("%Y-%m-%d").to_string(),
+                totals: UsageRollup {
+                    input_tokens: scale * 220_000,
+                    output_tokens: scale * 28_000,
+                    requests: scale * 6,
+                    estimated_api_cost_usd: Some(scale as f64 * 1.85),
+                    ..UsageRollup::default()
+                },
+            })
         })
         .collect();
     let models = vec![
         ModelUsageRow {
-            route: "anthropic/claude-sonnet-4-6".to_owned(),
-            provider: "anthropic".to_owned(),
+            route: "claude-sub/claude-sonnet-4-6".to_owned(),
+            provider: "claude-sub".to_owned(),
             model: "claude-sonnet-4-6".to_owned(),
             totals: UsageRollup {
-                input_tokens: 1_200_000,
-                output_tokens: 120_000,
-                reasoning_tokens: 0,
-                cache_read_tokens: 3_800_000,
+                input_tokens: 2_900_000,
+                output_tokens: 280_000,
+                cache_read_tokens: 2_300_000,
                 cache_write_tokens: 300_000,
-                requests: 122,
-                unpriced_requests: 0,
-                cost_usd: Some(7.70),
+                requests: 117,
+                estimated_api_cost_usd: Some(42.20),
+                cache_savings_usd: Some(10.65),
+                ..UsageRollup::default()
             },
         },
         ModelUsageRow {
-            route: "openai/gpt-5.4-codex-very-long-model-name-check".to_owned(),
-            provider: "openai".to_owned(),
-            model: "gpt-5.4-codex-very-long-model-name-check".to_owned(),
+            route: "qwen-sub/qwen3.5-plus".to_owned(),
+            provider: "qwen-sub".to_owned(),
+            model: "qwen3.5-plus".to_owned(),
             totals: UsageRollup {
-                input_tokens: 2_100_000,
-                output_tokens: 310_000,
-                reasoning_tokens: 180_000,
+                input_tokens: 8_100_000,
+                output_tokens: 910_000,
+                reasoning_tokens: 280_000,
                 cache_read_tokens: 6_400_000,
                 cache_write_tokens: 400_000,
                 requests: 215,
-                unpriced_requests: 0,
-                cost_usd: Some(14.20),
+                estimated_api_cost_usd: Some(86.20),
+                cache_savings_usd: Some(41.10),
+                ..UsageRollup::default()
+            },
+        },
+        ModelUsageRow {
+            route: "devin/swe-2-1".to_owned(),
+            provider: "devin".to_owned(),
+            model: "swe-2-1".to_owned(),
+            totals: UsageRollup {
+                input_tokens: 300_000,
+                output_tokens: 40_000,
+                requests: 5,
+                unpriced_requests: 5,
+                ..UsageRollup::default()
             },
         },
     ];
@@ -669,14 +733,14 @@ fn sample_usage_overview() -> UsageOverview {
             cwd: "/home/hadvart/Documents/very-long-workspace-name-for-truncation-testing/nested/service".to_owned(),
             sessions: 5,
             totals: UsageRollup {
-                input_tokens: 420_000,
-                output_tokens: 58_000,
-                reasoning_tokens: 12_000,
+                input_tokens: 1_420_000,
+                output_tokens: 158_000,
+                reasoning_tokens: 42_000,
                 cache_read_tokens: 980_000,
                 cache_write_tokens: 45_000,
                 requests: 34,
-                unpriced_requests: 0,
-                cost_usd: Some(2.41),
+                estimated_api_cost_usd: Some(14.80),
+                ..UsageRollup::default()
             },
         },
     ];
@@ -688,6 +752,7 @@ fn sample_usage_overview() -> UsageOverview {
         projects,
         models,
         daily,
+        heatmap_daily,
     }
 }
 

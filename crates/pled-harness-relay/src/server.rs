@@ -18,6 +18,7 @@ use tokio::net::TcpListener;
 use crate::alive::{self, AliveCounter};
 use crate::config::{Config, MAX_PAYLOAD};
 use crate::download::{self, Downloads};
+use crate::github::{self, GitHubStats};
 use crate::hub::{CLOSE_HOST_ALREADY_CONNECTED, Hub, Refuse, Role, close_message};
 use crate::latest;
 use crate::proxy::forwarded_for;
@@ -43,6 +44,7 @@ pub(crate) struct App {
     pub(crate) telemetry: Option<Arc<Telemetry>>,
     pub(crate) alive: Option<Arc<AliveCounter>>,
     pub(crate) reports: Option<Arc<Reports>>,
+    pub(crate) github: Option<Arc<GitHubStats>>,
 }
 
 pub fn valid_room(id: &str) -> bool {
@@ -62,12 +64,21 @@ fn router(app: App) -> Router {
             .route("/v1/relay", get(relay));
     if app.downloads.is_some() {
         router = router
+            .route("/download/nightly/", get(download::listing_nightly))
+            .route(
+                "/download/nightly/latest/{kind}",
+                get(latest::latest_nightly),
+            )
+            .route("/download/nightly/{name}", get(download::file_nightly))
             .route("/download/{name}", get(download::file))
             .route("/download/", get(download::listing))
             .route("/download/latest/{kind}", get(latest::latest))
             .route("/downloads.json", get(download::listing))
             .route("/install.sh", get(download::install_script))
             .route("/install.ps1", get(download::install_script_ps));
+    }
+    if app.github.is_some() {
+        router = router.route("/v1/github", get(github::get_github));
     }
     if app.telemetry.is_some() {
         router = router
@@ -80,6 +91,8 @@ fn router(app: App) -> Router {
             .route("/telemetry/{id}", get(telemetry::show_page))
             .route("/telemetry/{id}/delete", post(telemetry::delete_form))
             .route("/v1/alive", post(alive::post_alive).get(alive::get_alive))
+            .route("/v1/alive.svg", get(alive::get_alive_svg))
+            .route("/v1/alive/badge", get(alive::get_alive_badge))
             .route("/v1/bugreport", post(reports::post_bug_report))
             .route("/v1/feedback", post(reports::post_feedback));
     }
@@ -113,6 +126,7 @@ pub async fn serve(
         .telemetry_dir
         .clone()
         .map(|dir| Arc::new(Reports::new(dir)));
+    let github = GitHubStats::new(cfg.github_repo.clone(), cfg.github_token.clone()).map(Arc::new);
     let app = router(App {
         hub: Arc::clone(&hub),
         cfg,
@@ -120,6 +134,7 @@ pub async fn serve(
         telemetry,
         alive: alive.clone(),
         reports,
+        github,
     });
     let stop = hub.shutdown.clone();
     let result = axum::serve(

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Check, Copy, GithubLogo, User, WindowsLogoIcon } from "@phosphor-icons/react";
+import { Check, Copy, GithubLogo, Star, User, WindowsLogoIcon } from "@phosphor-icons/react";
 import { siApple, siLinux } from "simple-icons";
 import { PledMark } from "./PledMark";
 
@@ -107,15 +107,22 @@ export function Wordmark() {
 export function Header() {
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-side/90 backdrop-blur-md">
-      <div className="relative mx-auto flex h-16 max-w-6xl items-center gap-8 px-5">
+      <div className="relative mx-auto flex h-16 max-w-6xl items-center gap-4 px-5 sm:gap-8">
         <Wordmark />
-        <nav className="ml-auto flex items-center gap-6 text-sm text-dim" aria-label="Sections">
-          <a className="link" href="/#editions">Editions</a>
-          <a className="link" href="/#install">Install</a>
-          <a className="link hidden sm:inline" href="/telemetry">Telemetry</a>
-          <a className="link hidden sm:inline" href="/windows">Windows</a>
-          <a className="link" href="https://github.com/tridtsatx/pled" aria-label="Pled Harness source on GitHub">
-            <GithubLogo size={20} />
+        <nav className="ml-auto flex items-center gap-4 text-sm text-dim sm:gap-6" aria-label="Sections">
+          <a className="link whitespace-nowrap" href="/rc">Remote Control</a>
+          <a className="link hidden whitespace-nowrap sm:inline" href="/telemetry">Telemetry</a>
+          <a
+            className="link inline-flex items-center gap-1.5 whitespace-nowrap no-underline"
+            href="https://github.com/tridtsatx/pled"
+            aria-label="Pled Harness source on GitHub"
+          >
+            <GithubLogo size={20} className="shrink-0" aria-hidden="true" />
+            {/* Shown by client.ts once /v1/github answers with stars > 0; stays hidden without JS. */}
+            <span data-gh-stars hidden className="hidden items-center gap-1 font-mono text-xs whitespace-nowrap tabular-nums">
+              <Star size={12} weight="fill" aria-hidden="true" />
+              <span data-gh-stars-text />
+            </span>
           </a>
           {/* Shown by client.ts once /v1/alive answers with a count; stays hidden without JS. */}
           <span data-alive hidden className="hidden items-center gap-1.5 font-mono text-xs whitespace-nowrap md:inline-flex">
@@ -133,6 +140,7 @@ export function Footer() {
     <footer className="border-t border-line bg-side">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-8 gap-y-4 px-5 py-10 text-sm text-dim">
         <Wordmark />
+        <a className="link" href="/rc">Remote Control</a>
         <a className="link" href="/telemetry">Telemetry</a>
         <a className="link" href="/windows">Windows and WSL2</a>
         <a className="link" href="/relay">Run your own relay</a>

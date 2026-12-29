@@ -12,7 +12,7 @@ use crate::proxy::TrustedProxies;
 /// Largest relay payload accepted (matches `pled_harness_remote::relay_wire::MAX_PAYLOAD`).
 pub const MAX_PAYLOAD: usize = 65535 + 1;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Config {
     pub bind: SocketAddr,
     /// Largest payload of one frame in bytes (a host frame adds its 2-byte header on top).
@@ -38,6 +38,11 @@ pub struct Config {
     /// Directory the opt-in telemetry reports are stored in (one JSONL file per id); `None`
     /// turns every telemetry route off (404).
     pub telemetry_dir: Option<PathBuf>,
+    /// GitHub repository (`owner/name`) for server-side star count caching (`GET /v1/github`).
+    /// Empty disables the route.
+    pub github_repo: String,
+    /// Optional GitHub API bearer token to raise rate limits.
+    pub github_token: Option<String>,
     /// Test observation point: sees every binary frame and the room count.
     #[cfg(feature = "testing")]
     pub probe: Option<std::sync::Arc<crate::testing::Probe>>,
@@ -61,13 +66,34 @@ impl Default for Config {
             trusted_proxies: TrustedProxies::none(),
             downloads_dir: None,
             telemetry_dir: None,
+            github_repo: "tridtsatx/pled".to_string(),
+            github_token: None,
             #[cfg(feature = "testing")]
             probe: None,
         }
     }
 }
 
-#[derive(Parser, Debug)]
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("bind", &self.bind)
+            .field("max_frame", &self.max_frame)
+            .field("max_devices", &self.max_devices)
+            .field("max_rooms", &self.max_rooms)
+            .field("max_conns_per_ip", &self.max_conns_per_ip)
+            .field("downloads_dir", &self.downloads_dir)
+            .field("telemetry_dir", &self.telemetry_dir)
+            .field("github_repo", &self.github_repo)
+            .field(
+                "github_token",
+                &self.github_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Parser)]
 #[command(
     name = "pled-relay",
     version,
@@ -118,6 +144,27 @@ pub struct Cli {
     /// off). Created if missing.
     #[arg(long, env = "PLED_RELAY_TELEMETRY_DIR")]
     pub telemetry_dir: Option<PathBuf>,
+    /// GitHub repo (`owner/name`) polled server-side for `GET /v1/github` (empty disables).
+    #[arg(long, env = "PLED_RELAY_GITHUB_REPO", default_value = "tridtsatx/pled")]
+    pub github_repo: String,
+    /// Optional GitHub API token for `GET /v1/github`.
+    #[arg(long, env = "PLED_RELAY_GITHUB_TOKEN")]
+    pub github_token: Option<String>,
+}
+
+impl std::fmt::Debug for Cli {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cli")
+            .field("bind", &self.bind)
+            .field("downloads_dir", &self.downloads_dir)
+            .field("telemetry_dir", &self.telemetry_dir)
+            .field("github_repo", &self.github_repo)
+            .field(
+                "github_token",
+                &self.github_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -175,6 +222,8 @@ impl TryFrom<&Cli> for Config {
                 .telemetry_dir
                 .clone()
                 .filter(|d| !d.as_os_str().is_empty()),
+            github_repo: cli.github_repo.clone(),
+            github_token: cli.github_token.clone().filter(|s| !s.trim().is_empty()),
             #[cfg(feature = "testing")]
             probe: None,
         })

@@ -1,7 +1,8 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Check, Copy } from "@phosphor-icons/react";
 import { sanitizeHref } from "../security/url";
 import { highlightCode, type HighlightToken } from "../syntax/highlight";
+import { useCopyFeedback } from "./CopyControls";
 
 export type InlineNode =
   | { type: "text"; value: string }
@@ -492,30 +493,23 @@ export function HighlightedCode({ value, lang }: { value: string; lang?: string 
 }
 
 function CodeBlock({ lang, value }: { lang: string; value: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(value).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    });
-  };
+  const { copied, copy } = useCopyFeedback(1600);
 
   return (
-    <div className="my-2.5 overflow-hidden rounded-md border border-line bg-side">
+    <div className="my-2.5 max-w-full overflow-hidden rounded-md border border-line bg-side">
       <div className="flex h-8 items-center justify-between gap-2 border-b border-line px-3 font-mono text-[11px] text-dim">
         <span className="min-w-0 truncate">{lang || "text"}</span>
         <button
           type="button"
-          onClick={handleCopy}
-          className="tap inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-1.5 text-dim hover:bg-hover hover:text-strong"
+          onClick={() => copy(value)}
+          className="tap inline-flex h-6 shrink-0 items-center gap-1 rounded-sm border border-line2 bg-surface px-2 text-[11px] text-fg hover:border-faint hover:bg-hover hover:text-strong"
           aria-label="Copy code block"
         >
           {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
       </div>
-      <pre className="transcript-code code-pre m-0 overflow-x-auto p-3 font-mono text-fg">
+      <pre className="transcript-code code-pre m-0 max-w-full overflow-x-auto p-3 font-mono text-fg">
         <code>
           <HighlightedCode value={value} lang={lang} />
         </code>
@@ -536,7 +530,7 @@ function renderInline(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
         return (
           <code
             key={key}
-            className="rounded-sm bg-surface px-1 py-0.5 font-mono text-[0.88em] break-words text-strong"
+            className="rounded-sm bg-surface px-1 py-0.5 font-mono text-[0.88em] [overflow-wrap:anywhere] text-strong"
           >
             {node.value}
           </code>
@@ -566,7 +560,7 @@ function renderInline(nodes: InlineNode[], keyPrefix: string): ReactNode[] {
             href={node.href}
             target="_blank"
             rel="noopener noreferrer nofollow"
-            className="text-accent-text break-words underline decoration-accent-line underline-offset-2 hover:text-strong"
+            className="text-accent-text [overflow-wrap:anywhere] underline decoration-accent-line underline-offset-2 hover:text-strong"
           >
             {renderInline(node.children, key)}
           </a>
@@ -595,7 +589,7 @@ function renderBlocks(blocks: BlockNode[], keyPrefix: string): ReactNode[] {
       }
       case "paragraph":
         return (
-          <p key={key} className="my-2 leading-relaxed whitespace-pre-wrap break-words">
+          <p key={key} className="my-2 leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
             {renderInline(block.children, key)}
           </p>
         );
@@ -630,12 +624,15 @@ function renderBlocks(blocks: BlockNode[], keyPrefix: string): ReactNode[] {
       }
       case "table":
         return (
-          <div key={key} className="my-2.5 overflow-x-auto rounded-md border border-line">
+          <div key={key} className="my-3 max-w-full overflow-x-auto">
             <table className="w-full border-collapse text-left text-[0.93em]">
-              <thead className="bg-surface text-strong">
+              <thead className="text-strong">
                 <tr>
                   {block.headers.map((cell, ci) => (
-                    <th key={`${key}-th-${ci}`} className="border-b border-line px-3 py-1.5 font-semibold">
+                    <th
+                      key={`${key}-th-${ci}`}
+                      className="border-b border-line2 py-1.5 pr-4 pl-0 font-semibold whitespace-nowrap last:pr-0"
+                    >
                       {renderInline(cell, `${key}-th-${ci}`)}
                     </th>
                   ))}
@@ -643,9 +640,12 @@ function renderBlocks(blocks: BlockNode[], keyPrefix: string): ReactNode[] {
               </thead>
               <tbody>
                 {block.rows.map((row, ri) => (
-                  <tr key={`${key}-tr-${ri}`} className="border-b border-line/60 last:border-b-0">
+                  <tr key={`${key}-tr-${ri}`} className="border-b border-line">
                     {row.map((cell, ci) => (
-                      <td key={`${key}-td-${ri}-${ci}`} className="px-3 py-1.5 align-top">
+                      <td
+                        key={`${key}-td-${ri}-${ci}`}
+                        className="py-1.5 pr-4 pl-0 align-top last:pr-0"
+                      >
                         {renderInline(cell, `${key}-td-${ri}-${ci}`)}
                       </td>
                     ))}
@@ -661,5 +661,5 @@ function renderBlocks(blocks: BlockNode[], keyPrefix: string): ReactNode[] {
 
 export function Markdown({ content }: { content: string }) {
   const blocks = parseBlocks(content);
-  return <div className="transcript-body min-w-0 text-fg [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{renderBlocks(blocks, "md")}</div>;
+  return <div className="transcript-body max-w-full min-w-0 text-fg [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">{renderBlocks(blocks, "md")}</div>;
 }

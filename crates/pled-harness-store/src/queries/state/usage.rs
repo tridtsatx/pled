@@ -181,6 +181,7 @@ pub(crate) fn usage_with_requests(
                 turns: turns as u32,
                 warm_pings: warm_pings as u32,
                 cost_usd,
+                estimated_api_cost_usd: None,
                 unpriced_requests: unpriced as u32,
                 context_tokens: 0,
                 context_window: None,
@@ -192,4 +193,53 @@ pub(crate) fn usage_with_requests(
     })?;
 
     Ok(totals)
+}
+
+/// Unbilled token usage grouped by `route` for one session, used on resume to
+/// retroactively compute API-equivalent estimates from the reference catalog.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionUnbilledRoute {
+    pub route: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub unpriced_requests: u32,
+}
+
+pub fn session_unbilled_routes(
+    conn: &Connection,
+    session: &SessionId,
+) -> Result<Vec<SessionUnbilledRoute>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        r#"
+        SELECT
+            COALESCE(NULLIF(u.route, ''), NULLIF(u.economy_route, ''), NULLIF(a.model, ''), NULLIF(s.model, ''), 'unknown') AS resolved_route,
+            COALESCE(SUM(u.input), 0),
+            COALESCE(SUM(u.output), 0),
+            COALESCE(SUM(u.cache_read), 0),
+            COALESCE(SUM(u.cache_write), 0),
+            COALESCE(SUM(COALESCE(u.unpriced_requests, u.cost_usd IS NULL AND u.input + u.output > 0)), 0)
+        FROM usage u
+        LEFT JOIN sessions s ON s.id = u.session_id
+        LEFT JOIN agents a ON a.session_id = u.session_id AND a.id = u.agent_id
+        WHERE u.session_id = ?1 AND u.cost_usd IS NULL
+        GROUP BY resolved_route;
+        "#,
+    )?;
+    let rows = stmt.query_map(params![session.as_str()], |row| {
+        Ok(SessionUnbilledRoute {
+            route: row.get(0)?,
+            input_tokens: row.get::<_, i64>(1)?.max(0) as u64,
+            output_tokens: row.get::<_, i64>(2)?.max(0) as u64,
+            cache_read_tokens: row.get::<_, i64>(3)?.max(0) as u64,
+            cache_write_tokens: row.get::<_, i64>(4)?.max(0) as u64,
+            unpriced_requests: row.get::<_, i64>(5)?.max(0) as u32,
+        })
+    })?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
 }

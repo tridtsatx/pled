@@ -201,3 +201,58 @@ fn markdown_views_stay_bounded_and_evict_lru(cx: &mut gpui::TestAppContext) {
         assert!(!this.markdown_views.contains_key(&1));
     });
 }
+
+#[gpui::test]
+fn warn_block_is_dismissible_and_stays_hidden_across_sync(cx: &mut gpui::TestAppContext) {
+    use std::path::PathBuf;
+
+    use pled_harness_app::state::{Cell, CellKind};
+    use pled_harness_config::Paths;
+    use pled_harness_types::Config;
+
+    use super::TranscriptView;
+    use crate::app::{AppModel, BridgeRuntime, theme_mode_for_config};
+    use crate::theme::Theme;
+
+    cx.update(|cx| Theme::init(theme_mode_for_config(&Config::default()), cx));
+    let mut rt = BridgeRuntime::start().expect("bridge runtime");
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let mut app = AppModel::new(
+        Config::default(),
+        Paths::under(scratch.path()),
+        PathBuf::from("/workspace"),
+        rt.handle().clone(),
+    );
+    app.core.session.transcript.push_cell(Cell {
+        id: 777,
+        kind: CellKind::WarnBlock("warn head\nwarn detail".to_owned()),
+        version: 1,
+        ts_ms: 1_000,
+        stats: None,
+        perm_explain: None,
+    });
+    let warn_id = app.core.session.transcript.cells[0].id;
+
+    let view = cx.add_window(|_, cx| TranscriptView::new(cx));
+    let _ = view.update(cx, |this, window, cx| {
+        this.sync_from_app(&mut app, true, window, cx);
+        assert_eq!(this.entries.len(), 1);
+        assert!(matches!(
+            this.entries[0].kind,
+            TimelineEntryKind::WarnBlock { cell_id, .. } if cell_id == warn_id
+        ));
+        let _ = this.render_entry(0, cx);
+
+        this.dismiss_notice(warn_id, cx);
+        assert!(this.entries.is_empty());
+
+        this.sync_from_app(&mut app, false, window, cx);
+        assert!(
+            this.entries.is_empty(),
+            "dismissed WarnBlock must stay hidden across sync"
+        );
+    });
+
+    drop(app);
+    rt.shutdown();
+}

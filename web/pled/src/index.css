@@ -131,6 +131,10 @@ body {
    client.ts sets data-os to windows or macos once the file is known to exist. */
 [data-get] {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-get] > * {
+  min-width: 0;
 }
 [data-get] > [data-variant] {
   grid-area: 1 / 1;

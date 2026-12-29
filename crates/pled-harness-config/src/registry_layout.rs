@@ -167,7 +167,7 @@ pub static LAYOUT: &[SettingsGroup] = &[
 
     group(Remote, "Remote control", &["remote.enabled", "remote.relay_url", "remote.local_listen"]),
 
-    group(Updates, "Updates", &["update.check", "update.auto"]),
+    group(Updates, "Updates", &["update.check", "update.auto", "update.channel"]),
 
     group(Privacy, "Anonymous usage stats", &["telemetry.enabled", "telemetry.heartbeat"]),
 

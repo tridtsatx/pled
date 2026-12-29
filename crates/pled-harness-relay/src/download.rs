@@ -41,6 +41,8 @@ const SETTLE: Duration = Duration::from_secs(2);
 
 /// The IDE's files, under the downloads directory.
 const IDE_DIR: &str = "ide";
+/// Nightly harness builds, under the downloads directory (separate cache & cap from stable).
+const NIGHTLY_DIR: &str = "nightly";
 
 /// `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`.
 pub fn valid_name(name: &str) -> bool {
@@ -93,6 +95,7 @@ pub struct Downloads {
     /// Per product (indexed by [`Product::slot`]): the listing and the directory mtime it was
     /// built for.
     cache: [Mutex<Cached>; 2],
+    cache_nightly: Mutex<Cached>,
     per_ip: PerIp,
 }
 
@@ -102,6 +105,7 @@ impl Downloads {
             dir,
             max_per_ip,
             cache: [Mutex::new(None), Mutex::new(None)],
+            cache_nightly: Mutex::new(None),
             per_ip: PerIp::default(),
         }
     }
@@ -112,6 +116,37 @@ impl Downloads {
             Product::Harness => self.dir.clone(),
             Product::Ide => self.dir.join(IDE_DIR),
         }
+    }
+
+    fn nightly_dir(&self) -> PathBuf {
+        self.dir.join(NIGHTLY_DIR)
+    }
+
+    async fn locate_nightly(&self, name: &str) -> Option<PathBuf> {
+        let path = self.nightly_dir().join(name);
+        tokio::fs::symlink_metadata(&path)
+            .await
+            .is_ok_and(|md| md.is_file())
+            .then_some(path)
+    }
+
+    pub async fn listing_nightly(&self) -> io::Result<Arc<[Entry]>> {
+        let dir = self.nightly_dir();
+        let mtime = match tokio::fs::metadata(&dir).await {
+            Ok(md) => md.modified()?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Arc::from([])),
+            Err(e) => return Err(e),
+        };
+        let mut cache = self.cache_nightly.lock().await;
+        if let Some((m, l)) = &*cache
+            && *m == mtime
+        {
+            return Ok(Arc::clone(l));
+        }
+        let fresh: Arc<[Entry]> = scan(&dir).await?.into();
+        let settled = mtime.elapsed().is_ok_and(|age| age >= SETTLE);
+        *cache = settled.then(|| (mtime, Arc::clone(&fresh)));
+        Ok(fresh)
     }
 
     /// The regular file `name` of `product`, else of the other product.
@@ -267,6 +302,92 @@ pub async fn install_script_ps() -> impl IntoResponse {
     )
 }
 
+pub async fn listing_nightly(State(app): State<App>) -> Response {
+    let Some(dl) = &app.downloads else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match dl.listing_nightly().await {
+        Ok(files) => {
+            let body = serde_json::to_vec(&Listing { files: &files }).unwrap_or_default();
+            (
+                [
+                    (header::CONTENT_TYPE, "application/json"),
+                    (header::CACHE_CONTROL, "public, max-age=60"),
+                ],
+                body,
+            )
+                .into_response()
+        }
+        Err(e) => {
+            log::warn!("nightly download listing: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+pub async fn file_nightly(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    UrlPath(name): UrlPath<String>,
+    req: Request,
+) -> Response {
+    let Some(dl) = &app.downloads else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !valid_name(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(path) = dl.locate_nightly(&name).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let forwarded = forwarded_for(&headers);
+    let ip = app.cfg.trusted_proxies.client_ip(peer.ip(), forwarded);
+    let Some(slot) = dl.acquire(ip) else {
+        return (StatusCode::TOO_MANY_REQUESTS, "too many downloads\n").into_response();
+    };
+    let res = ServeFile::new(&path)
+        .ignore_multi_range_requests(true)
+        .try_call(req)
+        .await;
+    let mut res = match res {
+        Ok(r) => r.map(Body::new),
+        Err(e) => {
+            log::warn!("nightly download {name}: {e}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let ok = res.status().is_success();
+    let h = res.headers_mut();
+    if ok {
+        let ctype = if name.ends_with(".sha256") {
+            "text/plain; charset=utf-8"
+        } else if name.ends_with(".apk") {
+            "application/vnd.android.package-archive"
+        } else {
+            "application/octet-stream"
+        };
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ctype));
+        if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+            h.insert(header::CONTENT_DISPOSITION, v);
+        }
+    }
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    res.map(|body| {
+        Body::from_stream(body.into_data_stream().map(move |chunk| {
+            let _held = &slot;
+            chunk
+        }))
+    })
+}
+
 pub async fn file(
     State(app): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -304,6 +425,8 @@ pub async fn file(
     if ok {
         let ctype = if name.ends_with(".sha256") {
             "text/plain; charset=utf-8"
+        } else if name.ends_with(".apk") {
+            "application/vnd.android.package-archive"
         } else {
             "application/octet-stream"
         };

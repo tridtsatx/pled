@@ -171,6 +171,7 @@ pub fn context_window(
 /// name. The ChatGPT login (`openai`), Kimi Code and the Z.AI coding plan are
 /// subscriptions: no per-token price is theirs to show.
 const FIRST_PARTY: &[(&str, &str)] = &[
+    ("anthropic", "anthropic"),
     ("openai-api", "openai"),
     ("moonshot", "moonshotai"),
     ("zai", "zai"),

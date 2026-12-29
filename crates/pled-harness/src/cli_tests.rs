@@ -1122,7 +1122,8 @@ mod tests {
             cli.command,
             Some(Command::Update {
                 check: true,
-                variant: Some(UpdateVariant::Musl)
+                variant: Some(UpdateVariant::Musl),
+                channel: None,
             })
         ));
         let bare = Cli::try_parse_from(["pled", "update"]).unwrap();
@@ -1130,7 +1131,8 @@ mod tests {
             bare.command,
             Some(Command::Update {
                 check: false,
-                variant: None
+                variant: None,
+                channel: None,
             })
         ));
         assert!(Cli::try_parse_from(["pled", "update", "--variant", "v9"]).is_err());

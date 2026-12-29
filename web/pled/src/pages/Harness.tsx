@@ -65,7 +65,13 @@ export default function Harness() {
         },
         {
           title: "Steer it from your phone",
-          text: "Pair a phone once and keep working from anywhere. Everything is end-to-end encrypted; the relay forwards bytes it cannot read, and you can run your own.",
+          text: (
+            <>
+              Pair a phone or browser once with <a className="link" href="/rc">Remote Control</a> and keep working from
+              anywhere. Everything is end-to-end encrypted; the relay forwards bytes it cannot read, and you can{" "}
+              <a className="link" href="/relay">run your own</a>.
+            </>
+          ),
         },
         {
           title: "You stay in charge",

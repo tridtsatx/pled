@@ -93,6 +93,36 @@ struct Inner {
     reader: Option<Arc<crate::reader::Reader>>,
 }
 
+/// Write a consistent standalone SQLite snapshot of `db_path` to `dest` via `VACUUM INTO`,
+/// writing to a sibling temp file first and atomically renaming it into place.
+pub fn backup_sqlite_to(db_path: &Path, dest: &Path) -> Result<(), StoreError> {
+    use rusqlite::OpenFlags;
+    let tmp = dest.with_file_name(format!(
+        "{}.tmp",
+        dest.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("pled.db.backup")
+    ));
+    let _ = std::fs::remove_file(&tmp);
+    let tmp_str = tmp
+        .to_str()
+        .ok_or_else(|| StoreError::Invalid("backup path is not valid UTF-8".into()))?;
+    let conn = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(Duration::from_millis(BUSY_TIMEOUT_MS))?;
+    if let Err(err) = conn.execute("VACUUM INTO ?1", [tmp_str]) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(StoreError::Sqlite(err));
+    }
+    if let Err(err) = std::fs::rename(&tmp, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(StoreError::Io(err));
+    }
+    Ok(())
+}
+
 fn shared_workers() -> &'static Mutex<HashMap<PathBuf, Weak<Inner>>> {
     static WORKERS: LazyLock<Mutex<HashMap<PathBuf, Weak<Inner>>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));

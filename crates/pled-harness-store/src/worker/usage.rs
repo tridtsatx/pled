@@ -79,6 +79,17 @@ impl Store {
             .await
     }
 
+    /// Unbilled usage grouped by route for one session (used on resume to compute
+    /// reference API-equivalent cost estimates without touching the SQLite schema).
+    pub async fn session_unbilled_routes(
+        &self,
+        session: &SessionId,
+    ) -> Result<Vec<queries::state::SessionUnbilledRoute>, StoreError> {
+        let session = session.clone();
+        self.call(move |conn| queries::state::session_unbilled_routes(conn, &session))
+            .await
+    }
+
     // --- compaction ---
     pub async fn save_compaction(
         &self,

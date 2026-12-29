@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use chrono::NaiveDate;
 use gpui::{AppContext, TestAppContext};
 use pled_harness_types::{
     DailyUsagePoint, ModelUsageRow, ProjectUsageRow, ProviderBalanceInfo, ProviderUsageRow,
@@ -8,10 +9,12 @@ use pled_harness_types::{
 };
 
 use super::{
-    MAX_DAILY_POINTS, MAX_MODEL_ROWS, MAX_PROJECT_ROWS, UsageView, UsageViewEvent,
-    balance_used_fraction, cache_hit_percent, daily_bar_fractions, format_balance_amount,
-    format_cost_usd, format_usd_value, quota_pct_pair, recent_daily_points, sorted_models,
-    sorted_projects, sorted_providers, total_tokens,
+    CostStyle, MAX_DAILY_POINTS, MAX_MODEL_ROWS, MAX_PROJECT_ROWS, TrendMetric, UsageView,
+    UsageViewEvent, balance_used_fraction, build_heatmap_grid, cache_hit_percent,
+    daily_bar_fractions, daily_bar_fractions_for, format_balance_amount, format_cost_usd,
+    format_rollup_cost_compact, format_rollup_cost_kpi, format_usd_value, quota_pct_pair,
+    recent_daily_points, sorted_models, sorted_projects, sorted_providers, token_mix_segments,
+    total_tokens,
 };
 
 fn rollup(
@@ -30,6 +33,7 @@ fn rollup(
         requests: 1,
         unpriced_requests: unpriced,
         cost_usd: cost,
+        ..UsageRollup::default()
     }
 }
 
@@ -39,18 +43,27 @@ fn token_and_cache_rollups_handle_zero_and_saturation() {
     assert_eq!(total_tokens(&empty), 0);
     assert_eq!(cache_hit_percent(&empty), None);
 
+    // input_tokens includes cache read/write and output_tokens includes reasoning.
     let full = UsageRollup {
-        input_tokens: 200,
-        output_tokens: 50,
-        reasoning_tokens: 25,
+        input_tokens: 1_000,
+        output_tokens: 150,
+        reasoning_tokens: 50,
         cache_read_tokens: 800,
         cache_write_tokens: 100,
         requests: 4,
         unpriced_requests: 0,
         cost_usd: Some(0.5),
+        ..UsageRollup::default()
     };
-    assert_eq!(total_tokens(&full), 1_175);
+    assert_eq!(total_tokens(&full), 1_150);
     assert_eq!(cache_hit_percent(&full), Some(80));
+    let mix = token_mix_segments(&full);
+    assert_eq!(mix.uncached_input, 100);
+    assert_eq!(mix.cache_read, 800);
+    assert_eq!(mix.cache_write, 100);
+    assert_eq!(mix.output, 100);
+    assert_eq!(mix.reasoning, 50);
+    assert_eq!(mix.total, 1_150);
 
     let saturated = UsageRollup {
         input_tokens: u64::MAX,
@@ -58,6 +71,89 @@ fn token_and_cache_rollups_handle_zero_and_saturation() {
         ..UsageRollup::default()
     };
     assert_eq!(total_tokens(&saturated), u64::MAX);
+}
+
+#[test]
+fn api_estimate_and_unpriced_formatting_distinguish_estimated_from_unknown() {
+    let est_only = UsageRollup {
+        requests: 12,
+        unpriced_requests: 0,
+        estimated_api_cost_usd: Some(142.3),
+        ..UsageRollup::default()
+    };
+    let (kpi, note) = format_rollup_cost_kpi(&est_only);
+    assert_eq!(kpi, "about $142.30 on API");
+    assert!(!note.to_lowercase().contains("unpriced"));
+    assert_eq!(
+        format_rollup_cost_compact(&est_only),
+        ("~$142.30 API".to_owned(), CostStyle::EstimatedApi)
+    );
+
+    let truly_unpriced = UsageRollup {
+        requests: 5,
+        unpriced_requests: 5,
+        ..UsageRollup::default()
+    };
+    let (ukpi, _) = format_rollup_cost_kpi(&truly_unpriced);
+    assert_eq!(ukpi, "unpriced");
+    assert_eq!(
+        format_rollup_cost_compact(&truly_unpriced),
+        ("unpriced".to_owned(), CostStyle::Unpriced)
+    );
+
+    let pts = vec![
+        DailyUsagePoint {
+            day: "2026-12-01".to_owned(),
+            totals: est_only.clone(),
+        },
+        DailyUsagePoint {
+            day: "2026-12-02".to_owned(),
+            totals: rollup(100, 50, 0, Some(71.15), 0),
+        },
+    ];
+    let (fracs, is_cost, max_val) = daily_bar_fractions_for(&pts, TrendMetric::Cost);
+    assert!(is_cost);
+    assert!((max_val - 142.3).abs() < 0.001);
+    assert!((fracs[0] - 1.0).abs() < 0.001);
+    assert!((fracs[1] - 0.5).abs() < 0.001);
+}
+
+#[test]
+fn heatmap_grid_computes_streaks_active_days_and_peak() {
+    let today = NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+    let days = vec![
+        DailyUsagePoint {
+            day: "2026-12-20".to_owned(),
+            totals: rollup(1_000, 100, 0, None, 0),
+        },
+        DailyUsagePoint {
+            day: "2026-12-21".to_owned(),
+            totals: rollup(2_000, 200, 0, None, 0),
+        },
+        DailyUsagePoint {
+            day: "2026-12-22".to_owned(),
+            totals: rollup(3_000, 300, 0, None, 0),
+        },
+        DailyUsagePoint {
+            day: "2026-12-23".to_owned(),
+            totals: rollup(4_000, 400, 0, None, 0),
+        },
+        // Yesterday + day before active, today empty -> current streak stays 2.
+        DailyUsagePoint {
+            day: "2026-12-27".to_owned(),
+            totals: rollup(9_000, 1_000, 0, None, 0),
+        },
+        DailyUsagePoint {
+            day: "2026-12-28".to_owned(),
+            totals: rollup(500, 100, 0, None, 0),
+        },
+    ];
+    let grid = build_heatmap_grid(&days, today, 52);
+    assert_eq!(grid.weeks.len(), 52);
+    assert_eq!(grid.stats.active_days, 6);
+    assert_eq!(grid.stats.longest_streak, 4);
+    assert_eq!(grid.stats.current_streak, 2);
+    assert_eq!(grid.stats.peak_day, Some(("2026-12-27".to_owned(), 10_000)));
 }
 
 #[test]

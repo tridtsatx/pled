@@ -481,6 +481,31 @@ pub fn contain_scroll_x(
     }
 }
 
+/// Wheel listener for a single-row horizontal chip/tab strip: translates vertical mouse-wheel
+/// deltas into horizontal scrolling (in addition to native sideways scrolling) when the strip
+/// overflows, so users without a horizontal wheel/trackpad can still scroll every provider chip.
+pub fn scroll_x_with_wheel(
+    handle: gpui::ScrollHandle,
+) -> impl Fn(&gpui::ScrollEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    move |event, _, cx| {
+        let max_x = f32::from(handle.max_offset().x);
+        if max_x <= 0.0 {
+            return;
+        }
+        let delta = event.delta.pixel_delta(gpui::px(24.0));
+        let dx = f32::from(delta.x);
+        let dy = f32::from(delta.y);
+        if dx != 0.0 {
+            cx.stop_propagation();
+        } else if dy != 0.0 {
+            let cur = f32::from(handle.offset().x);
+            let next = (cur + dy).clamp(-max_x, 0.0);
+            handle.set_offset(gpui::point(gpui::px(next), handle.offset().y));
+            cx.stop_propagation();
+        }
+    }
+}
+
 /// Wheel listener for a nested vertical scroller (a diff or code block inside
 /// the transcript list): while its content overflows, the wheel scrolls only
 /// it and does not also scroll the list around it. GPUI runs the element's own

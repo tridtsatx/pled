@@ -111,6 +111,20 @@ export function HostModal({
       });
   }, [initialPairingCode, open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        stopCamera();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const inspectCode = async (code: string) => {
@@ -232,12 +246,25 @@ export function HostModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)] p-4">
-      <div className="flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-line2 bg-raised shadow-[var(--shadow-modal)]">
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <div>
-            <h2 className="m-0 text-[14px] font-semibold text-strong">Hosts &amp; Pairing</h2>
-            <p className="mt-0.5 font-mono text-[11px] text-dim">
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--scrim)] sm:items-center sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          stopCamera();
+          onClose();
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="host-modal-title"
+        className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-lg border border-line2 bg-raised pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-modal)] sm:max-h-[90dvh] sm:rounded-lg sm:pb-0"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+          <div className="min-w-0">
+            <h2 id="host-modal-title" className="m-0 text-[14px] font-semibold text-strong">Hosts &amp; Pairing</h2>
+            <p className="mt-0.5 break-words font-mono text-[11px] text-dim">
               {vaultInfo.persistent
                 ? "Encrypted vault: IndexedDB + non-extractable AES-GCM-256"
                 : `Ephemeral memory vault: ${vaultInfo.reason ?? "session only"}`}
@@ -249,10 +276,10 @@ export function HostModal({
               stopCamera();
               onClose();
             }}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong"
+            className="tap flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong sm:h-7 sm:w-7"
             aria-label="Close hosts dialog"
           >
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
 
@@ -281,12 +308,12 @@ export function HostModal({
                   return (
                     <div
                       key={h.id}
-                      className={`flex items-center gap-2.5 rounded-md border px-3 py-2 ${
+                      className={`flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 sm:flex-nowrap sm:gap-2.5 ${
                         isActive ? "border-accent-line bg-sel" : "border-line bg-surface"
                       }`}
                     >
                       <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 basis-[180px]">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-[13px] font-medium text-strong">
                             {hostDisplayName(h)}
@@ -297,7 +324,7 @@ export function HostModal({
                             </span>
                           )}
                           {h.ephemeral && (
-                            <span className="rounded-sm border border-warn/35 bg-warn-soft px-1.5 font-mono text-[10px] text-warn">
+                            <span className="shrink-0 rounded-sm border border-warn/35 bg-warn-soft px-1.5 font-mono text-[10px] text-warn">
                               ephemeral
                             </span>
                           )}
@@ -306,34 +333,36 @@ export function HostModal({
                           {relayHostLabel(h.relayUrl)} · {formatFingerprint(h.roomId, 3)}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onConnectHost(h.id);
-                          onClose();
-                        }}
-                        className="tap h-7 shrink-0 rounded-md border border-line2 bg-transparent px-2.5 text-[11.5px] text-fg hover:border-faint hover:bg-hover hover:text-strong"
-                      >
-                        {isActive && connectionState === "connected" ? "Active" : "Connect"}
-                      </button>
-                      <button
-                        type="button"
-                        title="Export non-secret host metadata JSON"
-                        aria-label={`Export metadata for ${hostDisplayName(h)}`}
-                        onClick={() => downloadExport(h)}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong"
-                      >
-                        <DownloadSimple size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        title="Remove host"
-                        aria-label={`Remove ${hostDisplayName(h)}`}
-                        onClick={() => onRemoveHost(h.id)}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim hover:bg-danger-soft hover:text-danger"
-                      >
-                        <Trash size={14} />
-                      </button>
+                      <div className="ml-auto flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onConnectHost(h.id);
+                            onClose();
+                          }}
+                          className="tap h-10 shrink-0 rounded-md border border-line2 bg-transparent px-3 text-[12px] text-fg hover:border-faint hover:bg-hover hover:text-strong sm:h-7 sm:px-2.5 sm:text-[11.5px]"
+                        >
+                          {isActive && connectionState === "connected" ? "Active" : "Connect"}
+                        </button>
+                        <button
+                          type="button"
+                          title="Export non-secret host metadata JSON"
+                          aria-label={`Export metadata for ${hostDisplayName(h)}`}
+                          onClick={() => downloadExport(h)}
+                          className="tap flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong sm:h-7 sm:w-7"
+                        >
+                          <DownloadSimple size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Remove host"
+                          aria-label={`Remove ${hostDisplayName(h)}`}
+                          onClick={() => onRemoveHost(h.id)}
+                          className="tap flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-dim hover:bg-danger-soft hover:text-danger sm:h-7 sm:w-7"
+                        >
+                          <Trash size={15} />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -356,49 +385,50 @@ export function HostModal({
                     <ShieldCheck size={15} className="text-ok" />
                     <span>Confirm this matches your host daemon before pairing</span>
                   </div>
-                  <dl className="m-0 grid grid-cols-[96px_1fr] gap-y-1.5 font-mono text-[11.5px]">
+                  <dl className="m-0 grid grid-cols-1 gap-y-1 font-mono text-[11.5px] sm:grid-cols-[96px_1fr] sm:gap-y-1.5">
                     <dt className="text-dim">Room ID</dt>
                     <dd className="m-0 break-all text-strong">
                       {formatFingerprint(preview.parsed.roomId, 8)}
                     </dd>
-                    <dt className="text-dim">Host key</dt>
+                    <dt className="mt-1 text-dim sm:mt-0">Host key</dt>
                     <dd className="m-0 break-all text-cyan">
                       {formatFingerprint(preview.parsed.hostKeyHex, 4)}…
                     </dd>
-                    <dt className="text-dim">Relay URL</dt>
+                    <dt className="mt-1 text-dim sm:mt-0">Relay URL</dt>
                     <dd className="m-0 break-all text-fg">{preview.parsed.relayUrl}</dd>
-                    <dt className="text-dim">Expires</dt>
+                    <dt className="mt-1 text-dim sm:mt-0">Expires</dt>
                     <dd className="m-0 text-fg">
                       {new Date(preview.parsed.expiresAt * 1000).toLocaleTimeString()}
                     </dd>
                   </dl>
                 </div>
 
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <label className="block text-[11.5px] text-dim">
+                <div className="grid gap-2.5 sm:grid-cols-2 sm:gap-2">
+                  <label className="block text-[12px] text-dim sm:text-[11.5px]">
                     Host label
                     <input
                       type="text"
                       value={label}
                       onChange={(e) => setLabel(e.target.value)}
-                      className="mt-1 h-7 w-full rounded-sm border border-line2 bg-surface2 px-2 text-[12px] text-strong"
+                      className="mt-1 h-11 w-full rounded-sm border border-line2 bg-surface2 px-2.5 text-[16px] text-strong sm:h-8 sm:px-2 sm:text-[13px]"
                     />
                   </label>
-                  <label className="block text-[11.5px] text-dim">
+                  <label className="block text-[12px] text-dim sm:text-[11.5px]">
                     Device name
                     <input
                       type="text"
                       maxLength={48}
                       value={deviceName}
                       onChange={(e) => setDeviceName(e.target.value)}
-                      className="mt-1 h-7 w-full rounded-sm border border-line2 bg-surface2 px-2 text-[12px] text-strong"
+                      className="mt-1 h-11 w-full rounded-sm border border-line2 bg-surface2 px-2.5 text-[16px] text-strong sm:h-8 sm:px-2 sm:text-[13px]"
                     />
                   </label>
                 </div>
 
-                <label className="flex cursor-pointer items-center gap-2 text-[12px] text-fg">
+                <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 text-[12.5px] text-fg sm:min-h-0 sm:gap-2 sm:text-[12px]">
                   <input
                     type="checkbox"
+                    className="h-4 w-4 shrink-0"
                     checked={ephemeral || !vaultInfo.persistent}
                     disabled={!vaultInfo.persistent}
                     onChange={(e) => setEphemeral(e.target.checked)}
@@ -412,7 +442,7 @@ export function HostModal({
                   </p>
                 )}
 
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <button
                     type="button"
                     disabled={pairingBusy}
@@ -420,7 +450,7 @@ export function HostModal({
                       setPreview(null);
                       onClearInitialCode();
                     }}
-                    className="h-7 rounded-md border border-line2 px-3 text-[12px] text-fg hover:bg-hover"
+                    className="tap h-11 rounded-md border border-line2 px-4 text-[13px] text-fg hover:bg-hover sm:h-7 sm:px-3 sm:text-[12px]"
                   >
                     Cancel
                   </button>
@@ -428,23 +458,23 @@ export function HostModal({
                     type="button"
                     disabled={pairingBusy}
                     onClick={() => void confirmPair()}
-                    className="tap inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-accent-ink hover:bg-strong disabled:opacity-50"
+                    className="tap inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-md bg-accent px-4 text-[13px] font-semibold text-accent-ink hover:bg-strong disabled:opacity-50 sm:h-7 sm:flex-none sm:px-3 sm:text-[12px]"
                   >
-                    <Check size={14} />
+                    <Check size={15} />
                     <span>{pairingBusy ? "Pairing…" : "Confirm & Pair"}</span>
                   </button>
                 </div>
               </div>
             ) : (
               <div className="space-y-3">
-                <label className="block text-[11.5px] text-dim">
+                <label className="block text-[12px] text-dim sm:text-[11.5px]">
                   Pairing code
                   <textarea
                     rows={3}
                     value={rawCode}
                     onChange={(e) => setRawCode(e.target.value)}
                     placeholder="Paste pled://pair/1/… code from `pled remote pair`"
-                    className="mt-1 w-full rounded-sm border border-line2 bg-surface2 p-2 font-mono text-[12px] text-strong placeholder:text-faint"
+                    className="mt-1 min-h-[88px] w-full rounded-sm border border-line2 bg-surface2 p-2.5 font-mono text-[16px] text-strong placeholder:text-faint sm:p-2 sm:text-[13px]"
                   />
                 </label>
 
@@ -454,7 +484,7 @@ export function HostModal({
                     <button
                       type="button"
                       onClick={stopCamera}
-                      className="absolute top-2 right-2 h-6 rounded-sm border border-line2 bg-raised px-2 text-[11px] text-strong"
+                      className="tap absolute top-2 right-2 h-10 rounded-sm border border-line2 bg-raised px-3 text-[12px] text-strong sm:h-6 sm:px-2 sm:text-[11px]"
                     >
                       Stop camera
                     </button>
@@ -475,9 +505,9 @@ export function HostModal({
                   <button
                     type="button"
                     onClick={() => void startCameraScan()}
-                    className="tap inline-flex h-7 items-center gap-1.5 rounded-md border border-line2 bg-transparent px-2.5 text-[12px] text-fg hover:border-faint hover:bg-hover hover:text-strong"
+                    className="tap inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md border border-line2 bg-transparent px-3 text-[12.5px] text-fg hover:border-faint hover:bg-hover hover:text-strong sm:h-7 sm:flex-none sm:px-2.5 sm:text-[12px]"
                   >
-                    <Camera size={14} />
+                    <Camera size={15} />
                     <span>Scan QR</span>
                   </button>
                   <input
@@ -494,18 +524,18 @@ export function HostModal({
                   <button
                     type="button"
                     onClick={() => qrFileRef.current?.click()}
-                    className="tap inline-flex h-7 items-center gap-1.5 rounded-md border border-line2 bg-transparent px-2.5 text-[12px] text-fg hover:border-faint hover:bg-hover hover:text-strong"
+                    className="tap inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md border border-line2 bg-transparent px-3 text-[12.5px] text-fg hover:border-faint hover:bg-hover hover:text-strong sm:h-7 sm:flex-none sm:px-2.5 sm:text-[12px]"
                   >
-                    <ImageIcon size={14} />
+                    <ImageIcon size={15} />
                     <span>QR image</span>
                   </button>
                   <button
                     type="button"
                     disabled={!rawCode.trim()}
                     onClick={() => void inspectCode(rawCode)}
-                    className="tap ml-auto inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-accent-ink hover:bg-strong disabled:opacity-40"
+                    className="tap inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-md bg-accent px-4 text-[13px] font-semibold text-accent-ink hover:bg-strong disabled:opacity-40 sm:ml-auto sm:h-7 sm:w-auto sm:px-3 sm:text-[12px]"
                   >
-                    <Lock size={13} />
+                    <Lock size={14} />
                     <span>Inspect code</span>
                   </button>
                 </div>

@@ -15,6 +15,7 @@ import {
   WarningCircle,
   X,
 } from "@phosphor-icons/react";
+import { formatRelativeAge } from "../protocol/format";
 import { formatBytes } from "../protocol/ndjson";
 import type {
   PermissionDecision,
@@ -22,6 +23,7 @@ import type {
   TranscriptItem,
 } from "../protocol/types";
 import type { SessionViewState } from "../state/sessionReducer";
+import { HeaderCopyButton, useCopyFeedback } from "./CopyControls";
 import { Markdown } from "./Markdown";
 import { PermissionCard } from "./PermissionCard";
 import { PledBrailleSpinner } from "./PledBrailleSpinner";
@@ -29,17 +31,12 @@ import { QuestionCard } from "./QuestionCard";
 import { ToolCallCard } from "./ToolCallCard";
 
 function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
   return (
     <button
       type="button"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1400);
-        });
-      }}
-      className="tap inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
+      onClick={() => copy(text)}
+      className="tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
     >
       {copied ? <Check size={11} className="text-ok" /> : <Copy size={11} />}
       <span>{copied ? "Copied" : label}</span>
@@ -78,7 +75,7 @@ function ReasoningBlock({
         <span>{complete ? "Thought" : "Thinking…"}</span>
       </button>
       {open && (
-        <div className="transcript-body ml-[14px] border-l-2 border-line2 py-1 pl-3 leading-[1.5] text-dim whitespace-pre-wrap break-words">
+        <div className="transcript-body ml-[14px] border-l border-line2 py-0.5 pl-3 leading-[1.5] text-dim whitespace-pre-wrap [overflow-wrap:anywhere]">
           {text.trim()}
         </div>
       )}
@@ -98,12 +95,16 @@ function BashCommandRow({
   const [open, setOpen] = useState(output.length > 0);
   const failed = exitCode !== undefined && exitCode !== 0;
   return (
-    <div className="flex w-full flex-col">
+    <div
+      className={`flex w-full max-w-full min-w-0 flex-col overflow-hidden rounded-md border ${
+        open ? "border-line bg-surface" : "border-transparent"
+      }`}
+    >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`transcript-tool-row flex w-full items-center gap-2 rounded-sm pr-2 pl-1 text-left transition-colors hover:bg-hover ${
-          open ? "bg-hover" : "bg-transparent"
+        className={`transcript-tool-row flex min-h-[30px] w-full max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 px-2 py-1 text-left transition-colors hover:bg-hover sm:flex-nowrap sm:gap-2 sm:py-0.5 ${
+          open ? "border-b border-line bg-surface" : "rounded-sm bg-transparent"
         }`}
       >
         {open ? (
@@ -113,7 +114,9 @@ function BashCommandRow({
         )}
         <Terminal size={14} className={`shrink-0 ${failed ? "text-danger" : "text-dim"}`} />
         <span className="shrink-0 text-[12.5px] font-medium text-fg">Bash</span>
-        <span className="transcript-code min-w-0 truncate font-mono text-dim">$ {command}</span>
+        <span className="transcript-code max-w-full min-w-0 truncate font-mono text-dim">
+          $ {command}
+        </span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
           {exitCode !== undefined && failed && (
             <span className="inline-flex h-5 items-center rounded-sm border border-danger/35 bg-danger-soft px-[7px] font-mono text-[11px] text-danger">
@@ -122,17 +125,36 @@ function BashCommandRow({
           )}
           {exitCode !== undefined &&
             (failed ? (
-              <X size={14} className="shrink-0 text-danger" />
+              <X size={13} className="shrink-0 text-danger" />
             ) : (
-              <Check size={14} className="shrink-0 text-ok" />
+              <Check size={13} className="shrink-0 text-ok" />
             ))}
         </span>
       </button>
-      {open && output && (
-        <div className="mt-1 overflow-hidden rounded-md border border-line bg-side">
-          <pre className="transcript-code code-pre m-0 max-h-64 overflow-auto p-3 font-mono text-fg">
-            {output}
-          </pre>
+      {open && (
+        <div className="space-y-2 p-2">
+          <div className="flex items-center justify-between gap-2 rounded-sm border border-line bg-side px-2.5 py-1.5">
+            <code className="transcript-code min-w-0 flex-1 truncate font-mono text-strong">
+              $ {command}
+            </code>
+            <HeaderCopyButton text={command} ariaLabel="Copy command" iconOnly />
+          </div>
+          {output && (
+            <div className="max-w-full overflow-hidden rounded-sm border border-line bg-side">
+              <div className="flex h-8 items-center justify-between gap-2 border-b border-line px-2.5">
+                <span className="text-[11px] font-medium text-dim">Output</span>
+                <HeaderCopyButton text={output} ariaLabel="Copy output" />
+              </div>
+              <pre className="transcript-code code-pre m-0 max-h-64 max-w-full overflow-auto px-3 py-2.5 font-mono text-fg">
+                {output}
+              </pre>
+              {exitCode !== undefined && exitCode !== 0 && (
+                <div className="border-t border-line px-2.5 py-1.5 font-mono text-[11px] text-dim">
+                  exit <span className="text-danger">{exitCode}</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -173,20 +195,24 @@ function TranscriptRow({
   onOpenTasks: () => void;
 }) {
   switch (item.kind) {
-    case "user":
+    case "user": {
+      const age = formatRelativeAge(item.ts_ms);
       return (
-        <div className="transcript-user-block group w-full rounded-md bg-surface">
-          <div className="transcript-body leading-[1.57] text-strong whitespace-pre-wrap break-words">
+        <div className="transcript-user-block group w-full max-w-full min-w-0 rounded-md bg-surface px-4 pt-3 pb-2">
+          <div className="transcript-body leading-[1.57] text-strong whitespace-pre-wrap [overflow-wrap:anywhere]">
             {item.text}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-faint">
-            <span className="tabular-nums">Turn {turnNumber}</span>
-            <div className="flex items-center gap-0.5 opacity-75 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 focus-within:opacity-100">
+            <span className="tabular-nums">
+              Turn {turnNumber}
+              {age ? ` · ${age}` : ""}
+            </span>
+            <div className="hover-reveal flex flex-wrap items-center gap-0.5">
               <CopyButton text={item.text} />
               <button
                 type="button"
                 onClick={() => onBranchFrom(item.seq)}
-                className="tap inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
+                className="tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
                 title="Clone session including this message"
               >
                 <GitBranch size={11} />
@@ -195,33 +221,34 @@ function TranscriptRow({
               <button
                 type="button"
                 onClick={() => onBranchEdit(item.seq, item.text)}
-                className="tap inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
+                className="tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
                 title="Branch before this message and edit it"
               >
                 <PencilSimple size={11} />
-                <span>Edit branch</span>
+                <span>Edit &amp; branch</span>
               </button>
             </div>
           </div>
         </div>
       );
+    }
 
     case "assistant":
       return (
-        <div className="group flex w-full flex-col items-start">
-          <div className="w-full min-w-0 max-w-full">
+        <div className="group flex w-full max-w-full min-w-0 flex-col items-start">
+          <div className="w-full max-w-full min-w-0">
             <Markdown content={item.text} />
             {!item.complete && (
-              <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse bg-accent align-middle" />
+              <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse bg-accent align-middle motion-reduce:animate-none" />
             )}
           </div>
           {item.complete && (
-            <div className="mt-1 flex items-center gap-0.5 opacity-75 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 focus-within:opacity-100">
+            <div className="hover-reveal mt-1 flex flex-wrap items-center gap-0.5">
               <CopyButton text={item.text} />
               <button
                 type="button"
                 onClick={() => onBranchFrom(item.seq)}
-                className="tap inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
+                className="tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
                 title="Branch session from this reply"
               >
                 <GitBranch size={11} />
@@ -287,10 +314,10 @@ function TranscriptRow({
           {item.files.map((f, idx) => (
             <span
               key={idx}
-              className="inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-sm border border-line bg-surface px-2 font-mono text-[11px] text-fg"
+              className="inline-flex min-h-[26px] max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm border border-line bg-surface px-2 font-mono text-[11px] text-fg"
             >
               <FileIcon size={12} className="shrink-0 text-dim" />
-              <span className="max-w-[200px] min-w-0 truncate">{f.name}</span>
+              <span className="min-w-0 flex-1 truncate">{f.name}</span>
               <span className="shrink-0 text-faint">{formatBytes(f.size)}</span>
             </span>
           ))}
@@ -303,10 +330,10 @@ function TranscriptRow({
           {item.images.map((img, idx) => (
             <span
               key={idx}
-              className="inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-sm border border-line bg-surface px-2 font-mono text-[11px] text-fg"
+              className="inline-flex min-h-[26px] max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm border border-line bg-surface px-2 font-mono text-[11px] text-fg"
             >
               <ImageIcon size={12} className="shrink-0 text-dim" />
-              <span className="max-w-[240px] min-w-0 truncate">{img.name || img.mime}</span>
+              <span className="min-w-0 flex-1 truncate">{img.name || img.mime}</span>
             </span>
           ))}
         </div>
@@ -323,9 +350,11 @@ function TranscriptRow({
                 : `${item.subagent_name} asks`}
             </span>
           </div>
-          <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-fg">{item.text}</p>
+          <p className="m-0 min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-fg">
+            {item.text}
+          </p>
           {item.reply && item.reply.outcome === "answered" && (
-            <div className="mt-1.5 min-w-0 border-t border-line pt-1.5 text-[12px] text-dim whitespace-pre-wrap break-words">
+            <div className="mt-1.5 min-w-0 border-t border-line pt-1.5 text-[12px] text-dim whitespace-pre-wrap [overflow-wrap:anywhere]">
               Reply: {item.reply.text}
             </div>
           )}
@@ -461,95 +490,91 @@ export function TranscriptView({
   let turnCount = 0;
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={scrollRef}
         onScroll={handleScroll}
         onWheel={(e) => {
           if (e.deltaY < 0) setAutoFollow(false);
         }}
-        className="flex-1 overflow-y-auto px-4 py-5 md:px-6"
+        className="flex-1 overflow-x-hidden overflow-y-auto py-4 pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] md:py-5 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-[max(1.5rem,env(safe-area-inset-left))]"
       >
-      <div className="transcript-stack mx-auto flex max-w-[780px] flex-col">
-        {session.hasMoreHistory && (
-          <div className="flex justify-center">
-            <button
-              type="button"
-              disabled={session.loadingHistory}
-              onClick={onLoadHistory}
-              className="tap inline-flex h-6 items-center gap-1.5 rounded-sm border border-line2 bg-surface px-2.5 font-mono text-[11px] text-dim hover:border-faint hover:bg-hover hover:text-strong disabled:opacity-50"
-            >
-              <ArrowUp size={12} />
-              {session.loadingHistory ? "Loading history…" : "Load older history"}
-            </button>
-          </div>
-        )}
+        <div className="transcript-stack mx-auto flex max-w-[760px] min-w-0 flex-col">
+          {session.hasMoreHistory && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                disabled={session.loadingHistory}
+                onClick={onLoadHistory}
+                className="tap inline-flex h-7 items-center gap-1.5 rounded-sm border border-line2 bg-surface px-2.5 font-mono text-[11px] text-dim hover:border-faint hover:bg-hover hover:text-strong disabled:opacity-50"
+              >
+                <ArrowUp size={12} />
+                {session.loadingHistory ? "Loading history…" : "Load older history"}
+              </button>
+            </div>
+          )}
 
-        {session.transcript.length === 0 && (
-          session.syncing ? (
+          {session.transcript.length === 0 && session.syncing && (
             <div className="my-12 flex items-center justify-center gap-2 font-mono text-[12px] text-dim">
               <PledBrailleSpinner size={12} className="shrink-0 text-dim" />
               <span>Loading session…</span>
             </div>
-          ) : (
-            <div className="my-12 rounded-md border border-line bg-surface px-6 py-10 text-center">
-              <p className="m-0 text-[13.5px] font-semibold text-strong">Ready for your prompt</p>
-              <p className="mt-1 font-mono text-[12px] break-words text-dim">{session.meta.cwd}</p>
-            </div>
-          )
-        )}
+          )}
 
-        {session.transcript.map((item) => {
-          if (item.kind === "user") turnCount += 1;
-          return (
-            <TranscriptRow
-              key={`${item.agent}:${item.seq}`}
-              item={item}
-              turnNumber={turnCount}
-              showThinking={showThinking}
-              isStreamingReasoning={streamingReasoningSeq === item.seq}
-              onBranchFrom={onBranchFrom}
-              onBranchEdit={onBranchEdit}
-              onOpenTasks={onOpenTasks}
+          {session.transcript.map((item) => {
+            if (item.kind === "user") turnCount += 1;
+            return (
+              <TranscriptRow
+                key={`${item.agent}:${item.seq}`}
+                item={item}
+                turnNumber={turnCount}
+                showThinking={showThinking}
+                isStreamingReasoning={streamingReasoningSeq === item.seq}
+                onBranchFrom={onBranchFrom}
+                onBranchEdit={onBranchEdit}
+                onOpenTasks={onOpenTasks}
+              />
+            );
+          })}
+
+          {session.pendingPermissions.map((perm) => (
+            <PermissionCard
+              key={perm.id}
+              request={perm}
+              explanation={session.explanations[perm.id]}
+              onReply={onReplyPermission}
+              onExplain={onExplainPermission}
             />
-          );
-        })}
+          ))}
 
-        {session.pendingPermissions.map((perm) => (
-          <PermissionCard
-            key={perm.id}
-            request={perm}
-            explanation={session.explanations[perm.id]}
-            onReply={onReplyPermission}
-            onExplain={onExplainPermission}
-          />
-        ))}
+          {session.pendingQuestions.map((q) => (
+            <QuestionCard key={q.id} question={q} onAnswer={onAnswerQuestion} />
+          ))}
 
-        {session.pendingQuestions.map((q) => (
-          <QuestionCard key={q.id} question={q} onAnswer={onAnswerQuestion} />
-        ))}
+          {session.providerWait && (
+            <div className="min-w-0 rounded-md border border-line bg-surface px-3 py-2 font-mono text-[11.5px] break-words text-dim">
+              Waiting on provider{session.providerWait.reason ? `: ${session.providerWait.reason}` : "…"}
+            </div>
+          )}
 
-        {session.providerWait && (
-          <div className="min-w-0 rounded-md border border-line bg-surface px-3 py-2 font-mono text-[11.5px] break-words text-dim">
-            Waiting on provider{session.providerWait.reason ? `: ${session.providerWait.reason}` : "…"}
-          </div>
-        )}
+          {session.terminalError && (
+            <div className="flex min-w-0 items-start gap-2 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-[12px] text-danger">
+              <WarningCircle size={15} className="mt-0.5 shrink-0" />
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                {session.terminalError}
+              </span>
+            </div>
+          )}
 
-        {session.terminalError && (
-          <div className="flex min-w-0 items-start gap-2 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-[12px] text-danger">
-            <WarningCircle size={15} className="mt-0.5 shrink-0" />
-            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{session.terminalError}</span>
-          </div>
-        )}
-
-        {session.turnActive && streamingReasoningSeq === null && (
-          <div className="flex items-center gap-2 px-1 font-mono text-[11.5px] text-dim">
-            <PledBrailleSpinner size={12} className="shrink-0 text-dim" />
-            <span>Working…</span>
-          </div>
-        )}
+          {session.turnActive && streamingReasoningSeq === null && (
+            <div className="flex items-center gap-2 px-1 font-mono text-[11.5px] text-dim">
+              <PledBrailleSpinner size={12} className="shrink-0 text-dim" />
+              <span>Working…</span>
+            </div>
+          )}
+        </div>
       </div>
-      </div>
+
       {!autoFollow && session.transcript.length > 0 && (
         <button
           type="button"
@@ -561,7 +586,7 @@ export function TranscriptView({
               lastScrollTopRef.current = el.scrollTop;
             }
           }}
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-[11.5px] font-medium text-accent-ink hover:bg-strong"
+          className="tap absolute bottom-3 left-1/2 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-[11.5px] font-medium text-accent-ink shadow-[var(--shadow-pop)] hover:bg-strong"
         >
           <ArrowDown size={12} />
           <span>New output</span>

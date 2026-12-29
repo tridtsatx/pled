@@ -251,6 +251,81 @@ pub(crate) async fn get_alive(State(app): State<App>) -> Response {
         .into_response()
 }
 
+/// Renders a crisp flat shields-style SVG badge (`online | N`).
+pub(crate) fn render_alive_svg(count: u64) -> String {
+    let label = "online";
+    let value = format!("{count}");
+    let label_w: u32 = 48;
+    let value_w: u32 = ((value.len() as u32) * 7 + 14).max(28);
+    let total_w = label_w + value_w;
+    let label_x = (label_w as f32) / 2.0;
+    let value_x = (label_w as f32) + (value_w as f32) / 2.0;
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{total_w}\" height=\"20\" role=\"img\" aria-label=\"{label}: {value}\">\
+<title>{label}: {value}</title>\
+<linearGradient id=\"s\" x2=\"0\" y2=\"100%\"><stop offset=\"0\" stop-color=\"#bbb\" stop-opacity=\".1\"/><stop offset=\"1\" stop-opacity=\".1\"/></linearGradient>\
+<clipPath id=\"r\"><rect width=\"{total_w}\" height=\"20\" rx=\"3\" fill=\"#fff\"/></clipPath>\
+<g clip-path=\"url(#r)\"><rect width=\"{label_w}\" height=\"20\" fill=\"#3f3f46\"/><rect x=\"{label_w}\" width=\"{value_w}\" height=\"20\" fill=\"#5d8a3c\"/><rect width=\"{total_w}\" height=\"20\" fill=\"url(#s)\"/></g>\
+<g fill=\"#fff\" text-anchor=\"middle\" font-family=\"Verdana,Geneva,DejaVu Sans,sans-serif\" text-rendering=\"geometricPrecision\" font-size=\"11\">\
+<text x=\"{label_x}\" y=\"14\" fill=\"#010101\" fill-opacity=\".3\">{label}</text><text x=\"{label_x}\" y=\"13\">{label}</text>\
+<text x=\"{value_x}\" y=\"14\" fill=\"#010101\" fill-opacity=\".3\">{value}</text><text x=\"{value_x}\" y=\"13\">{value}</text>\
+</g></svg>"
+    )
+}
+
+pub(crate) async fn get_alive_svg(State(app): State<App>) -> Response {
+    let Some(alive) = &app.alive else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let count = alive.table().count(unix_now());
+    (
+        [
+            (header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=60"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'"),
+        ],
+        render_alive_svg(count),
+    )
+        .into_response()
+}
+
+pub(crate) async fn get_alive_badge(State(app): State<App>) -> Response {
+    let Some(alive) = &app.alive else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let count = alive.table().count(unix_now());
+    let body = serde_json::json!({
+        "schemaVersion": 1,
+        "label": "online",
+        "message": count.to_string(),
+        "color": "brightgreen",
+    });
+    (
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "public, max-age=60"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        serde_json::to_vec(&body).unwrap_or_default(),
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 #[path = "alive_tests.rs"]
 mod alive_tests;
+
+#[cfg(test)]
+mod badge_tests {
+    use super::*;
+
+    #[test]
+    fn alive_svg_contains_label_and_count() {
+        let svg = render_alive_svg(128);
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.contains("online"));
+        assert!(svg.contains("128"));
+        assert!(svg.ends_with("</svg>"));
+    }
+}

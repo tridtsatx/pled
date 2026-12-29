@@ -2,26 +2,43 @@
 //! [`UpdateStatus`]. Pure functions of the status and the clock, tested without a window.
 
 use pled_harness_i18n::t;
-use pled_harness_types::{UpdatePhase, UpdateSource, UpdateStatus};
+use pled_harness_types::{UpdateChannel, UpdatePhase, UpdateSource, UpdateStatus};
 
 use super::settings_remote_logic::ago;
 
-/// The running build: `1.1.0 (v3)`, `1.1.0 (development build)`.
+/// The running build: `1.1.0 (v3)`, `1.3.1-nightly.20261229 (v3, nightly)`, `1.1.0 (development build)`.
 pub fn running_line(status: &UpdateStatus) -> String {
     if status.variant == "dev" {
-        t!("settings-update-running-dev", version = &status.current)
+        if status.running_channel == UpdateChannel::Nightly {
+            t!(
+                "settings-update-running-dev-nightly",
+                version = &status.current
+            )
+        } else {
+            t!("settings-update-running-dev", version = &status.current)
+        }
+    } else if status.running_channel == UpdateChannel::Nightly {
+        format!("{} ({}, nightly)", status.current, status.variant)
     } else {
         format!("{} ({})", status.current, status.variant)
     }
 }
 
-/// The newest release the daemon saw, and whether it is newer. No `latest` after a
-/// check means the server has no release for this system; before any check it means
-/// nobody asked yet.
+/// The newest release the daemon saw, and whether it is newer or switches channel.
 pub fn latest_line(status: &UpdateStatus) -> String {
     match status.latest.as_deref() {
         None if status.checked_at.is_some() => t!("settings-update-latest-none"),
         None => t!("settings-update-latest-unchecked"),
+        Some(latest) if status.is_channel_switch() && status.can_install_target() => {
+            match status.channel {
+                UpdateChannel::Nightly => {
+                    t!("settings-update-latest-switch-nightly", version = latest)
+                }
+                UpdateChannel::Stable => {
+                    t!("settings-update-latest-rollback-stable", version = latest)
+                }
+            }
+        }
         Some(latest) if status.available() => {
             t!("settings-update-latest-available", version = latest)
         }
@@ -60,18 +77,30 @@ pub fn busy(status: &UpdateStatus) -> bool {
     )
 }
 
-/// "Update now" works: a newer release exists, this binary can replace itself, and
-/// nothing is running or already installed.
+/// "Update now" / "Switch to nightly" / "Roll back to stable" works when a target
+/// exists, this binary can replace itself, and nothing is running or already installed.
 pub fn can_install(status: &UpdateStatus) -> bool {
-    status.available()
+    status.can_install_target()
         && status.can_auto
         && !busy(status)
         && !matches!(status.phase, UpdatePhase::Installed { .. })
 }
 
-/// Why "Update now" is not offered although a release is newer.
+/// Label for the primary install/switch action button.
+pub fn install_button_label(status: &UpdateStatus) -> String {
+    if status.is_channel_switch() {
+        match status.channel {
+            UpdateChannel::Nightly => t!("settings-update-button-switch-nightly"),
+            UpdateChannel::Stable => t!("settings-update-button-rollback-stable"),
+        }
+    } else {
+        t!("settings-update-button-install")
+    }
+}
+
+/// Why "Update now" is not offered although a release or channel switch is available.
 pub fn manual_hint(status: &UpdateStatus) -> Option<String> {
-    (status.available()
+    (status.can_install_target()
         && !status.can_auto
         && !matches!(status.phase, UpdatePhase::Installed { .. }))
     .then(|| match &status.source {
@@ -97,11 +126,20 @@ pub fn chip_label(status: &UpdateStatus) -> Option<String> {
         | UpdatePhase::Checking
         | UpdatePhase::Installing
         | UpdatePhase::Failed { .. } => {
-            if status.available() {
-                Some(t!(
-                    "settings-update-chip-available",
-                    version = status.latest.as_deref()?
-                ))
+            if status.can_install_target() {
+                let version = status.latest.as_deref()?;
+                if status.is_channel_switch() {
+                    match status.channel {
+                        UpdateChannel::Nightly => {
+                            Some(t!("settings-update-chip-nightly", version = version))
+                        }
+                        UpdateChannel::Stable => {
+                            Some(t!("settings-update-chip-rollback", version = version))
+                        }
+                    }
+                } else {
+                    Some(t!("settings-update-chip-available", version = version))
+                }
             } else {
                 None
             }

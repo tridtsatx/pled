@@ -389,6 +389,10 @@ pub enum Command {
         /// Follow this build variant (needed for a build that is not a published release).
         #[arg(long, value_enum)]
         variant: Option<UpdateVariant>,
+
+        /// Release channel to check/install (`stable` or `nightly`).
+        #[arg(long, value_enum)]
+        channel: Option<UpdateChannelArg>,
     },
 
     /// Query status or request shutdown of the background daemon.
@@ -578,6 +582,22 @@ pub enum UpdateVariant {
     V3,
     V4,
     Musl,
+}
+
+/// Release channels accepted by `pled update --channel`.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateChannelArg {
+    Stable,
+    Nightly,
+}
+
+impl UpdateChannelArg {
+    pub fn into_channel(self) -> pled_harness_types::UpdateChannel {
+        match self {
+            Self::Stable => pled_harness_types::UpdateChannel::Stable,
+            Self::Nightly => pled_harness_types::UpdateChannel::Nightly,
+        }
+    }
 }
 
 impl UpdateVariant {

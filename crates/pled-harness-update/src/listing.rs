@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use pled_harness_types::parse_version;
+use pled_harness_types::{UpdateChannel, is_plain_version, parse_nightly_version, parse_version};
 use serde::Deserialize;
 
 use crate::{UpdateError, join};
@@ -52,16 +52,22 @@ struct ListedFile {
     sha256: Option<String>,
 }
 
-/// Reads a listing. Files that are not a release binary (`.sha256` files, source
+/// Reads a stable listing. Files that are not a release binary (`.sha256` files, source
 /// tarballs, pre-release builds, other platforms) are left out.
 pub fn parse(json: &str) -> Result<Vec<Release>, UpdateError> {
+    parse_for_channel(json, UpdateChannel::Stable)
+}
+
+/// Reads a listing for `channel` (`stable` accepts plain numeric versions only; `nightly`
+/// accepts `X.Y.Z-nightly.YYYYMMDD(.N)?` versions only).
+pub fn parse_for_channel(json: &str, channel: UpdateChannel) -> Result<Vec<Release>, UpdateError> {
     let listing: Listing =
         serde_json::from_str(json).map_err(|err| UpdateError::Listing(err.to_string()))?;
     Ok(listing
         .files
         .into_iter()
         .filter_map(|file| {
-            let (version, variant) = parse_name(&file.name)?;
+            let (version, variant) = parse_name_for_channel(&file.name, channel)?;
             Some(Release {
                 version,
                 variant,
@@ -83,6 +89,11 @@ pub fn parse(json: &str) -> Result<Vec<Release>, UpdateError> {
 /// plain dotted numbers: `1.2.0-rc1` is a pre-release and is not offered. The installer
 /// (`...-x86_64-windows-setup.exe`) is not a release binary.
 pub fn parse_name(name: &str) -> Option<(String, String)> {
+    parse_name_for_channel(name, UpdateChannel::Stable)
+}
+
+/// Parses a release filename according to `channel`.
+pub fn parse_name_for_channel(name: &str, channel: UpdateChannel) -> Option<(String, String)> {
     if name.ends_with(WINDOWS_SETUP_SUFFIX) {
         return None;
     }
@@ -106,23 +117,67 @@ pub fn parse_name(name: &str) -> Option<(String, String)> {
             }
         }
     };
-    let plain = version.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let valid_version = match channel {
+        UpdateChannel::Stable => is_plain_version(version),
+        UpdateChannel::Nightly => {
+            !version.contains('+')
+                && version
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                && parse_nightly_version(version).is_some()
+        }
+    };
     let named = !variant.is_empty()
         && variant
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-');
-    (plain && named && parse_version(version).is_some()).then(|| (version.to_string(), variant))
+    (valid_version && named).then(|| (version.to_string(), variant))
 }
 
 /// The highest version published for `variant`; on equal version, bundle archives win.
 pub fn newest<'a>(releases: &'a [Release], variant: &str) -> Option<&'a Release> {
+    newest_for_channel(releases, variant, UpdateChannel::Stable)
+}
+
+/// The highest version published for `variant` on `channel`; on equal version, bundle archives win.
+pub fn newest_for_channel<'a>(
+    releases: &'a [Release],
+    variant: &str,
+    channel: UpdateChannel,
+) -> Option<&'a Release> {
     releases
         .iter()
         .filter(|release| release.variant == variant)
-        .max_by_key(|release| {
-            let is_bundle = release.name.ends_with(".tar.gz") || release.name.ends_with(".zip");
-            (parse_version(&release.version), is_bundle)
+        .max_by(|a, b| {
+            let key_a = version_sort_key(&a.version, channel);
+            let key_b = version_sort_key(&b.version, channel);
+            let bundle_a = a.name.ends_with(".tar.gz") || a.name.ends_with(".zip");
+            let bundle_b = b.name.ends_with(".tar.gz") || b.name.ends_with(".zip");
+            (key_a, bundle_a).cmp(&(key_b, bundle_b))
         })
+}
+
+fn version_sort_key(version: &str, channel: UpdateChannel) -> (Vec<u64>, Vec<u64>) {
+    match channel {
+        UpdateChannel::Stable => (parse_version(version).unwrap_or_default(), Vec::new()),
+        UpdateChannel::Nightly => parse_nightly_version(version).unwrap_or_default(),
+    }
+}
+
+/// Base URL prefix where `/download/<name>` and `<name>.sha256` live for `channel`.
+pub fn channel_downloads_base(base_url: &str, channel: UpdateChannel) -> String {
+    match channel {
+        UpdateChannel::Stable => base_url.trim_end_matches('/').to_string(),
+        UpdateChannel::Nightly => join(base_url, "download/nightly"),
+    }
+}
+
+/// Full download URL for artifact `name` on `channel`.
+pub fn artifact_url(base_url: &str, channel: UpdateChannel, name: &str) -> String {
+    match channel {
+        UpdateChannel::Stable => join(base_url, &format!("download/{name}")),
+        UpdateChannel::Nightly => join(base_url, &format!("download/nightly/{name}")),
+    }
 }
 
 pub(crate) fn is_sha256(text: &str) -> bool {
@@ -134,12 +189,26 @@ pub async fn fetch_listing(
     client: &reqwest::Client,
     base_url: &str,
 ) -> Result<Vec<Release>, UpdateError> {
-    let response = client.get(join(base_url, "downloads.json")).send().await?;
+    fetch_listing_for(client, base_url, UpdateChannel::Stable).await
+}
+
+/// Downloads and reads the release listing for `channel`:
+/// `<base>/downloads.json` for stable, `<base>/download/nightly/` for nightly.
+pub async fn fetch_listing_for(
+    client: &reqwest::Client,
+    base_url: &str,
+    channel: UpdateChannel,
+) -> Result<Vec<Release>, UpdateError> {
+    let url = match channel {
+        UpdateChannel::Stable => join(base_url, "downloads.json"),
+        UpdateChannel::Nightly => format!("{}/", channel_downloads_base(base_url, channel)),
+    };
+    let response = client.get(url).send().await?;
     if !response.status().is_success() {
         return Err(UpdateError::Status(response.status().as_u16()));
     }
     let body = read_capped(response, LISTING_MAX_BYTES).await?;
-    parse(&String::from_utf8_lossy(&body))
+    parse_for_channel(&String::from_utf8_lossy(&body), channel)
 }
 
 /// The body of `response`, failing once it passes `cap` bytes or [`METADATA_READ_TIMEOUT`].

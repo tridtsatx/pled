@@ -443,6 +443,7 @@ impl Render for EdgeCellsBoard {
         let warn_block = render_warn_block_cell(
             10,
             "Старая сборка демона 1.0.2\nОбновите командой: pled update --force\nhttps://example.com/long_unbreakable_release_notes_path_0123456789abcdefghijklmnopqrstuvwxyz",
+            |_, _| {},
             cx,
         );
         let bg_done = render_background_result_cell(

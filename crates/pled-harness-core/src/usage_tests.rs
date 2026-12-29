@@ -285,3 +285,138 @@ async fn fetch_provider_live_isolates_errors_and_timeouts() {
             .is_some_and(|m| m.contains("boom"))
     );
 }
+
+#[test]
+fn apply_api_estimates_subtracts_priced_unbilled_and_resorts() {
+    use pled_harness_store::{LocalProviderRollup, RouteUsageBucket};
+    use pled_harness_types::{ModelUsageRow, ProjectUsageRow, UsageRollup};
+
+    let ref_index = pled_harness_provider::reference::ReferenceIndex::parse(
+        r#"{"openai":{"id":"openai","name":"OpenAI","models":{"gpt-4o":{"id":"gpt-4o","name":"GPT-4o","cost":{"input":2.5,"output":10,"cache_read":1.25}}}}}"#
+            .as_bytes(),
+    )
+    .expect("ref index");
+    let (provider, model) = ("openai", "gpt-4o");
+    let route = format!("{provider}/{model}");
+
+    let mut totals = UsageRollup {
+        input_tokens: 1_000_000,
+        output_tokens: 100_000,
+        requests: 10,
+        // Includes 5 unpriced requests outside day_routes (e.g. truncated past LIMIT 8000).
+        unpriced_requests: 8,
+        ..UsageRollup::default()
+    };
+    let mut providers = vec![LocalProviderRollup {
+        provider: provider.to_string(),
+        totals: UsageRollup {
+            input_tokens: 1_000_000,
+            output_tokens: 100_000,
+            requests: 3,
+            unpriced_requests: 3,
+            ..UsageRollup::default()
+        },
+    }];
+    let mut models = vec![
+        ModelUsageRow {
+            route: "devin/swe-2-1".to_string(),
+            provider: "devin".to_string(),
+            model: "swe-2-1".to_string(),
+            totals: UsageRollup {
+                input_tokens: 2_000_000,
+                output_tokens: 200_000,
+                requests: 5,
+                unpriced_requests: 5,
+                ..UsageRollup::default()
+            },
+        },
+        ModelUsageRow {
+            route: route.clone(),
+            provider: provider.to_string(),
+            model: model.to_string(),
+            totals: UsageRollup {
+                input_tokens: 1_000_000,
+                output_tokens: 100_000,
+                requests: 3,
+                unpriced_requests: 3,
+                ..UsageRollup::default()
+            },
+        },
+    ];
+    let mut projects = vec![
+        ProjectUsageRow {
+            cwd: "/a".to_string(),
+            sessions: 1,
+            totals: UsageRollup {
+                input_tokens: 2_000_000,
+                requests: 5,
+                unpriced_requests: 5,
+                ..UsageRollup::default()
+            },
+        },
+        ProjectUsageRow {
+            cwd: "/b".to_string(),
+            sessions: 1,
+            totals: UsageRollup {
+                input_tokens: 1_000_000,
+                output_tokens: 100_000,
+                requests: 3,
+                unpriced_requests: 3,
+                ..UsageRollup::default()
+            },
+        },
+    ];
+    let day_routes = vec![RouteUsageBucket {
+        day: "2026-12-29".to_string(),
+        cwd: String::new(),
+        route: route.clone(),
+        provider: provider.to_string(),
+        model: model.to_string(),
+        totals: UsageRollup {
+            input_tokens: 1_000_000,
+            output_tokens: 100_000,
+            requests: 3,
+            unpriced_requests: 3,
+            ..UsageRollup::default()
+        },
+        unbilled_input: 1_000_000,
+        unbilled_output: 100_000,
+        unbilled_cache_read: 0,
+        unbilled_cache_write: 0,
+    }];
+    let project_routes = vec![RouteUsageBucket {
+        day: String::new(),
+        cwd: "/b".to_string(),
+        route: route.clone(),
+        provider: provider.to_string(),
+        model: model.to_string(),
+        totals: UsageRollup {
+            input_tokens: 1_000_000,
+            output_tokens: 100_000,
+            requests: 3,
+            unpriced_requests: 3,
+            ..UsageRollup::default()
+        },
+        unbilled_input: 1_000_000,
+        unbilled_output: 100_000,
+        unbilled_cache_read: 0,
+        unbilled_cache_write: 0,
+    }];
+
+    super::apply_api_estimates(
+        &mut totals,
+        &mut providers,
+        &mut models,
+        &mut projects,
+        &mut [],
+        &day_routes,
+        &project_routes,
+        &[],
+        Some(&ref_index),
+    );
+    assert!(totals.estimated_api_cost_usd.is_some_and(|v| v > 0.0));
+    assert_eq!(totals.unpriced_requests, 5);
+    assert_eq!(providers[0].totals.unpriced_requests, 0);
+    assert_eq!(models[0].route, route, "priced model must sort first");
+    assert_eq!(projects[0].cwd, "/b", "priced project must sort first");
+}

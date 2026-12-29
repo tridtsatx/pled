@@ -27,6 +27,9 @@ pub struct UsageTotals {
     /// catalog's pay-per-token price); `None` when none was priced.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// API-equivalent estimate for unbilled calls whose model has catalog API pricing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_api_cost_usd: Option<f64>,
     /// Requests whose price is unknown (`CostLabel::Unpriced`, a plan's included usage
     /// among them): `cost_usd` leaves them out instead of counting them as free.
     #[serde(skip_serializing_if = "is_zero")]
@@ -46,17 +49,36 @@ fn is_zero(n: &u32) -> bool {
 impl UsageTotals {
     /// A served request counts even without usage; an aggregate may add only a breakdown.
     pub fn add_request(&mut self, usage: &crate::Usage, cost_usd: Option<f64>, request: bool) {
+        self.add_request_with_estimate(usage, cost_usd, None, request);
+    }
+
+    /// Like [`Self::add_request`], folding reference API-equivalent estimates for unbilled
+    /// requests separately so they never inflate billed spend or show up as unpriced.
+    pub fn add_request_with_estimate(
+        &mut self,
+        usage: &crate::Usage,
+        cost_usd: Option<f64>,
+        estimated_api_cost_usd: Option<f64>,
+        request: bool,
+    ) {
         self.input = self.input.saturating_add(usage.input_tokens);
         self.output = self.output.saturating_add(usage.output_tokens);
         self.reasoning = self.reasoning.saturating_add(usage.reasoning_tokens);
         self.cache_read = self.cache_read.saturating_add(usage.cache_read_tokens);
         self.cache_write = self.cache_write.saturating_add(usage.cache_write_tokens);
-        match cost_usd {
-            Some(cost) => self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + cost),
+        match (
+            cost_usd.filter(|v| v.is_finite()),
+            estimated_api_cost_usd.filter(|v| v.is_finite() && *v > 0.0),
+        ) {
+            (Some(cost), _) => self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + cost),
+            (None, Some(est)) => {
+                self.estimated_api_cost_usd =
+                    Some(self.estimated_api_cost_usd.unwrap_or(0.0) + est);
+            }
             // A final breakdown can add only subsets (e.g. reasoning already
             // included in output). That is not another unpriced request.
-            None if !request && usage.input_tokens == 0 && usage.output_tokens == 0 => {}
-            None => self.unpriced_requests = self.unpriced_requests.saturating_add(1),
+            (None, None) if !request && usage.input_tokens == 0 && usage.output_tokens == 0 => {}
+            (None, None) => self.unpriced_requests = self.unpriced_requests.saturating_add(1),
         }
     }
 

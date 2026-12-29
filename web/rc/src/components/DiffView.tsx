@@ -18,7 +18,7 @@ export function looksLikeUnifiedDiff(text: string): boolean {
 export function DiffView({ text }: { text: string }) {
   const lines = text.split("\n");
   return (
-    <pre className="m-0 overflow-x-auto rounded-md bg-side py-1 font-mono text-[12.5px] leading-[21px]">
+    <pre className="m-0 max-w-full overflow-x-auto rounded-md bg-side py-1 font-mono text-[12px] leading-[20px] sm:text-[12.5px] sm:leading-[21px]">
       <div className="min-w-full w-max">
         {lines.map((line, idx) => {
           let cls = "px-3 text-fg";

@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowCounterClockwise,
   Copy,
+  DotsThree,
   Folder,
   Gear,
   GitBranch,
@@ -12,9 +13,11 @@ import {
   PushPin,
   PushPinSlash,
   Trash,
+  WarningCircle,
   X,
 } from "@phosphor-icons/react";
 import type { ConnectionState } from "../net/noiseClient";
+import { cwdBasename, formatRelativeAge } from "../protocol/format";
 import {
   SESSION_SEARCH_MIN_CHARS,
   sessionTitle,
@@ -28,6 +31,11 @@ import { formatFingerprint } from "../security/pairing";
 import { hostDisplayName, type HostMetadata } from "../storage/vault";
 import { PledBrailleSpinner } from "./PledBrailleSpinner";
 import { PledMark } from "./PledMark";
+
+interface SessionEntry {
+  meta: SessionMeta;
+  snippet?: string;
+}
 
 function SnippetText({ snippet }: { snippet: string }) {
   const parts: Array<{ text: string; hit: boolean }> = [];
@@ -63,21 +71,39 @@ function SnippetText({ snippet }: { snippet: string }) {
   );
 }
 
-function StatusDot({ status }: { status?: SessionStatusKind }) {
+function StatusGlyph({ status }: { status?: SessionStatusKind }) {
   if (status === "needs_input") {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-warn" title="Needs input" />;
+    return <WarningCircle size={12} weight="fill" className="shrink-0 text-warn" aria-label="Needs input" />;
   }
   if (status === "working") {
     return <PledBrailleSpinner size={11} className="shrink-0 text-accent-text" />;
   }
   if (status === "done") {
-    return <span className="h-2 w-2 shrink-0 rounded-full bg-ok" title="Done" />;
+    return <span className="h-[5px] w-[5px] shrink-0 rounded-full bg-ok" aria-label="Done" />;
   }
-  return <span className="h-2 w-2 shrink-0 rounded-full bg-line2" />;
+  return <span className="h-[5px] w-[5px] shrink-0 rounded-full bg-line2" aria-hidden="true" />;
+}
+
+function groupByCwd(entries: SessionEntry[]): Array<{ cwd: string; label: string; items: SessionEntry[] }> {
+  const map = new Map<string, SessionEntry[]>();
+  for (const entry of entries) {
+    const bucket = map.get(entry.meta.cwd);
+    if (bucket) bucket.push(entry);
+    else map.set(entry.meta.cwd, [entry]);
+  }
+  return Array.from(map.entries())
+    .map(([cwd, items]) => ({
+      cwd,
+      label: cwdBasename(cwd),
+      items: items.sort((a, b) => b.meta.updated_at_ms - a.meta.updated_at_ms),
+    }))
+    .sort((a, b) => b.items[0].meta.updated_at_ms - a.items[0].meta.updated_at_ms);
 }
 
 export function SessionSidebar({
   open,
+  desktopOpen = true,
+  onEnsureOpen,
   onClose,
   activeHost,
   connectionState,
@@ -100,6 +126,8 @@ export function SessionSidebar({
   onCloneSession,
 }: {
   open: boolean;
+  desktopOpen?: boolean;
+  onEnsureOpen?: () => void;
   onClose: () => void;
   activeHost: HostMetadata | null;
   connectionState: ConnectionState;
@@ -121,216 +149,277 @@ export function SessionSidebar({
   onDeleteSession: (id: string) => void;
   onCloneSession: (id: string) => void;
 }) {
+  const [findOpen, setFindOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [cwdInput, setCwdInput] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [showArchivedHint, setShowArchivedHint] = useState(false);
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!menuId) return;
+    const onCaptureEscape = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setMenuId(null);
+        setMenuPos(null);
+      }
+    };
+    window.addEventListener("keydown", onCaptureEscape, true);
+    return () => window.removeEventListener("keydown", onCaptureEscape, true);
+  }, [menuId]);
+
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === "k" || e.key.toLowerCase() === "p")) {
+        e.preventDefault();
+        onEnsureOpen?.();
+        setFindOpen(true);
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+      } else if (e.key === "Escape" && !e.defaultPrevented) {
+        if (renamingId) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setRenamingId(null);
+        } else if (confirmDeleteId) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setConfirmDeleteId(null);
+        } else if (newOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setNewOpen(false);
+        } else if (findOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (searchQuery) onSearchChange("");
+          else setFindOpen(false);
+        } else if (open) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          onClose();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmDeleteId, findOpen, newOpen, onClose, onEnsureOpen, onSearchChange, open, renamingId, searchQuery]);
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const usingServerSearch = searchHits !== null && trimmedQuery.length >= SESSION_SEARCH_MIN_CHARS;
+  const searching = findOpen && trimmedQuery.length > 0;
 
-  const filteredSessions = usingServerSearch
-    ? searchHits.map((h) => ({ meta: h.meta, snippet: h.snippet }))
-    : sessions
-        .filter((s) =>
-          trimmedQuery
-            ? sessionTitle(s).toLowerCase().includes(trimmedQuery) ||
-              s.cwd.toLowerCase().includes(trimmedQuery)
-            : true,
-        )
-        .map((meta) => ({ meta, snippet: undefined }));
+  const filteredSessions: SessionEntry[] = useMemo(() => {
+    if (usingServerSearch) {
+      return searchHits.map((h) => ({ meta: h.meta, snippet: h.snippet }));
+    }
+    return sessions
+      .filter((s) =>
+        trimmedQuery
+          ? sessionTitle(s).toLowerCase().includes(trimmedQuery) ||
+            s.cwd.toLowerCase().includes(trimmedQuery)
+          : true,
+      )
+      .map((meta) => ({ meta }));
+  }, [searchHits, sessions, trimmedQuery, usingServerSearch]);
 
   const statusRank = (status?: SessionStatusKind) =>
     status === "needs_input" ? 2 : status === "working" ? 1 : 0;
 
-  const active = filteredSessions
-    .filter((s) => statusRank(sessionStatuses[s.meta.id]) > 0)
-    .sort((a, b) => {
-      const diff = statusRank(sessionStatuses[b.meta.id]) - statusRank(sessionStatuses[a.meta.id]);
-      return diff !== 0 ? diff : b.meta.updated_at_ms - a.meta.updated_at_ms;
-    });
-  const activeIds = new Set(active.map((s) => s.meta.id));
-  const pinned = filteredSessions.filter((s) => !activeIds.has(s.meta.id) && s.meta.pinned);
-  const regular = filteredSessions.filter((s) => !activeIds.has(s.meta.id) && !s.meta.pinned);
-  const listedIds = new Set(sessions.map((s) => s.id));
+  const activeEntries = useMemo(
+    () =>
+      filteredSessions
+        .filter((s) => statusRank(sessionStatuses[s.meta.id]) > 0)
+        .sort((a, b) => {
+          const diff =
+            statusRank(sessionStatuses[b.meta.id]) - statusRank(sessionStatuses[a.meta.id]);
+          return diff !== 0 ? diff : b.meta.updated_at_ms - a.meta.updated_at_ms;
+        }),
+    [filteredSessions, sessionStatuses],
+  );
+  const activeIds = useMemo(() => new Set(activeEntries.map((s) => s.meta.id)), [activeEntries]);
+  const pinnedEntries = useMemo(
+    () => filteredSessions.filter((s) => !activeIds.has(s.meta.id) && s.meta.pinned),
+    [activeIds, filteredSessions],
+  );
+  const regularEntries = useMemo(
+    () => filteredSessions.filter((s) => !activeIds.has(s.meta.id) && !s.meta.pinned),
+    [activeIds, filteredSessions],
+  );
+  const activeGroups = useMemo(() => groupByCwd(activeEntries), [activeEntries]);
+  const regularGroups = useMemo(() => groupByCwd(regularEntries), [regularEntries]);
+  const listedIds = useMemo(() => new Set(sessions.map((s) => s.id)), [sessions]);
 
   const connColor =
     connectionState === "connected"
       ? "bg-ok"
       : connectionState === "reconnecting" || connectionState === "connecting"
         ? "bg-warn animate-pulse-dot"
-        : "bg-danger";
+        : "bg-faint";
 
-  const renderRow = (entry: { meta: SessionMeta; snippet?: string }) => {
+  const openMenuAt = (id: string, x: number, y: number) => {
+    const clampedX = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - 180));
+    const clampedY = Math.min(Math.max(8, y), Math.max(8, window.innerHeight - 210));
+    setMenuId(id);
+    setMenuPos({ x: clampedX, y: clampedY });
+  };
+
+  const menuTarget = menuId ? filteredSessions.find((e) => e.meta.id === menuId) : null;
+  const menuIsArchived = menuTarget ? usingServerSearch && !listedIds.has(menuTarget.meta.id) : false;
+
+  const renderRow = (entry: SessionEntry, showFolderHint = false) => {
     const { meta, snippet } = entry;
     const isActive = meta.id === activeSessionId;
     const isArchivedHit = usingServerSearch && !listedIds.has(meta.id);
+    const status = sessionStatuses[meta.id];
+    const rightLabel =
+      status === "needs_input" ? "needs you" : formatRelativeAge(meta.updated_at_ms);
+
+    if (renamingId === meta.id) {
+      return (
+        <form
+          key={meta.id}
+          className="flex items-center gap-1 px-1.5 py-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onRenameSession(meta.id, renameDraft);
+            setRenamingId(null);
+          }}
+        >
+          <input
+            autoFocus
+            type="text"
+            value={renameDraft}
+            onChange={(e) => setRenameDraft(e.target.value)}
+            aria-label="Session name"
+            className="h-7 min-w-0 flex-1 rounded-sm border border-line2 bg-surface2 px-1.5 text-[16px] text-strong focus:border-focus focus:outline-none sm:text-[12.5px]"
+          />
+          <button
+            type="submit"
+            className="tap h-7 shrink-0 rounded-sm bg-accent px-2 text-[11px] font-semibold text-accent-ink"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={() => setRenamingId(null)}
+            aria-label="Cancel rename"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
+          >
+            <X size={12} />
+          </button>
+        </form>
+      );
+    }
+
+    if (confirmDeleteId === meta.id) {
+      return (
+        <div
+          key={meta.id}
+          className="flex items-center gap-1.5 rounded-sm border border-danger/35 bg-danger-soft px-2 py-1"
+        >
+          <span className="mr-auto truncate text-[11.5px] text-danger">Delete?</span>
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteId(null)}
+            className="tap h-6 rounded-sm border border-line2 bg-raised px-2 text-[11px] text-fg hover:bg-hover"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onDeleteSession(meta.id);
+              setConfirmDeleteId(null);
+            }}
+            className="tap h-6 rounded-sm bg-danger px-2 text-[11px] font-semibold text-accent-ink"
+          >
+            Delete
+          </button>
+        </div>
+      );
+    }
 
     return (
       <div
         key={meta.id}
-        className={`group rounded-sm border px-2 py-1.5 transition-colors ${
-          isActive
-            ? "border-line2 bg-sel text-strong"
-            : "border-transparent hover:bg-hover"
+        data-menu-open={menuId === meta.id ? "true" : undefined}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          openMenuAt(meta.id, e.clientX, e.clientY);
+        }}
+        className={`group relative flex min-w-0 items-center rounded-sm transition-colors ${
+          isActive ? "bg-sel text-strong" : "text-fg hover:bg-hover"
         }`}
       >
-        {renamingId === meta.id ? (
-          <form
-            className="flex items-center gap-1"
-            onSubmit={(e) => {
-              e.preventDefault();
-              onRenameSession(meta.id, renameDraft);
-              setRenamingId(null);
-            }}
-          >
-            <input
-              autoFocus
-              type="text"
-              value={renameDraft}
-              onChange={(e) => setRenameDraft(e.target.value)}
-              aria-label="Session name"
-              className="h-7 min-w-0 flex-1 rounded-sm border border-line2 bg-surface2 px-1.5 text-[12px] text-strong"
-            />
-            <button
-              type="submit"
-              className="h-7 rounded-md bg-accent px-2 text-[11px] font-semibold text-accent-ink"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              onClick={() => setRenamingId(null)}
-              aria-label="Cancel rename"
-              className="flex h-6 w-6 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
-            >
-              <X size={12} />
-            </button>
-          </form>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenSession(meta.id);
-                onClose();
-              }}
-              className="flex w-full items-start gap-2 text-left"
-            >
-              <span className="mt-1.5">
-                <StatusDot status={sessionStatuses[meta.id]} />
+        <button
+          type="button"
+          onClick={() => {
+            onOpenSession(meta.id);
+            onClose();
+          }}
+          className={`flex min-w-0 flex-1 items-center gap-2 rounded-sm px-2 text-left ${
+            snippet || showFolderHint ? "min-h-[38px] py-1" : "h-[38px] md:h-[28px]"
+          }`}
+        >
+          <span className="flex w-[14px] shrink-0 items-center justify-center">
+            <StatusGlyph status={status} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              <span
+                className={`truncate text-[13px] ${
+                  isActive ? "font-medium text-strong" : "text-fg"
+                }`}
+              >
+                {sessionTitle(meta)}
               </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[13px] font-medium text-strong">
-                    {sessionTitle(meta)}
-                  </span>
-                  {sessionStatuses[meta.id] === "needs_input" && (
-                    <span className="ml-auto shrink-0 font-mono text-[10px] text-warn">
-                      needs you
-                    </span>
-                  )}
-                  {meta.parent_session && (
-                    <span
-                      title={`Branched from ${meta.parent_session}${
-                        meta.branched_from_seq != null ? ` @ #${meta.branched_from_seq}` : ""
-                      }`}
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded-sm border border-accent-line bg-accent-soft px-1 font-mono text-[10px] text-accent-text"
-                    >
-                      <GitBranch size={9} />
-                      branch
-                    </span>
-                  )}
-                  {isArchivedHit && (
-                    <span className="shrink-0 rounded-sm border border-line px-1 font-mono text-[10px] text-dim">
-                      archived
-                    </span>
-                  )}
-                </div>
-                <div className="truncate font-mono text-[10.5px] text-faint">
-                  {meta.cwd.split("/").slice(-2).join("/") || meta.cwd}
-                </div>
-                {snippet && <SnippetText snippet={snippet} />}
-              </div>
-            </button>
-
-            {confirmDeleteId === meta.id ? (
-              <div className="mt-2 flex items-center justify-end gap-1.5 border-t border-line pt-1.5">
-                <span className="mr-auto text-[11px] text-danger">Delete forever?</span>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteId(null)}
-                  className="h-6 rounded-md border border-line2 px-2 text-[11px] text-fg hover:bg-hover"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDeleteSession(meta.id);
-                    setConfirmDeleteId(null);
-                  }}
-                  className="h-6 rounded-md bg-danger px-2 text-[11px] font-semibold text-accent-ink"
-                >
-                  Delete
-                </button>
-              </div>
-            ) : (
-              <div className="mt-1 flex items-center gap-0.5 opacity-75 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 focus-within:opacity-100">
-                <button
-                  type="button"
-                  title={meta.pinned ? "Unpin" : "Pin"}
-                  aria-label={meta.pinned ? "Unpin session" : "Pin session"}
-                  onClick={() => onPinSession(meta.id, !meta.pinned)}
-                  className="flex h-6 w-6 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
-                >
-                  {meta.pinned ? <PushPinSlash size={12} /> : <PushPin size={12} />}
-                </button>
-                <button
-                  type="button"
-                  title="Rename"
-                  aria-label="Rename session"
-                  onClick={() => {
-                    setRenamingId(meta.id);
-                    setRenameDraft(meta.name ?? "");
-                  }}
-                  className="flex h-6 w-6 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
-                >
-                  <PencilSimple size={12} />
-                </button>
-                <button
-                  type="button"
-                  title="Clone session"
-                  aria-label="Clone session"
-                  onClick={() => onCloneSession(meta.id)}
-                  className="flex h-6 w-6 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
-                >
-                  <Copy size={12} />
-                </button>
-                <button
-                  type="button"
-                  title={isArchivedHit ? "Unarchive" : "Archive"}
-                  aria-label={isArchivedHit ? "Unarchive session" : "Archive session"}
-                  onClick={() => onArchiveSession(meta.id, !isArchivedHit)}
-                  className="flex h-6 w-6 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
-                >
-                  {isArchivedHit ? <ArrowCounterClockwise size={12} /> : <Archive size={12} />}
-                </button>
-                <button
-                  type="button"
-                  title="Delete"
-                  aria-label="Delete session"
-                  onClick={() => setConfirmDeleteId(meta.id)}
-                  className="ml-auto flex h-6 w-6 items-center justify-center rounded-sm text-dim hover:bg-danger-soft hover:text-danger"
-                >
-                  <Trash size={12} />
-                </button>
-              </div>
+              {meta.parent_session && (
+                <GitBranch size={11} className="shrink-0 text-dim" aria-label="Branched session" />
+              )}
+              {isArchivedHit && (
+                <span className="shrink-0 rounded-xs border border-line px-1 font-mono text-[9.5px] text-dim">
+                  archived
+                </span>
+              )}
+            </span>
+            {showFolderHint && (
+              <span className="block truncate font-mono text-[10.5px] text-faint">
+                {cwdBasename(meta.cwd)}
+              </span>
             )}
-          </>
-        )}
+            {snippet && <SnippetText snippet={snippet} />}
+          </span>
+          {rightLabel && (
+            <span
+              className={`row-age shrink-0 font-mono text-[11px] tabular-nums transition-opacity motion-reduce:transition-none ${
+                status === "needs_input" ? "text-warn" : "text-faint"
+              }`}
+            >
+              {rightLabel}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          data-open={menuId === meta.id ? "true" : undefined}
+          aria-label={`Session actions for ${sessionTitle(meta)}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            const r = e.currentTarget.getBoundingClientRect();
+            openMenuAt(meta.id, r.right - 170, r.bottom + 4);
+          }}
+          className={`row-more tap mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-dim hover:bg-sel hover:text-strong md:absolute md:top-1/2 md:right-1 md:mr-0 md:h-6 md:w-6 md:-translate-y-1/2 ${
+            isActive ? "md:bg-sel" : "md:bg-hover"
+          }`}
+        >
+          <DotsThree size={16} weight="bold" />
+        </button>
       </div>
     );
   };
@@ -344,98 +433,212 @@ export function SessionSidebar({
           aria-hidden="true"
         />
       )}
+
+      {menuTarget && menuPos && (
+        <>
+          <div
+            className="fixed inset-0 z-50"
+            onClick={() => {
+              setMenuId(null);
+              setMenuPos(null);
+            }}
+            aria-hidden="true"
+          />
+          <div
+            role="menu"
+            style={{ left: menuPos.x, top: menuPos.y }}
+            className="popover-enter fixed z-50 w-[172px] rounded-md border border-line2 bg-raised p-1 shadow-[var(--shadow-pop)]"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onPinSession(menuTarget.meta.id, !menuTarget.meta.pinned);
+                setMenuId(null);
+                setMenuPos(null);
+              }}
+              className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
+            >
+              {menuTarget.meta.pinned ? <PushPinSlash size={13} /> : <PushPin size={13} />}
+              <span>{menuTarget.meta.pinned ? "Unpin" : "Pin"}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setRenamingId(menuTarget.meta.id);
+                setRenameDraft(menuTarget.meta.name ?? "");
+                setMenuId(null);
+                setMenuPos(null);
+              }}
+              className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
+            >
+              <PencilSimple size={13} />
+              <span>Rename</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onCloneSession(menuTarget.meta.id);
+                setMenuId(null);
+                setMenuPos(null);
+              }}
+              className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
+            >
+              <Copy size={13} />
+              <span>Clone</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onArchiveSession(menuTarget.meta.id, !menuIsArchived);
+                setMenuId(null);
+                setMenuPos(null);
+              }}
+              className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
+            >
+              {menuIsArchived ? <ArrowCounterClockwise size={13} /> : <Archive size={13} />}
+              <span>{menuIsArchived ? "Unarchive" : "Archive"}</span>
+            </button>
+            <div className="my-1 border-t border-line" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setConfirmDeleteId(menuTarget.meta.id);
+                setMenuId(null);
+                setMenuPos(null);
+              }}
+              className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-danger hover:bg-danger-soft"
+            >
+              <Trash size={13} />
+              <span>Delete</span>
+            </button>
+          </div>
+        </>
+      )}
+
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[272px] flex-col border-r border-line bg-side transition-transform md:static md:w-[240px] md:translate-x-0 ${
+        className={`drawer-slide fixed inset-y-0 left-0 z-40 flex w-[272px] max-w-[85vw] flex-col border-r border-line bg-side pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] md:static md:w-[240px] md:max-w-none md:translate-x-0 md:pt-0 md:pb-0 md:pl-0 ${
           open ? "translate-x-0" : "-translate-x-full"
-        }`}
+        } ${desktopOpen ? "md:flex" : "md:hidden"}`}
       >
-        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+        {/* Mobile-only compact drawer header; Desktop opens straight on actions */}
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 md:hidden">
           <PledMark size={20} />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold leading-tight text-strong">Pled Remote</div>
+          <div className="min-w-0 flex-1 truncate text-[13px] font-semibold text-strong">
+            {activeHost ? hostDisplayName(activeHost) : "Pled Remote"}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-6 w-6 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong md:hidden"
+            className="tap flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
             aria-label="Close sidebar"
           >
-            <X size={15} />
+            <X size={16} />
           </button>
         </div>
 
-        <div className="border-b border-line p-2">
-          <button
-            type="button"
-            onClick={onOpenHostModal}
-            className="tap flex w-full items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-left hover:border-line2 hover:bg-hover"
-          >
-            <span className={`h-2 w-2 shrink-0 rounded-full ${connColor}`} />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[12.5px] font-medium text-strong">
-                {activeHost ? hostDisplayName(activeHost) : "No host selected"}
-              </div>
-              <div className="truncate font-mono text-[10px] text-faint">
-                {activeHost
-                  ? `${formatFingerprint(activeHost.roomId, 2)}${activeHost.ephemeral ? " · ephemeral" : ""}`
-                  : "Click to pair host"}
-              </div>
-            </div>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1.5 px-2 pt-2">
-          <div className="relative min-w-0 flex-1">
-            <MagnifyingGlass
-              size={13}
-              className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-faint"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search sessions…"
-              className="h-7 w-full rounded-sm border border-line2 bg-surface2 pr-2 pl-7 text-[12px] text-strong placeholder:text-faint"
-            />
+        {/* Top actions matching Desktop shell/sidebar.rs */}
+        <div className="space-y-0.5 p-2">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={connectionState !== "connected"}
+              onClick={() => {
+                const target =
+                  sessions.find((s) => s.id === activeSessionId)?.cwd || knownCwds[0];
+                if (target) {
+                  onCreateSession(target);
+                  onClose();
+                } else {
+                  setCwdInput("");
+                  setNewOpen(true);
+                }
+              }}
+              className="tap flex h-9 min-w-0 flex-1 items-center gap-2 rounded-sm px-2 text-left text-[13px] text-fg hover:bg-hover hover:text-strong disabled:opacity-45 md:h-7"
+            >
+              <Plus size={14} className="shrink-0 text-dim" />
+              <span className="truncate">New session</span>
+            </button>
+            <button
+              type="button"
+              disabled={connectionState !== "connected"}
+              onClick={() => {
+                setCwdInput((prev) => prev || knownCwds[0] || "");
+                setNewOpen((v) => !v);
+              }}
+              title="New session in folder"
+              aria-label="New session in folder"
+              className="tap flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong disabled:opacity-45 md:h-7 md:w-7"
+            >
+              <Folder size={14} />
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={connectionState !== "connected"}
-            onClick={() => {
-              const target =
-                sessions.find((s) => s.id === activeSessionId)?.cwd || knownCwds[0];
-              if (target) {
-                onCreateSession(target);
-                onClose();
-              } else {
-                setCwdInput("");
-                setNewOpen(true);
-              }
-            }}
-            title="New session"
-            aria-label="New session"
-            className="tap flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line2 bg-transparent text-fg hover:border-faint hover:bg-hover hover:text-strong disabled:opacity-40"
-          >
-            <Plus size={14} />
-          </button>
-          <button
-            type="button"
-            disabled={connectionState !== "connected"}
-            onClick={() => {
-              setCwdInput((prev) => prev || knownCwds[0] || "");
-              setNewOpen((v) => !v);
-            }}
-            title="New session in folder"
-            aria-label="New session in folder"
-            className="tap flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-line2 bg-transparent text-dim hover:border-faint hover:bg-hover hover:text-strong disabled:opacity-40"
-          >
-            <Folder size={13} />
-          </button>
+
+          {findOpen ? (
+            <div className="relative flex items-center">
+              <MagnifyingGlass
+                size={13}
+                className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-faint"
+              />
+              <input
+                ref={searchInputRef}
+                autoFocus
+                type="search"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (searchQuery) onSearchChange("");
+                    else setFindOpen(false);
+                  }
+                }}
+                placeholder="Search sessions & archive…"
+                className="h-9 w-full rounded-sm border border-line2 bg-surface2 pr-6 pl-6.5 text-[16px] text-strong placeholder:text-faint focus:border-focus focus:outline-none md:h-7 md:text-[11.5px]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  onSearchChange("");
+                  setFindOpen(false);
+                }}
+                aria-label="Close search"
+                className="absolute top-1/2 right-1 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-sm text-faint hover:bg-hover hover:text-strong"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setFindOpen(true);
+                requestAnimationFrame(() => searchInputRef.current?.focus());
+              }}
+              className="tap flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-[13px] text-fg hover:bg-hover hover:text-strong md:h-7"
+            >
+              <MagnifyingGlass size={14} className="shrink-0 text-dim" />
+              <span className="truncate">Find session</span>
+              <span className="ml-auto hidden items-center gap-0.5 md:inline-flex" aria-hidden="true">
+                <kbd className="rounded-xs border border-line bg-surface px-1 font-mono text-[9.5px] leading-4 text-faint">
+                  Ctrl
+                </kbd>
+                <kbd className="rounded-xs border border-line bg-surface px-1 font-mono text-[9.5px] leading-4 text-faint">
+                  P
+                </kbd>
+              </span>
+            </button>
+          )}
         </div>
 
         {newOpen && (
           <form
-            className="mx-2 mt-2 rounded-md border border-line2 bg-surface p-2"
+            className="mx-2 mb-2 rounded-md border border-line2 bg-surface p-2"
             onSubmit={(e) => {
               e.preventDefault();
               if (cwdInput.trim()) {
@@ -445,14 +648,16 @@ export function SessionSidebar({
               }
             }}
           >
-            <label className="block font-mono text-[10.5px] text-dim">Working directory on host</label>
+            <label className="block font-mono text-[10.5px] text-dim">
+              Working directory on host
+            </label>
             <input
               autoFocus
               type="text"
               value={cwdInput}
               onChange={(e) => setCwdInput(e.target.value)}
               placeholder="/path/to/project"
-              className="mt-1 h-7 w-full rounded-sm border border-line2 bg-surface2 px-2 font-mono text-[11.5px] text-strong placeholder:text-faint"
+              className="mt-1 h-9 w-full rounded-sm border border-line2 bg-surface2 px-2 font-mono text-[16px] text-strong placeholder:text-faint md:h-7 md:text-[12px]"
             />
             {knownCwds.length > 0 && (
               <div className="mt-1.5 flex max-h-24 flex-wrap gap-1 overflow-y-auto">
@@ -472,14 +677,14 @@ export function SessionSidebar({
               <button
                 type="button"
                 onClick={() => setNewOpen(false)}
-                className="h-6 rounded-md px-2 text-[11px] text-dim hover:bg-hover hover:text-strong"
+                className="h-7 rounded-sm px-2 text-[11.5px] text-dim hover:bg-hover hover:text-strong"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={!cwdInput.trim()}
-                className="h-6 rounded-md bg-accent px-2.5 text-[11px] font-semibold text-accent-ink disabled:opacity-40"
+                className="h-7 rounded-sm bg-accent px-2.5 text-[11.5px] font-semibold text-accent-ink disabled:opacity-40"
               >
                 Create
               </button>
@@ -487,78 +692,87 @@ export function SessionSidebar({
           </form>
         )}
 
-        <div className="mt-2 flex-1 space-y-3 overflow-y-auto px-2 pb-3">
+        {/* Grouped session list */}
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-3">
           {searchBusy && (
-            <div className="px-2 font-mono text-[10.5px] text-dim">Searching host…</div>
+            <div className="px-2 py-1 font-mono text-[10.5px] text-dim">Searching host…</div>
           )}
 
-          {active.length > 0 && (
+          {searching ? (
             <div className="space-y-0.5">
-              <div className="flex items-center gap-1.5 px-1.5 pb-0.5 text-[11px] font-medium text-strong">
-                <span className="h-1.5 w-1.5 rounded-full bg-accent-text" />
-                <span>Active · {active.length}</span>
-              </div>
-              {active.map(renderRow)}
+              {filteredSessions.map((entry) => renderRow(entry, true))}
             </div>
-          )}
+          ) : (
+            <>
+              {activeGroups.map((group) => (
+                <div key={`active-${group.cwd}`} className="space-y-0.5">
+                  <div className="flex h-6 items-center gap-1.5 px-2 text-[11.5px] font-medium text-strong">
+                    <Folder size={13} className="shrink-0 text-accent-text" />
+                    <span className="truncate">{group.label}</span>
+                  </div>
+                  {group.items.map((entry) => renderRow(entry))}
+                </div>
+              ))}
 
-          {pinned.length > 0 && (
-            <div className="space-y-0.5">
-              <div className="px-1.5 pb-0.5 text-[11px] font-medium text-faint">
-                Pinned
-              </div>
-              {pinned.map(renderRow)}
-            </div>
-          )}
+              {pinnedEntries.length > 0 && (
+                <div className="space-y-0.5">
+                  <div className="flex h-6 items-center gap-1.5 px-2 text-[11.5px] font-medium text-dim">
+                    <PushPin size={12} className="shrink-0 text-faint" />
+                    <span>Pinned</span>
+                  </div>
+                  {pinnedEntries.map((entry) => renderRow(entry, true))}
+                </div>
+              )}
 
-          <div className="space-y-0.5">
-            {regular.length > 0 && (
-              <div className="px-1.5 pb-0.5 text-[11px] font-medium text-faint">
-                {usingServerSearch ? `Search results (${filteredSessions.length})` : "Sessions"}
-              </div>
-            )}
-            {regular.map(renderRow)}
-          </div>
+              {regularGroups.map((group) => (
+                <div key={group.cwd} className="space-y-0.5">
+                  <div className="flex h-6 items-center gap-1.5 px-2 text-[11.5px] font-medium text-dim">
+                    <Folder size={13} className="shrink-0 text-faint" />
+                    <span className="truncate">{group.label}</span>
+                  </div>
+                  {group.items.map((entry) => renderRow(entry))}
+                </div>
+              ))}
+            </>
+          )}
 
           {filteredSessions.length === 0 && (
-            <div className="px-2 py-6 text-center text-[12px] text-dim">
+            <div className="px-2 py-6 text-center text-[12px] text-faint">
               {connectionState !== "connected"
                 ? "Connect to a host to browse sessions."
-                : searchQuery.trim()
+                : trimmedQuery
                   ? "No matching sessions."
-                  : "No active sessions yet."}
+                  : "No sessions yet."}
             </div>
           )}
         </div>
 
-        <div className="space-y-1.5 border-t border-line px-3 py-2">
+        {/* Footer matching Desktop sidebar.rs:236 */}
+        <div className="flex h-9 shrink-0 items-center gap-1 border-t border-line px-2">
+          <button
+            type="button"
+            onClick={onOpenHostModal}
+            className="tap flex h-7 min-w-0 flex-1 items-center gap-2 rounded-sm px-2 text-left hover:bg-hover"
+          >
+            <span className={`h-[7px] w-[7px] shrink-0 rounded-full ${connColor}`} />
+            <span className="truncate font-mono text-[11px] text-dim">
+              {activeHost
+                ? `${hostDisplayName(activeHost)} · ${formatFingerprint(activeHost.roomId, 1)}`
+                : "No host · pair"}
+            </span>
+          </button>
           <button
             type="button"
             onClick={() => {
               onOpenSettings();
               onClose();
             }}
-            className="flex w-full items-center gap-1.5 rounded-sm py-0.5 text-[11.5px] text-dim hover:text-strong"
+            aria-label="Open settings"
+            title="Settings"
+            className="tap flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
           >
-            <Gear size={13} />
-            <span>Settings</span>
+            <Gear size={14} />
           </button>
-          <button
-            type="button"
-            onClick={() => setShowArchivedHint((v) => !v)}
-            className="flex w-full items-center justify-between text-[11px] text-dim hover:text-fg"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Archive size={12} />
-              Archived sessions
-            </span>
-            <span>{showArchivedHint ? "hide" : "how?"}</span>
-          </button>
-          {showArchivedHint && (
-            <p className="mt-1.5 text-[11px] leading-relaxed text-dim">
-              Search 3+ characters above to find archived sessions on the host and restore them.
-            </p>
-          )}
         </div>
       </aside>
     </>

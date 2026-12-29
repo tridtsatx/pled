@@ -34,6 +34,7 @@ fn status(latest: Option<&str>, can_auto: bool, phase: UpdatePhase) -> UpdateSta
         can_auto,
         checked_at: None,
         phase,
+        ..UpdateStatus::default()
     }
 }
 
@@ -79,4 +80,77 @@ fn status_round_trips_through_json() {
     value.source = UpdateSource::Managed("winget".into());
     let json = serde_json::to_string(&value).unwrap();
     assert_eq!(serde_json::from_str::<UpdateStatus>(&json).unwrap(), value);
+}
+
+#[test]
+fn nightly_versions_parse_and_compare_including_respins() {
+    assert_eq!(
+        parse_nightly_version("1.3.1-nightly.20261229"),
+        Some((vec![1, 3, 1], vec![20261229]))
+    );
+    assert_eq!(
+        parse_nightly_version("1.3.1-nightly.20261229.2+abc"),
+        Some((vec![1, 3, 1], vec![20261229, 2]))
+    );
+    assert!(version_newer(
+        "1.3.1-nightly.20261230",
+        "1.3.1-nightly.20261229"
+    ));
+    assert!(version_newer(
+        "1.3.1-nightly.20261229.2",
+        "1.3.1-nightly.20261229.1"
+    ));
+    assert!(version_newer(
+        "1.3.1-nightly.20261229.1",
+        "1.3.1-nightly.20261229"
+    ));
+    assert!(version_newer(
+        "1.3.2-nightly.20260101",
+        "1.3.1-nightly.20261229"
+    ));
+    assert!(!version_newer(
+        "1.3.1-nightly.20261229",
+        "1.3.1-nightly.20261229"
+    ));
+}
+
+#[test]
+fn available_and_can_install_target_guard_target_channel() {
+    let mut s = status(Some("1.3.0"), true, UpdatePhase::Idle);
+    s.channel = UpdateChannel::Stable;
+    s.running_channel = UpdateChannel::Stable;
+    s.target_channel = Some(UpdateChannel::Nightly);
+    assert!(!s.available());
+    assert!(!s.can_install_target());
+
+    s.target_channel = Some(UpdateChannel::Stable);
+    assert!(s.available());
+    assert!(s.can_install_target());
+
+    // Rollback from nightly -> stable with lower numeric version is allowed only when target_channel matches.
+    let mut rb = status(Some("1.3.1"), true, UpdatePhase::Idle);
+    rb.current = "1.4.0-nightly.20261229".into();
+    rb.running_channel = UpdateChannel::Nightly;
+    rb.channel = UpdateChannel::Stable;
+    rb.target_channel = Some(UpdateChannel::Nightly);
+    assert!(!rb.can_install_target());
+    rb.target_channel = Some(UpdateChannel::Stable);
+    assert!(rb.can_install_target());
+    assert!(!rb.available());
+}
+
+#[test]
+fn command_for_includes_nightly_flag_and_env() {
+    assert_eq!(
+        UpdateSource::Shell.command_for(UpdateChannel::Nightly),
+        Some("curl -fsSL https://pled.sh | sh -s -- update --channel nightly")
+    );
+    assert_eq!(
+        UpdateSource::PowerShell.command_for(UpdateChannel::Nightly),
+        Some("$env:PLED_CHANNEL='nightly'; irm https://pled.sh/install.ps1 | iex")
+    );
+    assert_eq!(
+        UpdateSource::PackageManager.command_for(UpdateChannel::Nightly),
+        None
+    );
 }

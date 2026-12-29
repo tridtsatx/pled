@@ -250,6 +250,7 @@ pub fn read_value(config: &Config, dotted_key: &str) -> Option<String> {
         "memory.embeddings" => Some(config.memory.embeddings.to_string()),
         "update.check" => Some(config.update.check.to_string()),
         "update.auto" => Some(config.update.auto.to_string()),
+        "update.channel" => Some(config.update.channel.as_str().to_string()),
         "telemetry.enabled" => Some(config.telemetry.enabled.to_string()),
         "telemetry.heartbeat" => Some(config.telemetry.heartbeat.to_string()),
         "read.outline_threshold" => Some(config.read.outline_threshold.to_string()),

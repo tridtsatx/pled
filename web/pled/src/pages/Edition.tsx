@@ -4,7 +4,7 @@ import { PledMark } from "../components/PledMark";
 import { Screenshot, type Shot } from "../components/Screenshot";
 import { Footer, Header, Platforms } from "../components/Shared";
 
-export type Feature = { title: string; text: string; detail?: string };
+export type Feature = { title: string; text: ReactNode; detail?: string };
 export type { Shot };
 
 function Shots({ shots }: { shots: Shot[] }) {

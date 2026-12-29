@@ -34,13 +34,17 @@ const SIMPLE_LINE_HEIGHT: f32 = 40.0;
 impl ModelPicker {
     pub(super) fn render_simple(
         &self,
+        viewport_w: f32,
         viewport_h: f32,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let modal_w = (viewport_w - 32.0).clamp(320.0, 660.0);
         let modal_h = modal_height(viewport_h, 620.0);
+        let narrow = modal_w < 480.0;
         let top_bar = self.render_simple_top_bar(theme, cx);
-        let list = self.render_simple_list(theme, cx);
+        let provider_bar = self.render_simple_provider_bar(theme, cx);
+        let list = self.render_simple_list(narrow, theme, cx);
         let fusion_panel = self.render_fusion_panel(theme, cx).map(|panel| {
             div()
                 .flex_shrink_0()
@@ -54,8 +58,9 @@ impl ModelPicker {
             render_keyboard_footer(ModelPickerView::Simple, self.fusion_row_selected(), theme)
         });
         let modal = self
-            .modal_frame(640.0, modal_h, viewport_h, theme, cx)
+            .modal_frame(modal_w, modal_h, viewport_h, theme, cx)
             .child(top_bar)
+            .children(provider_bar)
             .child(
                 div()
                     .flex_1()
@@ -72,20 +77,146 @@ impl ModelPicker {
         Self::scrim(modal, viewport_h, theme, cx)
     }
 
+    fn render_simple_provider_bar(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let listed: Vec<&ProviderEntry> = self
+            .snapshot
+            .providers
+            .iter()
+            .filter(|p| p.is_listed())
+            .collect();
+        if listed.len() <= 1 {
+            return None;
+        }
+        let chip_base = |id: (&'static str, usize), active: bool| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(theme.spacing.s6)
+                .h(px(26.0))
+                .px(theme.spacing.s8)
+                .rounded(theme.radii.sm)
+                .border(theme.borders.thin)
+                .border_color(if active {
+                    theme.accent_line
+                } else {
+                    theme.line_strong
+                })
+                .bg(if active {
+                    theme.accent_soft
+                } else {
+                    transparent_black()
+                })
+                .text_size(theme.font_sizes.fs_12)
+                .text_color(if active {
+                    theme.accent_text
+                } else {
+                    theme.fg_dim
+                })
+                .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .when(!active, |d| {
+                    d.hover(|s| s.bg(theme.hover).text_color(theme.fg))
+                })
+        };
+        let all_active = self.simple_provider_filter.is_none();
+        let all_chip = chip_base(("msx-prov-chip", 0), all_active)
+            .on_click(cx.listener(|this, _, _window, cx| {
+                this.set_simple_provider_filter(None, cx);
+            }))
+            .child(t!("overlay-models-scope-all-short"))
+            .child(
+                div()
+                    .font_family(theme.fonts.mono.clone())
+                    .text_size(theme.font_sizes.fs_11)
+                    .text_color(if all_active {
+                        theme.accent_text
+                    } else {
+                        theme.fg_faint
+                    })
+                    .child(self.snapshot.rows.len().to_string()),
+            );
+        let provider_chips: Vec<AnyElement> = listed
+            .into_iter()
+            .enumerate()
+            .map(|(ix, p)| {
+                let active = self.simple_provider_filter.as_deref() == Some(p.id.as_str());
+                let pid = p.id.clone();
+                let count = self
+                    .snapshot
+                    .rows
+                    .iter()
+                    .filter(|r| r.model.route.provider == p.id)
+                    .count();
+                let icon_color = if active {
+                    theme.accent_text
+                } else {
+                    theme.fg_dim
+                };
+                chip_base(("msx-prov-chip", ix + 1), active)
+                    .on_click(cx.listener(move |this, _, _window, cx| {
+                        this.set_simple_provider_filter(Some(pid.clone()), cx);
+                    }))
+                    .child(provider_icon(p, icon_color, px(13.0)))
+                    .child(p.display_name.clone())
+                    .child(
+                        div()
+                            .font_family(theme.fonts.mono.clone())
+                            .text_size(theme.font_sizes.fs_11)
+                            .text_color(if active {
+                                theme.accent_text
+                            } else {
+                                theme.fg_faint
+                            })
+                            .child(count.to_string()),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .flex_shrink_0()
+                .px(theme.spacing.s12)
+                .py(theme.spacing.s8)
+                .border_b(theme.borders.thin)
+                .border_color(theme.line)
+                .child(
+                    super::render_chrome::chip_strip(
+                        "mpx-simple-providers",
+                        true,
+                        &self.simple_providers_scroll,
+                    )
+                    .w_full()
+                    .items_center()
+                    .gap(theme.spacing.s6)
+                    .child(all_chip)
+                    .children(provider_chips),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn render_simple_top_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(theme.spacing.s12)
-            .px(theme.spacing.s16)
+            .gap(theme.spacing.s8)
+            .px(theme.spacing.s12)
             .py(theme.spacing.s12)
             .border_b(theme.borders.thin)
             .border_color(theme.line)
+            .min_w_0()
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(96.0))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -93,16 +224,29 @@ impl ModelPicker {
                     .child(search_icon(theme.fg_faint, px(16.0)))
                     .child(div().flex_1().min_w_0().child(self.search_input.clone())),
             )
-            .child(render_view_toggle(self.view, cx))
             .child(
-                IconButton::new("msx-close-btn", x_icon(theme.fg_dim, px(13.0)))
-                    .small()
-                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(theme.spacing.s4)
+                    .child(render_view_toggle(self.view, cx))
+                    .child(
+                        IconButton::new("msx-close-btn", x_icon(theme.fg_dim, px(13.0)))
+                            .small()
+                            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                    ),
             )
             .into_any_element()
     }
 
-    fn render_simple_list(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_simple_list(
+        &self,
+        narrow: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let pane = list_pane(
             self.input.models.len(),
             self.snapshot.rows.len(),
@@ -121,10 +265,10 @@ impl ModelPicker {
                 uniform_list(
                     "msx-uniform-list",
                     self.simple_items.len(),
-                    cx.processor(|this, range: Range<usize>, _window, cx| {
+                    cx.processor(move |this, range: Range<usize>, _window, cx| {
                         let theme = cx.theme().clone();
                         range
-                            .filter_map(|line| this.render_simple_line(line, &theme, cx))
+                            .filter_map(|line| this.render_simple_line(line, narrow, &theme, cx))
                             .collect()
                     }),
                 )
@@ -138,6 +282,7 @@ impl ModelPicker {
     fn render_simple_line(
         &self,
         line: usize,
+        narrow: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -167,9 +312,10 @@ impl ModelPicker {
                     .providers
                     .iter()
                     .find(|p| p.id == model_row.model.route.provider);
-                let indented = matches!(group, SimpleGroup::Provider(_));
+                let indented = matches!(group, SimpleGroup::Provider(_))
+                    && self.simple_provider_filter.is_none();
                 Some(self.render_simple_model(
-                    line, group, model_row, provider, indented, selected, theme, cx,
+                    line, group, model_row, provider, indented, narrow, selected, theme, cx,
                 ))
             }
         }
@@ -183,6 +329,7 @@ impl ModelPicker {
         row: &FilteredModelRow,
         provider: Option<&ProviderEntry>,
         indented: bool,
+        narrow: bool,
         selected: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -278,7 +425,7 @@ impl ModelPicker {
             })
             .child(div().flex_1().min_w_0())
             .children(row_promo_badge(("msx-row-promo", line), &row.model, cx))
-            .when(!is_fusion, |this| {
+            .when(!is_fusion && !narrow, |this| {
                 this.child(
                     div()
                         .flex_shrink_0()

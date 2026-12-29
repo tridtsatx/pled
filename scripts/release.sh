@@ -70,6 +70,9 @@ base="$(realpath -m "${CARGO_TARGET_DIR:-$repo_root/target}")"
 pgo=1
 step=all
 gui_training=1
+channel=stable
+version_override=""
+extra_features=""
 levels=(v3 v4 win-v3 win-v2 win-setup)
 
 die() { echo "release: $*" >&2; exit 1; }
@@ -80,12 +83,16 @@ while [ $# -gt 0 ]; do
         --no-pgo) pgo=0 ;;
         --no-gui-training) gui_training=0 ;;
         --step) shift; step="${1:?--step needs all, instrument, train or final}" ;;
+        --channel) shift; channel="${1:?--channel needs stable or nightly}" ;;
+        --version-override) shift; version_override="${1:?--version-override needs a version}" ;;
+        --features) shift; extra_features="${1:?--features needs a comma list}" ;;
         --levels) shift; IFS=, read -r -a levels <<<"${1:?--levels needs a list like v3,v4,musl,win-v3}" ;;
         -h|--help) sed -n '2,/^set -euo/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
     shift
 done
+case "$channel" in stable|nightly) ;; *) die "unknown channel '$channel' (stable or nightly)" ;; esac
 for level in "${levels[@]}"; do
     case "$level" in v3|v4|musl|relay|win-v3|win-v2|win-setup) ;; *) die "unknown level '$level' (v3, v4, musl, relay, win-v3, win-v2 or win-setup)" ;; esac
 done
@@ -169,10 +176,20 @@ fi
 cd "$repo_root"
 version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 [ -n "$version" ] || die "cannot read the version from Cargo.toml"
+if [ -n "$version_override" ]; then
+    version="$version_override"
+elif [ "$channel" = nightly ]; then
+    version="${version}-nightly.$(date -u +%Y%m%d)"
+fi
+if [ "$channel" = nightly ]; then
+    out_dir="dist/nightly"
+else
+    out_dir="dist"
+fi
 if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
     echo "release: warning: uncommitted changes, the version string will carry .dirty" >&2
 fi
-mkdir -p dist
+mkdir -p "$out_dir"
 
 # --- build -----------------------------------------------------------------------------------
 
@@ -202,17 +219,20 @@ readonly c_profile_flags="-fno-profile-generate -fno-profile-use"
 
 build() { # level phase [profile arg]; prints the profile output directory
     local level="$1" phase="$2" dir="$base/dist-$1" flags
+    local feat_args=()
+    [ -n "$extra_features" ] && feat_args=(--features "$extra_features")
     flags="$(rustflags "$level" "$phase" "${3:-}")"
-    echo "  RUSTFLAGS=$flags" >&2
+    echo "  RUSTFLAGS=$flags (channel=$channel version=$version)" >&2
     unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
     # Own wrapper cache: cargo-zigbuild bakes the zig command into cached linker wrappers, and a
     # wrapper generated before the shim existed would keep calling zig directly.
     PLED_REAL_ZIG="$real_zig" CARGO_ZIGBUILD_ZIG_PATH="$repo_root/scripts/zig-cc-shim.sh" \
         CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
         TARGET_CFLAGS="$c_profile_flags" TARGET_CXXFLAGS="$c_profile_flags" \
-        PLED_BUILD_VARIANT="$level" \
+        PLED_BUILD_VARIANT="$level" PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
         RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
         -p pled-harness -p pled-daemon -p pled-doc-worker \
+        "${feat_args[@]}" \
         --target "$TRIPLE.$GLIBC_FLOOR" --target-dir "$dir" >&2 || return 1
     echo "$dir/$TRIPLE/$PROFILE"
 }
@@ -258,7 +278,9 @@ verify() { # level binary
         v3) [ "$bmi" -gt 0 ] || die "$level: no BMI/FMA instructions in the binary: target-cpu was not applied" ;;
         v4) [ "$zmm" -gt 0 ] || die "$level: no zmm (AVX-512) instructions in the binary: target-cpu was not applied" ;;
     esac
-    "$bin" --version >/dev/null || die "$level: '$bin --version' failed"
+    local ver_out
+    ver_out="$("$bin" --version)" || die "$level: '$bin --version' failed"
+    grep -Fq "$version" <<<"$ver_out" || die "$level: '$bin --version' returned '$ver_out', expected '$version'"
     printf '%s\t%s\t%s\t%s\n' "$glibc" "$(tr '\n' ' ' <<<"$needed")" "zmm=$zmm ymm=$ymm bmi/fma=$bmi" "$(du -h "$bin" | cut -f1)"
 }
 
@@ -268,12 +290,14 @@ build_musl() { # prints the profile output directory
     flags="-C target-cpu=x86-64-v3 --remap-path-prefix=$repo_root=pled-harness --remap-path-prefix=$HOME=~"
     echo "  RUSTFLAGS=$flags" >&2
     unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
-    CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" PLED_BUILD_VARIANT=musl \
+    CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
+        PLED_BUILD_VARIANT=musl PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
         RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
         -p pled-harness -p pled-daemon \
         --no-default-features --features "$MUSL_FEATURES" \
         --target "$MUSL_TRIPLE" --target-dir "$dir" >&2 || return 1
-    CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" PLED_BUILD_VARIANT=musl \
+    CARGO_ZIGBUILD_CACHE_DIR="$base/zigbuild-cache" \
+        PLED_BUILD_VARIANT=musl PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
         RUSTFLAGS="$flags" cargo zigbuild --locked --profile "$PROFILE" \
         -p pled-doc-worker \
         --no-default-features --features mimalloc \
@@ -290,7 +314,9 @@ verify_musl() { # profile_dir
         [ -z "$needed" ] || die "musl: $name is not static, NEEDED: $(tr '\n' ' ' <<<"$needed")"
         file "$bin" | grep -qE 'statically linked|static-pie linked' || die "musl: file does not report $name as static: $(file "$bin")"
         grep -aq 'mimalloc' "$bin" || die "musl: no mimalloc in $name (feature lost?)"
-        "$bin" --version >/dev/null || die "musl: '$bin --version' failed"
+        local ver_out
+        ver_out="$("$bin" --version)" || die "musl: '$bin --version' failed"
+        grep -Fq "$version" <<<"$ver_out" || die "musl: '$bin --version' returned '$ver_out', expected '$version'"
     done
     [ -n "$(harness_fingerprints "$outdir" "target-cpu=x86-64-v3")" ] \
         || die "musl: the build fingerprint of pled-harness lacks target-cpu=x86-64-v3 (flags lost?)"
@@ -332,17 +358,18 @@ pack_tarball() { # outdir out_tarball
     tar -C "$outdir" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$stamp" \
         -cf - pled pled-daemon pled-doc-worker | gzip -9n >"$out.tmp"
     mv "$out.tmp" "$out"
-    (cd dist && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
+    (cd "$(dirname "$out")" && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
 }
 
 # The Windows client builds (win-v3, win-v2): pled.exe + pled-daemon.exe + pled-doc-worker.exe.
 build_win() { # level -> prints the profile output directory
     local level="$1" cpu="x86-64-${1#win-}" dir="$base/dist-$1" flags
     flags="-C target-cpu=$cpu --remap-path-prefix=$repo_root=pled-harness --remap-path-prefix=$HOME=~"
-    echo "  RUSTFLAGS=$flags" >&2
+    echo "  RUSTFLAGS=$flags (channel=$channel version=$version)" >&2
     unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
     # The variant the binary bakes in names the published file for self-update, like on Linux.
-    PLED_BUILD_VARIANT="${level#win-}" RUSTFLAGS="$flags" \
+    PLED_BUILD_VARIANT="${level#win-}" PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
+        RUSTFLAGS="$flags" \
         cargo xwin build --locked --profile "$PROFILE" \
         -p pled-harness -p pled-daemon -p pled-doc-worker \
         --target "$WIN_TRIPLE" --target-dir "$dir" >&2 || return 1
@@ -373,9 +400,10 @@ verify_win() { # level outdir
 build_win_setup() { # -> prints the binary path
     local dir="$base/dist-win-setup" flags
     flags="--remap-path-prefix=$repo_root=pled-harness --remap-path-prefix=$HOME=~"
-    echo "  RUSTFLAGS=$flags" >&2
+    echo "  RUSTFLAGS=$flags (channel=$channel version=$version)" >&2
     unset CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
-    RUSTFLAGS="$flags" cargo xwin build --locked --profile "$PROFILE" -p pled-harness-installer \
+    PLED_BUILD_CHANNEL="$channel" PLED_RELEASE_VERSION="$version" \
+        RUSTFLAGS="$flags" cargo xwin build --locked --profile "$PROFILE" -p pled-harness-installer \
         --target "$WIN_TRIPLE" --target-dir "$dir" >&2 || return 1
     echo "$dir/$WIN_TRIPLE/$PROFILE/pled-installer.exe"
 }
@@ -401,9 +429,9 @@ for level in "${levels[@]}"; do
         bin="$(build_relay)"
         log "relay: verifying"
         size="$(verify_relay "$bin")"
-        out="dist/pled-relay-$version-x86_64-linux-musl"
+        out="$out_dir/pled-relay-$version-x86_64-linux-musl"
         cp "$bin" "$out"
-        (cd dist && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
+        (cd "$out_dir" && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
         summary+=("relay  $out  static  size $size  $((SECONDS - started))s")
         continue
     fi
@@ -416,7 +444,7 @@ for level in "${levels[@]}"; do
         outdir="$(build_musl)"
         log "musl: verifying"
         result="$(verify_musl "$outdir")"
-        out="dist/pled-harness-$version-x86_64-linux-musl.tar.gz"
+        out="$out_dir/pled-harness-$version-x86_64-linux-musl.tar.gz"
         pack_tarball "$outdir" "$out"
         summary+=("musl  $out  static  size $(cut -f2 <<<"$result")  $(cut -f1 <<<"$result")  no GUI, no PGO  $((SECONDS - started))s")
         continue
@@ -430,9 +458,9 @@ for level in "${levels[@]}"; do
         bin="$(build_win_setup)"
         log "win-setup: verifying"
         size="$(verify_win_setup "$bin")"
-        out="dist/pled-harness-$version-x86_64-windows-setup.exe"
+        out="$out_dir/pled-harness-$version-x86_64-windows-setup.exe"
         cp "$bin" "$out"
-        (cd dist && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
+        (cd "$out_dir" && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
         summary+=("win-setup  $out  msvc  size $size  installer  $((SECONDS - started))s")
         continue
     fi
@@ -446,7 +474,7 @@ for level in "${levels[@]}"; do
         log "$level: verifying"
         result="$(verify_win "$level" "$outdir")"
         v="${level#win-}"
-        out="dist/pled-harness-$version-x86_64-windows-$v.zip"
+        out="$out_dir/pled-harness-$version-x86_64-windows-$v.zip"
         python3 -I -c '
 import os, sys, zipfile
 outdir, out = sys.argv[1], sys.argv[2]
@@ -455,7 +483,7 @@ with zipfile.ZipFile(out + ".tmp", "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(os.path.join(outdir, name), name)
 os.replace(out + ".tmp", out)
 ' "$outdir" "$out"
-        (cd dist && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
+        (cd "$out_dir" && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
         summary+=("win-$v  $out  msvc  size $(cut -f2 <<<"$result")  $(cut -f1 <<<"$result")  no PGO  $((SECONDS - started))s")
         continue
     fi
@@ -514,7 +542,7 @@ os.replace(out + ".tmp", out)
         echo "  $bname: glibc<=$(cut -f1 <<<"$result") $(cut -f3 <<<"$result") $(cut -f4 <<<"$result")"
         echo "  $bname NEEDED: $(cut -f2 <<<"$result")"
     done
-    out="dist/pled-harness-$version-x86_64-linux-$level.tar.gz"
+    out="$out_dir/pled-harness-$version-x86_64-linux-$level.tar.gz"
     pack_tarball "$outdir" "$out"
     summary+=("$level  $out  glibc<=$(cut -f1 <<<"$result")  bundle $(du -h "$out" | cut -f1)  $profile_note  $((SECONDS - started))s")
 done
@@ -522,4 +550,4 @@ done
 log "done: step $step (glibc floor $GLIBC_FLOOR)"
 [ ${#summary[@]} -eq 0 ] && exit 0
 printf '%s\n' "${summary[@]}"
-(cd dist && cat -- *"$version"*.sha256)
+(cd "$out_dir" && cat -- *"$version"*.sha256)

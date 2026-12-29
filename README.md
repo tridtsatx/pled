@@ -10,9 +10,10 @@
 **Pled your case, not your wallet.**<br>
 A coding agent written in Rust with a desktop app and a headless CLI.
 
-[pled.sh](https://pled.sh) · [Docs](crates/pled-harness-tools/src/docs) · [Pled IDE](https://pled.sh/ide)
+[pled.sh](https://pled.sh) · [Remote Control](https://pled.sh/rc) · [Docs](crates/pled-harness-tools/src/docs) · [Pled IDE](https://pled.sh/ide)
 
 [![crates.io](https://img.shields.io/crates/v/pled-harness)](https://crates.io/crates/pled-harness)
+[![Online users](https://pled.sh/v1/alive.svg)](https://pled.sh)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)<br>
 ![Linux: preview](https://img.shields.io/badge/Linux-preview-d6dcaa?logo=linux&logoColor=white)
 ![macOS: preview](https://img.shields.io/badge/macOS-preview-d6dcaa?logo=apple&logoColor=white)
@@ -54,7 +55,7 @@ In the app, `/login` signs in to a provider and `/model` picks a model. Free mod
 ## Highlights
 
 - **Sessions that outlive the window**, with end-to-end encrypted
-  [remote control](https://pled.sh/relay) from your phone.
+  [remote control](https://pled.sh/rc) from your phone.
 - **Parallel subagents** with a plan, background tasks, `cron` and `monitor`; nothing blocks a turn.
 - **Hashline edits** and **outline reads**: the model edits by line anchors and reads big files as a
   tree-sitter outline.

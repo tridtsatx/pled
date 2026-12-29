@@ -244,6 +244,13 @@ pub(crate) enum IdleStop {
 /// only with no agent running, which leaves a wider window (a turn started
 /// between the two requests ends with it) and cannot see background tasks or
 /// monitors, which end with it too.
+pub(crate) async fn probe_status(
+    socket: &Path,
+    app_version: &str,
+) -> Result<DaemonStatus, ClientError> {
+    Ok(ControlConn::open(socket, app_version).await?.1)
+}
+
 pub(crate) async fn stop_if_idle(
     socket: &Path,
     app_version: &str,

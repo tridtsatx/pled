@@ -282,13 +282,13 @@ fn sample_rate_limits() -> Vec<RateWindowInfo> {
     let future = (now_ms() / 1000) as i64 + 7_200;
     vec![
         RateWindowInfo {
-            id: "five_hour".to_owned(),
-            utilization: 0.72,
+            id: "five_hour_gemini".to_owned(),
+            utilization: 0.52,
             resets_at: Some(future),
         },
         RateWindowInfo {
-            id: "seven_day".to_owned(),
-            utilization: 0.34,
+            id: "seven_day_claude/gpt".to_owned(),
+            utilization: 0.85,
             resets_at: Some(future + 86_400 * 3),
         },
     ]

@@ -418,3 +418,179 @@ async fn a_three_binary_tarball_bundle_is_verified_and_swapped() {
     names.sort();
     assert_eq!(names, vec!["pled", "pled-daemon", "pled-doc-worker"]);
 }
+
+#[tokio::test]
+async fn bundle_install_invoked_from_pled_daemon_never_overwrites_daemon_with_pled() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
+    let mut archive_bytes = Vec::new();
+    {
+        let enc = GzEncoder::new(&mut archive_bytes, Compression::default());
+        let mut tar = tar::Builder::new(enc);
+        let binaries = [
+            ("pled", b"#!/bin/sh\necho 'pled 1.3.1'\n".as_slice()),
+            (
+                "pled-daemon",
+                b"#!/bin/sh\necho 'pled-daemon 1.3.1'\n".as_slice(),
+            ),
+            (
+                "pled-doc-worker",
+                b"#!/bin/sh\necho 'pled-doc-worker 1.3.1'\n".as_slice(),
+            ),
+        ];
+        for (name, body) in binaries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            tar.append_data(&mut header, name, body).expect("append");
+        }
+        tar.into_inner()
+            .expect("finish tar")
+            .finish()
+            .expect("gzip");
+    }
+
+    let bundle_name = "pled-harness-1.3.1-x86_64-linux-v3.tar.gz";
+    let sha = sha256_hex(&archive_bytes);
+    let server = Server::start(HashMap::from([(
+        format!("/download/{bundle_name}"),
+        archive_bytes.clone(),
+    )]))
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    // Simulate Core::request_update running inside pled-daemon.
+    let daemon_exe = dir.path().join("pled-daemon");
+    std::fs::write(&daemon_exe, b"#!/bin/sh\necho 'pled-daemon 1.3.0'\n").expect("seed daemon");
+    let pled_exe = dir.path().join("pled");
+    std::fs::write(&pled_exe, b"#!/bin/sh\necho 'pled 1.3.0'\n").expect("seed pled");
+    let rel = Release {
+        name: bundle_name.into(),
+        version: "1.3.1".into(),
+        variant: "v3".into(),
+        size: Some(archive_bytes.len() as u64),
+        sha256: Some(sha),
+    };
+
+    let done = install(&client(), &server.base, &rel, &daemon_exe)
+        .await
+        .expect("in-daemon bundle install");
+    assert_eq!(done.version, "1.3.1");
+    assert_eq!(done.path, pled_exe);
+    assert_eq!(
+        String::from_utf8(installed_text(&pled_exe)).expect("utf8"),
+        "#!/bin/sh\necho 'pled 1.3.1'\n"
+    );
+    assert_eq!(
+        String::from_utf8(installed_text(&daemon_exe)).expect("utf8"),
+        "#!/bin/sh\necho 'pled-daemon 1.3.1'\n"
+    );
+    assert_eq!(
+        String::from_utf8(installed_text(&dir.path().join("pled-doc-worker"))).expect("utf8"),
+        "#!/bin/sh\necho 'pled-doc-worker 1.3.1'\n"
+    );
+}
+
+#[tokio::test]
+async fn nightly_bundle_install_fetches_from_download_nightly_prefix() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
+    let mut archive_bytes = Vec::new();
+    {
+        let enc = GzEncoder::new(&mut archive_bytes, Compression::default());
+        let mut tar = tar::Builder::new(enc);
+        for (name, body) in [
+            (
+                "pled",
+                b"#!/bin/sh\necho 'pled 1.3.1-nightly.20261229'\n".as_slice(),
+            ),
+            (
+                "pled-daemon",
+                b"#!/bin/sh\necho 'pled-daemon 1.3.1-nightly.20261229'\n".as_slice(),
+            ),
+            (
+                "pled-doc-worker",
+                b"#!/bin/sh\necho 'pled-doc-worker 1.3.1-nightly.20261229'\n".as_slice(),
+            ),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            tar.append_data(&mut header, name, body).expect("append");
+        }
+        tar.into_inner()
+            .expect("finish tar")
+            .finish()
+            .expect("gzip");
+    }
+
+    let bundle_name = "pled-harness-1.3.1-nightly.20261229-x86_64-linux-v3.tar.gz";
+    let sha = sha256_hex(&archive_bytes);
+    let server = Server::start(HashMap::from([(
+        format!("/download/nightly/{bundle_name}"),
+        archive_bytes.clone(),
+    )]))
+    .await;
+    let dir = tempfile::tempdir().expect("dir");
+    let daemon_exe = dir.path().join("pled-daemon");
+    std::fs::write(&daemon_exe, b"#!/bin/sh\necho 'pled-daemon 1.3.1'\n").expect("seed");
+    let rel = Release {
+        name: bundle_name.into(),
+        version: "1.3.1-nightly.20261229".into(),
+        variant: "v3".into(),
+        size: Some(archive_bytes.len() as u64),
+        sha256: Some(sha),
+    };
+
+    let done = crate::install_for_channel(
+        &client(),
+        &server.base,
+        pled_harness_types::UpdateChannel::Nightly,
+        &rel,
+        &daemon_exe,
+    )
+    .await
+    .expect("nightly install");
+    assert_eq!(done.version, "1.3.1-nightly.20261229");
+    assert_eq!(
+        String::from_utf8(installed_text(&dir.path().join("pled"))).expect("utf8"),
+        "#!/bin/sh\necho 'pled 1.3.1-nightly.20261229'\n"
+    );
+    assert_eq!(
+        String::from_utf8(installed_text(&daemon_exe)).expect("utf8"),
+        "#!/bin/sh\necho 'pled-daemon 1.3.1-nightly.20261229'\n"
+    );
+    assert_eq!(
+        String::from_utf8(installed_text(&dir.path().join("pled-doc-worker"))).expect("utf8"),
+        "#!/bin/sh\necho 'pled-doc-worker 1.3.1-nightly.20261229'\n"
+    );
+}
+
+#[test]
+fn swap_all_rolls_back_earlier_targets_when_a_later_replace_fails() {
+    let dir = tempfile::tempdir().expect("dir");
+    let first_target = dir.path().join("pled-daemon");
+    // Missing parent directory makes persist() fail deterministically even under root.
+    let second_target = dir.path().join("missing-subdir").join("pled");
+    std::fs::write(&first_target, b"old-daemon").expect("seed first");
+
+    let first_new = tempfile::NamedTempFile::new_in(dir.path()).expect("tmp1");
+    std::fs::write(first_new.path(), b"new-daemon").expect("write1");
+    let second_new = tempfile::NamedTempFile::new_in(dir.path()).expect("tmp2");
+    std::fs::write(second_new.path(), b"new-pled").expect("write2");
+
+    let err = crate::install::swap_all(vec![
+        (first_new.into_temp_path(), first_target.clone()),
+        (second_new.into_temp_path(), second_target.clone()),
+    ])
+    .expect_err("missing parent directory must make swap_all fail");
+    assert!(!err.to_string().is_empty());
+    assert_eq!(
+        std::fs::read(&first_target).expect("read restored first"),
+        b"old-daemon"
+    );
+    assert!(!second_target.exists());
+}

@@ -1,8 +1,9 @@
-//! Render helpers for [`super::UsageView`]: header bar, KPI summary cards, live provider
-//! quotas/balances/reset credits, daily trend chart, and aligned breakdown tables.
+//! Render helpers for [`super::UsageView`]: header bar, KPI summary cards, token mix
+//! bar, Codex/Claude-Code style contribution activity heatmap, live provider quotas,
+//! daily trend chart with Tokens/Cost toggle, and aligned breakdown tables with share bars.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, px, relative};
+use gpui::{AnyElement, Context, FontWeight, Hsla, SharedString, div, px, relative};
 use pled_harness_app::commands::reset_usage::nearest_expiry_text;
 use pled_harness_i18n::t;
 use pled_harness_types::{
@@ -22,11 +23,12 @@ use crate::widgets::{
 };
 
 use super::usage::{
-    USAGE_PERIODS, UsageView, UsageViewEvent, balance_used_fraction, cache_hit_percent,
-    daily_bar_fractions, format_balance_summary, format_cost_usd, format_cost_usd_compact,
-    format_generated_at, format_reset_countdown, format_usd_value, has_live_provider_info,
-    period_label, quota_pct_pair, recent_daily_points, sorted_models, sorted_projects,
-    sorted_providers, total_tokens,
+    CostStyle, HeatmapGrid, TrendMetric, USAGE_PERIODS, UsageView, UsageViewEvent,
+    balance_used_fraction, cache_hit_percent, daily_bar_fractions_for, format_balance_summary,
+    format_generated_at, format_reset_countdown, format_rollup_cost_compact,
+    format_rollup_cost_kpi, format_rollup_cost_tooltip, format_usd_value, has_live_provider_info,
+    period_label, quota_pct_pair, recent_daily_points, rollup_share, sorted_models,
+    sorted_projects, sorted_providers, token_mix_segments, total_tokens,
 };
 
 pub(super) fn render_header(
@@ -158,12 +160,8 @@ pub(super) fn render_empty_state(loading: bool, theme: &Theme) -> AnyElement {
 }
 
 pub(super) fn render_summary_cards(totals: &UsageRollup, theme: &Theme) -> AnyElement {
-    let cost_val = format_cost_usd(totals.cost_usd, totals.unpriced_requests);
-    let cost_note = if totals.unpriced_requests > 0 {
-        t!("usage-unpriced-count", count = totals.unpriced_requests)
-    } else {
-        t!("usage-summary-cost-note")
-    };
+    let (cost_val, cost_note) = format_rollup_cost_kpi(totals);
+    let cost_is_long = cost_val.chars().count() > 14;
     let tok_note = t!(
         "usage-summary-tokens-detail",
         input = format_tokens_compact(totals.input_tokens),
@@ -171,11 +169,22 @@ pub(super) fn render_summary_cards(totals: &UsageRollup, theme: &Theme) -> AnyEl
         reasoning = format_tokens_compact(totals.reasoning_tokens)
     );
     let cache_val = cache_hit_percent(totals).map_or_else(|| "—".to_owned(), |p| format!("{p}%"));
-    let cache_note = t!(
-        "usage-summary-cache-detail",
-        read = format_tokens_compact(totals.cache_read_tokens),
-        write = format_tokens_compact(totals.cache_write_tokens)
-    );
+    let cache_note = match totals
+        .cache_savings_usd
+        .filter(|v| v.is_finite() && *v > 0.0)
+    {
+        Some(saved) => t!(
+            "usage-summary-cache-saved",
+            saved = format_usd_value(saved),
+            read = format_tokens_compact(totals.cache_read_tokens),
+            write = format_tokens_compact(totals.cache_write_tokens)
+        ),
+        None => t!(
+            "usage-summary-cache-detail",
+            read = format_tokens_compact(totals.cache_read_tokens),
+            write = format_tokens_compact(totals.cache_write_tokens)
+        ),
+    };
     let req_note = if totals.unpriced_requests > 0 {
         t!("usage-unpriced-count", count = totals.unpriced_requests)
     } else {
@@ -191,13 +200,17 @@ pub(super) fn render_summary_cards(totals: &UsageRollup, theme: &Theme) -> AnyEl
             t!("usage-summary-cost"),
             cost_val,
             cost_note,
-            totals.unpriced_requests > 0,
+            cost_is_long,
+            totals.cost_usd.is_none()
+                && totals.estimated_api_cost_usd.is_none()
+                && totals.unpriced_requests > 0,
             theme,
         ))
         .child(kpi_card(
             t!("usage-summary-tokens"),
             format_tokens_compact(total_tokens(totals)),
             tok_note,
+            false,
             false,
             theme,
         ))
@@ -206,6 +219,7 @@ pub(super) fn render_summary_cards(totals: &UsageRollup, theme: &Theme) -> AnyEl
             cache_val,
             cache_note,
             false,
+            false,
             theme,
         ))
         .child(kpi_card(
@@ -213,17 +227,36 @@ pub(super) fn render_summary_cards(totals: &UsageRollup, theme: &Theme) -> AnyEl
             totals.requests.to_string(),
             req_note,
             false,
+            false,
             theme,
         ))
         .into_any_element()
 }
 
-fn kpi_card(label: String, value: String, detail: String, warn: bool, theme: &Theme) -> AnyElement {
+fn kpi_card(
+    label: String,
+    value: String,
+    detail: String,
+    compact_value: bool,
+    muted_value: bool,
+    theme: &Theme,
+) -> AnyElement {
+    let val_size = if compact_value {
+        theme.font_sizes.fs_14
+    } else {
+        theme.font_sizes.fs_20
+    };
+    let val_color = if muted_value {
+        theme.fg_dim
+    } else {
+        theme.fg_strong
+    };
     div()
         .flex()
         .flex_col()
         .flex_1()
-        .min_w(px(164.0))
+        .min_w(px(176.0))
+        .justify_between()
         .gap(theme.spacing.s4)
         .px(theme.spacing.s12)
         .py(theme.spacing.s12)
@@ -241,18 +274,431 @@ fn kpi_card(label: String, value: String, detail: String, warn: bool, theme: &Th
         .child(
             div()
                 .font_family(theme.fonts.mono.clone())
-                .text_size(theme.font_sizes.fs_20)
+                .text_size(val_size)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.fg_strong)
+                .text_color(val_color)
                 .truncate()
                 .child(value),
         )
         .child(
             div()
                 .text_size(theme.font_sizes.fs_11)
-                .text_color(if warn { theme.yellow } else { theme.fg_faint })
+                .text_color(theme.fg_faint)
                 .truncate()
                 .child(detail),
+        )
+        .into_any_element()
+}
+
+pub(super) fn render_token_mix_bar(totals: &UsageRollup, theme: &Theme) -> AnyElement {
+    let mix = token_mix_segments(totals);
+    if mix.total == 0 {
+        return div().into_any_element();
+    }
+    let segments: [(&str, String, u64, Hsla); 5] = [
+        (
+            "in",
+            t!("usage-token-mix-input"),
+            mix.uncached_input,
+            theme.accent,
+        ),
+        (
+            "cr",
+            t!("usage-token-mix-cache-read"),
+            mix.cache_read,
+            theme.green,
+        ),
+        (
+            "cw",
+            t!("usage-token-mix-cache-write"),
+            mix.cache_write,
+            theme.cyan,
+        ),
+        ("out", t!("usage-token-mix-output"), mix.output, theme.fg),
+        (
+            "rs",
+            t!("usage-token-mix-reasoning"),
+            mix.reasoning,
+            theme.violet,
+        ),
+    ];
+    let active_segments: Vec<_> = segments
+        .iter()
+        .filter(|(_, _, count, _)| *count > 0)
+        .collect();
+    let raw_weights: Vec<f64> = active_segments
+        .iter()
+        .map(|(_, _, count, _)| (*count as f64 / mix.total as f64).max(0.01))
+        .collect();
+    let weight_sum: f64 = raw_weights.iter().sum::<f64>().max(1.0);
+    let bars = active_segments
+        .iter()
+        .zip(raw_weights)
+        .map(|((_, _, _, color), w)| {
+            let frac = (w / weight_sum) as f32;
+            div().h_full().w(relative(frac)).bg(*color)
+        });
+    let legend =
+        segments
+            .iter()
+            .filter(|(_, _, count, _)| *count > 0)
+            .map(|(_, label, count, color)| {
+                let pct = ((*count as f64 / mix.total as f64) * 100.0).round() as u32;
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(theme.spacing.s4)
+                    .child(div().size(px(7.0)).rounded(theme.radii.sm).bg(*color))
+                    .child(
+                        div()
+                            .text_size(theme.font_sizes.fs_11)
+                            .text_color(theme.fg_dim)
+                            .child(label.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family(theme.fonts.mono.clone())
+                            .text_size(theme.font_sizes.fs_11)
+                            .text_color(theme.fg_faint)
+                            .child(format!("{} ({pct}%)", format_tokens_compact(*count))),
+                    )
+            });
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme.spacing.s8)
+        .px(theme.spacing.s12)
+        .py(theme.spacing.s12)
+        .rounded(theme.radii.md)
+        .border(theme.borders.thin)
+        .border_color(theme.line)
+        .bg(theme.surface)
+        .child(
+            div()
+                .text_size(theme.font_sizes.fs_11)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.fg_dim)
+                .child(t!("usage-token-mix-title")),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(8.0))
+                .rounded(theme.radii.xs)
+                .bg(theme.surface_2)
+                .overflow_hidden()
+                .flex()
+                .flex_row()
+                .gap(px(1.0))
+                .children(bars),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(theme.spacing.s12)
+                .children(legend),
+        )
+        .into_any_element()
+}
+
+fn heatmap_cell_color(level: u8, in_future: bool, theme: &Theme) -> Hsla {
+    if in_future {
+        return Hsla::transparent_black();
+    }
+    match level {
+        0 => theme.surface_2,
+        1 => theme.accent.opacity(0.24),
+        2 => theme.accent.opacity(0.46),
+        3 => theme.accent.opacity(0.72),
+        _ => theme.accent,
+    }
+}
+
+pub(super) fn render_heatmap_section(grid: &HeatmapGrid, theme: &Theme) -> AnyElement {
+    const CELL: f32 = 11.0;
+    const GAP: f32 = 3.0;
+    let weeks_count = grid.weeks.len();
+    let stats = &grid.stats;
+
+    let month_row = grid.weeks.iter().map(|week| {
+        div()
+            .w(px(CELL))
+            .h(px(14.0))
+            .flex_shrink_0()
+            .relative()
+            .when_some(week.month_label, |d, label| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .font_family(theme.fonts.mono.clone())
+                        .text_size(theme.font_sizes.fs_11)
+                        .text_color(theme.fg_faint)
+                        .whitespace_nowrap()
+                        .child(label),
+                )
+            })
+    });
+
+    let weekday_labels = div()
+        .w(px(28.0))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .gap(px(GAP))
+        .pt(px(18.0))
+        .children((0..7).map(|row| {
+            let label = match row {
+                0 => t!("usage-heatmap-weekday-mon"),
+                2 => t!("usage-heatmap-weekday-wed"),
+                4 => t!("usage-heatmap-weekday-fri"),
+                _ => String::new(),
+            };
+            div()
+                .h(px(CELL))
+                .flex()
+                .items_center()
+                .font_family(theme.fonts.mono.clone())
+                .text_size(px(9.0))
+                .text_color(theme.fg_faint)
+                .child(label)
+        }));
+
+    let columns = grid.weeks.iter().enumerate().map(|(w_ix, week)| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(GAP))
+            .flex_shrink_0()
+            .children(week.days.iter().enumerate().map(|(d_ix, cell)| {
+                let bg = heatmap_cell_color(cell.level, cell.in_future, theme);
+                let border_c = if cell.in_future {
+                    Hsla::transparent_black()
+                } else if cell.level == 0 {
+                    theme.line
+                } else {
+                    theme.accent.opacity(0.18)
+                };
+                let toks = total_tokens(&cell.totals);
+                let elem = div()
+                    .id(("usage-hm-cell", w_ix * 7 + d_ix))
+                    .size(px(CELL))
+                    .rounded(theme.radii.sm)
+                    .bg(bg)
+                    .border(theme.borders.thin)
+                    .border_color(border_c);
+                if cell.in_future {
+                    elem.into_any_element()
+                } else {
+                    let details = if toks == 0 && cell.totals.requests == 0 {
+                        vec![SharedString::from(t!("usage-heatmap-tooltip-empty"))]
+                    } else {
+                        vec![
+                            SharedString::from(t!(
+                                "usage-daily-tooltip-tokens",
+                                tokens = format_tokens_compact(toks),
+                                requests = cell.totals.requests
+                            )),
+                            SharedString::from(format_rollup_cost_tooltip(&cell.totals)),
+                        ]
+                    };
+                    elem.tooltip(Tooltip::build(
+                        SharedString::from(cell.day.clone()),
+                        details,
+                        None,
+                    ))
+                    .into_any_element()
+                }
+            }))
+    });
+
+    let legend = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .child(
+            div()
+                .pr(theme.spacing.s4)
+                .text_size(theme.font_sizes.fs_11)
+                .text_color(theme.fg_faint)
+                .child(t!("usage-heatmap-less")),
+        )
+        .children((0u8..=4).map(|lvl| {
+            div()
+                .size(px(10.0))
+                .rounded(theme.radii.sm)
+                .bg(heatmap_cell_color(lvl, false, theme))
+                .border(theme.borders.thin)
+                .border_color(if lvl == 0 {
+                    theme.line
+                } else {
+                    theme.accent.opacity(0.2)
+                })
+        }))
+        .child(
+            div()
+                .pl(theme.spacing.s4)
+                .text_size(theme.font_sizes.fs_11)
+                .text_color(theme.fg_faint)
+                .child(t!("usage-heatmap-more")),
+        );
+
+    let peak_text = stats
+        .peak_day
+        .as_ref()
+        .map(|(day, toks)| format!("{} · {}", format_tokens_compact(*toks), day))
+        .unwrap_or_else(|| "—".to_owned());
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(theme.spacing.s8)
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(theme.spacing.s8)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(theme.spacing.s8)
+                        .child(
+                            div()
+                                .text_size(theme.font_sizes.fs_11)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.fg_dim)
+                                .child(t!("usage-section-activity")),
+                        )
+                        .child(
+                            div()
+                                .font_family(theme.fonts.mono.clone())
+                                .text_size(theme.font_sizes.fs_11)
+                                .text_color(theme.fg_faint)
+                                .child(t!(
+                                    "usage-activity-subtitle",
+                                    tokens = format_tokens_compact(stats.window_tokens),
+                                    weeks = weeks_count
+                                )),
+                        ),
+                )
+                .child(legend),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme.spacing.s12)
+                .px(theme.spacing.s12)
+                .py(theme.spacing.s12)
+                .rounded(theme.radii.md)
+                .border(theme.borders.thin)
+                .border_color(theme.line)
+                .bg(theme.surface)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id("usage-hm-scroll")
+                        .w_full()
+                        .overflow_x_scroll()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_start()
+                                .gap(theme.spacing.s6)
+                                .child(weekday_labels)
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .gap(px(GAP))
+                                                .children(month_row),
+                                        )
+                                        .child(
+                                            div().flex().flex_row().gap(px(GAP)).children(columns),
+                                        ),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(theme.spacing.s16)
+                        .pt(theme.spacing.s8)
+                        .border_t(theme.borders.thin)
+                        .border_color(theme.line)
+                        .child(activity_stat(
+                            t!("usage-stat-current-streak"),
+                            t!("usage-stat-streak-days", days = stats.current_streak),
+                            theme,
+                        ))
+                        .child(activity_stat(
+                            t!("usage-stat-longest-streak"),
+                            t!("usage-stat-streak-days", days = stats.longest_streak),
+                            theme,
+                        ))
+                        .child(activity_stat(
+                            t!("usage-stat-active-days"),
+                            t!(
+                                "usage-stat-active-ratio",
+                                active = stats.active_days,
+                                total = stats.window_days
+                            ),
+                            theme,
+                        ))
+                        .child(activity_stat(
+                            t!("usage-stat-daily-avg"),
+                            t!(
+                                "usage-stat-avg-tokens",
+                                tokens = format_tokens_compact(stats.daily_avg_tokens)
+                            ),
+                            theme,
+                        ))
+                        .child(activity_stat(t!("usage-stat-peak-day"), peak_text, theme)),
+                ),
+        )
+        .into_any_element()
+}
+
+fn activity_stat(label: String, value: String, theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .min_w(px(92.0))
+        .child(
+            div()
+                .text_size(theme.font_sizes.fs_11)
+                .text_color(theme.fg_faint)
+                .child(label),
+        )
+        .child(
+            div()
+                .font_family(theme.fonts.mono.clone())
+                .text_size(theme.font_sizes.fs_12)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.fg_strong)
+                .whitespace_nowrap()
+                .child(value),
         )
         .into_any_element()
 }
@@ -315,6 +761,7 @@ fn render_provider_card(
     } else {
         theme.line_strong
     };
+    let (cost_text, _) = format_rollup_cost_compact(&row.local);
 
     div()
         .flex()
@@ -351,10 +798,7 @@ fn render_provider_card(
                         .font_family(theme.fonts.mono.clone())
                         .text_size(theme.font_sizes.fs_12)
                         .text_color(theme.fg_dim)
-                        .child(format_cost_usd(
-                            row.local.cost_usd,
-                            row.local.unpriced_requests,
-                        )),
+                        .child(cost_text),
                 ),
         )
         .when(!row.rate_windows.is_empty(), |card| {
@@ -609,9 +1053,16 @@ fn render_reset_credits_block(
         .into_any_element()
 }
 
-pub(super) fn render_daily_section(daily: &[DailyUsagePoint], theme: &Theme) -> AnyElement {
+pub(super) fn render_daily_section(
+    _view: &UsageView,
+    daily: &[DailyUsagePoint],
+    metric: TrendMetric,
+    theme: &Theme,
+    cx: &mut Context<UsageView>,
+) -> AnyElement {
+    let id = cx.entity_id();
     let points = recent_daily_points(daily);
-    let (fractions, is_cost, max_val) = daily_bar_fractions(points);
+    let (fractions, is_cost, max_val) = daily_bar_fractions_for(points, metric);
     let scale_label = if is_cost {
         t!("usage-daily-scale-cost", max = format_usd_value(max_val))
     } else {
@@ -620,6 +1071,10 @@ pub(super) fn render_daily_section(daily: &[DailyUsagePoint], theme: &Theme) -> 
             max = format_tokens_compact(max_val.round().max(0.0) as u64)
         )
     };
+    let toggle_options = vec![
+        SegmentedOption::new(TrendMetric::Tokens, t!("usage-trend-tokens")),
+        SegmentedOption::new(TrendMetric::Cost, t!("usage-trend-cost")),
+    ];
     let bar_gap = if points.len() > 45 { px(1.0) } else { px(2.0) };
     let first_day = points.first().map(|p| p.day.clone()).unwrap_or_default();
     let last_day = points.last().map(|p| p.day.clone()).unwrap_or_default();
@@ -629,10 +1084,7 @@ pub(super) fn render_daily_section(daily: &[DailyUsagePoint], theme: &Theme) -> 
         .enumerate()
         .map(|(ix, (pt, frac))| {
             let details = vec![
-                SharedString::from(format_cost_usd(
-                    pt.totals.cost_usd,
-                    pt.totals.unpriced_requests,
-                )),
+                SharedString::from(format_rollup_cost_tooltip(&pt.totals)),
                 SharedString::from(t!(
                     "usage-daily-tooltip-tokens",
                     tokens = format_tokens_compact(total_tokens(&pt.totals)),
@@ -668,11 +1120,26 @@ pub(super) fn render_daily_section(daily: &[DailyUsagePoint], theme: &Theme) -> 
         .flex()
         .flex_col()
         .gap(theme.spacing.s8)
-        .child(section_title(
-            t!("usage-section-daily"),
-            points.len(),
-            theme,
-        ))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(theme.spacing.s8)
+                .child(section_title(
+                    t!("usage-section-daily"),
+                    points.len(),
+                    theme,
+                ))
+                .child(
+                    SegmentedControl::new(("usage-trend-metric", id), toggle_options, metric)
+                        .on_change(
+                            cx.listener(|this, next, _, cx| this.set_trend_metric(*next, cx)),
+                        ),
+                ),
+        )
         .child(
             div()
                 .flex()
@@ -720,6 +1187,7 @@ pub(super) fn render_daily_section(daily: &[DailyUsagePoint], theme: &Theme) -> 
 
 pub(super) fn render_provider_table(
     providers: &[ProviderUsageRow],
+    totals: &UsageRollup,
     wide: bool,
     theme: &Theme,
 ) -> AnyElement {
@@ -734,24 +1202,33 @@ pub(super) fn render_provider_table(
             theme,
         ),
         rows.into_iter().enumerate().map(|(ix, row)| {
+            let share = rollup_share(&row.local, totals);
             let name = div()
                 .flex()
-                .flex_row()
-                .items_center()
-                .gap(theme.spacing.s8)
+                .flex_col()
+                .gap(px(3.0))
                 .min_w_0()
-                .child(provider_icon(
-                    pled_harness_types::brand::icon_key(&row.provider, None),
-                    theme.fg_dim,
-                    px(13.0),
-                ))
                 .child(
                     div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(theme.spacing.s8)
                         .min_w_0()
-                        .truncate()
-                        .text_color(theme.fg_strong)
-                        .child(row.display_name.clone()),
+                        .child(provider_icon(
+                            pled_harness_types::brand::icon_key(&row.provider, None),
+                            theme.fg_dim,
+                            px(13.0),
+                        ))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(theme.fg_strong)
+                                .child(row.display_name.clone()),
+                        ),
                 )
+                .child(share_bar(share, theme))
                 .into_any_element();
             rollup_row(ix, name, &row.local, wide, None, theme)
         }),
@@ -761,6 +1238,7 @@ pub(super) fn render_provider_table(
 
 pub(super) fn render_models_section(
     models: &[ModelUsageRow],
+    totals: &UsageRollup,
     wide: bool,
     theme: &Theme,
 ) -> AnyElement {
@@ -770,14 +1248,23 @@ pub(super) fn render_models_section(
         models.len(),
         table_header_row(t!("usage-col-model"), wide, t!("usage-col-requests"), theme),
         rows.into_iter().enumerate().map(|(ix, row)| {
+            let share = rollup_share(&row.totals, totals);
             let name = div()
                 .id(("usage-model-name", ix))
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
                 .min_w_0()
-                .truncate()
-                .font_family(theme.fonts.mono.clone())
-                .text_color(theme.fg_strong)
                 .tooltip(text_tooltip(SharedString::from(row.route.clone())))
-                .child(format!("{} / {}", row.provider, row.model))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(theme.fonts.mono.clone())
+                        .text_color(theme.fg_strong)
+                        .child(format!("{} / {}", row.provider, row.model)),
+                )
+                .child(share_bar(share, theme))
                 .into_any_element();
             rollup_row(ix, name, &row.totals, wide, None, theme)
         }),
@@ -787,6 +1274,7 @@ pub(super) fn render_models_section(
 
 pub(super) fn render_projects_section(
     projects: &[ProjectUsageRow],
+    totals: &UsageRollup,
     wide: bool,
     theme: &Theme,
 ) -> AnyElement {
@@ -801,17 +1289,41 @@ pub(super) fn render_projects_section(
             theme,
         ),
         rows.into_iter().enumerate().map(|(ix, row)| {
+            let share = rollup_share(&row.totals, totals);
             let name = div()
                 .id(("usage-project-cwd", ix))
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
                 .min_w_0()
                 .font_family(theme.fonts.mono.clone())
                 .tooltip(text_tooltip(SharedString::from(row.cwd.clone())))
                 .child(path_label(&row.cwd, theme.fg_faint, theme.fg_strong))
+                .child(share_bar(share, theme))
                 .into_any_element();
             rollup_row(ix, name, &row.totals, wide, Some(row.sessions), theme)
         }),
         theme,
     )
+}
+
+fn share_bar(share: f32, theme: &Theme) -> AnyElement {
+    div()
+        .w_full()
+        .max_w(px(140.0))
+        .h(px(2.0))
+        .rounded(theme.radii.xs)
+        .bg(theme.line)
+        .overflow_hidden()
+        .when(share > 0.0, |d| {
+            d.child(
+                div()
+                    .h_full()
+                    .w(relative(share.clamp(0.02, 1.0)))
+                    .bg(theme.accent.opacity(0.7)),
+            )
+        })
+        .into_any_element()
 }
 
 fn table_shell<I: IntoIterator<Item = AnyElement>>(
@@ -865,7 +1377,7 @@ fn table_header_row(primary: String, wide: bool, count_label: String, theme: &Th
         .child(num_col(t!("usage-col-tokens"), px(72.0), theme.fg_dim))
         .child(num_col(
             t!("usage-col-cost"),
-            if wide { px(116.0) } else { px(100.0) },
+            if wide { px(124.0) } else { px(108.0) },
             theme.fg_dim,
         ))
         .into_any_element()
@@ -885,17 +1397,20 @@ fn rollup_row(
         format_tokens_compact(r.cache_read_tokens),
         format_tokens_compact(r.cache_write_tokens)
     );
-    let cost_color = if r.unpriced_requests > 0 {
-        theme.yellow
-    } else {
-        theme.fg_strong
+    let (cost_text, cost_style) = format_rollup_cost_compact(r);
+    // Unpriced is rendered in normal muted text (never yellow).
+    let cost_color = match cost_style {
+        CostStyle::Billed => theme.fg_strong,
+        CostStyle::EstimatedApi => theme.fg,
+        CostStyle::Unpriced => theme.fg_dim,
+        CostStyle::Empty => theme.fg_faint,
     };
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(theme.spacing.s12)
-        .min_h(px(34.0))
+        .min_h(px(38.0))
         .px(theme.spacing.s12)
         .py(theme.spacing.s4)
         .when(ix > 0, |row| {
@@ -937,8 +1452,8 @@ fn rollup_row(
         )
         .child(
             num_col(
-                format_cost_usd_compact(r.cost_usd, r.unpriced_requests),
-                if wide { px(116.0) } else { px(100.0) },
+                cost_text,
+                if wide { px(124.0) } else { px(108.0) },
                 cost_color,
             )
             .font_family(mono),

@@ -1,5 +1,5 @@
-// The only script the page runs: copy buttons, the install box, the screenshot lightbox and the
-// active-install count. Everything else is prerendered HTML + CSS.
+// The only script the page runs: copy buttons, the install box, availability checks, the
+// screenshot lightbox, GitHub stars and the active-install count. Everything else is prerendered HTML + CSS.
 import "./index.css";
 
 // Windows visitors get the PowerShell line where a command carries one: same chip, other text.
@@ -27,10 +27,12 @@ if (onWindows) {
 const installers = {
   "windows-setup": { os: "windows", file: /^pled-harness-\d+(\.\d+)*-x86_64-windows-setup\.exe$/ },
   macos: { os: "macos", file: /^pled-harness-\d+(\.\d+)*-aarch64-macos\.dmg$/ },
+  "android-rc": { os: "android", file: /^pled-rc-\d+(\.\d+)*-arm64\.apk$/ },
 } as const;
 const mine = onWindows ? installers["windows-setup"] : onMac ? installers.macos : null;
 const boxes = document.querySelectorAll<HTMLElement>("[data-get]");
-if (boxes.length) {
+const platformEls = document.querySelectorAll<HTMLElement>("[data-platform]");
+if (boxes.length || platformEls.length) {
   fetch("/download/", { headers: { accept: "application/json" } })
     .then((response) => (response.ok ? response.json() : null))
     .then((body: { files?: { name?: unknown }[] } | null) => {
@@ -95,6 +97,33 @@ document.addEventListener("click", (event) => {
   opener = link;
   lightbox.showModal();
 });
+
+// GitHub star count beside the GitHub mark, fetched from our own server (/v1/github).
+// Stays hidden without JS, on error, or when zero. Zero third-party requests from the browser.
+const formatStars = (count: number): string => {
+  if (count >= 100_000) return `${Math.round(count / 1000)}k`;
+  if (count >= 1000) return `${(count / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(count);
+};
+const ghStars = document.querySelector<HTMLElement>("[data-gh-stars]");
+if (ghStars) {
+  fetch("/v1/github", { headers: { accept: "application/json" } })
+    .then((response) => (response.ok ? response.json() : null))
+    .then((body: { stars?: unknown } | null) => {
+      const stars = body?.stars;
+      if (typeof stars === "number" && Number.isSafeInteger(stars) && stars > 0) {
+        const text = ghStars.querySelector<HTMLElement>("[data-gh-stars-text]");
+        if (!text) return;
+        text.textContent = formatStars(stars);
+        ghStars.hidden = false;
+        ghStars.classList.remove("hidden");
+        ghStars.classList.add("inline-flex");
+        const link = ghStars.closest("a");
+        if (link) link.setAttribute("aria-label", `Pled Harness source on GitHub (${stars.toLocaleString("en")} stars)`);
+      }
+    })
+    .catch(() => {});
+}
 
 // "N active users today", after the GitHub link: the relay's count of installs seen in the last
 // 24 hours. It stays hidden without JS, while the request runs, and when it fails or says zero.

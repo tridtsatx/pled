@@ -15,7 +15,8 @@ use super::settings_network::card;
 use super::settings_remote_logic::not_loaded;
 use super::settings_sections::section_heading;
 use super::settings_update_logic::{
-    busy, can_install, checked_line, latest_line, manual_hint, phase_line, running_line,
+    busy, can_install, checked_line, install_button_label, latest_line, manual_hint, phase_line,
+    running_line,
 };
 
 /// Updates page UI state kept on [`SettingsView`].
@@ -127,21 +128,18 @@ pub(super) fn render_update_section(
                 )
                 .when(install, |row| {
                     row.child(
-                        Button::new(
-                            "settings-update-install",
-                            t!("settings-update-button-install"),
-                        )
-                        .primary()
-                        .small()
-                        .on_click(cx.listener(|this, _, _window, cx| {
-                            this.emit_action(SettingsAction::UpdateInstall, cx);
-                        })),
+                        Button::new("settings-update-install", install_button_label(status))
+                            .primary()
+                            .small()
+                            .on_click(cx.listener(|this, _, _window, cx| {
+                                this.emit_action(SettingsAction::UpdateInstall, cx);
+                            })),
                     )
                 }),
         )
         .when_some(manual_hint(status), |this, text| {
             let this = this.child(hint(text, theme));
-            let Some(command) = status.source.command() else {
+            let Some(command) = status.source.command_for(status.channel) else {
                 return this;
             };
             this.child(

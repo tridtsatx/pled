@@ -8,5 +8,7 @@ export default defineConfig({
     // Evergreen browsers only: no transpiling down, no modulepreload polyfill.
     target: "es2022",
     modulePreload: { polyfill: false },
+    assetsInlineLimit: (filePath) =>
+      /\.(woff2?|ttf|otf|eot)$/i.test(filePath) ? false : undefined,
   },
 });

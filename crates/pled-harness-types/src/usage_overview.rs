@@ -56,6 +56,13 @@ pub struct UsageRollup {
     pub unpriced_requests: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_usd: Option<f64>,
+    /// Reference pay-per-token API equivalent for usage without a billed API cost
+    /// (subscriptions, OAuth logins, CLI transports, gateways).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_api_cost_usd: Option<f64>,
+    /// Estimated USD saved via prompt cache hits against catalog input pricing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_savings_usd: Option<f64>,
 }
 
 /// Per-provider row combining live quotas/balances with local spend for the period.
@@ -112,4 +119,8 @@ pub struct UsageOverview {
     pub models: Vec<ModelUsageRow>,
     #[serde(default)]
     pub daily: Vec<DailyUsagePoint>,
+    /// Always up to 365 trailing local calendar days for the contribution heatmap,
+    /// independent of `period`.
+    #[serde(default)]
+    pub heatmap_daily: Vec<DailyUsagePoint>,
 }

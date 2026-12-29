@@ -81,6 +81,7 @@ impl Session {
         };
         let request = kind != SideRequest::SummaryTotal;
         let call = self.measure_call(route, usage, work, request, observation);
+        let est_api = call.cost_usd.filter(|_| call.price_source == "reference");
         let mut entry = pled_harness_store::queries::UsageEntry {
             route: Some(route.clone()),
             ..Default::default()
@@ -101,7 +102,7 @@ impl Session {
             Err(error) => log::warn!("failed to persist a {kind:?} request's usage: {error}"),
         }
         let mut u = self.usage.write().unwrap_or_else(|p| p.into_inner());
-        u.add_request(&usage, cost_usd, request);
+        u.add_request_with_estimate(&usage, cost_usd, est_api, request);
         if kind == SideRequest::WarmPing {
             u.warm_pings = u.warm_pings.saturating_add(1);
         }
@@ -159,6 +160,7 @@ impl Session {
     ) {
         agent.record_turn_usage(delta);
         let request = call.requests == 1;
+        let est_api = call.cost_usd.filter(|_| call.price_source == "reference");
         let cost_usd = agent.record_live_usage(delta, call);
         let context = context_route.filter(|_| agent.id().is_main()).map(|route| {
             (
@@ -172,7 +174,7 @@ impl Session {
         }
         self.events.emit(Event::AgentUpdated(agent.info()));
         let mut u = self.usage.write().unwrap_or_else(|p| p.into_inner());
-        u.add_request(&delta, cost_usd, request);
+        u.add_request_with_estimate(&delta, cost_usd, est_api, request);
         if let Some((tokens, window)) = context {
             u.context_tokens = tokens;
             u.context_window = Some(window);
