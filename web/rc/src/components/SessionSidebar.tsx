@@ -1,21 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Archive,
-  ArrowCounterClockwise,
-  Copy,
-  DotsThree,
-  Folder,
-  Gear,
-  GitBranch,
-  MagnifyingGlass,
-  PencilSimple,
-  Plus,
-  PushPin,
-  PushPinSlash,
-  Trash,
-  WarningCircle,
-  X,
-} from "@phosphor-icons/react";
+  ArchiveIcon,
+  CopyIcon,
+  DotsThreeIcon,
+  EyeIcon,
+  EyeOffIcon,
+  FolderIcon,
+  GitBranchIcon,
+  PauseAlertIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  TrashIcon,
+  UnarchiveIcon,
+  XIcon,
+} from "./PledIcons";
+import type { SessionSpoilersController } from "../state/useSessionSpoilers";
+import { SpoilerText } from "./SpoilerText";
 import type { ConnectionState } from "../net/noiseClient";
 import { cwdBasename, formatRelativeAge } from "../protocol/format";
 import {
@@ -73,7 +77,7 @@ function SnippetText({ snippet }: { snippet: string }) {
 
 function StatusGlyph({ status }: { status?: SessionStatusKind }) {
   if (status === "needs_input") {
-    return <WarningCircle size={12} weight="fill" className="shrink-0 text-warn" aria-label="Needs input" />;
+    return <PauseAlertIcon size={13} className="shrink-0 text-warn" aria-label="Needs input" />;
   }
   if (status === "working") {
     return <PledBrailleSpinner size={11} className="shrink-0 text-accent-text" />;
@@ -124,6 +128,7 @@ export function SessionSidebar({
   onArchiveSession,
   onDeleteSession,
   onCloneSession,
+  spoilers,
 }: {
   open: boolean;
   desktopOpen?: boolean;
@@ -148,6 +153,7 @@ export function SessionSidebar({
   onArchiveSession: (id: string, archived: boolean) => void;
   onDeleteSession: (id: string) => void;
   onCloneSession: (id: string) => void;
+  spoilers: SessionSpoilersController;
 }) {
   const [findOpen, setFindOpen] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
@@ -157,7 +163,29 @@ export function SessionSidebar({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [menuId, setMenuId] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [touchRevealedId, setTouchRevealedId] = useState<string | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setTouchRevealedId(null);
+      setFocusedId(null);
+    }
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!menuId || !menuPos || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+    const clampedX = Math.min(Math.max(8, menuPos.x), maxX);
+    const clampedY = Math.min(Math.max(8, menuPos.y), maxY);
+    if (clampedX !== menuPos.x || clampedY !== menuPos.y) {
+      setMenuPos({ x: clampedX, y: clampedY });
+    }
+  }, [menuId, menuPos]);
 
   useEffect(() => {
     if (!menuId) return;
@@ -263,19 +291,23 @@ export function SessionSidebar({
 
   const openMenuAt = (id: string, x: number, y: number) => {
     const clampedX = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - 180));
-    const clampedY = Math.min(Math.max(8, y), Math.max(8, window.innerHeight - 210));
+    const clampedY = Math.min(Math.max(8, y), Math.max(8, window.innerHeight - 300));
     setMenuId(id);
     setMenuPos({ x: clampedX, y: clampedY });
   };
 
   const menuTarget = menuId ? filteredSessions.find((e) => e.meta.id === menuId) : null;
   const menuIsArchived = menuTarget ? usingServerSearch && !listedIds.has(menuTarget.meta.id) : false;
+  const menuIsSpoilered = menuTarget ? spoilers.isSpoilered(menuTarget.meta.id) : false;
+  const spoilerSummary = spoilers.summaryFor(sessions.map((s) => s.id));
 
   const renderRow = (entry: SessionEntry, showFolderHint = false) => {
     const { meta, snippet } = entry;
     const isActive = meta.id === activeSessionId;
     const isArchivedHit = usingServerSearch && !listedIds.has(meta.id);
+    const isSpoilered = spoilers.isSpoilered(meta.id);
     const status = sessionStatuses[meta.id];
+    const titleText = sessionTitle(meta);
     const rightLabel =
       status === "needs_input" ? "needs you" : formatRelativeAge(meta.updated_at_ms);
 
@@ -296,7 +328,7 @@ export function SessionSidebar({
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
             aria-label="Session name"
-            className="h-7 min-w-0 flex-1 rounded-sm border border-line2 bg-surface2 px-1.5 text-[16px] text-strong focus:border-focus focus:outline-none sm:text-[12.5px]"
+            className="h-7 min-w-0 flex-1 rounded-sm border border-line2 bg-surface2 px-1.5 text-[16px] text-strong focus:border-focus focus:outline-none focus-visible:outline-none sm:text-[12.5px]"
           />
           <button
             type="submit"
@@ -310,7 +342,7 @@ export function SessionSidebar({
             aria-label="Cancel rename"
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
           >
-            <X size={12} />
+            <XIcon size={12} />
           </button>
         </form>
       );
@@ -358,7 +390,20 @@ export function SessionSidebar({
       >
         <button
           type="button"
+          onFocus={() => setFocusedId(meta.id)}
+          onBlur={() => setFocusedId((prev) => (prev === meta.id ? null : prev))}
           onClick={() => {
+            if (
+              isSpoilered &&
+              touchRevealedId !== meta.id &&
+              typeof window !== "undefined" &&
+              typeof window.matchMedia === "function" &&
+              window.matchMedia("(hover: none)").matches
+            ) {
+              setTouchRevealedId(meta.id);
+              return;
+            }
+            setTouchRevealedId(null);
             onOpenSession(meta.id);
             onClose();
           }}
@@ -371,15 +416,18 @@ export function SessionSidebar({
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
-              <span
+              <SpoilerText
+                id={meta.id}
+                text={titleText}
+                spoilered={isSpoilered}
+                revealedOverride={touchRevealedId === meta.id || focusedId === meta.id}
+                cloudHeight={14}
                 className={`truncate text-[13px] ${
                   isActive ? "font-medium text-strong" : "text-fg"
-                }`}
-              >
-                {sessionTitle(meta)}
-              </span>
+                } ${!isSpoilered && status === "working" ? "animate-pulse-title" : ""}`}
+              />
               {meta.parent_session && (
-                <GitBranch size={11} className="shrink-0 text-dim" aria-label="Branched session" />
+                <GitBranchIcon size={11} className="shrink-0 text-dim" aria-label="Branched session" />
               )}
               {isArchivedHit && (
                 <span className="shrink-0 rounded-xs border border-line px-1 font-mono text-[9.5px] text-dim">
@@ -408,7 +456,7 @@ export function SessionSidebar({
         <button
           type="button"
           data-open={menuId === meta.id ? "true" : undefined}
-          aria-label={`Session actions for ${sessionTitle(meta)}`}
+          aria-label={isSpoilered ? "Session actions for hidden title" : `Session actions for ${titleText}`}
           onClick={(e) => {
             e.stopPropagation();
             const r = e.currentTarget.getBoundingClientRect();
@@ -418,7 +466,7 @@ export function SessionSidebar({
             isActive ? "md:bg-sel" : "md:bg-hover"
           }`}
         >
-          <DotsThree size={16} weight="bold" />
+          <DotsThreeIcon size={16} />
         </button>
       </div>
     );
@@ -445,9 +493,10 @@ export function SessionSidebar({
             aria-hidden="true"
           />
           <div
+            ref={menuRef}
             role="menu"
             style={{ left: menuPos.x, top: menuPos.y }}
-            className="popover-enter fixed z-50 w-[172px] rounded-md border border-line2 bg-raised p-1 shadow-[var(--shadow-pop)]"
+            className="popover-enter fixed z-50 max-h-[calc(100dvh-16px)] w-[172px] overflow-y-auto rounded-md border border-line2 bg-raised p-1 shadow-[var(--shadow-pop)]"
           >
             <button
               type="button"
@@ -459,7 +508,7 @@ export function SessionSidebar({
               }}
               className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
             >
-              {menuTarget.meta.pinned ? <PushPinSlash size={13} /> : <PushPin size={13} />}
+              {menuTarget.meta.pinned ? <PinOffIcon size={13} /> : <PinIcon size={13} />}
               <span>{menuTarget.meta.pinned ? "Unpin" : "Pin"}</span>
             </button>
             <button
@@ -473,7 +522,7 @@ export function SessionSidebar({
               }}
               className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
             >
-              <PencilSimple size={13} />
+              <PencilIcon size={13} />
               <span>Rename</span>
             </button>
             <button
@@ -486,7 +535,7 @@ export function SessionSidebar({
               }}
               className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
             >
-              <Copy size={13} />
+              <CopyIcon size={13} />
               <span>Clone</span>
             </button>
             <button
@@ -499,9 +548,59 @@ export function SessionSidebar({
               }}
               className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
             >
-              {menuIsArchived ? <ArrowCounterClockwise size={13} /> : <Archive size={13} />}
+              {menuIsArchived ? <UnarchiveIcon size={13} /> : <ArchiveIcon size={13} />}
               <span>{menuIsArchived ? "Unarchive" : "Archive"}</span>
             </button>
+            <div className="my-1 border-t border-line" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                if (!menuIsSpoilered) {
+                  setTouchRevealedId((prev) => (prev === menuTarget.meta.id ? null : prev));
+                  setFocusedId((prev) => (prev === menuTarget.meta.id ? null : prev));
+                }
+                spoilers.toggleSpoiler(menuTarget.meta.id);
+                setMenuId(null);
+                setMenuPos(null);
+              }}
+              className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
+            >
+              {menuIsSpoilered ? <EyeIcon size={13} /> : <EyeOffIcon size={13} />}
+              <span>{menuIsSpoilered ? "Reveal title" : "Hide title"}</span>
+            </button>
+            {!spoilerSummary.allSpoilered && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setTouchRevealedId(null);
+                  setFocusedId(null);
+                  spoilers.spoilerAll();
+                  setMenuId(null);
+                  setMenuPos(null);
+                }}
+                className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
+              >
+                <EyeOffIcon size={13} />
+                <span>Hide all titles</span>
+              </button>
+            )}
+            {spoilerSummary.anySpoilered && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  spoilers.revealAll();
+                  setMenuId(null);
+                  setMenuPos(null);
+                }}
+                className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-fg hover:bg-hover hover:text-strong"
+              >
+                <EyeIcon size={13} />
+                <span>Reveal all titles</span>
+              </button>
+            )}
             <div className="my-1 border-t border-line" />
             <button
               type="button"
@@ -513,7 +612,7 @@ export function SessionSidebar({
               }}
               className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-[12px] text-danger hover:bg-danger-soft"
             >
-              <Trash size={13} />
+              <TrashIcon size={13} />
               <span>Delete</span>
             </button>
           </div>
@@ -537,7 +636,7 @@ export function SessionSidebar({
             className="tap flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
             aria-label="Close sidebar"
           >
-            <X size={16} />
+            <XIcon size={16} />
           </button>
         </div>
 
@@ -560,7 +659,7 @@ export function SessionSidebar({
               }}
               className="tap flex h-9 min-w-0 flex-1 items-center gap-2 rounded-sm px-2 text-left text-[13px] text-fg hover:bg-hover hover:text-strong disabled:opacity-45 md:h-7"
             >
-              <Plus size={14} className="shrink-0 text-dim" />
+              <PlusIcon size={14} className="shrink-0 text-dim" />
               <span className="truncate">New session</span>
             </button>
             <button
@@ -574,13 +673,13 @@ export function SessionSidebar({
               aria-label="New session in folder"
               className="tap flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong disabled:opacity-45 md:h-7 md:w-7"
             >
-              <Folder size={14} />
+              <FolderIcon size={14} />
             </button>
           </div>
 
           {findOpen ? (
             <div className="relative flex items-center">
-              <MagnifyingGlass
+              <SearchIcon
                 size={13}
                 className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-faint"
               />
@@ -599,7 +698,7 @@ export function SessionSidebar({
                   }
                 }}
                 placeholder="Search sessions & archive…"
-                className="h-9 w-full rounded-sm border border-line2 bg-surface2 pr-6 pl-6.5 text-[16px] text-strong placeholder:text-faint focus:border-focus focus:outline-none md:h-7 md:text-[11.5px]"
+                className="h-9 w-full rounded-sm border border-line2 bg-surface2 pr-6 pl-6.5 text-[16px] text-strong placeholder:text-faint focus:border-focus focus:outline-none focus-visible:outline-none md:h-7 md:text-[11.5px]"
               />
               <button
                 type="button"
@@ -610,7 +709,7 @@ export function SessionSidebar({
                 aria-label="Close search"
                 className="absolute top-1/2 right-1 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-sm text-faint hover:bg-hover hover:text-strong"
               >
-                <X size={12} />
+                <XIcon size={12} />
               </button>
             </div>
           ) : (
@@ -622,7 +721,7 @@ export function SessionSidebar({
               }}
               className="tap flex h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-[13px] text-fg hover:bg-hover hover:text-strong md:h-7"
             >
-              <MagnifyingGlass size={14} className="shrink-0 text-dim" />
+              <SearchIcon size={14} className="shrink-0 text-dim" />
               <span className="truncate">Find session</span>
               <span className="ml-auto hidden items-center gap-0.5 md:inline-flex" aria-hidden="true">
                 <kbd className="rounded-xs border border-line bg-surface px-1 font-mono text-[9.5px] leading-4 text-faint">
@@ -657,7 +756,7 @@ export function SessionSidebar({
               value={cwdInput}
               onChange={(e) => setCwdInput(e.target.value)}
               placeholder="/path/to/project"
-              className="mt-1 h-9 w-full rounded-sm border border-line2 bg-surface2 px-2 font-mono text-[16px] text-strong placeholder:text-faint md:h-7 md:text-[12px]"
+              className="mt-1 h-9 w-full rounded-sm border border-line2 bg-surface2 px-2 font-mono text-[16px] text-strong placeholder:text-faint focus:border-focus focus:outline-none focus-visible:outline-none md:h-7 md:text-[12px]"
             />
             {knownCwds.length > 0 && (
               <div className="mt-1.5 flex max-h-24 flex-wrap gap-1 overflow-y-auto">
@@ -707,7 +806,7 @@ export function SessionSidebar({
               {activeGroups.map((group) => (
                 <div key={`active-${group.cwd}`} className="space-y-0.5">
                   <div className="flex h-6 items-center gap-1.5 px-2 text-[11.5px] font-medium text-strong">
-                    <Folder size={13} className="shrink-0 text-accent-text" />
+                    <FolderIcon size={13} className="shrink-0 text-accent-text" />
                     <span className="truncate">{group.label}</span>
                   </div>
                   {group.items.map((entry) => renderRow(entry))}
@@ -717,7 +816,7 @@ export function SessionSidebar({
               {pinnedEntries.length > 0 && (
                 <div className="space-y-0.5">
                   <div className="flex h-6 items-center gap-1.5 px-2 text-[11.5px] font-medium text-dim">
-                    <PushPin size={12} className="shrink-0 text-faint" />
+                    <PinIcon size={12} className="shrink-0 text-faint" />
                     <span>Pinned</span>
                   </div>
                   {pinnedEntries.map((entry) => renderRow(entry, true))}
@@ -727,7 +826,7 @@ export function SessionSidebar({
               {regularGroups.map((group) => (
                 <div key={group.cwd} className="space-y-0.5">
                   <div className="flex h-6 items-center gap-1.5 px-2 text-[11.5px] font-medium text-dim">
-                    <Folder size={13} className="shrink-0 text-faint" />
+                    <FolderIcon size={13} className="shrink-0 text-faint" />
                     <span className="truncate">{group.label}</span>
                   </div>
                   {group.items.map((entry) => renderRow(entry))}
@@ -771,7 +870,7 @@ export function SessionSidebar({
             title="Settings"
             className="tap flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
           >
-            <Gear size={14} />
+            <SettingsIcon size={14} />
           </button>
         </div>
       </aside>

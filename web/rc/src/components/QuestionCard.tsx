@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Question as QuestionIcon } from "@phosphor-icons/react";
+import { QuestionIcon } from "./PledIcons";
 import type { Question, QuestionAnswer } from "../protocol/types";
 
 export function QuestionCard({

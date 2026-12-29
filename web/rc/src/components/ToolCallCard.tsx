@@ -1,16 +1,15 @@
 import { useState } from "react";
 import {
-  CaretDown,
-  CaretRight,
-  Check,
-  FileText,
-  MagnifyingGlass,
-  PencilSimple,
-  Prohibit,
-  Terminal,
-  Wrench,
-  X,
-} from "@phosphor-icons/react";
+  BanIcon,
+  CheckIcon,
+  ChevronIcon,
+  FileTextIcon,
+  PencilIcon,
+  SearchIcon,
+  TerminalIcon,
+  ToolIcon,
+  XIcon,
+} from "./PledIcons";
 import { formatDuration } from "../protocol/ndjson";
 import type { DiffStat, ToolStatus } from "../protocol/types";
 import { HeaderCopyButton } from "./CopyControls";
@@ -43,7 +42,7 @@ function ToolKindIcon({ name, failed }: { name: string; failed: boolean }) {
   const lower = name.toLowerCase();
   const cls = `shrink-0 ${failed ? "text-danger" : "text-dim"}`;
   if (lower.includes("bash") || lower.includes("shell") || lower.includes("exec")) {
-    return <Terminal size={14} className={cls} />;
+    return <TerminalIcon size={14} className={cls} />;
   }
   if (
     lower.includes("edit") ||
@@ -51,10 +50,10 @@ function ToolKindIcon({ name, failed }: { name: string; failed: boolean }) {
     lower.includes("patch") ||
     lower.includes("replace")
   ) {
-    return <PencilSimple size={14} className={cls} />;
+    return <PencilIcon size={14} className={cls} />;
   }
   if (lower.includes("read") || lower.includes("view") || lower.includes("cat")) {
-    return <FileText size={14} className={cls} />;
+    return <FileTextIcon size={14} className={cls} />;
   }
   if (
     lower.includes("search") ||
@@ -62,9 +61,9 @@ function ToolKindIcon({ name, failed }: { name: string; failed: boolean }) {
     lower.includes("glob") ||
     lower.includes("find")
   ) {
-    return <MagnifyingGlass size={14} className={cls} />;
+    return <SearchIcon size={14} className={cls} />;
   }
-  return <Wrench size={14} className={cls} />;
+  return <ToolIcon size={14} className={cls} />;
 }
 
 function formatToolLabel(name: string): string {
@@ -86,10 +85,10 @@ function StatusIndicator({ status, exitCode }: { status: ToolStatus; exitCode?: 
           <span className="inline-flex h-5 items-center rounded-sm border border-danger/35 bg-danger-soft px-[7px] font-mono text-[11px] text-danger">
             exit {exitCode}
           </span>
-          <X size={13} className="shrink-0 text-danger" />
+          <XIcon size={13} className="shrink-0 text-danger" />
         </>
       ) : (
-        <Check size={13} className="shrink-0 text-ok" />
+        <CheckIcon size={13} className="shrink-0 text-ok" />
       );
     case "error":
       return (
@@ -99,7 +98,7 @@ function StatusIndicator({ status, exitCode }: { status: ToolStatus; exitCode?: 
               exit {exitCode}
             </span>
           )}
-          <X size={13} className="shrink-0 text-danger" />
+          <XIcon size={13} className="shrink-0 text-danger" />
         </>
       );
     case "denied":
@@ -108,7 +107,7 @@ function StatusIndicator({ status, exitCode }: { status: ToolStatus; exitCode?: 
           <span className="inline-flex h-5 items-center rounded-sm border border-line bg-surface px-[7px] text-[11px] text-dim">
             denied
           </span>
-          <Prohibit size={13} className="shrink-0 text-dim" />
+          <BanIcon size={13} className="shrink-0 text-dim" />
         </>
       );
     case "backgrounded":
@@ -171,11 +170,7 @@ export function ToolCallCard({
           aria-expanded={open}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left sm:gap-2"
         >
-          {open ? (
-            <CaretDown size={12} className="shrink-0 text-faint" />
-          ) : (
-            <CaretRight size={12} className="shrink-0 text-faint" />
-          )}
+          <ChevronIcon open={open} size={12} className="shrink-0 text-faint" />
           <ToolKindIcon name={name} failed={failed} />
           <span
             className={`shrink-0 text-[12.5px] font-medium ${
@@ -237,7 +232,13 @@ export function ToolCallCard({
                 <HeaderCopyButton text={body} ariaLabel={isDiff ? "Copy diff" : "Copy output"} />
               </div>
               {isDiff ? (
-                <DiffView text={body} />
+                <div className="max-h-80 max-w-full overflow-y-auto">
+                  <DiffView
+                    text={body}
+                    langHint={inferToolLang(name, title, body)}
+                    filePath={title}
+                  />
+                </div>
               ) : (
                 <pre className="transcript-code code-pre m-0 max-h-80 max-w-full overflow-auto px-3 py-2.5 font-mono text-fg">
                   <HighlightedCode value={body} lang={inferToolLang(name, title, body)} />

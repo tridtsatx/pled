@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Camera,
-  Check,
-  DownloadSimple,
-  Image as ImageIcon,
-  Lock,
-  Plus,
-  ShieldCheck,
-  Trash,
-  WarningCircle,
-  X,
-} from "@phosphor-icons/react";
+  AlertTriangleIcon,
+  CameraIcon,
+  CheckIcon,
+  DownloadIcon,
+  ImageIcon,
+  LockIcon,
+  PlusIcon,
+  ShieldIcon,
+  TrashIcon,
+  XIcon,
+} from "./PledIcons";
 import { parsePairingCode, type ConnectionState } from "../net/noiseClient";
 import { formatFingerprint, relayHostLabel } from "../security/pairing";
 import {
@@ -279,14 +279,14 @@ export function HostModal({
             className="tap flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong sm:h-7 sm:w-7"
             aria-label="Close hosts dialog"
           >
-            <X size={16} />
+            <XIcon size={16} />
           </button>
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto p-4">
           {hostError && (
             <div className="flex items-start gap-2 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-[12px] text-danger">
-              <WarningCircle size={15} className="mt-0.5 shrink-0" />
+              <AlertTriangleIcon size={15} className="mt-0.5 shrink-0" />
               <span className="min-w-0 flex-1 break-words">{hostError}</span>
             </div>
           )}
@@ -351,7 +351,7 @@ export function HostModal({
                           onClick={() => downloadExport(h)}
                           className="tap flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong sm:h-7 sm:w-7"
                         >
-                          <DownloadSimple size={15} />
+                          <DownloadIcon size={15} />
                         </button>
                         <button
                           type="button"
@@ -360,7 +360,7 @@ export function HostModal({
                           onClick={() => onRemoveHost(h.id)}
                           className="tap flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-dim hover:bg-danger-soft hover:text-danger sm:h-7 sm:w-7"
                         >
-                          <Trash size={15} />
+                          <TrashIcon size={15} />
                         </button>
                       </div>
                     </div>
@@ -372,7 +372,7 @@ export function HostModal({
 
           <section className="rounded-md border border-line bg-surface p-3.5">
             <div className="mb-2.5 flex items-center gap-2">
-              <Plus size={14} className="text-dim" />
+              <PlusIcon size={14} className="text-dim" />
               <h3 className="m-0 text-[13px] font-semibold text-strong">
                 {preview ? "Verify host fingerprint" : "Pair a new host"}
               </h3>
@@ -382,7 +382,7 @@ export function HostModal({
               <div className="space-y-3">
                 <div className="rounded-md border border-accent-line bg-surface2 p-3">
                   <div className="mb-2 flex items-center gap-1.5 text-[12px] font-semibold text-strong">
-                    <ShieldCheck size={15} className="text-ok" />
+                    <ShieldIcon size={15} className="text-ok" />
                     <span>Confirm this matches your host daemon before pairing</span>
                   </div>
                   <dl className="m-0 grid grid-cols-1 gap-y-1 font-mono text-[11.5px] sm:grid-cols-[96px_1fr] sm:gap-y-1.5">
@@ -460,7 +460,7 @@ export function HostModal({
                     onClick={() => void confirmPair()}
                     className="tap inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-md bg-accent px-4 text-[13px] font-semibold text-accent-ink hover:bg-strong disabled:opacity-50 sm:h-7 sm:flex-none sm:px-3 sm:text-[12px]"
                   >
-                    <Check size={15} />
+                    <CheckIcon size={15} />
                     <span>{pairingBusy ? "Pairing…" : "Confirm & Pair"}</span>
                   </button>
                 </div>
@@ -507,7 +507,7 @@ export function HostModal({
                     onClick={() => void startCameraScan()}
                     className="tap inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md border border-line2 bg-transparent px-3 text-[12.5px] text-fg hover:border-faint hover:bg-hover hover:text-strong sm:h-7 sm:flex-none sm:px-2.5 sm:text-[12px]"
                   >
-                    <Camera size={15} />
+                    <CameraIcon size={15} />
                     <span>Scan QR</span>
                   </button>
                   <input
@@ -535,7 +535,7 @@ export function HostModal({
                     onClick={() => void inspectCode(rawCode)}
                     className="tap inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-md bg-accent px-4 text-[13px] font-semibold text-accent-ink hover:bg-strong disabled:opacity-40 sm:ml-auto sm:h-7 sm:w-auto sm:px-3 sm:text-[12px]"
                   >
-                    <Lock size={14} />
+                    <LockIcon size={14} />
                     <span>Inspect code</span>
                   </button>
                 </div>

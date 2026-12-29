@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from "react";
-import { Check, Copy } from "@phosphor-icons/react";
+import { CheckIcon, CopyIcon } from "./PledIcons";
 import { sanitizeHref } from "../security/url";
 import { highlightCode, type HighlightToken } from "../syntax/highlight";
 import { useCopyFeedback } from "./CopyControls";
@@ -505,7 +505,7 @@ function CodeBlock({ lang, value }: { lang: string; value: string }) {
           className="tap inline-flex h-6 shrink-0 items-center gap-1 rounded-sm border border-line2 bg-surface px-2 text-[11px] text-fg hover:border-faint hover:bg-hover hover:text-strong"
           aria-label="Copy code block"
         >
-          {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+          {copied ? <CheckIcon size={12} className="text-ok" /> : <CopyIcon size={12} />}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
       </div>

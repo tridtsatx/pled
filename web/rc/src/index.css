@@ -222,9 +222,11 @@ body {
   color: var(--strong);
 }
 
-:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
 }
 
 .tap {
@@ -245,11 +247,17 @@ body {
 
 .diff-add {
   background: var(--add-bg);
-  color: var(--add-fg);
 }
 .diff-del {
   background: var(--del-bg);
-  color: var(--del-fg);
+}
+.diff-word-add {
+  background: var(--add-word);
+  border-radius: 2px;
+}
+.diff-word-del {
+  background: var(--del-word);
+  border-radius: 2px;
 }
 
 /* Thin neutral scrollbars matching the desktop GUI */
@@ -284,8 +292,21 @@ body {
 .animate-pulse-dot {
   animation: pulse-dot 1.4s ease-in-out infinite;
 }
+@keyframes pulse-title {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.62;
+  }
+}
+.animate-pulse-title {
+  animation: pulse-title 1.8s ease-in-out infinite;
+}
 @media (prefers-reduced-motion: reduce) {
-  .animate-pulse-dot {
+  .animate-pulse-dot,
+  .animate-pulse-title {
     animation: none;
   }
 }

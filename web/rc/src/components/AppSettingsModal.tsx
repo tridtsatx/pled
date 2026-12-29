@@ -1,5 +1,6 @@
 import { useEffect, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Check, Minus, Plus, Terminal, X } from "@phosphor-icons/react";
+import { CheckIcon, MinusIcon, PlusIcon, TerminalIcon, XIcon } from "./PledIcons";
+import type { SessionSpoilersController } from "../state/useSessionSpoilers";
 import {
   CODE_FONT_SIZE_BOUNDS,
   DEFAULT_APPEARANCE_SETTINGS,
@@ -65,9 +66,9 @@ function SettingRow({
             {modified && <ModifiedDot />}
           </div>
           <div className="text-[12px] text-dim">{description}</div>
-          <div className="flex flex-wrap items-center font-mono text-[11px] text-faint">
+          <div className="flex flex-wrap items-center gap-x-1 font-mono text-[11px] text-faint">
             <span>{settingKey}</span>
-            {modified && <span> · default: {defaultLabel}</span>}
+            {modified && <span>· default: {defaultLabel}</span>}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -162,7 +163,7 @@ function StepperControl({
         aria-label={`Decrease ${label}`}
         className="flex h-10 w-10 items-center justify-center rounded-sm text-fg transition-colors hover:bg-hover hover:text-strong disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent motion-reduce:transition-none sm:h-6 sm:w-6"
       >
-        <Minus size={14} />
+        <MinusIcon size={14} />
       </button>
       <span
         className="min-w-[54px] px-1.5 text-center font-mono text-[12.5px] text-strong tabular-nums sm:min-w-[50px] sm:text-[12px]"
@@ -178,7 +179,7 @@ function StepperControl({
         aria-label={`Increase ${label}`}
         className="flex h-10 w-10 items-center justify-center rounded-sm text-fg transition-colors hover:bg-hover hover:text-strong disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent motion-reduce:transition-none sm:h-6 sm:w-6"
       >
-        <Plus size={14} />
+        <PlusIcon size={14} />
       </button>
     </div>
   );
@@ -244,7 +245,7 @@ function LivePreviewCard({ settings }: { settings: AppearanceSettings }) {
           </div>
 
           <div className="transcript-tool-row flex items-center gap-2 rounded-sm px-1">
-            <Terminal size={13} className="shrink-0 text-dim" />
+            <TerminalIcon size={13} className="shrink-0 text-dim" />
             <span className="shrink-0 text-[12px] font-medium text-fg">Bash</span>
             <span
               style={{ fontSize: codeSize }}
@@ -254,7 +255,7 @@ function LivePreviewCard({ settings }: { settings: AppearanceSettings }) {
             </span>
             <span className="ml-auto flex shrink-0 items-center gap-2">
               <span className="font-mono text-[11px] text-faint tabular-nums">1.2s</span>
-              <Check size={13} className="shrink-0 text-ok" />
+              <CheckIcon size={13} className="shrink-0 text-ok" />
             </span>
           </div>
 
@@ -297,10 +298,12 @@ export function AppSettingsModal({
   open,
   onClose,
   appearance,
+  spoilers,
 }: {
   open: boolean;
   onClose: () => void;
   appearance: AppearanceSettingsController;
+  spoilers?: SessionSpoilersController;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -347,7 +350,7 @@ export function AppSettingsModal({
             className="tap flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-dim hover:bg-hover hover:text-strong sm:h-7 sm:w-7"
             aria-label="Close settings dialog"
           >
-            <X size={16} />
+            <XIcon size={16} />
           </button>
         </div>
 
@@ -502,6 +505,28 @@ export function AppSettingsModal({
               </SettingRow>
             </div>
           </section>
+
+          {spoilers && (
+            <section>
+              <SectionHeading>Privacy</SectionHeading>
+              <div className="flex flex-col">
+                <SettingRow
+                  label="Hide all session titles (Spoiler)"
+                  description="Mask session titles with animated spoiler dots until hovered, focused, or tapped."
+                  settingKey="rc.spoiler_all_sessions"
+                  defaultLabel="Off"
+                  modified={spoilers.state.all}
+                  onReset={() => spoilers.setAllSpoilers(false)}
+                >
+                  <PledSwitch
+                    label="Hide all session titles (Spoiler)"
+                    checked={spoilers.state.all}
+                    onChange={spoilers.setAllSpoilers}
+                  />
+                </SettingRow>
+              </div>
+            </section>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2.5">

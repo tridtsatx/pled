@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Info, ShieldWarning } from "@phosphor-icons/react";
+import { AlertTriangleIcon, InfoIcon } from "./PledIcons";
 import type { PermissionDecision, PermissionRequest } from "../protocol/types";
 import type { PermissionExplanation } from "../state/sessionReducer";
 import { DiffView, looksLikeUnifiedDiff } from "./DiffView";
@@ -30,7 +30,7 @@ export function PermissionCard({
   return (
     <div className="max-w-full min-w-0 overflow-hidden rounded-md border border-warn/40 bg-raised p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <ShieldWarning size={15} className="shrink-0 text-warn" />
+        <AlertTriangleIcon size={15} className="shrink-0 text-warn" />
         <span className="text-[13px] font-semibold text-strong">Permission required</span>
         {request.risk && (
           <span
@@ -46,7 +46,7 @@ export function PermissionCard({
       {request.detail && (
         <div className="mt-2 max-h-60 max-w-full overflow-auto rounded-md border border-line">
           {isDiff ? (
-            <DiffView text={request.detail} />
+            <DiffView text={request.detail} filePath={request.title} />
           ) : (
             <pre className="m-0 max-w-full overflow-x-auto bg-side p-2.5 font-mono text-[12px] leading-[19px] text-fg whitespace-pre-wrap break-words">
               {request.detail}
@@ -58,7 +58,7 @@ export function PermissionCard({
       {explanation && (
         <div className="mt-2.5 rounded-sm border border-line bg-surface px-3 py-2 text-[12px] text-fg">
           <div className="mb-1 flex items-center gap-1.5 font-mono text-[11px] text-cyan">
-            <Info size={12} />
+            <InfoIcon size={12} />
             <span>Explanation</span>
             {explanation.level && <span className="uppercase text-dim">({explanation.level})</span>}
           </div>
@@ -129,7 +129,7 @@ export function PermissionCard({
             }}
             className="tap inline-flex h-10 items-center gap-1 rounded-md border border-line2 bg-transparent px-3 text-[12.5px] text-dim hover:border-faint hover:bg-hover hover:text-strong disabled:opacity-50 sm:ml-auto sm:h-7 sm:px-2.5 sm:text-[12px]"
           >
-            <Info size={13} />
+            <InfoIcon size={13} />
             {explainAsked ? "Explaining…" : "Explain"}
           </button>
         )}

@@ -1,20 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
-  CaretDown,
-  CaretRight,
-  Check,
-  Copy,
-  File as FileIcon,
-  GitBranch,
-  Image as ImageIcon,
-  PencilSimple,
-  Robot,
-  Terminal,
-  WarningCircle,
-  X,
-} from "@phosphor-icons/react";
+  AlertTriangleIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CheckIcon,
+  ChevronIcon,
+  CopyIcon,
+  FileTextIcon,
+  GitBranchIcon,
+  HierarchyIcon,
+  ImageIcon,
+  PencilIcon,
+  TerminalIcon,
+  XIcon,
+} from "./PledIcons";
 import { formatRelativeAge } from "../protocol/format";
 import { formatBytes } from "../protocol/ndjson";
 import type {
@@ -38,7 +37,7 @@ function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) 
       onClick={() => copy(text)}
       className="tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
     >
-      {copied ? <Check size={11} className="text-ok" /> : <Copy size={11} />}
+      {copied ? <CheckIcon size={11} className="text-ok" /> : <CopyIcon size={11} />}
       <span>{copied ? "Copied" : label}</span>
     </button>
   );
@@ -63,14 +62,11 @@ function ReasoningBlock({
     <div className="flex w-full flex-col gap-1">
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="flex h-6 w-fit items-center gap-1.5 rounded-sm px-1.5 text-left text-[12px] text-dim hover:bg-hover hover:text-fg"
       >
-        {open ? (
-          <CaretDown size={12} className="shrink-0 text-faint" />
-        ) : (
-          <CaretRight size={12} className="shrink-0 text-faint" />
-        )}
+        <ChevronIcon open={open} size={12} className="shrink-0 text-faint" />
         {!complete && <PledBrailleSpinner size={12} className="shrink-0 text-dim" />}
         <span>{complete ? "Thought" : "Thinking…"}</span>
       </button>
@@ -102,17 +98,14 @@ function BashCommandRow({
     >
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className={`transcript-tool-row flex min-h-[30px] w-full max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 px-2 py-1 text-left transition-colors hover:bg-hover sm:flex-nowrap sm:gap-2 sm:py-0.5 ${
           open ? "border-b border-line bg-surface" : "rounded-sm bg-transparent"
         }`}
       >
-        {open ? (
-          <CaretDown size={12} className="shrink-0 text-faint" />
-        ) : (
-          <CaretRight size={12} className="shrink-0 text-faint" />
-        )}
-        <Terminal size={14} className={`shrink-0 ${failed ? "text-danger" : "text-dim"}`} />
+        <ChevronIcon open={open} size={12} className="shrink-0 text-faint" />
+        <TerminalIcon size={14} className={`shrink-0 ${failed ? "text-danger" : "text-dim"}`} />
         <span className="shrink-0 text-[12.5px] font-medium text-fg">Bash</span>
         <span className="transcript-code max-w-full min-w-0 truncate font-mono text-dim">
           $ {command}
@@ -125,9 +118,9 @@ function BashCommandRow({
           )}
           {exitCode !== undefined &&
             (failed ? (
-              <X size={13} className="shrink-0 text-danger" />
+              <XIcon size={13} className="shrink-0 text-danger" />
             ) : (
-              <Check size={13} className="shrink-0 text-ok" />
+              <CheckIcon size={13} className="shrink-0 text-ok" />
             ))}
         </span>
       </button>
@@ -215,7 +208,7 @@ function TranscriptRow({
                 className="tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
                 title="Clone session including this message"
               >
-                <GitBranch size={11} />
+                <GitBranchIcon size={11} />
                 <span>Branch</span>
               </button>
               <button
@@ -224,7 +217,7 @@ function TranscriptRow({
                 className="tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
                 title="Branch before this message and edit it"
               >
-                <PencilSimple size={11} />
+                <PencilIcon size={11} />
                 <span>Edit &amp; branch</span>
               </button>
             </div>
@@ -251,7 +244,7 @@ function TranscriptRow({
                 className="tap inline-flex h-6 items-center gap-1 rounded-sm px-1.5 text-[11px] text-faint hover:bg-hover hover:text-fg"
                 title="Branch session from this reply"
               >
-                <GitBranch size={11} />
+                <GitBranchIcon size={11} />
                 <span>Branch from here</span>
               </button>
             </div>
@@ -316,7 +309,7 @@ function TranscriptRow({
               key={idx}
               className="inline-flex min-h-[26px] max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm border border-line bg-surface px-2 font-mono text-[11px] text-fg"
             >
-              <FileIcon size={12} className="shrink-0 text-dim" />
+              <FileTextIcon size={12} className="shrink-0 text-dim" />
               <span className="min-w-0 flex-1 truncate">{f.name}</span>
               <span className="shrink-0 text-faint">{formatBytes(f.size)}</span>
             </span>
@@ -343,7 +336,7 @@ function TranscriptRow({
       return (
         <div className="rounded-md border border-line bg-surface px-3 py-2 text-[12.5px]">
           <div className="mb-1 flex items-center gap-1.5 font-mono text-[11px] text-dim">
-            <Robot size={13} className="text-cyan" />
+            <HierarchyIcon size={13} className="text-cyan" />
             <span className="text-strong">
               {item.direction === "to_subagent"
                 ? `→ ${item.subagent_name}`
@@ -508,7 +501,7 @@ export function TranscriptView({
                 onClick={onLoadHistory}
                 className="tap inline-flex h-7 items-center gap-1.5 rounded-sm border border-line2 bg-surface px-2.5 font-mono text-[11px] text-dim hover:border-faint hover:bg-hover hover:text-strong disabled:opacity-50"
               >
-                <ArrowUp size={12} />
+                <ArrowUpIcon size={12} />
                 {session.loadingHistory ? "Loading history…" : "Load older history"}
               </button>
             </div>
@@ -559,7 +552,7 @@ export function TranscriptView({
 
           {session.terminalError && (
             <div className="flex min-w-0 items-start gap-2 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-[12px] text-danger">
-              <WarningCircle size={15} className="mt-0.5 shrink-0" />
+              <AlertTriangleIcon size={15} className="mt-0.5 shrink-0" />
               <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
                 {session.terminalError}
               </span>
@@ -588,7 +581,7 @@ export function TranscriptView({
           }}
           className="tap absolute bottom-3 left-1/2 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-3 text-[11.5px] font-medium text-accent-ink shadow-[var(--shadow-pop)] hover:bg-strong"
         >
-          <ArrowDown size={12} />
+          <ArrowDownIcon size={12} />
           <span>New output</span>
         </button>
       )}

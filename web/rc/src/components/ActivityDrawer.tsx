@@ -1,14 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  CaretDown,
-  CaretRight,
-  Check,
-  CheckCircle,
-  Circle,
-  Stop,
-  WarningCircle,
-  X,
-} from "@phosphor-icons/react";
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  CheckIcon,
+  ChevronIcon,
+  CircleIcon,
+  StopIcon,
+  XIcon,
+} from "./PledIcons";
+import { DiffView, looksLikeUnifiedDiff } from "./DiffView";
 import { describeUsage, formatTokens } from "../protocol/format";
 import { formatDuration } from "../protocol/ndjson";
 import {
@@ -39,11 +39,7 @@ function Card({
         onClick={() => setOpen((v) => !v)}
         className="flex h-8 w-full items-center gap-1.5 px-2.5 text-left hover:bg-hover"
       >
-        {open ? (
-          <CaretDown size={11} className="shrink-0 text-faint" />
-        ) : (
-          <CaretRight size={11} className="shrink-0 text-faint" />
-        )}
+        <ChevronIcon open={open} size={11} className="shrink-0 text-faint" />
         <span className="text-[12px] font-medium text-strong">{title}</span>
         {count && (
           <span className="ml-auto font-mono text-[11px] text-faint tabular-nums">{count}</span>
@@ -82,9 +78,9 @@ function TaskRow({
         {task.status === "running" ? (
           <PledBrailleSpinner size={12} className="mt-0.5 shrink-0 text-dim" />
         ) : task.status === "completed" ? (
-          <CheckCircle size={13} className="mt-0.5 shrink-0 text-ok" />
+          <CheckCircleIcon size={13} className="mt-0.5 shrink-0 text-ok" />
         ) : (
-          <WarningCircle size={13} className="mt-0.5 shrink-0 text-danger" />
+          <AlertTriangleIcon size={13} className="mt-0.5 shrink-0 text-danger" />
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -130,7 +126,7 @@ function TaskRow({
             onClick={() => onKill(task.id)}
             className="tap inline-flex h-6 items-center gap-1 rounded-sm border border-danger/40 bg-danger-soft px-2 text-[11px] text-danger"
           >
-            <Stop size={10} weight="fill" />
+            <StopIcon size={10} />
             Kill
           </button>
         )}
@@ -140,7 +136,7 @@ function TaskRow({
             onClick={() => onAck(task.id)}
             className="tap inline-flex h-6 items-center gap-1 rounded-sm border border-line2 px-2 text-[11px] text-fg hover:bg-hover"
           >
-            <Check size={10} />
+            <CheckIcon size={10} />
             Ack
           </button>
         )}
@@ -151,9 +147,18 @@ function TaskRow({
           {output?.loading ? (
             <div className="p-2 font-mono text-[11px] text-dim">Loading output…</div>
           ) : output && output.lines.length > 0 ? (
-            <pre className="m-0 max-h-48 max-w-full overflow-auto p-2 font-mono text-[10.5px] leading-relaxed text-fg whitespace-pre-wrap break-words">
-              {output.lines.join("\n")}
-            </pre>
+            (() => {
+              const joined = output.lines.join("\n");
+              return looksLikeUnifiedDiff(joined) ? (
+                <div className="max-h-48 max-w-full overflow-y-auto">
+                  <DiffView text={joined} />
+                </div>
+              ) : (
+                <pre className="m-0 max-h-48 max-w-full overflow-auto p-2 font-mono text-[10.5px] leading-relaxed text-fg whitespace-pre-wrap break-words">
+                  {joined}
+                </pre>
+              );
+            })()
           ) : (
             <div className="p-2 font-mono text-[11px] text-dim">No output yet.</div>
           )}
@@ -172,7 +177,7 @@ function AgentRow({ agent, onStop }: { agent: AgentInfo; onStop: (id: string) =>
         {active ? (
           <PledBrailleSpinner size={11} className="shrink-0 text-accent-text" />
         ) : (
-          <Circle size={11} className="shrink-0 text-faint" />
+          <CircleIcon size={11} className="shrink-0 text-faint" />
         )}
         <span className="truncate text-[12px] font-medium text-strong">{agent.name}</span>
         <span className="ml-auto font-mono text-[10px] uppercase text-faint">{agent.status}</span>
@@ -270,7 +275,7 @@ export function ActivityDrawer({
             className="tap flex h-7 w-7 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong lg:hidden"
             aria-label="Close activity panel"
           >
-            <X size={15} />
+            <XIcon size={15} />
           </button>
         </div>
 
@@ -319,13 +324,13 @@ export function ActivityDrawer({
                     {plan.items.map((item) => (
                       <div key={item.id} className="flex items-start gap-2 text-[12px]">
                         {item.status === "done" ? (
-                          <Check size={13} className="mt-0.5 shrink-0 text-ok" />
+                          <CheckIcon size={13} className="mt-0.5 shrink-0 text-ok" />
                         ) : item.status === "cancelled" ? (
-                          <X size={13} className="mt-0.5 shrink-0 text-faint" />
+                          <XIcon size={13} className="mt-0.5 shrink-0 text-faint" />
                         ) : (
-                          <Circle
+                          <CircleIcon
                             size={12}
-                            weight={item.status === "active" ? "bold" : "regular"}
+                            strokePx={item.status === "active" ? 2 : 1.4}
                             className={`mt-0.5 shrink-0 ${
                               item.status === "active" ? "text-strong" : "text-faint"
                             }`}

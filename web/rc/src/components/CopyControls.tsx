@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy } from "@phosphor-icons/react";
+import { CheckIcon, CopyIcon } from "./PledIcons";
 
 /** Safe clipboard copy hook with rejection guard and timer cleanup on unmount. */
 export function useCopyFeedback(delayMs = 1400): {
@@ -62,7 +62,7 @@ export function HeaderCopyButton({
           : "tap inline-flex h-6 shrink-0 items-center gap-1 rounded-sm border border-line2 bg-surface px-2 text-[11px] text-dim hover:border-faint hover:bg-hover hover:text-strong"
       }
     >
-      {copied ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
+      {copied ? <CheckIcon size={12} className="text-ok" /> : <CopyIcon size={12} />}
       {!iconOnly && <span>{copied ? "Copied" : "Copy"}</span>}
     </button>
   );

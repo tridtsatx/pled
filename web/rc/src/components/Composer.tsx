@@ -8,18 +8,18 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
-  ArrowElbowDownLeft,
-  Check,
-  Eye,
-  File as FileIcon,
-  Lightning,
-  MagnifyingGlass,
-  Paperclip,
-  Stop,
-  Warning,
-  Wrench,
-  X,
-} from "@phosphor-icons/react";
+  AlertTriangleIcon,
+  BoltIcon,
+  CheckIcon,
+  EnterIcon,
+  EyeIcon,
+  FileTextIcon,
+  PaperclipIcon,
+  SearchIcon,
+  StopIcon,
+  ToolIcon,
+  XIcon,
+} from "./PledIcons";
 import { formatTokens } from "../protocol/format";
 import { formatBytes } from "../protocol/ndjson";
 import {
@@ -57,13 +57,13 @@ const EFFORT_META: Record<Effort, { label: string; desc: string }> = {
 function ModeGlyph({ mode, size = 14 }: { mode: Mode; size?: number }) {
   switch (mode) {
     case "auto":
-      return <Lightning size={size} />;
+      return <BoltIcon size={size} />;
     case "plan":
-      return <Eye size={size} />;
+      return <EyeIcon size={size} />;
     case "bypass":
-      return <Warning size={size} />;
+      return <AlertTriangleIcon size={size} />;
     default:
-      return <Wrench size={size} />;
+      return <ToolIcon size={size} />;
   }
 }
 
@@ -295,7 +295,7 @@ export function Composer({
                         : "border-line bg-surface text-fg"
                   }`}
                 >
-                  <FileIcon size={12} className="shrink-0" />
+                  <FileTextIcon size={12} className="shrink-0" />
                   <span className="max-w-[160px] min-w-0 truncate">{u.name}</span>
                   <span
                     className={`min-w-0 text-faint ${
@@ -314,7 +314,7 @@ export function Composer({
                     aria-label={`Remove ${u.name}`}
                     className="flex h-6 w-6 shrink-0 items-center justify-center rounded-sm hover:bg-hover sm:h-auto sm:w-auto sm:p-0.5"
                   >
-                    <X size={11} />
+                    <XIcon size={11} />
                   </button>
                 </div>
               );
@@ -325,7 +325,7 @@ export function Composer({
         {/* Popovers anchor to the full-width composer container so they never overhang <main> */}
         <div
           className={`relative rounded-md border bg-surface2 transition-colors ${
-            dragOver ? "border-line2 bg-hover" : "border-line focus-within:border-line2"
+            dragOver ? "border-line2 bg-hover" : "border-line focus-within:border-focus"
           }`}
         >
           {openMenu === "mode" && (
@@ -379,7 +379,7 @@ export function Composer({
                       <span className="block text-[11px] text-dim">{meta.desc}</span>
                     </span>
                     {selected && (
-                      <Check
+                      <CheckIcon
                         size={13}
                         className={`mt-0.5 shrink-0 ${
                           meta.danger ? "text-danger" : "text-strong"
@@ -395,7 +395,7 @@ export function Composer({
           {openMenu === "model" && (
             <div className="popover-enter fixed inset-x-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-50 flex max-h-[68dvh] flex-col rounded-md border border-line2 bg-raised p-2.5 shadow-[var(--shadow-pop)] sm:absolute sm:inset-x-auto sm:right-0 sm:bottom-full sm:z-30 sm:mb-1.5 sm:max-h-[420px] sm:w-[min(420px,100%)] sm:p-2">
               <div className="relative mb-2">
-                <MagnifyingGlass
+                <SearchIcon
                   size={14}
                   className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint sm:left-2"
                 />
@@ -414,7 +414,7 @@ export function Composer({
                     })
                   }
                   placeholder="Search models, providers…"
-                  className="h-9 w-full rounded-sm border border-line2 bg-surface2 pr-2 pl-8 text-[16px] text-strong placeholder:text-faint focus:border-focus focus:outline-none sm:h-7 sm:pl-7 sm:text-[13px]"
+                  className="h-9 w-full rounded-sm border border-line2 bg-surface2 pr-2 pl-8 text-[16px] text-strong placeholder:text-faint focus:border-focus focus:outline-none focus-visible:outline-none sm:h-7 sm:pl-7 sm:text-[13px]"
                 />
               </div>
               {providerCounts.length > 0 && (
@@ -511,7 +511,7 @@ export function Composer({
                             {formatTokens(m.context_window)}
                           </span>
                         ) : null}
-                        {selected && <Check size={14} className="shrink-0 text-strong" />}
+                        {selected && <CheckIcon size={14} className="shrink-0 text-strong" />}
                       </button>
                     );
                   })
@@ -557,7 +557,7 @@ export function Composer({
                       <div className="text-[12.5px] font-medium text-strong">{meta.label}</div>
                       <div className="text-[11px] text-dim">{meta.desc}</div>
                     </div>
-                    {selected && <Check size={13} className="mt-0.5 shrink-0 text-strong" />}
+                    {selected && <CheckIcon size={13} className="mt-0.5 shrink-0 text-strong" />}
                   </button>
                 );
               })}
@@ -579,7 +579,7 @@ export function Composer({
                   ? "Steer the active turn…"
                   : "Ask Pled Harness"
             }
-            className="block max-h-[220px] min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-3 pb-1.5 text-[16px] leading-[22px] text-strong placeholder:text-faint focus:outline-none disabled:opacity-50 sm:text-[13.5px] md:text-[14px]"
+            className="block max-h-[220px] min-h-[44px] w-full resize-none bg-transparent px-3.5 pt-3 pb-1.5 text-[16px] leading-[22px] text-strong placeholder:text-faint focus:outline-none focus-visible:outline-none disabled:opacity-50 sm:text-[13.5px] md:text-[14px]"
           />
 
           <div className="flex flex-wrap items-center gap-1 px-2 pt-1 pb-2 sm:flex-nowrap sm:gap-1.5">
@@ -621,7 +621,7 @@ export function Composer({
               className="tap flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong disabled:opacity-40 sm:h-7 sm:w-7"
               aria-label="Attach files"
             >
-              <Paperclip size={15} />
+              <PaperclipIcon size={15} />
             </button>
 
             <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1 sm:flex-none sm:gap-1.5">
@@ -664,7 +664,7 @@ export function Composer({
                   className="tap flex h-9 w-9 shrink-0 items-center justify-center rounded-sm bg-strong text-bg hover:opacity-90 sm:h-7 sm:w-7"
                   aria-label="Stop"
                 >
-                  <Stop size={12} weight="fill" />
+                  <StopIcon size={14} />
                 </button>
               ) : (
                 <>
@@ -675,7 +675,7 @@ export function Composer({
                       className="tap flex h-9 w-9 shrink-0 items-center justify-center rounded-sm border border-line2 bg-surface text-fg hover:border-faint hover:bg-hover sm:h-7 sm:w-7"
                       aria-label="Stop"
                     >
-                      <Stop size={12} weight="fill" />
+                      <StopIcon size={14} />
                     </button>
                   )}
                   <button
@@ -689,7 +689,7 @@ export function Composer({
                     }`}
                     aria-label="Send message"
                   >
-                    <ArrowElbowDownLeft size={14} weight="bold" />
+                    <EnterIcon size={14} />
                   </button>
                 </>
               )}

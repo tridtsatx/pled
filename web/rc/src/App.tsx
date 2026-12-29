@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import {
-  Check,
-  Gear,
-  GitBranch,
-  Info,
-  Plus,
-  SidebarSimple,
-  Warning,
-  WarningCircle,
-  X,
-} from "@phosphor-icons/react";
+  AlertTriangleIcon,
+  CheckIcon,
+  GitBranchIcon,
+  InfoIcon,
+  PlusIcon,
+  SettingsIcon,
+  SidebarLeftIcon,
+  SidebarRightIcon,
+  XIcon,
+} from "./components/PledIcons";
+import { SpoilerText } from "./components/SpoilerText";
 import { ActivityDrawer } from "./components/ActivityDrawer";
 import { AppSettingsModal } from "./components/AppSettingsModal";
 import { Composer } from "./components/Composer";
@@ -22,10 +23,12 @@ import { cwdBasename, describeUsage, formatTokens } from "./protocol/format";
 import { isAgentActive, sessionTitle } from "./protocol/types";
 import { useAppearanceSettings } from "./state/useAppearanceSettings";
 import { useRemoteApp } from "./state/useRemoteApp";
+import { useSessionSpoilers } from "./state/useSessionSpoilers";
 
 export function App() {
   const app = useRemoteApp();
   const appearance = useAppearanceSettings();
+  const spoilers = useSessionSpoilers();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -123,6 +126,7 @@ export function App() {
         onArchiveSession={(id, archived) => void app.archiveSession(id, archived)}
         onDeleteSession={(id) => void app.deleteSession(id)}
         onCloneSession={(id) => void app.cloneSession({ sessionId: id, uptoItemSeq: null })}
+        spoilers={spoilers}
       />
 
       <main className="flex min-w-0 flex-1 flex-col bg-bg">
@@ -135,7 +139,7 @@ export function App() {
             aria-label="Toggle sessions sidebar"
             title="Toggle sidebar"
           >
-            <SidebarSimple size={16} className="scale-x-[-1]" />
+            <SidebarLeftIcon size={16} />
           </button>
 
           {/* Breadcrumb: project / Session title */}
@@ -148,9 +152,16 @@ export function App() {
                 <span className="hidden shrink-0 text-faint sm:inline" aria-hidden="true">
                   /
                 </span>
-                <span className="truncate font-semibold text-strong">
-                  {sessionTitle(app.activeSession.meta)}
-                </span>
+                <SpoilerText
+                  key={app.activeSession.meta.id}
+                  id={app.activeSession.meta.id}
+                  text={sessionTitle(app.activeSession.meta)}
+                  spoilered={spoilers.isSpoilered(app.activeSession.meta.id)}
+                  cloudHeight={15}
+                  fillWidth={false}
+                  interactive
+                  className="truncate font-semibold text-strong"
+                />
               </h1>
             ) : (
               <h1 className="m-0 truncate text-[13px] font-semibold text-strong">Pled Remote</h1>
@@ -165,7 +176,7 @@ export function App() {
                     : "Branched session"
                 }
               >
-                <GitBranch size={11} />
+                <GitBranchIcon size={11} />
                 branch
               </span>
             )}
@@ -192,7 +203,7 @@ export function App() {
                   : app.activeSession.meta.git_branch
               }
             >
-              <GitBranch size={11} className="shrink-0" />
+              <GitBranchIcon size={11} className="shrink-0" />
               <span className="truncate">
                 {app.activeSession.meta.git_branch}
                 {app.activeSession.meta.git_dirty ? " *" : ""}
@@ -347,7 +358,7 @@ export function App() {
             aria-label="Open settings"
             title="Settings"
           >
-            <Gear size={16} />
+            <SettingsIcon size={16} />
           </button>
 
           <button
@@ -362,7 +373,7 @@ export function App() {
             aria-label="Toggle activity panel"
             title="Activity"
           >
-            <SidebarSimple size={16} />
+            <SidebarRightIcon size={16} />
             {badgeCount > 0 && (
               <span className="absolute top-0.5 right-0.5 rounded-xs bg-accent px-1 font-mono text-[9.5px] font-semibold leading-tight text-accent-ink md:-top-0.5 md:-right-0.5">
                 {badgeCount}
@@ -445,7 +456,7 @@ export function App() {
                   onClick={() => app.setHostModalOpen(true)}
                   className="tap inline-flex h-10 items-center gap-1.5 rounded-sm bg-accent px-4 text-[13px] font-semibold text-accent-ink hover:bg-strong md:h-8 md:px-3.5 md:text-[12.5px]"
                 >
-                  <Plus size={15} />
+                  <PlusIcon size={15} />
                   <span>Pair a host</span>
                 </button>
               )}
@@ -499,6 +510,7 @@ export function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         appearance={appearance}
+        spoilers={spoilers}
       />
 
       {app.toasts.length > 0 && (
@@ -518,13 +530,11 @@ export function App() {
                     ? "bg-ok-soft text-ok"
                     : "bg-cyan-soft text-cyan";
             const Icon =
-              t.level === "error"
-                ? WarningCircle
-                : t.level === "warn"
-                  ? Warning
-                  : t.level === "success"
-                    ? Check
-                    : Info;
+              t.level === "error" || t.level === "warn"
+                ? AlertTriangleIcon
+                : t.level === "success"
+                  ? CheckIcon
+                  : InfoIcon;
             return (
               <div
                 key={t.id}
@@ -537,7 +547,7 @@ export function App() {
                 <span
                   className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-sm ${badgeCls}`}
                 >
-                  <Icon size={12} weight="bold" />
+                  <Icon size={12} />
                 </span>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5 self-center">
                   <span className="truncate font-medium text-strong">{t.title}</span>
@@ -553,7 +563,7 @@ export function App() {
                   aria-label="Dismiss notification"
                   className="tap mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-dim hover:bg-hover hover:text-strong"
                 >
-                  <X size={13} />
+                  <XIcon size={13} />
                 </button>
               </div>
             );
